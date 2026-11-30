@@ -17,12 +17,18 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-30 (NEW-313 banner, NEW-314 artwork, NEW-316 intro once; branches pushed; NEW-315 open) |
-| Updated by | Claude Code (Opus 5.5), session 173 |
-| Current prompt | **Sign-up / onboarding polish (owner, 2026-11-30):** red "An unexpected error occurred." on the first intro slide after Verify (1.1.0+29 iOS); intro artwork; intro order advice. App branch `fix/signup-onboarding-polish` (from `master` `7bf287e`); docs branch `docs/new-313-signup-intro` in be (worktree `../gymsera_be_new313`, from `main` `5891478`). Not pushed, no PR, no version bump, no release build. |
-| Prompt status | `DONE` |
-| Issue in progress | (none) |
-| Step within issue | (none) |
+| Last updated | 2026-11-30 (host journey polish started: NEW-320 to NEW-323) |
+| Updated by | Claude Code (Opus 5.5), session 174 |
+| Current prompt | **Host journey polish (owner, 2026-11-30):** photos step 7 (3-5, phone-side resize, per-photo upload / retry, slow / offline copy), permanent proof-of-premises card on the host Gyms tab, realtime + foreground refresh of host state with a banner, resume Become a Host on another device from the server draft. App branch `fix/host-journey-polish` (worktree `../GymsEraApp/gyms_era_hostjourney`, from `origin/master` `b05aca4`); docs branch `docs/host-journey-polish` in be (worktree `../gymsera_be_hjdocs`, from `main` `696dce0`). Agent A works the backend in `../gymsera_be_hostjourney` (`feat/host-journey-fixes`, no commits yet): the app codes against the existing API. No push to master, no version bump, no release build. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-320 (photos step) |
+| Step within issue | Root causes proven (below); code next. |
+
+**Host journey polish (session 174), IDs reserved: NEW-320 photos, NEW-321 documents card, NEW-322 realtime refresh, NEW-323 resume on another device** (317-319 left free for Agent A). Root causes found (app `b05aca4`):
+- NEW-320: `gyms_repository.dart` `_uploadStagingImages` sends every picked photo full-size in ONE multipart request under the 15 s upload `sendTimeout` (`retry_interceptor.dart:31-33`); one slow / failed photo fails them all. The content type comes from the file name (`dio` `lookupMediaType`): an Android `.heic` name is sent as `image/heic` and the server (`upload.js:6`, JPEG / PNG / WebP only) answers 422. No upper limit of photos.
+- NEW-321: the only route to Documents after Back is the one-time push of `host_shell.dart:24-34` (once per business per session); the Gyms tab shows a button only on a pending business's own sub-tab and only while proof is missing.
+- NEW-322: `notification_service.dart:782-850` maps `organization_*` and the old `listing_*` names only; the server sends `business_updated` (business approved, `admin.service.js:340`) and `tenant_status_updated` (rejected / suspended / reactivated); the app ignores both. Organization approval does not re-read businesses. `main.dart:78-83` only reconnects the chat socket on resume: no host refresh, no catch-up. Server gap for Agent A: `business-kyc.service.js reviewDocument` sends no notification at all.
+- NEW-323: `setup_controller.dart:127-136` builds the wizard draft from this phone's SharedPreferences only; on a second device it starts empty at the Organization step although the organization and `firstBranchDraft` exist on the server. The plans screen's Back (`host_plan_purchase_screen.dart:85`) opens that empty wizard.
 
 **NEW-313 / NEW-314 (2026-11-30), `DONE`, local only.** Cause (spec §13 "NEW-313"): not a server route. `otpProvider` (auto-dispose, only `ref.read` by the code screen) was disposed while verifying; the second state write threw `StateError: Future already completed`, shown as the generic message. Fix app `62020ae`; artwork and small-phone layout app `4c58b6d`. `flutter test` 666 / 666, analyze 144 (unchanged). Screenshots of the local run are in the session scratchpad only (not in the repo).
 
@@ -1021,3 +1027,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 171 | 2026-11-25 | Codex (GPT-6) | NEW-303 M2 business KYC, approval gates, verification, review queue | M1b defect provenance recorded in nine lines; M2a schema `4ad61f1`. | usage limit | |
 | 172 | 2026-11-25 | Claude Code (Sonnet 5.5) | NEW-303 M2 (took over from Codex) | M2, M2d (R-121) and M3 pushed; backend for NEW-303 done | task complete | yes |
 | 173 | 2026-11-30 | Claude Code (Opus 5.5) | Sign-up Verify banner, intro artwork, intro once | NEW-313 `62020ae` (reproduced on local API, root cause `otp_provider.dart:18`), NEW-314 `4c58b6d`, NEW-316 `6c0b35d`, NEW-315 recorded; app suite 669/669 | task complete | yes |
+| 174 | 2026-11-30 | Claude Code (Opus 5.5) | Host journey polish (photos, documents card, realtime, resume on another device) | in progress | | |
