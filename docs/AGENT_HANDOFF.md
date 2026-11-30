@@ -17,14 +17,16 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-30 (host journey polish NEW-320 to NEW-323 done) |
-| Updated by | Claude Code (Opus 5.5), session 174 |
+| Last updated | 2026-12-01 (host journey round 2: app to contract A4; NEW-330, NEW-332 done, NEW-333 next) |
+| Updated by | Claude Code (Opus 5.5), session 175 |
 | Current prompt | **Host journey polish (owner, 2026-11-30):** photos step, documents card, realtime refresh, resume on another device. App branch `fix/host-journey-polish` (worktree `../GymsEraApp/gyms_era_hostjourney`, from `origin/master` `b05aca4`); docs branch `docs/host-journey-polish` in be (worktree `../gymsera_be_hjdocs`). No version bump, no release build. |
-| Prompt status | `DONE` |
-| Issue in progress | (none) |
-| Step within issue | (none) |
+| Prompt status | `IN PROGRESS` (round 2, owner 2026-11-30: code the app to Agent A's contract A4 K5/K6 on `feat/host-journey-fixes`) |
+| Issue in progress | NEW-333 (server-side Become a Host draft) |
+| Step within issue | starting: register at step 1, PATCH first-business on every Next, wizard from GET /organizations/me/onboarding |
 
-**NEW-320 to NEW-323 (session 174), `DONE`.** App commits `bdc3ac7`, `f1f27da` (NEW-320 photos), `a5bc4b8` (NEW-321 documents card), `67bfa1e`, `6cd6cf6` (NEW-322 realtime), `3919e0d` (NEW-323 resume on another device). Root causes, fixes and tests: spec §13 "NEW-320 / NEW-321 / NEW-322 / NEW-323". `flutter test` 704 / 704 (three runs), analyze 144. IDs 317-319 were left for Agent A.
+**Round 2 (session 175, 2026-12-01), `IN PROGRESS`.** Issue numbers of this work were renumbered NEW-320..323 -> NEW-330..333 (Agent A's server branch uses NEW-317..325); app `3251cc4`. Done on app `fix/host-journey-polish`: NEW-332 contract names (`bd9dcdf`: events `organization_status_updated` / `business_updated`, banner for the eight decision types with `reason`, deep links), NEW-330 upload codes / 3 at a time / 60 s (`0ff509d`). **Next action:** NEW-333: build the wizard from `GET /organizations/me/onboarding` (`currentStep`), register at step 1, `PATCH /organizations/:id/first-business` on every Next, local copy wins only with unsynced edits and an unchanged server `updatedAt`; two-device tests (stopped at step 4; after submit, plans Back shows Review); then spec §13 entries, full suite, push. Docs branch rebase waits for Agent A's PR (not merged on 2026-12-01).
+
+**NEW-330 to NEW-333 (session 174), `DONE`.** App commits `bdc3ac7`, `f1f27da` (NEW-330 photos), `a5bc4b8` (NEW-331 documents card), `67bfa1e`, `6cd6cf6` (NEW-332 realtime), `3919e0d` (NEW-333 resume on another device). Root causes, fixes and tests: spec §13 "NEW-330 / NEW-331 / NEW-332 / NEW-333". `flutter test` 704 / 704 (three runs), analyze 144. IDs 317-319 were left for Agent A.
 
 **Next action:** **Owner:** open the PRs (app `fix/host-journey-polish` into `master`, be docs `docs/host-journey-polish` into `main`); device checks listed at the end of the §13 section. **Agent A (backend):** send a notification when an admin approves / rejects a business document (`business-kyc.service.js reviewDocument`), with an `event` from `kHostStateEvents` (app `host_live_refresh.dart`) or add the contract's name there. **Agent, next:** NEW-315 when the owner asks.
 
@@ -1025,4 +1027,5 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 171 | 2026-11-25 | Codex (GPT-6) | NEW-303 M2 business KYC, approval gates, verification, review queue | M1b defect provenance recorded in nine lines; M2a schema `4ad61f1`. | usage limit | |
 | 172 | 2026-11-25 | Claude Code (Sonnet 5.5) | NEW-303 M2 (took over from Codex) | M2, M2d (R-121) and M3 pushed; backend for NEW-303 done | task complete | yes |
 | 173 | 2026-11-30 | Claude Code (Opus 5.5) | Sign-up Verify banner, intro artwork, intro once | NEW-313 `62020ae` (reproduced on local API, root cause `otp_provider.dart:18`), NEW-314 `4c58b6d`, NEW-316 `6c0b35d`, NEW-315 recorded; app suite 669/669 | task complete | yes |
-| 174 | 2026-11-30 | Claude Code (Opus 5.5) | Host journey polish (photos, documents card, realtime, resume on another device) | NEW-320 `bdc3ac7`/`f1f27da`, NEW-321 `a5bc4b8`, NEW-322 `67bfa1e`/`6cd6cf6`, NEW-323 `3919e0d`; app suite 704/704 x3, analyze 144 | task complete | yes |
+| 174 | 2026-11-30 | Claude Code (Opus 5.5) | Host journey polish (photos, documents card, realtime, resume on another device) | NEW-330 `bdc3ac7`/`f1f27da`, NEW-331 `a5bc4b8`, NEW-332 `67bfa1e`/`6cd6cf6`, NEW-333 `3919e0d`; app suite 704/704 x3, analyze 144 | task complete | yes |
+| 175 | 2026-12-01 | Claude Code (Opus 5.5) | Host journey round 2: app to contract A4 (K6 notifications, K1/K2 uploads, K5 server draft), renumber to NEW-330..333 | (in progress) | (open) | (open) |
