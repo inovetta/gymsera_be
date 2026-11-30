@@ -4478,6 +4478,38 @@ App branch `fix/signup-onboarding-polish` (from `master` `7bf287e`), no version 
 
 **Local environment notes (not app defects).** The walkthrough DB is behind `main`'s migrations: Home's discovery and inbox calls answered 500 `Unknown column 'organization_id'` locally. Running the API with `NODE_ENV=development` runs `sequelize.sync({ alter: true })`, which fails on this seed (`TenantInvitation`); use `staging` for local runs.
 
+### NEW-334 / NEW-335: admin review pages refresh themselves; "Approve organization" showed a photo twice (owner, 2026-11-30 / 2026-12-01)
+
+CMS branch `feat/admin-realtime` (worktree `../gymsera_cms_adminrt`, from `origin/main` `120049c`). Pushed, no PR (the owner opens it), not deployed. Change note with screenshots: CMS `docs/changes/NEW-334-335.md`.
+
+**Renumbered:** these issues were recorded as NEW-317 / NEW-318 on 2026-11-30. `feat/host-journey-fixes` uses NEW-317 to NEW-325 for the server work, so the CMS issues are NEW-334 / NEW-335. The server work they depend on is on that branch: contract v2 A4 K2 (approval photos) and K4 / K6 (`review_queue_updated`).
+
+**NEW-334, DONE (CMS `2a400da`, `bb5c117`, e2e `e24f02a`).**
+- **Issue:** the admin had to reload the Review queue and the organization page (business, documents, photos, status) to see a host's upload, submission or a decision.
+- **Root cause:** the CMS `review-queue/page.tsx` and `organizations/[id]/page.tsx` (with `business-review-panel.tsx`, `overview-tab.tsx`) fetched once, and the session socket (`src/lib/realtime/client.ts`) only refreshed the bell.
+- **Pattern reused:** the session's one socket (`RealtimeBridge`) and TanStack Query invalidation; no second socket.
+- **Fix:**
+  - The CMS listens for `review_queue_updated` (room `platform_admins`, A4 K4). The payload has ids only, so the pages ask the server again.
+  - The review queue refetches on every event. An organization page refetches on its own organization's events and after a reconnect.
+  - A 20 s quiet refetch runs while the tab is visible, as a fallback.
+  - "Updated" shows only when the visible data changed, and never for a refetch that started from the admin's own action (judged by start time, so a slow server answer does not toast either).
+  - The provisional `admin_review_changed` is removed.
+- **Regression tests:**
+  - `tests/lib/new-334-realtime-review-events.test.ts` and `tests/hooks/new-334-admin-review-live.test.tsx`: 12 tests, 5 red on the old code.
+  - `e2e/admin-document-flow.spec.ts`: the host uploads proof of premises; it appears live through a faked socket.io server within 5 s; the admin approves the document, then the business; one "Updated", none after the admin's actions. Red 2 / 2 on the old code.
+  - `e2e/admin-review-live.spec.ts`: the 20 s fallback.
+
+**NEW-335, DONE (CMS `61aea87`, `265fd29`).**
+- **Issue:** the "Approve organization" dialog showed the cover and the same picture again as the first photo.
+- **Root cause:** `approval-photos.service.js` (main `11f57f2`, `:37-41`, `:47-51`) listed the cover and the gallery separately, and the host's cover is its first photo. A remove took one place per call and deleted the file.
+- **Fix:** the server side is A4 K2 on `feat/host-journey-fixes` (the cover is listed once, and one DELETE clears every field). The CMS:
+  - sends **one** `DELETE /admin/organizations/:id/approval-photos` per Remove;
+  - treats 404 `photo_not_found` (today) and 200 `alreadyRemoved: true` (later) as "already removed", with no error and the list reloading;
+  - still shows each picture once with an older server's list.
+- **Regression test:** `tests/components/new-335-approve-photos-once.test.tsx`, 9 tests, 3 red on the old code. The e2e checks one DELETE and no error on a 404.
+
+**Result (2026-12-01):** CMS Vitest 127 / 127 files, 827 / 827 tests; `tsc --noEmit` clean; `next lint` 0 errors; `next build` OK; Playwright 56 / 56.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
