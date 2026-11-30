@@ -72,7 +72,7 @@ const registerTenant = async ({ userId, organizationName, email, phone, cityId, 
  * Host submits gym profile details and KYC documents.
  * Moves the tenant to step 2 and sets kycStatus to PENDING.
  */
-const submitGymProfile = async (organizationId, userId, profileData) => {
+const submitGymProfile = async (organizationId, userId, profileData, { draft = false } = {}) => {
   const tenant = await Tenant.findOne({ where: { id: organizationId, ownerUserId: userId } });
   if (!tenant) throw createError('Tenant not found or access denied', 404);
 
@@ -80,14 +80,18 @@ const submitGymProfile = async (organizationId, userId, profileData) => {
     throw createError('Gym profile cannot be updated at this stage', 400);
   }
 
-  const { firstBusinessName, firstBusinessDescription, genderType, logoUrl, coverImageUrl, firstBranch } = profileData;
+  const { firstBusinessName, firstBusinessDescription, genderType, logoUrl, coverImageUrl } = profileData;
+  // NEW-321 (R-122): a draft save (PATCH) may send no branch keys at all, and writes only the keys it sends.
+  const firstBranch = profileData.firstBranch || (draft ? {} : profileData.firstBranch);
   const { address, latitude, longitude } = firstBranch;
   // NEW-303 M3e (S3): the draft stores the FirstBranch names only (branchName, packages, googlePlaceId, hours, …;
   // API contract A2 H2). No second set (name / plans / placeId / hoursJson) and no compatibility copies.
   const { facilities, ...firstBranchKeys } = firstBranch;
+  const sendsFacilities = firstBranch.facilitiesJson !== undefined || facilities !== undefined;
   const firstBranchDraft = {
     ...firstBranchKeys,
-    facilitiesJson: firstBranch.facilitiesJson || facilities || null,
+    // A draft save that does not send amenities keeps the stored ones.
+    ...((!draft || sendsFacilities) && { facilitiesJson: firstBranch.facilitiesJson || facilities || null }),
   };
   // R-112 (C1, C3): the brand the host typed on Step 2, checked before anything is saved.
   const organizationName = profileData.organizationName !== undefined ? await validateBrandName(profileData.organizationName) : undefined;
@@ -164,8 +168,12 @@ const submitGymProfile = async (organizationId, userId, profileData) => {
     longitude: longitude !== undefined ? longitude : tenant.longitude,
     firstBranchDraft: mainBranchDataToSave,
     firstBranchCurrency: firstBranch.currency || tenant.firstBranchCurrency,
-    kycStatus: KycStatus.PENDING,
-    onboardingStep: Math.max(tenant.onboardingStep, (address !== undefined || firstBranchDraft !== undefined) ? 3 : 2),
+    // A draft save is not the submit: the application's KYC state and step stay as they are (onboardingStep 3 =
+    // "first business submitted", what GET /organizations/me/onboarding reads as the plan step).
+    ...(!draft && {
+      kycStatus: KycStatus.PENDING,
+      onboardingStep: Math.max(tenant.onboardingStep, (address !== undefined || firstBranchDraft !== undefined) ? 3 : 2),
+    }),
   });
   await areaRequests.applyChoiceToLink(resolvedBranchChoice, { organizationId: tenant.id, target: 'first_branch_draft', targetId: tenant.id });
 

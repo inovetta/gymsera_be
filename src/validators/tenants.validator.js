@@ -46,6 +46,22 @@ const tenantsValidators = {
     require('./first-branch.validator').nested(),
   ],
 
+  // NEW-321 (R-122): the Become a Host server draft. Every key optional; FirstBranch checked in draft mode.
+  saveFirstBusinessDraft: [
+    param('organizationId').isUUID(4).withMessage('Invalid organization ID'),
+    body('organizationName').optional({ nullable: true }).isString().withMessage('organizationName must be text'),
+    body('firstBusinessName').optional({ nullable: true }).isString().trim()
+      .isLength({ max: 200 }).withMessage('Business name must be 200 characters or fewer'),
+    body('firstBusinessDescription').optional({ nullable: true }).isString(),
+    body('genderType')
+      .optional({ nullable: true })
+      .isIn(['MIXED', 'MALE_ONLY', 'FEMALE_ONLY'])
+      .withMessage('genderType must be MIXED, MALE_ONLY, or FEMALE_ONLY'),
+    body('logoUrl').optional({ nullable: true, checkFalsy: true }).isString().withMessage('logoUrl must be a string'),
+    body('coverImageUrl').optional({ nullable: true, checkFalsy: true }).isString().withMessage('coverImageUrl must be a string'),
+    require('./first-branch.validator').nested({ draft: true, optional: true }),
+  ],
+
   selectPackage: [
     param('organizationId').isUUID(4).withMessage('Invalid tenant ID'),
 

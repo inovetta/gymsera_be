@@ -30,6 +30,8 @@ const router = Router();
  *         description: No tenant found for this account
  */
 router.get('/me', authenticate, authorize('GYM_HOST'), tenantsController.getMyTenant);
+// NEW-321 (R-122): the whole Become a Host state for any device (contract A4 K5).
+router.get('/me/onboarding', authenticate, authorize('GYM_HOST'), tenantsController.getOnboardingState);
 
 /**
  * @swagger
@@ -208,6 +210,14 @@ router.post(
  *       404:
  *         description: Tenant or package not found
  */
+// NEW-321 (R-122): the Become a Host draft, saved at every step (any subset of the POST keys; contract A4 K5).
+router.patch(
+  '/:organizationId/first-business',
+  authenticate,
+  authorize('GYM_HOST'),
+  validate.strict(tenantsValidators.saveFirstBusinessDraft, { stage: 1 }),
+  tenantsController.saveFirstBusinessDraft
+);
 router.post(
   '/:organizationId/select-package',
   authenticate,
