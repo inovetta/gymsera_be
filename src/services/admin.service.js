@@ -24,6 +24,7 @@ const areaRequests = require('./area-requests.service');
 const TenantDbManager = require('../database/TenantDbManager');
 const { safeRedisDel } = require('../config/redis.config');
 const notificationsService = require('./notifications.service');
+const reviewQueueEvents = () => require('./review-queue-events.service'); // NEW-320
 
 // ── createTenant (admin invitation flow - AUTH-09) ───────────────────────────
 const createTenant = async ({ ownerEmail, ownerFullName, ownerPhone, organizationName, email, phone, cityId, packageId }, adminActorId = null) => {
@@ -323,9 +324,11 @@ const approveBusiness = async (businessId, adminUserId, { beforeChange = null } 
     rejectedBy: null,
     ...(hasRegistration && !listing.verifiedAt && { verifiedAt: now, verifiedBy: adminUserId }),
   };
-  if (listing.firstBranchDraft) await buildHeldFirstBranch(listing, adminUserId, approval);
+  const heldFirstBranch = !!listing.firstBranchDraft;
+  if (heldFirstBranch) await buildHeldFirstBranch(listing, adminUserId, approval);
   else await listing.update(approval);
-  await kyc.audit(adminUserId, 'business.approve', listing, { held: !!listing.firstBranchDraft });
+  await kyc.audit(adminUserId, 'business.approve', listing, { held: heldFirstBranch });
+  reviewQueueEvents().publish({ kind: 'BUSINESS', change: 'approved', organizationId: listing.organizationId, businessId: listing.id, status: 'ACTIVE' });
 
   const hostUserId = listing.hostId || tenant?.ownerUserId;
   if (hostUserId) {
@@ -456,6 +459,7 @@ const approveTenant = async (organizationId, adminUserId, { photosChecked = fals
 
   // Another run is provisioning this tenant: report where it is, change nothing.
   if (run.inProgress || run.alreadyActive) return { tenant, provisioning };
+  reviewQueueEvents().publish({ kind: 'ORGANIZATION', change: 'approved', organizationId: tenant.id, status: tenant.status });
 
   // Real-time notification to Gym Host that their organization is active (and first business awaits proof of premises)
   if (tenant.ownerUserId) {
@@ -465,6 +469,10 @@ const approveTenant = async (organizationId, adminUserId, { photosChecked = fals
       attributes: ['id', 'name', 'status', 'firstBranchDraft'],
     });
     const waitingForProof = Boolean(firstBusiness && firstBusiness.status === 'PENDING' && firstBusiness.firstBranchDraft);
+    // NEW-320 / M2d: the first business enters the business review queue now.
+    if (firstBusiness && firstBusiness.status === 'PENDING') {
+      reviewQueueEvents().publish({ kind: 'BUSINESS', change: 'submitted', organizationId: tenant.id, businessId: firstBusiness.id, status: 'PENDING' });
+    }
     notificationsService.createNotification({
       userId: tenant.ownerUserId,
       role: 'host',
@@ -536,6 +544,7 @@ const rejectBusiness = async (businessId, adminUserId, reason) => {
       },
     }).catch(err => console.error('[rejectBusiness] Notification error:', err.message));
   }
+  reviewQueueEvents().publish({ kind: 'BUSINESS', change: 'rejected', organizationId: listing.organizationId, businessId: listing.id, status: 'REJECTED' });
 
   return { business: listing, capacityReturned: true };
 };
@@ -606,6 +615,7 @@ const rejectTenant = async (organizationId, adminUserId, reason) => {
       metadataJson: { event: 'tenant_status_updated', organizationId: tenant.id, status: 'REJECTED' },
     }).catch(err => console.error('[rejectTenant] Notification error:', err.message));
   }
+  reviewQueueEvents().publish({ kind: 'ORGANIZATION', change: 'rejected', organizationId: tenant.id, status: 'REJECTED' });
 
   return { tenant };
 };

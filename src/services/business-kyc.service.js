@@ -94,6 +94,10 @@ const uploadDocuments = async ({ listing, files, type, userId }) => {
   }
   await listing.update(fields);
   await audit(userId, 'BUSINESS_KYC_DOCUMENT_UPLOADED', listing, { type, documentIds: added.map((d) => d.documentId) });
+  require('./review-queue-events.service').publish({
+    kind: 'BUSINESS', change: 'document_uploaded', organizationId: listing.organizationId, businessId: listing.id,
+    documentIds: added.map((d) => d.documentId), documentType: type,
+  });
   return added.map(publicDocument);
 };
 
@@ -138,6 +142,10 @@ const reviewDocument = async ({ listing, documentId, decision, reason, adminUser
   await audit(adminUserId, decision === 'APPROVED' ? 'BUSINESS_KYC_DOCUMENT_APPROVED' : 'BUSINESS_KYC_DOCUMENT_REJECTED', listing, { documentId, type: doc.documentType });
   if (fields.verifiedAt) await audit(adminUserId, 'business.verify', listing, { documentId });
   await notifyDocumentReviewed({ listing, doc, decision, reason: decision === 'REJECTED' ? String(reason).trim() : null });
+  require('./review-queue-events.service').publish({
+    kind: 'BUSINESS', change: 'document_reviewed', organizationId: listing.organizationId, businessId: listing.id,
+    documentIds: [documentId], documentType: doc.documentType, status: decision,
+  });
   return publicDocument(updated.find((d) => d.documentId === documentId));
 };
 

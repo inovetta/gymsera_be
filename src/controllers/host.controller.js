@@ -598,6 +598,7 @@ const createListing = async (req, res, next) => {
       });
 
       await platformTx.commit();
+      require('../services/review-queue-events.service').publish({ kind: 'BUSINESS', change: 'submitted', organizationId, businessId: listing.id, status: 'PENDING' });
       return sendSuccess(res, {
         business: await subscriptionQuotaService.attachCanReceiveBranches(listing, { organizationId, tenantDb: req.tenantDb }),
         branch: null,

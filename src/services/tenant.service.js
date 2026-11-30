@@ -347,6 +347,7 @@ const finalizeApplication = async (organizationId, userId, { paymentMethod, bank
     status: TenantStatus.PENDING_REVIEW,
     onboardingStep: 5,
   });
+  require('./review-queue-events.service').publish({ kind: 'ORGANIZATION', change: 'submitted', organizationId: tenant.id, status: TenantStatus.PENDING_REVIEW });
 
   // Create unified Admin notification
   try {
@@ -482,6 +483,10 @@ const uploadKycDocuments = async ({ organizationId, userId, userRole, files, doc
       filenames: newDocs.map((d) => d.originalName),
     },
     createdAt: new Date(),
+  });
+  require('./review-queue-events.service').publish({
+    kind: 'ORGANIZATION', change: 'document_uploaded', organizationId: tenant.id,
+    documentIds: newDocs.map((d) => d.documentId), documentType: documentType || null,
   });
 
   return newDocs;
