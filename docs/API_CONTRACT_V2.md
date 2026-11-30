@@ -1508,7 +1508,8 @@ case today (it falls to `default`, which only refreshes the bell); it still list
 | `staff_invite_accepted` | `staff_invite_accepted` | `/host/branches/<branchId>/staff` | `{ staffId, branchId, organizationId }` | an invitee accepts |
 | `staff_invite_declined` | `staff_invite_declined` | `/host/branches/<branchId>/staff` | `{ branchId, organizationId }` | an invitee declines |
 | `device_offline` | `device_offline` | `/host/devices` | `{ deviceId }` | an access device stops reporting |
-| `approval_request` | `approval_request` | (none) | **none (defect NEW-324: the ids are passed as `data`, which `createNotification` ignores)** | a staff action needs the owner's approval |
+| `approval_request` | `approval_request` | `/host/approvals` | `{ event, requestId, actionKey, branchId }` (NEW-324; was empty) | a staff action needs approval (owner and approvers) |
+| `approval_approved` / `approval_rejected` (`role: traveler`, to the staff member who asked) | same as `type` | (none) | `{ event, requestId, actionKey, reason? }` (NEW-324; was empty) | an approver decides |
 
 **Other socket events a host receives**
 
@@ -1553,3 +1554,4 @@ Admins also receive `organization_submitted_review` as a notification (K3) on `n
 | 2026-11-30 | Amendment A4 (§13, owner): K1 upload limits and error codes (5 files a request, one photo a request, `file_too_large` / `too_many_files` / `unsupported_file_type` / `unexpected_file_field` / `invalid_image`); K2 3 to 5 photos on submit (`errors[].code` `photos_too_few` / `photos_too_many`), cover listed once; K3 host notifications `business_rejected` (was `listing_rejected`), `business_document_approved` / `business_document_rejected`, `organization_*` names (were `tenant_*`); K4 admin realtime `review_queue_updated`; K5 Become a Host draft on the server (`PATCH .../first-business`, `GET /organizations/me/onboarding`), replacing J12 (R-122). | Claude Code (Opus 5.5), session 174 |
 | 2026-11-30 | A4 K6: the full list of notification types and socket events a host receives (payload fields per channel), the admin event, and the `business_updated` event-vs-type note. | Claude Code (Opus 5.5), session 174 |
 | 2026-11-30 | A4 K7: approval-photo removal is idempotent (200 `alreadyRemoved` for a photo already removed; 404 only for one never on the application). | Claude Code (Opus 5.5), session 174 |
+| 2026-11-30 | A4 K6: `approval_request` and `approval_<outcome>` carry their metadata (NEW-324). | Claude Code (Opus 5.5), session 174 |
