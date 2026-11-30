@@ -4492,6 +4492,48 @@ App branch `fix/host-journey-polish` (from `master` `b05aca4`). Agent A (backend
 
 **Device checks still to do (owner):** photo upload on a throttled connection (iOS HEIC and Android), the banner on a real approval from the CMS, and Become a Host started on iOS then opened on Android.
 
+### NEW-330 / NEW-332 / NEW-333 round 2: app coded to contract A4 K1, K2, K5, K6 (owner, 2026-11-30; session 175, 2026-12-01)
+
+App branch `fix/host-journey-polish`; server contract on `feat/host-journey-fixes` (`docs/API_CONTRACT_V2.md` §13). Issue numbers of the round-1 entries above were renumbered from NEW-320..323 (app `3251cc4`); Agent A's server entries keep NEW-317..325.
+
+**NEW-332 round 2, notifications by the contract's names (app `bd9dcdf`).**
+- **Issue:** a business rejection (now event `business_updated`) refreshed only the badge; a rejection's reason was not shown; the business deep link opened no page.
+- **Root cause:** `host_live_refresh.dart` `kHostStateEvents` listed guessed names and names the server no longer sends (`listing_*`, `tenant_*`, `branch_updated`, `document_*`), and `notification_service.dart` switched on them. `/host/businesses/<id>` has no app route. `business_documents_screen.dart` Back did `pop()` with nothing to pop when a notification opened it with `go`.
+- **Pattern reused:** `HostStateRefresher` (one refresh per event), `NotificationRouteResolver`, `showAppBanner`.
+- **Fix:** events `organization_status_updated` and `business_updated` refresh (read from the top level or `metadataJson`). The eight decision types (`organization_approved/_rejected/_suspended/_reactivated`, `business_approved/_rejected`, `business_document_approved/_rejected`) show the banner, with "Reason: ..." from `metadata.reason`. The documents card shows the rejected proof's reason. View follows `deepLink`: the documents link as is, `/host/businesses/<id>` goes to the Gyms tab. Documents Back falls back to the Gyms tab. The switch no longer invalidates the refresher's providers a second time.
+- **Regression test:** `test/regression/new_332_host_live_refresh_test.dart` (contract payloads, old names ignored, reason on banner and card, deep links). It does not compile on the previous commit (new API).
+
+**NEW-330 round 2, photo upload codes (app `0ff509d`).**
+- **Kept:** 3 to 5 photos, one photo a request, resize 1600 px / JPEG 80 (owner's numbers; contract K1 suggests 2560 / 85, the server accepts both), slow message at 8 s, offline message, per-photo Retry, photos kept on Back and on error.
+- **Changed:** 3 requests at a time (was 2); 60 s send and receive (was 90 / 45). Each server code has its own sentence: `file_too_large` (with `details.maxBytes`), `too_many_files` (retry), `unsupported_file_type`, `invalid_image`.
+- **Root cause of a wrong retry:** `classifyPhotoFailure` treated only `ServerException` 413 / 415 / 422 as refused, but `ErrorInterceptor` turns every 422 into a `ValidationException`. So `unsupported_file_type` and `invalid_image` offered "Tap to try again" on a photo that can never pass.
+- **Submit:** `ValidationException.errorCodes` carries `errors[].code`. A 422 `photos_too_few` / `photos_too_many` on submit opens the Photos step with what to do.
+- **Regression test:** `new_330_photos_step_test.dart` (3 at a time, 60 s, every code, `errors[].code` through the real interceptor).
+
+**NEW-333 round 2, Become a Host draft on the server (app `72c8306`).**
+- **Root cause:** `setup_controller.dart` registered the organization and sent the draft only at the final submit, so a second device had nothing to continue. "Resume Setup" (`firstTimeResumeRoute`) guessed the step from the organization row. Round 1 compared the phone's clock (`savedAt`).
+- **Pattern reused:** contract K5 routes, `ServerDraft`, the store, `serverUnreachable`.
+- **Fix:**
+  - The first Continue registers the organization. A 409 continues the organization the account already has.
+  - Every Continue sends `PATCH /organizations/:id/first-business` with the whole draft (`SetupDraft.toDraftBody`: only keys the draft validator takes).
+  - A refusal keeps the host on the step. No connection lets the host go on; the next Continue or the next open sends everything.
+  - The wizard is built from `GET /organizations/me/onboarding` and opens `currentStep` (`plan` opens Review). The plan screen's Back and "Resume Setup" (landing, status panel, listings) use it: `plan` goes to the plans screen, anything else to the wizard.
+  - The phone's copy wins only for the same organization, with unsent edits, when the server's `updatedAt` is not after the one this copy last matched (`syncedAt`). Server timestamps only.
+  - City and area names come from the phone's copy or the city list (the server stores ids).
+  - No server and no local copy: "Try again".
+- **Regression test:** `new_333_resume_other_device_test.dart` (10):
+  - device 1 stops at step 4 unsubmitted; device 2 with empty storage opens step 4 with the same data (also on screen, "Step 4 of 8");
+  - after submit, Resume goes to plans and Back shows Review with all data on this and another phone;
+  - offline Continue and catch-up; another device's newer save wins;
+  - refused save; 409; retry.
+  - `r_112_brand_name_test.dart`: the Resume fixture moved to the onboarding state (same expectation), plus the wizard case.
+
+**Result:**
+- `flutter test` 717 / 717 (two runs); `flutter analyze` 144.
+- Not covered by the contract or found while doing this:
+  - The wizard lets the phone be empty and a location have no pin, but the server's submit and `currentStep` require both. The Contact and Location steps then reopen from the server. Not changed here; it needs a decision on the wizard rules.
+  - Device checks are still to do.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
