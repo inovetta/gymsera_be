@@ -1460,6 +1460,71 @@ APPROVED → `submitted`; ACTIVE → `approved`; REJECTED → `rejected` (after 
 The client builds its wizard from this state (the server wins over a local copy), opens `currentStep`, and keeps a
 local copy only as a cache.
 
+### K6. Everything the host app receives: notification types and socket events (as built on `feat/host-journey-fixes`)
+
+**One notification arrives three ways** (`notifications.service.js#createNotification`):
+
+| Channel | Shape |
+|---|---|
+| In-app (`GET /notifications`) | row `{ id, userId, role, type, title, message, priority, deepLink, isRead, metadataJson, createdAt }` |
+| Socket `new_notification` **and** `notification` (same payload, room `user:<id>`) | `{ id, notificationId, title, message, body, type, priority, deepLink, isRead: false, createdAt, metadataJson, event }`, where `event` = `metadataJson.event`, else `type` |
+| Push (FCM) `data` | `{ notificationId, type, role, priority, deepLink, title, body, message, event, ...metadataJson }` (`event` as above) |
+
+**`type` is the notification; `event` says what to refresh.** A client switches on `event` (the app's
+`invalidateProvidersForEvent` reads `data.event ?? data.type`).
+
+**Business approved is `type: "business_approved"`; `business_updated` is its `event`, not a type.** All four business
+decisions carry `event: "business_updated"`. Note for the app: `notification_service.dart` has **no** `business_updated`
+case today (it falls to `default`, which only refreshes the bell); it still lists the old `listing_approved` /
+`listing_rejected`, which the server no longer sends. Before this branch, a business rejection carried
+`event: "branch_updated"` (which the app handles); now it is `business_updated`, so the app must add that case
+(refresh host status, businesses, branches, Today, organization) for business screens to refresh live.
+
+**Host notification types (`role: "host"`)**
+
+| `type` | `event` | `deepLink` | `metadataJson` (also in push `data`) | Sent when |
+|---|---|---|---|---|
+| `organization_approved` | `organization_status_updated` | `/host/businesses/<businessId>/documents` when the first business waits for proof of premises, else `/host/today` | `{ event, organizationId, status, businessId? }` | admin approves the organization |
+| `organization_rejected` | `organization_status_updated` | `/host/profile` | `{ event, organizationId, status: "REJECTED", reason }` | admin rejects it |
+| `organization_suspended` | `organization_status_updated` | `/host/profile` | `{ event, organizationId, status: "SUSPENDED" }` | admin suspends it |
+| `organization_reactivated` | `organization_status_updated` | `/host/today` | `{ event, organizationId, status: "ACTIVE" }` | admin reactivates it |
+| `business_approved` | `business_updated` | `/host/businesses/<businessId>` | `{ event, organizationId, businessId, status: "ACTIVE" }` | admin approves a business |
+| `business_rejected` | `business_updated` | `/host/businesses/<businessId>` | `{ event, organizationId, businessId, status: "REJECTED", reason, capacityReturned: true }` | admin rejects a business |
+| `business_document_approved` | `business_updated` | `/host/businesses/<businessId>/documents` | `{ event, organizationId, businessId, documentId, documentType, status: "APPROVED" }` | admin approves one document |
+| `business_document_rejected` | `business_updated` | `/host/businesses/<businessId>/documents` | `{ event, organizationId, businessId, documentId, documentType, status: "REJECTED", reason }` | admin rejects one document |
+| `branch_suspended` | `branch_suspended` | `/host/branches` | `{ event, branchId, reason }` | admin suspends a branch |
+| `branch_visibility` | `branch_visibility` | `/host/businesses` | `{ branchId }` | admin changes a branch's traveller visibility |
+| `branch_quota_reached` | `branch_quota_reached` | `/host/businesses` | `{ organizationId }` | the branch pool is full |
+| `area_request_decided` | `area_request_decided` | (none) | `{ areaRequestId, status }` | admin decides a typed-area request |
+| `host_update` | `host_update` | `/host/profile` | `{ organizationId }` | provisioning finished |
+| `inquiry_received` | `inquiry_received` | `/host/inbox` | `{ conversationId, branchId }` | a traveller sends an inquiry |
+| `review_submitted` | `review_submitted` | `/host/businesses` | `{ branchId, reviewId }` | a traveller reviews a branch |
+| `review_rejected` | `review_rejected` | `/host/businesses` | `{ reviewId }` | moderation removes a review |
+| `subscription` | `host_plan_<kind>` | `/host/subscriptions` | `{ event, subscriptionId, status }` | GymsEra plan notices (renewal, lapse, …) |
+| `subscription_pending` | `subscription_pending` | `/host/operations?tab=subscriptions&filter=PENDING&subscriptionId=<id>` | `{ subscriptionId, … }` | a member subscription waits for the host |
+| `payment_update` | `payment_update` | `/host/subscriptions` | `{ subscriptionId }` | a member payment changes |
+| `staff_action_pending` | `staff_action_pending` | `/host/subscriptions` | `{ subscriptionId, branchId }` | staff action waits for approval |
+| `staff_action_requested` | `staff_action_requested` | `/host/branches/<branchId>/staff-requests` | `{ requestId, branchId, organizationId }` | staff submits an expense |
+| `staff_invite_accepted` | `staff_invite_accepted` | `/host/branches/<branchId>/staff` | `{ staffId, branchId, organizationId }` | an invitee accepts |
+| `staff_invite_declined` | `staff_invite_declined` | `/host/branches/<branchId>/staff` | `{ branchId, organizationId }` | an invitee declines |
+| `device_offline` | `device_offline` | `/host/devices` | `{ deviceId }` | an access device stops reporting |
+| `approval_request` | `approval_request` | (none) | **none (defect NEW-324: the ids are passed as `data`, which `createNotification` ignores)** | a staff action needs the owner's approval |
+
+**Other socket events a host receives**
+
+| Event | Room | Payload |
+|---|---|---|
+| `new_message` | conversation, branch staff, owner | `{ id, conversationId, senderId, senderType, text, isRead, createdAt, tempId, clientMessageId }` |
+| `conversation_updated` | conversation, branch staff, owner, traveller | `{ conversationId, lastMessageText, lastMessageAt, unreadCountUser, unreadCountHost, type, ... }` |
+| `messages_read` | conversation | `{ conversationId, readerRole, readAt }` |
+| `message_deleted` | conversation | `{ conversationId, messageId }` |
+| `user_typing` | conversation (not the sender) | `{ conversationId, userId, userName, isTyping }` |
+| `grants.changed` | `user:<id>` | `{ userId }` (re-read permissions; the server re-syncs the socket's rooms) |
+
+**Admin (CMS) event:** `review_queue_updated` to room `platform_admins` (K4):
+`{ kind: "ORGANIZATION" | "BUSINESS", change: "submitted" | "document_uploaded" | "document_reviewed" | "approved" | "rejected", organizationId, businessId?, documentIds?, documentType?, status?, at }`.
+Admins also receive `organization_submitted_review` as a notification (K3) on `new_notification` / `notification`.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1476,3 +1541,4 @@ local copy only as a cache.
 | 2026-11-27 | Reconciled §3 Business keys with server: `canReceiveBranches` sent on every host/admin Business response and §10 G2 `organization.businesses[]`; `branchCount` scoped to `GET /host/businesses` and `GET /host/businesses/:businessId`; `pendingArea` scoped to host list/detail and `GET /admin/businesses/:businessId`; removed unused `travellerVisible`. | Antigravity |
 | 2026-11-28 | Ported J14–J17 from `docs/naming-and-contract` where `main` lacked them: first-business body (`kycDocumentsJson` removed), exact `WeeklyHours` v1 schema/read shape (H2/J15), `GET /admin/organizations` pagination shape & removed `onboarding-images` routes (rows 48–49), and `clientMessageId` camelCase-only rule (rows 289, 360); J18 omitted as `businessVerified` is live on `main`. | Antigravity |
 | 2026-11-30 | Amendment A4 (§13, owner): K1 upload limits and error codes (5 files a request, one photo a request, `file_too_large` / `too_many_files` / `unsupported_file_type` / `unexpected_file_field` / `invalid_image`); K2 3 to 5 photos on submit (`errors[].code` `photos_too_few` / `photos_too_many`), cover listed once; K3 host notifications `business_rejected` (was `listing_rejected`), `business_document_approved` / `business_document_rejected`, `organization_*` names (were `tenant_*`); K4 admin realtime `review_queue_updated`; K5 Become a Host draft on the server (`PATCH .../first-business`, `GET /organizations/me/onboarding`), replacing J12 (R-122). | Claude Code (Opus 5.5), session 174 |
+| 2026-11-30 | A4 K6: the full list of notification types and socket events a host receives (payload fields per channel), the admin event, and the `business_updated` event-vs-type note. | Claude Code (Opus 5.5), session 174 |
