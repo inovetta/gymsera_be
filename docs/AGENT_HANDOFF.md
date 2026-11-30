@@ -21,8 +21,8 @@ next agent won't know it.
 | Updated by | Claude Code (Opus 5.5), session 174 |
 | Current prompt | **Host journey fixes (owner, 2026-11-30):** (1) Become-a-host step 7 multi-photo upload fails on iPhone, cover stored twice; (2) host push + in-app + realtime on business / business-document approve and reject; (3) realtime event for the CMS review queue; (4) Become-a-host draft fully server-side, resume on any device; (5) contract in `docs/API_CONTRACT_V2.md`. Server branch `feat/host-journey-fixes` (worktree `../gymsera_be_hostjourney`, from `origin/main` `696dce0`, no upstream set). Never push / merge main, no deploy. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-320 (admin realtime review-queue event) |
-| Step within issue | Done and committed: NEW-317 `d6eb94d`, NEW-322 `c352b93`, NEW-318 `4b1528a`, NEW-319 `20ab545` (spec §13 "NEW-317 to NEW-322"). Next: NEW-320, then NEW-321 (server-side draft, owner decision R-122 reverses contract J12), contract A4, full suite. Test env: local Docker `gymsera-test-mysql57` on 3308, env vars only (no `.env` in the worktree, never the main checkout's `.env`); `node_modules` symlinked to `../gymsera_be/node_modules` (same lockfile). |
+| Issue in progress | (none: all issues committed; full suite running) |
+| Step within issue | Committed on `feat/host-journey-fixes`: NEW-317 `d6eb94d`, NEW-322 `c352b93`, NEW-318 `4b1528a`, NEW-319 `20ab545`, NEW-320 `b7e79a1`, NEW-323 `c68f640`, NEW-321 `0666619` (R-122), contract A4 `3a6e8f9`. Next: full be suite on this tip (local Docker MySQL 3308, env vars only), record the result in spec §13 "NEW-317 to NEW-322" and here, then set DONE. |
 
 **NEW-313 / NEW-314 (2026-11-30), `DONE`, local only.** Cause (spec §13 "NEW-313"): not a server route. `otpProvider` (auto-dispose, only `ref.read` by the code screen) was disposed while verifying; the second state write threw `StateError: Future already completed`, shown as the generic message. Fix app `62020ae`; artwork and small-phone layout app `4c58b6d`. `flutter test` 666 / 666, analyze 144 (unchanged). Screenshots of the local run are in the session scratchpad only (not in the repo).
 
