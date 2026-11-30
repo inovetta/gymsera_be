@@ -9,7 +9,7 @@
  * rejectionReason }`: never the storage key, file name or a URL.
  */
 
-const { PlatformAuditLog } = require('../models/platform');
+const { PlatformAuditLog, Tenant } = require('../models/platform');
 const kycStorage = require('./kyc-storage.service');
 const { createError } = require('../utils/response.utils');
 const { KycDocumentType } = require('../constants/subscription-status');
@@ -137,7 +137,53 @@ const reviewDocument = async ({ listing, documentId, decision, reason, adminUser
   await listing.update(fields);
   await audit(adminUserId, decision === 'APPROVED' ? 'BUSINESS_KYC_DOCUMENT_APPROVED' : 'BUSINESS_KYC_DOCUMENT_REJECTED', listing, { documentId, type: doc.documentType });
   if (fields.verifiedAt) await audit(adminUserId, 'business.verify', listing, { documentId });
+  await notifyDocumentReviewed({ listing, doc, decision, reason: decision === 'REJECTED' ? String(reason).trim() : null });
   return publicDocument(updated.find((d) => d.documentId === documentId));
+};
+
+const DOCUMENT_LABEL = {
+  [KycDocumentType.PROOF_OF_PREMISES]: 'proof of premises',
+  [KycDocumentType.BUSINESS_REGISTRATION]: 'business registration',
+};
+
+/**
+ * NEW-319: the host hears about every document decision, in the app (row), live (socket) and by push, through
+ * notifications.service#createNotification, the path `organization_approved` uses. A failure to notify never
+ * undoes the decision (logged).
+ */
+const notifyDocumentReviewed = async ({ listing, doc, decision, reason }) => {
+  try {
+    let hostUserId = listing.hostId || null;
+    if (!hostUserId) {
+      const tenant = await Tenant.findByPk(listing.organizationId, { attributes: ['id', 'ownerUserId'] });
+      hostUserId = tenant ? tenant.ownerUserId : null;
+    }
+    if (!hostUserId) return;
+    const label = DOCUMENT_LABEL[doc.documentType] || 'document';
+    const approved = decision === 'APPROVED';
+    await require('./notifications.service').createNotification({
+      userId: hostUserId,
+      role: 'host',
+      type: approved ? 'business_document_approved' : 'business_document_rejected',
+      title: approved ? 'Document Approved' : 'Document Not Accepted',
+      message: approved
+        ? `Your ${label} for "${listing.name}" has been approved.`
+        : `Your ${label} for "${listing.name}" was not accepted: ${reason}. Please upload a new one.`,
+      priority: 'high',
+      deepLink: `/host/businesses/${listing.id}/documents`,
+      metadataJson: {
+        event: 'business_updated',
+        organizationId: listing.organizationId,
+        businessId: listing.id,
+        documentId: doc.documentId,
+        documentType: doc.documentType,
+        status: decision,
+        ...(reason && { reason }),
+      },
+    });
+  } catch (err) {
+    console.error('[business-kyc] Document notification error:', err.message);
+  }
 };
 
 /** POST /admin/businesses/:id/verify: needs an uploaded registration (422 registration_missing). */

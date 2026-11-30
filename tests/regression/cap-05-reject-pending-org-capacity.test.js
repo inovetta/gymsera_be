@@ -94,12 +94,12 @@ describe('CAP-05: Rejecting a Pending Organization Returns Capacity via deleteBr
     const notification = await Notification.findOne({
       where: {
         userId: hostUser.id,
-        type: 'listing_rejected',
+        type: 'business_rejected', // contract A2 H1 (was listing_rejected; NEW-319)
       },
       order: [['createdAt', 'DESC']],
     });
     expect(notification).not.toBeNull();
-    expect(notification.title).toContain('Capacity Returned');
+    expect(notification.metadataJson).toMatchObject({ status: 'REJECTED', capacityReturned: true });
     expect(notification.message).toContain('branch capacity has been returned');
   });
 });

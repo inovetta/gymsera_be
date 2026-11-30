@@ -337,7 +337,7 @@ const approveBusiness = async (businessId, adminUserId, { beforeChange = null } 
       message: `Your business "${listing.name}" has been approved.`,
       priority: 'high',
       deepLink: `/host/businesses/${listing.id}`,
-      metadataJson: { event: 'business_updated', businessId: listing.id, status: 'ACTIVE' },
+      metadataJson: { event: 'business_updated', organizationId: listing.organizationId, businessId: listing.id, status: 'ACTIVE' },
     }).catch((err) => console.error('[approveBusiness] Notification error:', err.message));
   }
   return listing.reload();
@@ -521,16 +521,20 @@ const rejectBusiness = async (businessId, adminUserId, reason) => {
 
   const hostUserId = listing.hostId || tenant?.ownerUserId;
   if (hostUserId) {
+    // NEW-319: the contract type (A2 H1 `business_rejected`, was `listing_rejected`), the business keys (§2) and
+    // the reason, through the same in-app + realtime + push path as `organization_approved`.
     notificationsService.createNotification({
       userId: hostUserId,
       role: 'host',
-      type: 'listing_rejected',
-      title: 'Gym Listing Rejected — Capacity Returned',
-      message: `Your listing "${listing.name}" was not approved: ${reason.trim()}. Your branch capacity has been returned to your account.`,
+      type: 'business_rejected',
+      title: 'Business Not Approved',
+      message: `Your business "${listing.name}" was not approved: ${reason.trim()}. Your branch capacity has been returned to your account.`,
       priority: 'high',
-      deepLink: '/host/branches',
-      metadataJson: { event: 'branch_updated', listingId: listing.id, status: 'REJECTED', capacityReturned: true },
-    }).catch(err => console.error('[rejectTenant listing] Notification error:', err.message));
+      deepLink: `/host/businesses/${listing.id}`,
+      metadataJson: {
+        event: 'business_updated', organizationId: listing.organizationId, businessId: listing.id, status: 'REJECTED', reason: reason.trim(), capacityReturned: true,
+      },
+    }).catch(err => console.error('[rejectBusiness] Notification error:', err.message));
   }
 
   return { business: listing, capacityReturned: true };
