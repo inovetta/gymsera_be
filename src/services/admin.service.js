@@ -1020,11 +1020,19 @@ const uploadTenantLogo = async (organizationId, fileBuffer, mimetype) => {
 };
 
 // ── uploadTenantCover ─────────────────────────────────────────────────────────
+/**
+ * NEW-318: a cover is often one of the branch photos (Become a Host and Add Business send the first photo as the
+ * cover). Replacing or dropping the cover deletes the old file only when the cover upload made it (its own
+ * folder); a branch photo stays, else the branch shows a broken first photo. (Deleting a whole pending
+ * application, `deleteTenant`, still deletes its cover: nothing else uses it.)
+ */
+const ownCoverFile = (url, folder) => typeof url === 'string' && url.includes(`/${folder}/`);
+
 const uploadTenantCover = async (organizationId, fileBuffer, mimetype) => {
   const storageService = require('./storage.service');
   const tenant = await Tenant.findByPk(organizationId);
   if (!tenant) throw createError('Tenant not found', 404);
-  if (tenant.coverImageUrl) await storageService.deleteImage(tenant.coverImageUrl).catch(() => {});
+  if (ownCoverFile(tenant.coverImageUrl, 'tenants/covers')) await storageService.deleteImage(tenant.coverImageUrl).catch(() => {});
   const coverImageUrl = await storageService.uploadImage(fileBuffer, mimetype, 'tenants/covers', `tenant-${organizationId}`);
   await tenant.update({ coverImageUrl });
   const { GymListing: GL } = require('../models/platform');
@@ -1494,7 +1502,7 @@ const uploadGymListingCover = async (businessId, fileBuffer, mimetype) => {
   const listing = await GymListing.findByPk(businessId);
   if (!listing) throw createError('Gym listing not found', 404);
 
-  if (listing.coverImageUrl) await storageService.deleteImage(listing.coverImageUrl).catch(() => {});
+  if (ownCoverFile(listing.coverImageUrl, 'gym-listings/covers')) await storageService.deleteImage(listing.coverImageUrl).catch(() => {});
   const coverImageUrl = await storageService.uploadImage(fileBuffer, mimetype, 'gym-listings/covers', `listing-${listing.id}`);
   await listing.update({ coverImageUrl });
   return { coverImageUrl };

@@ -17,43 +17,66 @@ const parseJson = (v) => {
 
 const urls = (list) => (Array.isArray(list) ? list.filter((u) => typeof u === 'string' && u) : []);
 
-/** @returns {Promise<Array<{ url: string, kind: 'logo'|'cover'|'gallery', branchId?: string }>>} */
+/**
+ * NEW-318: one entry per photo. Become a Host sends its first photo twice, as the business `coverImageUrl` and as
+ * `firstBranch.imagesJson[0]` (the first photo is the cover, A2 H2), so the cover used to be listed as "Cover" and
+ * again as the first "Photo". A cover that is one of the branch photos is now that photo, labelled `cover`, in its
+ * place; a cover uploaded on its own (not a branch photo) is listed before the photos as before.
+ * @returns {Promise<Array<{ url: string, kind: 'logo'|'cover'|'gallery', branchId?: string }>>}
+ */
 const listApprovalPhotos = async (organizationId) => {
   const tenant = await Tenant.findByPk(organizationId);
   if (!tenant) throw createError('Tenant not found', 404);
+  const gallery = urls(parseJson(tenant.firstBranchDraft).imagesJson);
+  const cover = tenant.coverImageUrl || null;
+  const coverIsPhoto = !!cover && gallery.includes(cover);
   return [
     ...(tenant.logoUrl ? [{ url: tenant.logoUrl, kind: 'logo' }] : []),
-    ...(tenant.coverImageUrl ? [{ url: tenant.coverImageUrl, kind: 'cover' }] : []),
-    ...urls(parseJson(tenant.firstBranchDraft).imagesJson).map((url) => ({ url, kind: 'gallery' })),
+    ...(cover && !coverIsPhoto ? [{ url: cover, kind: 'cover' }] : []),
+    ...[...new Set(gallery)].map((url) => ({ url, kind: url === cover ? 'cover' : 'gallery' })),
   ];
 };
 
-/** Takes one photo off the application. Audited. */
+/**
+ * Takes one photo off the application, from every place it is listed (NEW-318: the cover and the first branch
+ * photo can be the same file; removing only the cover left the photo published with its file deleted). When the
+ * cover was a branch photo, the cover becomes the new first photo, as for any branch. Audited.
+ */
 const removeApprovalPhoto = async (organizationId, imageUrl, adminUserId) => {
   const tenant = await Tenant.findByPk(organizationId);
   if (!tenant) throw createError('Tenant not found', 404);
 
-  let removedFrom = null;
   const data = parseJson(tenant.firstBranchDraft);
+  const gallery = urls(data.imagesJson);
+  const fields = [];
+  const changes = {};
   if (tenant.logoUrl === imageUrl) {
-    await tenant.update({ logoUrl: null });
-    removedFrom = 'logo';
-  } else if (tenant.coverImageUrl === imageUrl) {
-    await tenant.update({ coverImageUrl: null });
-    removedFrom = 'cover';
-  } else if (urls(data.imagesJson).includes(imageUrl)) {
-    await tenant.update({ firstBranchDraft: { ...data, imagesJson: urls(data.imagesJson).filter((u) => u !== imageUrl) } });
-    removedFrom = 'gallery';
+    changes.logoUrl = null;
+    fields.push('logo');
   }
-  if (!removedFrom) throw createError('This photo is not on this application.', 404, 'photo_not_found');
+  if (gallery.includes(imageUrl)) {
+    const rest = gallery.filter((u) => u !== imageUrl);
+    changes.firstBranchDraft = { ...data, imagesJson: rest };
+    fields.push('gallery');
+    if (tenant.coverImageUrl === imageUrl) {
+      changes.coverImageUrl = rest[0] || null;
+      fields.unshift('cover');
+    }
+  } else if (tenant.coverImageUrl === imageUrl) {
+    changes.coverImageUrl = null;
+    fields.unshift('cover');
+  }
+  if (!fields.length) throw createError('This photo is not on this application.', 404, 'photo_not_found');
+  await tenant.update(changes);
 
   await require('./storage.service').deleteImage(imageUrl).catch(() => {});
+  const removedFrom = fields[0];
   await PlatformAuditLog.create({
     actorUserId: adminUserId,
     action: 'admin.approval_photo_removed',
     targetType: 'Tenant',
     targetId: tenant.id,
-    details: { removedFrom, imageUrl },
+    details: { removedFrom, removedFromFields: fields, imageUrl, ...(changes.coverImageUrl !== undefined && { newCoverImageUrl: changes.coverImageUrl }) },
     createdAt: new Date(),
   });
   return { removedFrom };
