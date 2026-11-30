@@ -607,12 +607,12 @@ const rejectTenant = async (organizationId, adminUserId, reason) => {
     notificationsService.createNotification({
       userId: tenant.ownerUserId,
       role: 'host',
-      type: 'tenant_rejected',
+      type: 'organization_rejected', // contract A2 H1 (NEW-323)
       title: 'Host Application Rejected',
       message: `Your organization ${tenant.firstBusinessName || tenant.organizationName} requires changes: ${reason.trim()}.`,
       priority: 'high',
       deepLink: '/host/profile',
-      metadataJson: { event: 'tenant_status_updated', organizationId: tenant.id, status: 'REJECTED' },
+      metadataJson: { event: 'organization_status_updated', organizationId: tenant.id, status: 'REJECTED', reason: reason.trim() },
     }).catch(err => console.error('[rejectTenant] Notification error:', err.message));
   }
   reviewQueueEvents().publish({ kind: 'ORGANIZATION', change: 'rejected', organizationId: tenant.id, status: 'REJECTED' });
@@ -643,12 +643,12 @@ const suspendTenant = async (organizationId, adminUserId, reason) => {
     notificationsService.createNotification({
       userId: tenant.ownerUserId,
       role: 'host',
-      type: 'tenant_suspended',
+      type: 'organization_suspended', // contract A2 H1 (NEW-323)
       title: 'Gym Account Suspended',
       message: `Your gym organization has been suspended: ${reason.trim()}`,
       priority: 'high',
       deepLink: '/host/profile',
-      metadataJson: { event: 'tenant_status_updated', organizationId: tenant.id, status: 'SUSPENDED' },
+      metadataJson: { event: 'organization_status_updated', organizationId: tenant.id, status: 'SUSPENDED' },
     }).catch(err => console.error('[suspendTenant] Notification error:', err.message));
   }
 
@@ -696,12 +696,12 @@ const reactivateTenant = async (organizationId, adminUserId) => {
     notificationsService.createNotification({
       userId: tenant.ownerUserId,
       role: 'host',
-      type: 'tenant_reactivated',
+      type: 'organization_reactivated', // contract A3 J1 (NEW-323)
       title: 'Gym Account Reactivated! 🎉',
       message: 'Your gym organization has been reactivated.',
       priority: 'high',
       deepLink: '/host/today',
-      metadataJson: { event: 'tenant_status_updated', organizationId: tenant.id, status: 'ACTIVE' },
+      metadataJson: { event: 'organization_status_updated', organizationId: tenant.id, status: 'ACTIVE' },
     }).catch(err => console.error('[reactivateTenant] Notification error:', err.message));
   }
 

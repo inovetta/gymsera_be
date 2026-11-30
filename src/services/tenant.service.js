@@ -361,11 +361,11 @@ const finalizeApplication = async (organizationId, userId, { paymentMethod, bank
       await notificationsService.createNotification({
         userId: admin.id,
         role: 'admin',
-        type: 'tenant_submitted_review',
+        type: 'organization_submitted_review', // contract A2 H1 (NEW-323)
         title: 'New Organization Submitted',
         message: `New organization pending review: ${tenant.firstBusinessName || tenant.organizationName} (Host: ${hostName}).`,
         deepLink: `/admin/organizations/${tenant.id}`,
-        metadataJson: { organizationId: tenant.id },
+        metadataJson: { event: 'organization_status_updated', organizationId: tenant.id, status: TenantStatus.PENDING_REVIEW },
       });
     }
   } catch (notifErr) {
