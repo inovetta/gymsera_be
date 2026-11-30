@@ -624,7 +624,7 @@ const updateHeldFirstBranch = async (req, res, next) => {
     const merged = { ...stored, ...req.body };
     if (req.body.areaId != null) delete merged.areaRequestId;
     if (req.body.areaRequestId != null) delete merged.areaId;
-    require('../validators/first-branch.validator').validateFirstBranch(merged);
+    require('../validators/first-branch.validator').assertFirstBranch(merged);
     const hoursBody = {};
     for (const key of ['hours', 'openingTime', 'closingTime']) {
       if (Object.prototype.hasOwnProperty.call(req.body, key)) hoursBody[key] = req.body[key];

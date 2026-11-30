@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-30 (NEW-313 banner, NEW-314 artwork, NEW-316 intro once; branches pushed; NEW-315 open) |
-| Updated by | Claude Code (Opus 5.5), session 173 |
-| Current prompt | **Sign-up / onboarding polish (owner, 2026-11-30):** red "An unexpected error occurred." on the first intro slide after Verify (1.1.0+29 iOS); intro artwork; intro order advice. App branch `fix/signup-onboarding-polish` (from `master` `7bf287e`); docs branch `docs/new-313-signup-intro` in be (worktree `../gymsera_be_new313`, from `main` `5891478`). Not pushed, no PR, no version bump, no release build. |
-| Prompt status | `DONE` |
-| Issue in progress | (none) |
-| Step within issue | (none) |
+| Last updated | 2026-11-30 (host journey fixes started) |
+| Updated by | Claude Code (Opus 5.5), session 174 |
+| Current prompt | **Host journey fixes (owner, 2026-11-30):** (1) Become-a-host step 7 multi-photo upload fails on iPhone, cover stored twice; (2) host push + in-app + realtime on business / business-document approve and reject; (3) realtime event for the CMS review queue; (4) Become-a-host draft fully server-side, resume on any device; (5) contract in `docs/API_CONTRACT_V2.md`. Server branch `feat/host-journey-fixes` (worktree `../gymsera_be_hostjourney`, from `origin/main` `696dce0`, no upstream set). Never push / merge main, no deploy. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-317 (photo upload limits) |
+| Step within issue | Investigation done (see §3 "Host journey fixes"); writing fixes + tests |
 
 **NEW-313 / NEW-314 (2026-11-30), `DONE`, local only.** Cause (spec §13 "NEW-313"): not a server route. `otpProvider` (auto-dispose, only `ref.read` by the code screen) was disposed while verifying; the second state write threw `StateError: Future already completed`, shown as the generic message. Fix app `62020ae`; artwork and small-phone layout app `4c58b6d`. `flutter test` 666 / 666, analyze 144 (unchanged). Screenshots of the local run are in the session scratchpad only (not in the repo).
 
@@ -1021,3 +1021,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 171 | 2026-11-25 | Codex (GPT-6) | NEW-303 M2 business KYC, approval gates, verification, review queue | M1b defect provenance recorded in nine lines; M2a schema `4ad61f1`. | usage limit | |
 | 172 | 2026-11-25 | Claude Code (Sonnet 5.5) | NEW-303 M2 (took over from Codex) | M2, M2d (R-121) and M3 pushed; backend for NEW-303 done | task complete | yes |
 | 173 | 2026-11-30 | Claude Code (Opus 5.5) | Sign-up Verify banner, intro artwork, intro once | NEW-313 `62020ae` (reproduced on local API, root cause `otp_provider.dart:18`), NEW-314 `4c58b6d`, NEW-316 `6c0b35d`, NEW-315 recorded; app suite 669/669 | task complete | yes |
+| 174 | 2026-11-30 | Claude Code (Opus 5.5) | Host journey fixes (photos, notifications, admin realtime, resume) | (in progress) | | |
