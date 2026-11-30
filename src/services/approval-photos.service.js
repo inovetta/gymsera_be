@@ -37,6 +37,18 @@ const listApprovalPhotos = async (organizationId) => {
   ];
 };
 
+/** NEW-325: whether the audit log records this URL as removed from this application. */
+const wasRemovedBefore = async (organizationId, imageUrl) => {
+  const rows = await PlatformAuditLog.findAll({
+    where: { action: 'admin.approval_photo_removed', targetType: 'Tenant', targetId: organizationId },
+    attributes: ['details'],
+  });
+  return rows.some((r) => {
+    const d = typeof r.details === 'string' ? (() => { try { return JSON.parse(r.details); } catch (_) { return {}; } })() : (r.details || {});
+    return d.imageUrl === imageUrl;
+  });
+};
+
 /**
  * Takes one photo off the application, from every place it is listed (NEW-318: the cover and the first branch
  * photo can be the same file; removing only the cover left the photo published with its file deleted). When the
@@ -66,7 +78,12 @@ const removeApprovalPhoto = async (organizationId, imageUrl, adminUserId) => {
     changes.coverImageUrl = null;
     fields.unshift('cover');
   }
-  if (!fields.length) throw createError('This photo is not on this application.', 404, 'photo_not_found');
+  if (!fields.length) {
+    // NEW-325: a repeat of a removal that already happened (a double click, a retry after a lost answer) succeeds
+    // and changes nothing; only a URL that was never on this application is 404.
+    if (await wasRemovedBefore(tenant.id, imageUrl)) return { removedFrom: null, alreadyRemoved: true };
+    throw createError('This photo is not on this application.', 404, 'photo_not_found');
+  }
   await tenant.update(changes);
 
   await require('./storage.service').deleteImage(imageUrl).catch(() => {});

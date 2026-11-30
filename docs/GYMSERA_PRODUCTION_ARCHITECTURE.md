@@ -4544,7 +4544,12 @@ Server branch `feat/host-journey-fixes` (worktree `../gymsera_be_hostjourney`, f
 
 **NEW-324, OPEN (found 2026-11-30 while listing host notifications, contract A4 K6).** `approval.service.js:488-496` calls `createNotification({ ..., data: { requestId, actionKey, branchId } })`; `createNotification` takes `metadataJson` / `metadata`, not `data`, so `approval_request` arrives with no ids (no deep link, no `event`). Fix: pass `metadataJson` with `event: 'approval_request'` and a deep link; test. Not done (owner's word).
 
-**NEW-325, OPEN (owner question 2026-11-30): CMS approval-photo removal is not idempotent.** `DELETE /admin/organizations/:organizationId/approval-photos` for a URL that is no longer on the application answers 404 `photo_not_found` (`approval-photos.service.js` `removeApprovalPhoto`; pinned by `p9-r84-photo-check` "an unknown photo is 404"). Proposed: 200 `{ removedFrom: null, alreadyRemoved: true }` when the audit log shows `admin.approval_photo_removed` for that URL on that organization, and 404 only for a URL that was never on it. Not done (changes an R-84 answer; owner's word).
+**NEW-325, FIXED (owner 2026-11-30): CMS approval-photo removal is idempotent.**
+- **Issue:** `DELETE /admin/organizations/:organizationId/approval-photos` for a photo already removed answered 404 `photo_not_found`, so a double click or a retry after a lost answer showed an error.
+- **Root cause:** `approval-photos.service.js` `removeApprovalPhoto` answered 404 for any URL not in the application's fields; it did not tell "already removed" from "never there".
+- **Pattern reused:** the audit row this route already writes (`admin.approval_photo_removed`, `details.imageUrl`).
+- **Fix:** when the URL is in no field and the audit log has a removal of that URL for this organization: 200 `{ removedFrom: null, alreadyRemoved: true }`, nothing changed, no file deleted, no second audit row. A URL never on this application (including one removed from another application) stays 404 `photo_not_found`.
+- **Regression test:** `tests/regression/p9-r84-photo-check.test.js` **changed on purpose (owner, 2026-11-30)**: the removal test now also removes the same photo again (200 `alreadyRemoved`, draft unchanged, one audit row), checks a photo removed only from another application is 404 here, and keeps the never-there URL → 404. Red on the old code (the repeat answered 404), green; with `new-318-cover-once` 13 / 13. Contract A4 K7.
 
 ## 14. Remaining risks and open decisions
 

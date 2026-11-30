@@ -82,7 +82,10 @@ describe('R-84: the admin sees, can remove and must confirm the photos before ap
     expect(res.body.code).toBe('photos_not_checked');
   });
 
-  test('removing a photo takes it off the application and is audited; an unknown photo is 404', async () => {
+  // NEW-325 (owner 2026-11-30): this test was changed on purpose. Removal is idempotent: removing a photo that was
+  // already removed from this application answers 200 { removedFrom: null, alreadyRemoved: true } and changes
+  // nothing (no second audit row); a URL that was never on the application is still 404 photo_not_found.
+  test('removing a photo takes it off the application and is audited; again is 200 alreadyRemoved; an unknown photo is 404', async () => {
     const tenant = await pendingTenant('remove');
     const res = await asPersona('platformAdmin')
       .delete(`/admin/organizations/${tenant.id}/approval-photos`)
@@ -101,6 +104,24 @@ describe('R-84: the admin sees, can remove and must confirm the photos before ap
     expect(cover.status).toBe(200);
     await tenant.reload();
     expect(tenant.coverImageUrl).toBeNull();
+
+    const again = await asPersona('platformAdmin')
+      .delete(`/admin/organizations/${tenant.id}/approval-photos`)
+      .send({ imageUrl: PHOTOS[1] });
+    expect(again.status).toBe(200);
+    expect(again.body.data).toEqual({ removedFrom: null, alreadyRemoved: true });
+    await tenant.reload();
+    expect((typeof tenant.firstBranchDraft === 'string' ? JSON.parse(tenant.firstBranchDraft) : tenant.firstBranchDraft).imagesJson).toEqual([PHOTOS[0]]);
+    expect((await auditRows('admin.approval_photo_removed', tenant.id)).filter((r) => r.details.imageUrl === PHOTOS[1])).toHaveLength(1);
+
+    // removed from ANOTHER application only: still unknown here (the audit check is per application)
+    const otherTenant = await pendingTenant('remove-other');
+    const ONLY_OTHER = 'https://cdn.gymsera.test/only-other.jpg';
+    await otherTenant.update({ firstBranchDraft: { ...otherTenant.firstBranchDraft, imagesJson: [ONLY_OTHER] } });
+    expect((await asPersona('platformAdmin').delete(`/admin/organizations/${otherTenant.id}/approval-photos`).send({ imageUrl: ONLY_OTHER })).status).toBe(200);
+    const notHere = await asPersona('platformAdmin').delete(`/admin/organizations/${tenant.id}/approval-photos`).send({ imageUrl: ONLY_OTHER });
+    expect(notHere.status).toBe(404);
+    expect(notHere.body.code).toBe('photo_not_found');
 
     const missing = await asPersona('platformAdmin')
       .delete(`/admin/organizations/${tenant.id}/approval-photos`)

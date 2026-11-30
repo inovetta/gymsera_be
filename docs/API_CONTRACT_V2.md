@@ -1525,6 +1525,16 @@ case today (it falls to `default`, which only refreshes the bell); it still list
 `{ kind: "ORGANIZATION" | "BUSINESS", change: "submitted" | "document_uploaded" | "document_reviewed" | "approved" | "rejected", organizationId, businessId?, documentIds?, documentType?, status?, at }`.
 Admins also receive `organization_submitted_review` as a notification (K3) on `new_notification` / `notification`.
 
+### K7. Removing an application photo is idempotent (NEW-325)
+
+`DELETE /admin/organizations/:organizationId/approval-photos` body `{ imageUrl }`:
+
+| Case | Answer |
+|---|---|
+| the photo is on the application | 200 `{ removedFrom: "logo" \| "cover" \| "gallery" }`; removed from every field, audited |
+| removed from this application before (audit log) | **200 `{ removedFrom: null, alreadyRemoved: true }`**; nothing changes |
+| never on this application | 404 `photo_not_found` |
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1542,3 +1552,4 @@ Admins also receive `organization_submitted_review` as a notification (K3) on `n
 | 2026-11-28 | Ported J14–J17 from `docs/naming-and-contract` where `main` lacked them: first-business body (`kycDocumentsJson` removed), exact `WeeklyHours` v1 schema/read shape (H2/J15), `GET /admin/organizations` pagination shape & removed `onboarding-images` routes (rows 48–49), and `clientMessageId` camelCase-only rule (rows 289, 360); J18 omitted as `businessVerified` is live on `main`. | Antigravity |
 | 2026-11-30 | Amendment A4 (§13, owner): K1 upload limits and error codes (5 files a request, one photo a request, `file_too_large` / `too_many_files` / `unsupported_file_type` / `unexpected_file_field` / `invalid_image`); K2 3 to 5 photos on submit (`errors[].code` `photos_too_few` / `photos_too_many`), cover listed once; K3 host notifications `business_rejected` (was `listing_rejected`), `business_document_approved` / `business_document_rejected`, `organization_*` names (were `tenant_*`); K4 admin realtime `review_queue_updated`; K5 Become a Host draft on the server (`PATCH .../first-business`, `GET /organizations/me/onboarding`), replacing J12 (R-122). | Claude Code (Opus 5.5), session 174 |
 | 2026-11-30 | A4 K6: the full list of notification types and socket events a host receives (payload fields per channel), the admin event, and the `business_updated` event-vs-type note. | Claude Code (Opus 5.5), session 174 |
+| 2026-11-30 | A4 K7: approval-photo removal is idempotent (200 `alreadyRemoved` for a photo already removed; 404 only for one never on the application). | Claude Code (Opus 5.5), session 174 |
