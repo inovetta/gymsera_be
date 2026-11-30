@@ -1263,6 +1263,9 @@ bare array. The admin `GET /admin/businesses/:businessId/documents` uses the sam
 
 ### J12. First-time host drafts are phone-only
 
+> **Replaced by A4 K5 (owner decision R-122, 2026-11-30):** the Become a Host draft is saved on the server. The text
+> below is kept for history; for Add Business / Add Branch it still holds (their drafts stay on the phone).
+
 A first-time host's unfinished Become a Host / Add Business form is kept on the phone only. There is **no partial-save
 route** and no server draft: the server first sees the business when `POST /host/businesses` (or `POST
 /organizations/:organizationId/first-business`) arrives with a complete `firstBranch`. The held first branch
@@ -1270,7 +1273,7 @@ route** and no server draft: the server first sees the business when `POST /host
 
 ### J13. Stateless image upload for first-time hosts (owner decision J12)
 
-`POST /host/staging-images` (multipart, field `images`, 1 to 10 files; same file types and size limits as every other image upload).
+`POST /host/staging-images` (multipart, field `images`, 1 to 10 files; same file types and size limits as every other image upload). **A4 K1: 1 to 5 files a request; send one photo a request.**
 
 - **Who:** any signed-in user. No organization, no host role and no tenant context needed (a first-time host has none yet). A platform admin is refused (403), as on every host route.
 - **Answer 200:** `{ success: true, message: "Images uploaded", data: { urls: string[] } }`, one URL per file, in the order sent. 422 `validation_failed` when no file is sent; 413 / 422 file errors as the other upload routes.
@@ -1331,6 +1334,132 @@ refused (`422` `validation_error` / `unknown_field`).
 
 > **Note on J18 (`businessVerified`):** In `origin/docs/naming-and-contract`, J18 marked `businessVerified` as deferred to `NEW-303`. Since `NEW-303` is now shipped on `main`, `businessVerified` is actively returned on discovery payloads (`BranchCard`, `BusinessPublic`, `BranchDetail`, `TopBusiness`).
 
+## 13. Amendment A4 (owner, 2026-11-30: host journey fixes)
+
+Where this section and earlier sections differ, this section wins. Server: `feat/host-journey-fixes`; spec §13
+NEW-317 to NEW-323, decision R-122.
+
+### K1. Photo uploads (`POST /host/staging-images`, `POST /host/businesses/staging-images`)
+
+- **At most 5 files a request** (was 10). Clients send **one photo a request**, up to 3 requests at a time; each
+  answers `{ urls: [url] }`. Requests are independent (the route is stateless), so they may run in parallel and be
+  retried one by one.
+- Each file at most **10 MB** (unchanged). Clients scale photos before upload (longest side 2560 px, JPEG quality
+  85); the server scales anything larger to a 2560 px longest side and strips EXIF.
+- Refusals (all `{ success: false, message, code, error: { details } }`):
+
+| HTTP | `code` | `details` | When |
+|---|---|---|---|
+| 413 | `file_too_large` | `{ maxBytes: 10485760, field? }` | one file over 10 MB |
+| 413 | `too_many_files` | `{ maxFiles: 5 }` | more files than the route takes in one request |
+| 422 | `unsupported_file_type` | | not JPEG / PNG / WebP (e.g. HEIC), or the bytes are not the claimed type |
+| 422 | `unexpected_file_field` | `{ field }` | a file under another field name than `images` |
+| 422 | `invalid_image` | | the image cannot be decoded, or is over 50 megapixels |
+| 422 | (none) | | no file ("At least one image is required") |
+| 503 | (none) | | file storage unavailable or slow (30 s); send the photo again |
+
+The same codes apply to every other upload route (logo, cover, documents: `documents` field, PDF also accepted).
+
+### K2. Photo count on submit (FirstBranch `imagesJson`, A2 H2)
+
+`POST /organizations/:organizationId/first-business`, `POST /host/businesses` and `PATCH
+/host/businesses/:businessId/first-branch` (merged with the stored draft): **3 to 5** photo URLs. The first is the
+cover. Refusal 422 `validation_error` with an `errors[]` item that has its own code:
+
+```json
+{ "code": "validation_error", "error": { "details": { "errors": [
+  { "field": "firstBranch", "message": "At most 5 branch images are allowed", "code": "photos_too_many" } ] } } }
+```
+
+`photos_too_few` (fewer than 3) / `photos_too_many` (more than 5). On the PATCH route, `field` is `""` when the
+body alone is refused and `firstBranch` when the merged draft is. `errors[].code` is optional in general; clients
+read it when present.
+
+`coverImageUrl` may be the first photo's URL (the app sends it that way); the server stores it as a pointer to that
+photo, and the CMS approval list (`organization.approvalPhotos`) shows that photo **once**, with `kind: "cover"`, in
+its place among the photos. Removing it in the CMS removes it everywhere; the next photo becomes the cover.
+
+### K3. Host notifications for business and document decisions
+
+Every one goes through the same path as `organization_approved`: a `notifications` row (in-app list), the socket
+events `new_notification` and `notification` to the host's user room, and a push whose `data` carries `type`,
+`event`, `deepLink`, `notificationId` and the metadata keys below.
+
+| `type` | When | `deepLink` | `metadataJson` / push `data` |
+|---|---|---|---|
+| `business_approved` | admin approves a business | `/host/businesses/<businessId>` | `{ event: "business_updated", organizationId, businessId, status: "ACTIVE" }` |
+| `business_rejected` (was `listing_rejected`) | admin rejects a business | `/host/businesses/<businessId>` | `{ event: "business_updated", organizationId, businessId, status: "REJECTED", reason, capacityReturned: true }` |
+| `business_document_approved` (new) | admin approves one business document | `/host/businesses/<businessId>/documents` | `{ event: "business_updated", organizationId, businessId, documentId, documentType, status: "APPROVED" }` |
+| `business_document_rejected` (new) | admin rejects one business document | `/host/businesses/<businessId>/documents` | `{ event: "business_updated", organizationId, businessId, documentId, documentType, status: "REJECTED", reason }` |
+| `organization_rejected` (was `tenant_rejected`) | admin rejects the organization | `/host/profile` | `{ event: "organization_status_updated", organizationId, status: "REJECTED", reason }` |
+| `organization_suspended` / `organization_reactivated` (were `tenant_*`) | suspend / reactivate | as before | `{ event: "organization_status_updated", organizationId, status }` |
+| `organization_submitted_review` (was `tenant_submitted_review`, to admins) | host finalizes | `/admin/organizations/<organizationId>` | `{ event: "organization_status_updated", organizationId, status: "PENDING_REVIEW" }` |
+
+`documentType` is `PROOF_OF_PREMISES` or `BUSINESS_REGISTRATION`. No `listingId` key any more.
+
+### K4. Realtime for administrators: `review_queue_updated`
+
+A socket signed in as a platform administrator (role checked in the database at connect) is in the server room
+`platform_admins`; nobody else is. The server emits **`review_queue_updated`**:
+
+```json
+{ "kind": "ORGANIZATION" | "BUSINESS",
+  "change": "submitted" | "document_uploaded" | "document_reviewed" | "approved" | "rejected",
+  "organizationId": "uuid", "businessId": "uuid?", "documentIds": ["uuid"]?, "documentType": "string?",
+  "status": "string?", "at": "ISO-8601" }
+```
+
+| `kind` / `change` | Sent when |
+|---|---|
+| `ORGANIZATION` / `submitted` | host finalizes the application (`POST /organizations/:id/finalize`); `status: PENDING_REVIEW` |
+| `ORGANIZATION` / `document_uploaded` | host uploads an identity document (`POST /organizations/:id/kyc-documents`); `documentIds`, `documentType` |
+| `ORGANIZATION` / `approved`, `rejected` | admin approves / rejects the organization |
+| `BUSINESS` / `submitted` | Add Business (`POST /host/businesses`), and the first business when its organization is approved; `status: PENDING` |
+| `BUSINESS` / `document_uploaded` | host uploads a business document (`POST /host/businesses/:id/kyc-documents`); `documentIds`, `documentType` |
+| `BUSINESS` / `document_reviewed` | admin approves / rejects one business document; `documentIds: [id]`, `documentType`, `status` |
+| `BUSINESS` / `approved`, `rejected` | admin approves / rejects the business |
+
+Ids only (no names, reasons or files). The CMS refetches: the review queue (`GET /admin/review-queue`) on any
+event, an organization page when `organizationId` matches, a business page when `businessId` matches, and
+everything after a reconnect. The per-admin `new_notification` on finalize (the bell) is unchanged.
+
+### K5. Become a Host draft on the server (replaces J12; decision R-122)
+
+1. **Register at the first step:** `POST /organizations/register` (unchanged) creates the DRAFT organization.
+2. **Save every step:** `PATCH /organizations/:organizationId/first-business` (owner, `GYM_HOST`; statuses DRAFT,
+   PENDING_REVIEW, UNDER_REVIEW as the POST). Body: any subset of the POST keys (`organizationName`,
+   `firstBusinessName`, `firstBusinessDescription`, `genderType`, `logoUrl`, `coverImageUrl`, `firstBranch`).
+   `firstBranch` is checked in **draft mode**: only the keys sent; `imagesJson` 0 to 5; `packages` may be empty;
+   every other FirstBranch rule as A2 H2; unknown keys 422. Keys not sent keep their stored values. The draft save
+   does not submit: `kycStatus` and `onboardingStep` are unchanged. Answer `{ onboarding: OnboardingState }`.
+3. **Submit:** `POST /organizations/:organizationId/first-business` (unchanged, full FirstBranch, 3 to 5 photos).
+4. **Resume on any device:** `GET /organizations/me/onboarding` → `{ onboarding: OnboardingState }`; 404
+   `organization_not_found` when the account has no organization (start fresh).
+
+**OnboardingState**
+
+| Key | Type | Notes |
+|---|---|---|
+| `organization` | `{ id, organizationCode, name, email, phone, cityId, city {id,name}?, areaId, areaRequestId, pendingArea, status, kycStatus, onboardingStep, rejectionReason }` | |
+| `business` | `{ name, description, genderType, logoUrl, coverImageUrl }` | `coverImageUrl` falls back to the first photo |
+| `branch` | the stored FirstBranch keys except `imagesJson` and `packages` (`branchName`, `cityId`, `areaId` / `areaRequestId`, `address`, …, `hours`, `openingTime`, `closingTime`, `facilitiesJson`, `tagline`, `category`, `establishedYear`, `floorArea`, `currency`) + `pendingArea` | |
+| `photos` | `string[]` | `firstBranch.imagesJson`, in order; the first is the cover |
+| `plans` | MembershipPlan create bodies | `firstBranch.packages` |
+| `plan` | `{ selectedPackageId, selectedPackage {id,name,price,billingCycle}?, paymentMethod, subscription {id,status,paymentStatus,billingCycle,endDate}? }` | |
+| `documents` | `[{ id, type, uploadedAt }]` | organization identity documents; no file name or storage key |
+| `currentStep` | `organization` \| `business` \| `branchDetails` \| `branchLocation` \| `contactHours` \| `amenities` \| `photos` \| `packages` \| `review` \| `plan` \| `submitted` \| `approved` \| `rejected` | computed (below) |
+| `completedSteps` | wizard step names | the steps whose data the submit accepts |
+| `updatedAt` | ISO-8601 | |
+
+`currentStep`: DRAFT → the first wizard step whose data the submit would refuse (organization name 2+ characters;
+business name 2+; branch name 2+, which defaults to the business name; city, address, area or area request,
+latitude and longitude; branch phone; `amenities` is optional and never open; 3 to 5 photos; at least one valid plan),
+else `review` before the POST and `plan` after it (`onboardingStep` 3 or more). PENDING_REVIEW / UNDER_REVIEW /
+APPROVED → `submitted`; ACTIVE → `approved`; REJECTED → `rejected` (after `reapply` the organization is DRAFT again).
+
+The client builds its wizard from this state (the server wins over a local copy), opens `currentStep`, and keeps a
+local copy only as a cache.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1346,3 +1475,4 @@ refused (`422` `validation_error` / `unknown_field`).
 | 2026-11-26 | `DELETE /admin/businesses/:businessId/verify` also rejects `BUSINESS_REGISTRATION` document(s) with `rejectionReason: "Verification revoked"` (§4, §10 G4). | Antigravity |
 | 2026-11-27 | Reconciled §3 Business keys with server: `canReceiveBranches` sent on every host/admin Business response and §10 G2 `organization.businesses[]`; `branchCount` scoped to `GET /host/businesses` and `GET /host/businesses/:businessId`; `pendingArea` scoped to host list/detail and `GET /admin/businesses/:businessId`; removed unused `travellerVisible`. | Antigravity |
 | 2026-11-28 | Ported J14–J17 from `docs/naming-and-contract` where `main` lacked them: first-business body (`kycDocumentsJson` removed), exact `WeeklyHours` v1 schema/read shape (H2/J15), `GET /admin/organizations` pagination shape & removed `onboarding-images` routes (rows 48–49), and `clientMessageId` camelCase-only rule (rows 289, 360); J18 omitted as `businessVerified` is live on `main`. | Antigravity |
+| 2026-11-30 | Amendment A4 (§13, owner): K1 upload limits and error codes (5 files a request, one photo a request, `file_too_large` / `too_many_files` / `unsupported_file_type` / `unexpected_file_field` / `invalid_image`); K2 3 to 5 photos on submit (`errors[].code` `photos_too_few` / `photos_too_many`), cover listed once; K3 host notifications `business_rejected` (was `listing_rejected`), `business_document_approved` / `business_document_rejected`, `organization_*` names (were `tenant_*`); K4 admin realtime `review_queue_updated`; K5 Become a Host draft on the server (`PATCH .../first-business`, `GET /organizations/me/onboarding`), replacing J12 (R-122). | Claude Code (Opus 5.5), session 174 |
