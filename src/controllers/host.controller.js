@@ -620,7 +620,11 @@ const updateHeldFirstBranch = async (req, res, next) => {
     if (listing.status === 'ACTIVE' || !listing.firstBranchDraft) {
       throw createError('The first branch has already been built', 409, 'first_branch_already_built');
     }
-    const { submittedBy, submittedAt, ...stored } = listing.firstBranchDraft;
+    // NEW-322: `areaStatus` (and a read view's `pendingArea`) are written by the server, not FirstBranch keys; left
+    // in, the merged check refused every edit after the first one ("Unknown firstBranch field: areaStatus").
+    // The write below puts the current area values back.
+    // eslint-disable-next-line no-unused-vars
+    const { submittedBy, submittedAt, areaStatus, pendingArea, ...stored } = listing.firstBranchDraft;
     const merged = { ...stored, ...req.body };
     if (req.body.areaId != null) delete merged.areaRequestId;
     if (req.body.areaRequestId != null) delete merged.areaId;

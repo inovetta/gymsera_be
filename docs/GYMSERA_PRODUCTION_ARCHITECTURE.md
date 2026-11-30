@@ -4493,6 +4493,13 @@ Server branch `feat/host-journey-fixes` (worktree `../gymsera_be_hostjourney`, f
 - **Regression test:** `tests/regression/new-317-photo-upload-limits.test.js` (8): 4032 x 3024 photo with orientation 6 comes out 2560 px long, portrait, no orientation tag, in under 3 s, a small one is not enlarged; 5 one-photo requests at once all 200 with 5 different URLs; 5 photos in one request 200, 6 → 413 `too_many_files` `{ maxFiles: 5 }`; > 10 MB → 413 `file_too_large` `{ maxBytes }`; HEIC and a fake JPEG → 422 `unsupported_file_type`; first-business 2 → `photos_too_few`, 6 → `photos_too_many`, 3 and 5 accepted; Add Business 6 → `photos_too_many`; held-branch PATCH with a stored 2-photo draft → 422 `photos_too_few` (was 500), 6 → `photos_too_many`, 4 accepted.
 - **Result:** red on the old code 7 / 8 (the parallel one-photo test passed before as well; it guards that the route stays stateless); green 8 / 8. Related suites (26 files: `new-303*`, `new-265`, `new-266`, `r-113`, `ux-24`, `flow-04`, `new-282`, `new-297`, `sec-08`, `new-309-staging`, `new-308`, `s4`, `new-259`, `r-112`, `p5-bug-22`) 231 / 231.
 
+**NEW-322, FIXED: a held first branch could be edited only once (found while testing NEW-317).**
+- **Issue:** `PATCH /host/businesses/:businessId/first-branch` answered 200 the first time and refused every later edit until the business was approved (500 before NEW-317, 422 `validation_error` "Unknown firstBranch field: areaStatus" after).
+- **Root cause:** `host.controller.js` `updateHeldFirstBranch` writes `firstBranchDraft: { ...merged, ...areaValues }`, and `areaValues` holds `areaStatus` (`area-requests.service.js` `rowValues`); the next call merged the stored draft (only `submittedBy` / `submittedAt` were taken out) and validated it, and `areaStatus` is not a FirstBranch key (`first-branch.validator.js` `KEYS`).
+- **Pattern reused:** the existing destructuring of server-written keys before the merge.
+- **Fix:** `areaStatus` and `pendingArea` (a read view's key) are also taken out before the merged check; the write puts the current area values back, so the stored draft is unchanged.
+- **Regression test:** `tests/regression/new-322-held-branch-second-edit.test.js` (1): three edits in a row, each 200 and stored; `areaStatus` still stored. Red on the old code (second edit 422), green after.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
