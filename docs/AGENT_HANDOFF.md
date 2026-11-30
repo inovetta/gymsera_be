@@ -21,8 +21,8 @@ next agent won't know it.
 | Updated by | Claude Code (Opus 5.5), session 174 |
 | Current prompt | **Host journey polish (owner, 2026-11-30):** photos step 7 (3-5, phone-side resize, per-photo upload / retry, slow / offline copy), permanent proof-of-premises card on the host Gyms tab, realtime + foreground refresh of host state with a banner, resume Become a Host on another device from the server draft. App branch `fix/host-journey-polish` (worktree `../GymsEraApp/gyms_era_hostjourney`, from `origin/master` `b05aca4`); docs branch `docs/host-journey-polish` in be (worktree `../gymsera_be_hjdocs`, from `main` `696dce0`). Agent A works the backend in `../gymsera_be_hostjourney` (`feat/host-journey-fixes`, no commits yet): the app codes against the existing API. No push to master, no version bump, no release build. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-320 (photos step) |
-| Step within issue | Root causes proven (below); code next. |
+| Issue in progress | NEW-323 (resume on another device) |
+| Step within issue | NEW-320 `bdc3ac7`, NEW-321 `a5bc4b8`, NEW-322 `67bfa1e` committed on `fix/host-journey-polish` (analyze 144). Next: hydrate the first-time wizard draft from `GET /organizations/me` (`firstBranchDraft`, `updatedAt`), plans Back consistent. |
 
 **Host journey polish (session 174), IDs reserved: NEW-320 photos, NEW-321 documents card, NEW-322 realtime refresh, NEW-323 resume on another device** (317-319 left free for Agent A). Root causes found (app `b05aca4`):
 - NEW-320: `gyms_repository.dart` `_uploadStagingImages` sends every picked photo full-size in ONE multipart request under the 15 s upload `sendTimeout` (`retry_interceptor.dart:31-33`); one slow / failed photo fails them all. The content type comes from the file name (`dio` `lookupMediaType`): an Android `.heic` name is sent as `image/heic` and the server (`upload.js:6`, JPEG / PNG / WebP only) answers 422. No upper limit of photos.
