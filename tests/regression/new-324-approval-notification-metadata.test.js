@@ -19,14 +19,14 @@ afterAll(async () => {
   await teardownTestDatabases();
 });
 
-test('approval_request carries requestId, actionKey, branchId, event and the approvals deep link', async () => {
+test('approval_request carries requestId, actionKey, branchId and event (no deep link: not in contract G11)', async () => {
   const ctx = { tenantDb: h.tenant1, organizationId: personaManager.context.tenant1.id };
   const requester = await factories.createUser({ email: 'n324-req@new324.test', role: 'MEMBER' });
   const request = { id: 'req-324-a', actionKey: 'expense.create', branchId: null, requestedBy: requester.id, summary: 'Paint' };
   await approval.notifyApprovers(ctx, request, { minApproverLevel: 1000 });
   const row = await Notification.findOne({ where: { userId: personaManager.context.tenant1.ownerUserId, type: 'approval_request' }, order: [['createdAt', 'DESC']] });
   expect(row).not.toBeNull();
-  expect(row.deepLink).toBe('/host/approvals');
+  expect(row.deepLink).toBeNull();
   expect(row.metadataJson).toEqual({ event: 'approval_request', requestId: 'req-324-a', actionKey: 'expense.create', branchId: null });
 });
 

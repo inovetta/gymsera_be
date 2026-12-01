@@ -1508,7 +1508,7 @@ case today (it falls to `default`, which only refreshes the bell); it still list
 | `staff_invite_accepted` | `staff_invite_accepted` | `/host/branches/<branchId>/staff` | `{ staffId, branchId, organizationId }` | an invitee accepts |
 | `staff_invite_declined` | `staff_invite_declined` | `/host/branches/<branchId>/staff` | `{ branchId, organizationId }` | an invitee declines |
 | `device_offline` | `device_offline` | `/host/devices` | `{ deviceId }` | an access device stops reporting |
-| `approval_request` | `approval_request` | `/host/approvals` | `{ event, requestId, actionKey, branchId }` (NEW-324; was empty) | a staff action needs approval (owner and approvers) |
+| `approval_request` | `approval_request` | (none; `/host/approvals` is not in G11) | `{ event, requestId, actionKey, branchId }` (NEW-324; was empty) | a staff action needs approval (owner and approvers) |
 | `approval_approved` / `approval_rejected` (`role: traveler`, to the staff member who asked) | same as `type` | (none) | `{ event, requestId, actionKey, reason? }` (NEW-324; was empty) | an approver decides |
 
 **Other socket events a host receives**

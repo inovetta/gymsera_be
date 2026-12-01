@@ -4546,7 +4546,7 @@ Server branch `feat/host-journey-fixes` (worktree `../gymsera_be_hostjourney`, f
 - **Issue:** `approval_request` (to approvers) and `approval_approved` / `approval_rejected` (to the requester) had no ids, no `event` and no deep link.
 - **Root cause:** `approval.service.js` `notifyApprovers` (`:495`) and `notifyRequester` (`:516`) passed `data: {...}`; `notifications.service.js#createNotification` takes `metadataJson` / `metadata`, so `data` was dropped.
 - **Pattern reused:** `createNotification`'s `metadataJson` as every other notification.
-- **Fix:** `approval_request`: deep link `/host/approvals` (the app's route), `metadataJson { event: 'approval_request', requestId, actionKey, branchId }`; outcome: `metadataJson { event: 'approval_<outcome>', requestId, actionKey, reason? }`. `notifyRequester` exported for the test.
+- **Fix:** `approval_request`: `metadataJson { event: 'approval_request', requestId, actionKey, branchId }`; outcome: `metadataJson { event: 'approval_<outcome>', requestId, actionKey, reason? }`. `notifyRequester` exported for the test. No deep link: `/host/approvals` is not in contract G11 (`new-303-m1a-response-shapes` guards that list); adding it is the owner's call.
 - **Regression test:** `tests/regression/new-324-approval-notification-metadata.test.js` (2). Red on the old code 2 / 2 (metadata `null`; requester function not exported), green 2 / 2; with `approval-collect` and `rbac-04-approval-rechecks` 15 / 15.
 
 **NEW-325, FIXED (owner 2026-11-30): CMS approval-photo removal is idempotent.**
@@ -4555,6 +4555,8 @@ Server branch `feat/host-journey-fixes` (worktree `../gymsera_be_hostjourney`, f
 - **Pattern reused:** the audit row this route already writes (`admin.approval_photo_removed`, `details.imageUrl`).
 - **Fix:** when the URL is in no field and the audit log has a removal of that URL for this organization: 200 `{ removedFrom: null, alreadyRemoved: true }`, nothing changed, no file deleted, no second audit row. A URL never on this application (including one removed from another application) stays 404 `photo_not_found`.
 - **Regression test:** `tests/regression/p9-r84-photo-check.test.js` **changed on purpose (owner, 2026-11-30)**: the removal test now also removes the same photo again (200 `alreadyRemoved`, draft unchanged, one audit row), checks a photo removed only from another application is 404 here, and keeps the never-there URL → 404. Red on the old code (the repeat answered 404), green; with `new-318-cover-once` 13 / 13. Contract A4 K7.
+
+**Full be suite after NEW-324 / NEW-325 (run 2026-11-30 → 2026-12-01, local Docker MySQL 5.7 on 3308, corrected test variables, 10511 s: the Mac slept / was loaded and the run crossed midnight into a new month):** 403 / 410 files, 4002 / 4015 tests. Failing files: `staging-script` (no `mysqldump`, known); `new-303-m1a-response-shapes` G11 (the NEW-324 `approval_request` deep link `/host/approvals` is not in contract G11; deep link removed, metadata kept); `new-252-refund-revenue`, `new-44-report-permissions` (this-month / this-year totals; the run crossed 1 December), `tenant-migration-dry-run-safety`, `new-135-staging-tenant-host-guard`, `new-47-owner-member-role-access`. Re-run of those six plus `new-324` on the branch after the deep-link change: **7 files, 60 / 60**; the same six on base `696dce0`: 58 / 58. The ZKTeco files that failed in the first run on the agent's test variables all passed in this run.
 
 ## 14. Remaining risks and open decisions
 
