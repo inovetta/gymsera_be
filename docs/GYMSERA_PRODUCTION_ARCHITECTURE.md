@@ -4534,6 +4534,15 @@ App branch `fix/host-journey-polish`; server contract on `feat/host-journey-fixe
   - The wizard lets the phone be empty and a location have no pin, but the server's submit and `currentStep` require both. The Contact and Location steps then reopen from the server. Not changed here; it needs a decision on the wizard rules.
   - Device checks are still to do.
 
+### NEW-334: the wizard enforces the server's first-branch rules where the data is typed (owner, 2026-12-01; app `d389f77`)
+
+- **Issue:** a Become a Host host could leave the branch phone empty and the map pin unset, reach Review, and get the submit refused; the server's `currentStep` then reopened Contact / Location on any device.
+- **Root cause:** `setup_draft.dart` `errorFor(contactHours)` allowed an empty phone ("or leave it empty"); `errorFor(branchLocation)` never checked `latitude` / `longitude`. The server (`first-branch.validator.js`, contract A2 H2 FirstBranch; A4 K5 `currentStep`) requires a non-empty `phone` and `latitude` -90..90 / `longitude` -180..180.
+- **Pattern reused:** `SetupDraft.errorFor` (the one place the wizard's rules live), `firstIncompleteStep`.
+- **Fix:** Become a Host and Add Business (both FirstBranch) require the phone (7+ digits, as before) and an in-range pin, each with a plain sentence. Add Branch (`createBranch`: both optional) is unchanged. Continue into Review checks every step: a copy from an older build that misses one opens that step with its sentence.
+- **Regression test:** `test/regression/new_334_wizard_server_rules_test.dart` (12). 9 of 12 fail on the previous code. `r120_setup_wizard_core_test.dart`: its "complete" draft fixture gets a pin; assertions unchanged.
+- **Result:** `flutter test` 729 / 729 (two runs), analyze 144.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

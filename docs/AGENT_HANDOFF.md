@@ -26,7 +26,9 @@ next agent won't know it.
 
 **Round 2 (session 175, 2026-12-01), `DONE`.** App commits `3251cc4` (renumber), `bd9dcdf` (NEW-332 contract names, reasons, deep links), `0ff509d` (NEW-330 upload codes, 3 at a time, 60 s), `72c8306` (NEW-333 server-side draft, onboarding `currentStep`, two-device tests). `flutter test` 717 / 717 (two runs), analyze 144. Spec §13 "NEW-330 / NEW-332 / NEW-333 round 2".
 
-**Next action:** **Owner:** open the PRs (app `fix/host-journey-polish` into `master` after the server PR `feat/host-journey-fixes`, which the app now needs: `GET /organizations/me/onboarding`, `PATCH .../first-business`; be docs `docs/host-journey-polish` into `main`). Then rebase `docs/host-journey-polish` on `origin/main` (Agent A's PR was not merged on 2026-12-01, so not rebased yet). Decide whether the wizard should require the branch phone and the map pin (the server's submit does). Device checks: iOS to Android at step 4, Back from plans, live document rejection banner, throttled upload.
+**NEW-334 (2026-12-01), `DONE`:** the wizard requires the branch phone and the map pin for Become a Host / Add Business, as the server's submit does (app `d389f77`, spec §13). Suite 729 / 729, analyze 144.
+
+**Next action:** **Owner:** open the PRs (app `fix/host-journey-polish` into `master` after the server PR `feat/host-journey-fixes`, which the app now needs: `GET /organizations/me/onboarding`, `PATCH .../first-business`; be docs `docs/host-journey-polish` into `main`). Then rebase `docs/host-journey-polish` on `origin/main` (Agent A's PR was not merged on 2026-12-01, so not rebased yet). Device checks: iOS to Android at step 4, Back from plans, live document rejection banner, throttled upload.
 
 **NEW-330 to NEW-333 (session 174), `DONE`.** App commits `bdc3ac7`, `f1f27da` (NEW-330 photos), `a5bc4b8` (NEW-331 documents card), `67bfa1e`, `6cd6cf6` (NEW-332 realtime), `3919e0d` (NEW-333 resume on another device). Root causes, fixes and tests: spec §13 "NEW-330 / NEW-331 / NEW-332 / NEW-333". `flutter test` 704 / 704 (three runs), analyze 144. IDs 317-319 were left for Agent A.
 
