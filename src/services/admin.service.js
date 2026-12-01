@@ -24,6 +24,7 @@ const areaRequests = require('./area-requests.service');
 const TenantDbManager = require('../database/TenantDbManager');
 const { safeRedisDel } = require('../config/redis.config');
 const notificationsService = require('./notifications.service');
+const reviewQueueEvents = () => require('./review-queue-events.service'); // NEW-320
 
 // ── createTenant (admin invitation flow - AUTH-09) ───────────────────────────
 const createTenant = async ({ ownerEmail, ownerFullName, ownerPhone, organizationName, email, phone, cityId, packageId }, adminActorId = null) => {
@@ -323,9 +324,11 @@ const approveBusiness = async (businessId, adminUserId, { beforeChange = null } 
     rejectedBy: null,
     ...(hasRegistration && !listing.verifiedAt && { verifiedAt: now, verifiedBy: adminUserId }),
   };
-  if (listing.firstBranchDraft) await buildHeldFirstBranch(listing, adminUserId, approval);
+  const heldFirstBranch = !!listing.firstBranchDraft;
+  if (heldFirstBranch) await buildHeldFirstBranch(listing, adminUserId, approval);
   else await listing.update(approval);
-  await kyc.audit(adminUserId, 'business.approve', listing, { held: !!listing.firstBranchDraft });
+  await kyc.audit(adminUserId, 'business.approve', listing, { held: heldFirstBranch });
+  reviewQueueEvents().publish({ kind: 'BUSINESS', change: 'approved', organizationId: listing.organizationId, businessId: listing.id, status: 'ACTIVE' });
 
   const hostUserId = listing.hostId || tenant?.ownerUserId;
   if (hostUserId) {
@@ -337,7 +340,7 @@ const approveBusiness = async (businessId, adminUserId, { beforeChange = null } 
       message: `Your business "${listing.name}" has been approved.`,
       priority: 'high',
       deepLink: `/host/businesses/${listing.id}`,
-      metadataJson: { event: 'business_updated', businessId: listing.id, status: 'ACTIVE' },
+      metadataJson: { event: 'business_updated', organizationId: listing.organizationId, businessId: listing.id, status: 'ACTIVE' },
     }).catch((err) => console.error('[approveBusiness] Notification error:', err.message));
   }
   return listing.reload();
@@ -456,6 +459,7 @@ const approveTenant = async (organizationId, adminUserId, { photosChecked = fals
 
   // Another run is provisioning this tenant: report where it is, change nothing.
   if (run.inProgress || run.alreadyActive) return { tenant, provisioning };
+  reviewQueueEvents().publish({ kind: 'ORGANIZATION', change: 'approved', organizationId: tenant.id, status: tenant.status });
 
   // Real-time notification to Gym Host that their organization is active (and first business awaits proof of premises)
   if (tenant.ownerUserId) {
@@ -465,6 +469,10 @@ const approveTenant = async (organizationId, adminUserId, { photosChecked = fals
       attributes: ['id', 'name', 'status', 'firstBranchDraft'],
     });
     const waitingForProof = Boolean(firstBusiness && firstBusiness.status === 'PENDING' && firstBusiness.firstBranchDraft);
+    // NEW-320 / M2d: the first business enters the business review queue now.
+    if (firstBusiness && firstBusiness.status === 'PENDING') {
+      reviewQueueEvents().publish({ kind: 'BUSINESS', change: 'submitted', organizationId: tenant.id, businessId: firstBusiness.id, status: 'PENDING' });
+    }
     notificationsService.createNotification({
       userId: tenant.ownerUserId,
       role: 'host',
@@ -521,17 +529,22 @@ const rejectBusiness = async (businessId, adminUserId, reason) => {
 
   const hostUserId = listing.hostId || tenant?.ownerUserId;
   if (hostUserId) {
+    // NEW-319: the contract type (A2 H1 `business_rejected`, was `listing_rejected`), the business keys (§2) and
+    // the reason, through the same in-app + realtime + push path as `organization_approved`.
     notificationsService.createNotification({
       userId: hostUserId,
       role: 'host',
-      type: 'listing_rejected',
-      title: 'Gym Listing Rejected — Capacity Returned',
-      message: `Your listing "${listing.name}" was not approved: ${reason.trim()}. Your branch capacity has been returned to your account.`,
+      type: 'business_rejected',
+      title: 'Business Not Approved',
+      message: `Your business "${listing.name}" was not approved: ${reason.trim()}. Your branch capacity has been returned to your account.`,
       priority: 'high',
-      deepLink: '/host/branches',
-      metadataJson: { event: 'branch_updated', listingId: listing.id, status: 'REJECTED', capacityReturned: true },
-    }).catch(err => console.error('[rejectTenant listing] Notification error:', err.message));
+      deepLink: `/host/businesses/${listing.id}`,
+      metadataJson: {
+        event: 'business_updated', organizationId: listing.organizationId, businessId: listing.id, status: 'REJECTED', reason: reason.trim(), capacityReturned: true,
+      },
+    }).catch(err => console.error('[rejectBusiness] Notification error:', err.message));
   }
+  reviewQueueEvents().publish({ kind: 'BUSINESS', change: 'rejected', organizationId: listing.organizationId, businessId: listing.id, status: 'REJECTED' });
 
   return { business: listing, capacityReturned: true };
 };
@@ -594,14 +607,15 @@ const rejectTenant = async (organizationId, adminUserId, reason) => {
     notificationsService.createNotification({
       userId: tenant.ownerUserId,
       role: 'host',
-      type: 'tenant_rejected',
+      type: 'organization_rejected', // contract A2 H1 (NEW-323)
       title: 'Host Application Rejected',
       message: `Your organization ${tenant.firstBusinessName || tenant.organizationName} requires changes: ${reason.trim()}.`,
       priority: 'high',
       deepLink: '/host/profile',
-      metadataJson: { event: 'tenant_status_updated', organizationId: tenant.id, status: 'REJECTED' },
+      metadataJson: { event: 'organization_status_updated', organizationId: tenant.id, status: 'REJECTED', reason: reason.trim() },
     }).catch(err => console.error('[rejectTenant] Notification error:', err.message));
   }
+  reviewQueueEvents().publish({ kind: 'ORGANIZATION', change: 'rejected', organizationId: tenant.id, status: 'REJECTED' });
 
   return { tenant };
 };
@@ -629,12 +643,12 @@ const suspendTenant = async (organizationId, adminUserId, reason) => {
     notificationsService.createNotification({
       userId: tenant.ownerUserId,
       role: 'host',
-      type: 'tenant_suspended',
+      type: 'organization_suspended', // contract A2 H1 (NEW-323)
       title: 'Gym Account Suspended',
       message: `Your gym organization has been suspended: ${reason.trim()}`,
       priority: 'high',
       deepLink: '/host/profile',
-      metadataJson: { event: 'tenant_status_updated', organizationId: tenant.id, status: 'SUSPENDED' },
+      metadataJson: { event: 'organization_status_updated', organizationId: tenant.id, status: 'SUSPENDED' },
     }).catch(err => console.error('[suspendTenant] Notification error:', err.message));
   }
 
@@ -682,12 +696,12 @@ const reactivateTenant = async (organizationId, adminUserId) => {
     notificationsService.createNotification({
       userId: tenant.ownerUserId,
       role: 'host',
-      type: 'tenant_reactivated',
+      type: 'organization_reactivated', // contract A3 J1 (NEW-323)
       title: 'Gym Account Reactivated! 🎉',
       message: 'Your gym organization has been reactivated.',
       priority: 'high',
       deepLink: '/host/today',
-      metadataJson: { event: 'tenant_status_updated', organizationId: tenant.id, status: 'ACTIVE' },
+      metadataJson: { event: 'organization_status_updated', organizationId: tenant.id, status: 'ACTIVE' },
     }).catch(err => console.error('[reactivateTenant] Notification error:', err.message));
   }
 
@@ -1020,11 +1034,19 @@ const uploadTenantLogo = async (organizationId, fileBuffer, mimetype) => {
 };
 
 // ── uploadTenantCover ─────────────────────────────────────────────────────────
+/**
+ * NEW-318: a cover is often one of the branch photos (Become a Host and Add Business send the first photo as the
+ * cover). Replacing or dropping the cover deletes the old file only when the cover upload made it (its own
+ * folder); a branch photo stays, else the branch shows a broken first photo. (Deleting a whole pending
+ * application, `deleteTenant`, still deletes its cover: nothing else uses it.)
+ */
+const ownCoverFile = (url, folder) => typeof url === 'string' && url.includes(`/${folder}/`);
+
 const uploadTenantCover = async (organizationId, fileBuffer, mimetype) => {
   const storageService = require('./storage.service');
   const tenant = await Tenant.findByPk(organizationId);
   if (!tenant) throw createError('Tenant not found', 404);
-  if (tenant.coverImageUrl) await storageService.deleteImage(tenant.coverImageUrl).catch(() => {});
+  if (ownCoverFile(tenant.coverImageUrl, 'tenants/covers')) await storageService.deleteImage(tenant.coverImageUrl).catch(() => {});
   const coverImageUrl = await storageService.uploadImage(fileBuffer, mimetype, 'tenants/covers', `tenant-${organizationId}`);
   await tenant.update({ coverImageUrl });
   const { GymListing: GL } = require('../models/platform');
@@ -1494,7 +1516,7 @@ const uploadGymListingCover = async (businessId, fileBuffer, mimetype) => {
   const listing = await GymListing.findByPk(businessId);
   if (!listing) throw createError('Gym listing not found', 404);
 
-  if (listing.coverImageUrl) await storageService.deleteImage(listing.coverImageUrl).catch(() => {});
+  if (ownCoverFile(listing.coverImageUrl, 'gym-listings/covers')) await storageService.deleteImage(listing.coverImageUrl).catch(() => {});
   const coverImageUrl = await storageService.uploadImage(fileBuffer, mimetype, 'gym-listings/covers', `listing-${listing.id}`);
   await listing.update({ coverImageUrl });
   return { coverImageUrl };

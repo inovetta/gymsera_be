@@ -13,6 +13,8 @@ const {
 } = process.env;
 
 let _client = null;
+const R2_CONNECT_TIMEOUT_MS = 5000;
+const R2_REQUEST_TIMEOUT_MS = 30000;
 
 function getClient() {
   if (!_client) {
@@ -23,6 +25,10 @@ function getClient() {
         accessKeyId: R2_ACCESS_KEY_ID,
         secretAccessKey: R2_SECRET_ACCESS_KEY,
       },
+      // NEW-317: no timeout was set, so a stalled PUT held the request until the 120 s upload timeout (and
+      // the app had long given up). Fail in bounded time instead (503, the photo can be sent again).
+      requestHandler: { connectionTimeout: R2_CONNECT_TIMEOUT_MS, requestTimeout: R2_REQUEST_TIMEOUT_MS },
+      maxAttempts: 2,
     });
   }
   return _client;

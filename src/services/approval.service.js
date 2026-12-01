@@ -492,7 +492,9 @@ const notifyApprovers = async (ctx, request, policy) => {
         type: 'approval_request',
         title: 'Approval needed',
         message: `${label}${request.summary ? `: ${request.summary}` : ''} at ${branchName} is waiting for your approval.`,
-        data: { requestId: request.id, actionKey: request.actionKey, branchId: request.branchId },
+        // NEW-324: `metadataJson` (createNotification ignores `data`; the ids never reached the app). No deep link:
+        // `/host/approvals` is not in the contract's deep-link list (A1 G11); adding one is the owner's call.
+        metadataJson: { event: 'approval_request', requestId: request.id, actionKey: request.actionKey, branchId: request.branchId || null },
       })
       .catch(() => {});
   }
@@ -513,7 +515,7 @@ const notifyRequester = async (ctx, request, outcome, reason = null) => {
         outcome === 'approved'
           ? `Your request — ${label}${request.summary ? `: ${request.summary}` : ''} — was approved.`
           : `Your request — ${label}${request.summary ? `: ${request.summary}` : ''} — was rejected.${reason ? ` Reason: ${reason}` : ''}`,
-      data: { requestId: request.id, actionKey: request.actionKey },
+      metadataJson: { event: `approval_${outcome}`, requestId: request.id, actionKey: request.actionKey, ...(reason && { reason }) }, // NEW-324
     })
     .catch(() => {});
 };
@@ -526,6 +528,7 @@ module.exports = {
   COLLECTIBLE_ACTION_KEYS,
   policyFor,
   notifyApprovers,
+  notifyRequester,
   listForApprover,
   listMine,
   pendingCountFor,

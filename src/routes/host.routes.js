@@ -16,6 +16,7 @@ const idempotency = require('../middleware/idempotency');
 const gymsValidators = require('../validators/gyms.validator');
 const validate = require('../middleware/validate');
 const upload = require('../middleware/upload');
+const STAGING_IMAGES_PER_REQUEST = 5; // NEW-317, = MAX_BRANCH_PHOTOS
 
 const router = Router();
 
@@ -83,12 +84,13 @@ router.get('/branch-quota', authenticate, authorize('GYM_HOST'), hostController.
 router.get('/business-quota', authenticate, authorize('GYM_HOST'), hostController.getOrganizationQuota);
 router.get('/businesses', authenticate, ownerOrListingManager({ ownerNeedsContext: false }), hostController.getListings);
 // R-120 A3 J13: a first-time host has no organization yet; any signed-in user may upload. Stateless (stores files, saves no draft).
-router.post('/staging-images', authenticate, refusePlatformAdmin('staging_images_not_for_platform_admins', 'Platform admins do not upload host images.'), upload.images('images', 10), upload.handleMulterError, validate.allowBody([], { stage: 1 }), hostController.uploadStagingImages);
+// NEW-317: at most 5 files a request (a branch has at most 5 photos); clients send one photo a request, several at once.
+router.post('/staging-images', authenticate, refusePlatformAdmin('staging_images_not_for_platform_admins', 'Platform admins do not upload host images.'), upload.images('images', STAGING_IMAGES_PER_REQUEST), upload.handleMulterError, validate.allowBody([], { stage: 1 }), hostController.uploadStagingImages);
 router.post(
   '/businesses/staging-images',
   authenticate,
   ownerOrListingManager({ ownerNeedsContext: false }),
-  upload.images('images', 10),
+  upload.images('images', STAGING_IMAGES_PER_REQUEST),
   upload.handleMulterError,
   validate.allowBody([]), hostController.uploadListingStagingImages
 );

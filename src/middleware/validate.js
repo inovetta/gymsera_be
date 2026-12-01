@@ -12,7 +12,10 @@ const build = (validations, allowedFields, stage = 1) => async (req, res, next) 
   await Promise.all(validations.map((v) => v.run(req)));
 
   const errors = validationResult(req);
-  const errorDetails = errors.isEmpty() ? [] : errors.array().map((e) => ({ field: e.path, message: e.msg }));
+  // A validator may refuse with `{ message, code }` (e.g. first-branch.validator.js photo counts, NEW-317).
+  const errorDetails = errors.isEmpty() ? [] : errors.array().map((e) => (e.msg && typeof e.msg === 'object' && typeof e.msg.message === 'string'
+    ? { field: e.path, message: e.msg.message, ...(e.msg.code && { code: e.msg.code }) }
+    : { field: e.path, message: e.msg }));
 
   if (allowedFields) {
     const mode = unknownFieldsMode(stage);

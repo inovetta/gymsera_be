@@ -598,6 +598,7 @@ const createListing = async (req, res, next) => {
       });
 
       await platformTx.commit();
+      require('../services/review-queue-events.service').publish({ kind: 'BUSINESS', change: 'submitted', organizationId, businessId: listing.id, status: 'PENDING' });
       return sendSuccess(res, {
         business: await subscriptionQuotaService.attachCanReceiveBranches(listing, { organizationId, tenantDb: req.tenantDb }),
         branch: null,
@@ -620,11 +621,15 @@ const updateHeldFirstBranch = async (req, res, next) => {
     if (listing.status === 'ACTIVE' || !listing.firstBranchDraft) {
       throw createError('The first branch has already been built', 409, 'first_branch_already_built');
     }
-    const { submittedBy, submittedAt, ...stored } = listing.firstBranchDraft;
+    // NEW-322: `areaStatus` (and a read view's `pendingArea`) are written by the server, not FirstBranch keys; left
+    // in, the merged check refused every edit after the first one ("Unknown firstBranch field: areaStatus").
+    // The write below puts the current area values back.
+    // eslint-disable-next-line no-unused-vars
+    const { submittedBy, submittedAt, areaStatus, pendingArea, ...stored } = listing.firstBranchDraft;
     const merged = { ...stored, ...req.body };
     if (req.body.areaId != null) delete merged.areaRequestId;
     if (req.body.areaRequestId != null) delete merged.areaId;
-    require('../validators/first-branch.validator').validateFirstBranch(merged);
+    require('../validators/first-branch.validator').assertFirstBranch(merged);
     const hoursBody = {};
     for (const key of ['hours', 'openingTime', 'closingTime']) {
       if (Object.prototype.hasOwnProperty.call(req.body, key)) hoursBody[key] = req.body[key];

@@ -13,7 +13,7 @@ const imageFileFilter = (_req, file, cb) => {
   if (ALLOWED_IMAGE_MIME.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(createError('Only JPEG, PNG and WebP images are accepted', 422), false);
+    cb(createError('Only JPEG, PNG and WebP images are accepted', 422, 'unsupported_file_type'), false);
   }
 };
 
@@ -34,7 +34,8 @@ const verifyFiles = ({ allowed, reencode }) => async (req, _res, next) => {
       if (!real || !allowed.includes(real) || real !== normalizeMime(file.mimetype)) {
         throw createError(
           reencode ? 'The file content is not a JPEG, PNG or WebP image (magic bytes check failed)' : 'The file content is not a PDF, JPEG, PNG or WebP document (magic bytes check failed)',
-          422
+          422,
+          'unsupported_file_type'
         );
       }
       if (reencode) {
@@ -50,10 +51,19 @@ const verifyFiles = ({ allowed, reencode }) => async (req, _res, next) => {
   }
 };
 
-/** Runs the multer middleware, then the signature check. One middleware, so call sites do not change. */
-const withVerification = (multerMiddleware, options) => {
+/**
+ * Runs the multer middleware, then the signature check. One middleware, so call sites do not change.
+ * A multer error carries this route's file limit (`maxFiles`), so handleMulterError names the real number.
+ */
+const withVerification = (multerMiddleware, options, maxFiles = 1) => {
   const verify = verifyFiles(options);
-  return (req, res, next) => multerMiddleware(req, res, (err) => (err ? next(err) : verify(req, res, next)));
+  return (req, res, next) => multerMiddleware(req, res, (err) => {
+    if (err) {
+      if (err.code && String(err.code).startsWith('LIMIT_')) err.maxFiles = maxFiles;
+      return next(err);
+    }
+    return verify(req, res, next);
+  });
 };
 
 /** Single image upload — field name is configurable. */
@@ -75,7 +85,8 @@ const images = (fieldName = 'images', maxCount = MAX_MULTI_COUNT) =>
       limits: { fileSize: MAX_IMAGE_SIZE, files: maxCount },
       fileFilter: imageFileFilter,
     }).array(fieldName, maxCount),
-    { allowed: IMAGE_TYPES, reencode: true }
+    { allowed: IMAGE_TYPES, reencode: true },
+    maxCount
   );
 
 const ALLOWED_DOC_MIME = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
@@ -83,7 +94,7 @@ const docFileFilter = (_req, file, cb) => {
   if (ALLOWED_DOC_MIME.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(createError('Only PDF, JPEG, PNG and WebP files are accepted', 422), false);
+    cb(createError('Only PDF, JPEG, PNG and WebP files are accepted', 422, 'unsupported_file_type'), false);
   }
 };
 
@@ -106,18 +117,36 @@ const documents = (fieldName = 'documents', maxCount = 5) =>
       limits: { fileSize: MAX_IMAGE_SIZE, files: maxCount },
       fileFilter: docFileFilter,
     }).array(fieldName, maxCount),
-    { allowed: DOCUMENT_TYPES, reencode: false }
+    { allowed: DOCUMENT_TYPES, reencode: false },
+    maxCount
   );
 
+/**
+ * NEW-317: every upload refusal has its own code, so a client can tell the person what to change
+ * (API contract §13 K1). `details` says the limit that was hit.
+ *   413 file_too_large      one file is over MAX_IMAGE_SIZE ({ maxBytes })
+ *   413 too_many_files      more files than this route takes in one request ({ maxFiles })
+ *   422 unexpected_file_field  a file under another field name ({ field })
+ */
 const handleMulterError = (err, _req, _res, next) => {
   if (err && err.code === 'LIMIT_FILE_SIZE') {
-    return next(createError('File size must not exceed 10 MB', 413));
+    const e = createError('Each file must be 10 MB or smaller', 413, 'file_too_large');
+    e.details = { maxBytes: MAX_IMAGE_SIZE, ...(err.field && { field: err.field }) };
+    return next(e);
   }
   if (err && err.code === 'LIMIT_FILE_COUNT') {
-    return next(createError(`You may upload at most ${MAX_MULTI_COUNT} files at once`, 413));
+    const maxFiles = err.maxFiles || MAX_MULTI_COUNT;
+    const e = createError(`You may upload at most ${maxFiles} files at once`, 413, 'too_many_files');
+    e.details = { maxFiles };
+    return next(e);
+  }
+  if (err && err.code === 'LIMIT_UNEXPECTED_FILE') {
+    const e = createError(`Unexpected file field "${err.field}"`, 422, 'unexpected_file_field');
+    e.details = { field: err.field, ...(err.maxFiles && { maxFiles: err.maxFiles }) };
+    return next(e);
   }
   next(err);
 };
 
-module.exports = { image, images, document, documents, handleMulterError };
+module.exports = { image, images, document, documents, handleMulterError, MAX_IMAGE_SIZE };
 

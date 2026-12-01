@@ -6,6 +6,10 @@
  * The orientation tag is applied first (`rotate()`), so a phone photo still shows the right way up.
  * Quality is high (visually lossless for photos); PNG stays lossless.
  *
+ * NEW-317: the longest side is capped at MAX_EDGE (never enlarged) and JPEG is written without mozjpeg. Before,
+ * a 12 MP phone photo took about 5 s (24 MP about 10 s) at full size with mozjpeg, and the file came out larger
+ * than it went in; five photos in one request ran past the app's 10 s answer timeout. Now about 0.2-0.3 s each.
+ *
  * sharp is a native module. If it cannot be loaded on a host, uploads still pass the signature check and
  * are stored as they came (see `available()`), and one warning is logged at first use. The deploy notes
  * tell the owner to check that line.
@@ -13,8 +17,9 @@
 const { createError } = require('../utils/response.utils');
 
 const MAX_PIXELS = 50 * 1000 * 1000; // 50 megapixels; blocks decompression bombs
-const JPEG_QUALITY = 92;
-const WEBP_QUALITY = 90;
+const MAX_EDGE = 2560; // px, longest side after re-encoding (NEW-317)
+const JPEG_QUALITY = 85;
+const WEBP_QUALITY = 85;
 
 let _sharp;
 let _warned = false;
@@ -45,16 +50,18 @@ const sanitizeImage = async (buffer, mime) => {
   const sharp = loadSharp();
   if (!sharp) return { buffer, reencoded: false };
   try {
-    const pipeline = sharp(buffer, { limitInputPixels: MAX_PIXELS, failOn: 'error' }).rotate();
+    const pipeline = sharp(buffer, { limitInputPixels: MAX_PIXELS, failOn: 'error' })
+      .rotate()
+      .resize({ width: MAX_EDGE, height: MAX_EDGE, fit: 'inside', withoutEnlargement: true });
     let out;
-    if (mime === 'image/jpeg') out = await pipeline.jpeg({ quality: JPEG_QUALITY, mozjpeg: true }).toBuffer();
-    else if (mime === 'image/png') out = await pipeline.png({ compressionLevel: 9 }).toBuffer();
+    if (mime === 'image/jpeg') out = await pipeline.jpeg({ quality: JPEG_QUALITY }).toBuffer();
+    else if (mime === 'image/png') out = await pipeline.png({ compressionLevel: 6 }).toBuffer();
     else if (mime === 'image/webp') out = await pipeline.webp({ quality: WEBP_QUALITY }).toBuffer();
     else throw new Error(`not an image type: ${mime}`);
     return { buffer: out, reencoded: true };
   } catch (_) {
-    throw createError('The file is not a valid image, or it is too large to process', 422);
+    throw createError('The file is not a valid image, or it is too large to process', 422, 'invalid_image');
   }
 };
 
-module.exports = { sanitizeImage, available, MAX_PIXELS };
+module.exports = { sanitizeImage, available, MAX_PIXELS, MAX_EDGE };

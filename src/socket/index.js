@@ -49,6 +49,15 @@ const authorizeConversation = async (user, conversationId) => {
 
 const conversationRoom = (conversationId) => `conversation:${conversationId}`;
 
+/** NEW-320: the room every connected platform administrator is in. */
+const PLATFORM_ADMIN_ROOM = 'platform_admins';
+
+const joinPlatformAdminRoom = async (socket, userId) => {
+  const { User } = require('../models/platform');
+  const row = await User.findByPk(userId, { attributes: ['id', 'role'] });
+  if (row && row.role === 'PLATFORM_ADMIN') socket.join(PLATFORM_ADMIN_ROOM);
+};
+
 /**
  * Initialize Socket.IO with HTTP server instance.
  */
@@ -129,6 +138,14 @@ const init = (httpServer) => {
     syncTenantRooms(socket, userId, socket.data.tenantSelector).catch((err) =>
       console.warn('[Socket] Room sync failed:', err.message)
     );
+
+    // NEW-320: platform administrators share one room for the review queue (`review_queue_updated`). The role is
+    // read from the database, not only the token, so a demoted administrator's still-valid token does not join.
+    if (role === 'PLATFORM_ADMIN') {
+      joinPlatformAdminRoom(socket, userId).catch((err) =>
+        console.warn('[Socket] Admin room join failed:', err.message)
+      );
+    }
 
     // Join a conversation room: only one this user is part of (RT-04).
     socket.on('join_conversation', async (payload, callback) => {
@@ -285,6 +302,12 @@ const getIO = () => {
   return _io;
 };
 
+/** NEW-320: emit to every connected platform administrator (CMS review queue, organization pages). */
+const emitToPlatformAdmins = (event, data) => {
+  if (!_io) return;
+  _io.to(PLATFORM_ADMIN_ROOM).emit(event, data);
+};
+
 /**
  * Emit event to a specific user across all their devices.
  */
@@ -400,6 +423,9 @@ module.exports = {
   init,
   close,
   getIO,
+  emitToPlatformAdmins,
+  joinPlatformAdminRoom,
+  PLATFORM_ADMIN_ROOM,
   emitToUser,
   emitToConversation,
   emitToTenant,

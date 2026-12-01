@@ -72,6 +72,29 @@ const submitGymProfile = async (req, res, next) => {
   }
 };
 
+// ── PATCH /organizations/:organizationId/first-business (NEW-321, R-122) ─────────
+// The Become a Host draft, saved at every step: any subset of the first-business keys, the branch in draft mode.
+// Answers the whole onboarding state, so the client takes what the server stored.
+const saveFirstBusinessDraft = async (req, res, next) => {
+  try {
+    await tenantService.submitGymProfile(req.params.organizationId, req.user.sub, req.body, { draft: true });
+    const onboarding = await require('../services/onboarding-state.service').getOnboardingStateFor(req.params.organizationId, req.user.sub);
+    return sendSuccess(res, { onboarding }, 'Draft saved');
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ── GET /organizations/me/onboarding (NEW-321, R-122) ─────────────────────────
+const getOnboardingState = async (req, res, next) => {
+  try {
+    const onboarding = await require('../services/onboarding-state.service').getOnboardingState(req.user.sub);
+    return sendSuccess(res, { onboarding });
+  } catch (err) {
+    next(err);
+  }
+};
+
 // ── POST /tenants/:id/select-package ──────────────────────────────────────────
 const selectPackage = async (req, res, next) => {
   try {
@@ -215,6 +238,8 @@ const deleteKycDocument = async (req, res, next) => {
 };
 
 module.exports = {
+  saveFirstBusinessDraft,
+  getOnboardingState,
   register,
   submitGymProfile,
   selectPackage,
