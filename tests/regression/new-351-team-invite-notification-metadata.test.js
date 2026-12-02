@@ -7,6 +7,7 @@ const { stopTestServer } = require('../harness/test-server');
 const { personaManager } = require('../harness/personas');
 const { Notification } = require('../../src/models/platform');
 const pushService = require('../../src/services/push.service');
+const notificationsService = require('../../src/services/notifications.service');
 
 beforeAll(async () => {
   const h = await setupTestDatabases();
@@ -25,9 +26,12 @@ test('a team invite carries assignmentId, organizationId and roleKey on the row 
   expect(res.status).toBe(201);
 
   const row = await Notification.findOne({ where: { type: 'team_invite' }, order: [['createdAt', 'DESC']] });
+  expect(row.role).toBe('host');
   const metadata = { assignmentId: expect.anything(), organizationId: tenant1.id, roleKey: 'DESK' };
   expect(row.metadataJson).toEqual(metadata);
   const sent = push.mock.calls.filter(([userId, p]) => userId === row.userId && p.data.type === 'team_invite');
   expect(sent).toHaveLength(1);
   expect(sent[0][1].data).toMatchObject(metadata);
+  const listed = await notificationsService.listNotifications(row.userId, 'MEMBER');
+  expect(listed.notifications.map((n) => n.id)).toContain(row.id);
 });

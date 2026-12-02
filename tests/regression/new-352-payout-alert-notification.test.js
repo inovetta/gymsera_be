@@ -32,7 +32,10 @@ test('one push to the owner, with title, body and the metadata; the row keeps th
 
   const metadata = { event: 'payout_details_changed', organizationId };
   const row = await Notification.findOne({ where: { userId: ownerUserId, type: 'SECURITY_ALERT' } });
+  expect(row.role).toBe('host');
   expect(row.metadataJson).toEqual(metadata);
+  const listed = await notificationsService.listNotifications(ownerUserId, 'GYM_HOST');
+  expect(listed.notifications.map((n) => n.id)).toContain(row.id);
 
   const calls = push.mock.calls.filter(([userId]) => userId === ownerUserId);
   expect(calls).toHaveLength(1);

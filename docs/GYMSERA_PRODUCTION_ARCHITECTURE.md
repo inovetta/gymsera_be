@@ -4640,9 +4640,10 @@ Branch `feat/verify-notify-validation-details` (from `origin/main` `83a49aa`). N
 - **Regression test:** `tests/regression/new-353-validation-error-fields.test.js` (4, all red on the old code).
 - **Limit:** `first-branch.validator.js` reports `field: "firstBranch"` (or `""` for a whole body) for any key inside; the message names the key. Not changed.
 
-**NEW-354, OPEN (read in the code, not run): the payout alert and `team_invite` rows may be invisible in the in-app list.**
-- `payout-account.service.js` passes no `role`, so the row is `traveler`; `notifications.service#readableRoles` gives a `GYM_HOST` account only `host` (and `staff`), so an owner would get the push but not see the row. `team_invite` is written `role: 'traveler'` too: a `GYM_HOST` invitee would not see it.
-- Not fixed: outside this task. Likely fix for the payout alert: `role: 'host'`.
+**NEW-354, FIXED: the payout alert and `team_invite` rows could be absent from the host in-app list.**
+- **Issue / root cause:** `payout-account.service.js` passed no role, so `createNotification` defaulted its owner-addressed security row to `traveler`; `team.service.js#notifyInvitee` explicitly stored the team invite as `traveler`. Host surfaces read host/staff roles through `notifications.service#readableRoles`.
+- **Pattern reused / fix:** both owner/team rows now use the existing `host` audience. No second notification or role resolver was added. Immediate team assignments are ACTIVE and indexed before notification, so `readableRoles` includes `host` even though the invitee's platform account remains MEMBER.
+- **Regression / result:** extended `new-351-team-invite-notification-metadata` and `new-352-payout-alert-notification`: stored role plus in-app list visibility. Old code: 2 / 3 red (the payout write-failure push fallback is unchanged); new 3 / 3. Focused staff/host notification and payout compatibility: 5 files, 22 / 22.
 
 ### NEW-400 to NEW-404: CMS round 1, plan form, field names, member screens, verify refresh (owner, 2026-12-02)
 

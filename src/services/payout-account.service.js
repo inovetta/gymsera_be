@@ -108,6 +108,7 @@ const _notifyOwner = async (organizationId) => {
     // NEW-352: createNotification pushes the row itself; push directly only when the row could not be written.
     await notificationsService.createNotification({
       userId: ownerUser.id,
+      role: 'host',
       title: alertTitle,
       body: alertMsg,
       type: 'SECURITY_ALERT',

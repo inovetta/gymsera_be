@@ -1709,6 +1709,10 @@ Preview and manual/payment results add these server-computed fields (existing fi
 
 Both host expense create/update and the shared `expenses.create` command accept and persist `isRecurring`, `recurrenceFrequency`, and `recurrenceEndDate`. There is no instalment/installment counter in this contract or model.
 
+### N5. Host notification audience (NEW-354)
+
+The payout-details Security Alert addressed to the organization owner and the immediate team-access notification addressed to the added staff user are stored with notification `role: "host"`. Existing `readableRoles` makes host rows readable to active indexed team members whose platform account remains MEMBER.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1743,3 +1747,4 @@ Both host expense create/update and the shared `expenses.create` command accept 
 | 2026-12-02 | A9 N2 (§18): permissioned branch-local traveller start date on payment approval (NEW-356, R-126). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A9 N3 (§18): branch-scoped, sanitized and audited staff member-photo replacement plus photo response surfaces (NEW-357). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A9 N4 (§18): confirmed recurring expense fields on host CRUD and shared command; no instalment counter (NEW-358, NOT REPRODUCED). | Codex (GPT-5), Agent A |
+| 2026-12-02 | A9 N5 (§18): payout security and immediate team-access notifications use the host in-app audience (NEW-354). | Codex (GPT-5), Agent A |
