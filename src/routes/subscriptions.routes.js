@@ -149,6 +149,52 @@ router.post('/:id/cancel', validate.strict(validators.cancel), controller.cancel
 
 /**
  * @swagger
+ * /subscriptions/{id}/cancel-preview:
+ *   get:
+ *     summary: Member — what cancelling my subscription now would lose (read-only, NEW-338)
+ *     tags: [Subscriptions]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: What the member would lose
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     canCancel: { type: boolean }
+ *                     status: { type: string, enum: [PENDING, ACTIVE, FROZEN, EXPIRED, CANCELLED] }
+ *                     endDate: { type: string, format: date }
+ *                     daysLeft: { type: integer }
+ *                     refundsAllowed: { type: boolean }
+ *                     refundWindowDays: { type: integer, nullable: true }
+ *                     windowEndsAt: { type: string, format: date-time, nullable: true }
+ *                     suggestedRefund:
+ *                       type: object
+ *                       nullable: true
+ *                       properties:
+ *                         amount: { type: string }
+ *                         currency: { type: string }
+ *                     message: { type: string }
+ *       401:
+ *         description: Not signed in
+ *       404:
+ *         description: Not the caller's subscription
+ */
+router.get('/:id/cancel-preview', validate(validators.cancel), controller.cancelPreview);
+
+/**
+ * @swagger
  * /subscriptions/{id}/renew:
  *   post:
  *     summary: Renew a subscription — extends end date by one plan cycle

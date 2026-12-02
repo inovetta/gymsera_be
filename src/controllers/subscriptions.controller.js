@@ -74,6 +74,15 @@ const cancel = async (req, res, next) => {
   }
 };
 
+// ── GET /subscriptions/:id/cancel-preview (NEW-338) ──────────────────────────
+const cancelPreview = async (req, res, next) => {
+  try {
+    return sendSuccess(res, await subscriptionService.previewCancel(req.user.id, req.params.id));
+  } catch (err) {
+    next(err);
+  }
+};
+
 // ── POST /subscriptions/:id/renew ─────────────────────────────────────────────
 const renew = async (req, res, next) => {
   try {
@@ -540,7 +549,7 @@ const staffCancel = (req, res, next) =>
 module.exports = {
   staffFreeze, staffCancel,
   staffRefundQuote, myRefundStatus, requestMyRefund, listRefundRequests, decideRefundRequest, getRefundPolicy, updateRefundPolicy,
-  subscribe, quote, listMySubscriptions, freeze, cancel, renew, changePlan,
+  subscribe, quote, listMySubscriptions, freeze, cancel, cancelPreview, renew, changePlan,
   listForStaff, getForStaff, preview, createStaffSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
   getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeSubscription,

@@ -4577,6 +4577,16 @@ for this work: refund rules and money logic unchanged.
 - **Fix:** `refundPolicy { refundsAllowed, refundWindowDays }` on each branch of the business detail and on `branch` of the branch detail; not added to the cached list cards. Swagger entries for both routes.
 - **Regression test:** `tests/regression/new-337-public-refund-policy.test.js` (5). On the old code 4 red; "list cards do not carry it" is a guard and passes on both.
 
+**NEW-338, FIXED: a member could not see what a cancel would lose before confirming.**
+- **Issue:** the only member read was `GET /subscriptions/:id/refund-request`, which before a cancel gives no days left and no end date.
+- **Root cause:** no preview route (`subscriptions.routes.js`).
+- **Pattern reused:** the ownership lookup of `cancel` (`_resolveBySubscriptionId`), `assertCancellable`, `refundService.policyFor` and `refundService.quote`.
+- **Fix:** `GET /subscriptions/:id/cancel-preview` (`subscription.service#previewCancel`), read-only. Swagger entry.
+- **Regression test:** `tests/regression/new-338-cancel-preview.test.js` (7). On the old code 6 red; the "someone else's is 404" case passes on both because the route did not exist.
+
+**NEW-339, FOUND, NOT FIXED (owner's call): staff do not see host notifications in their in-app list.**
+- **Issue:** `notifications.service.js` `listNotifications` filters on `mapRole(account role)` (`:23-25`), so a `BRANCH_MANAGER` account reads only `role: 'staff'` rows. Rows written for staff with `role: 'host'` (`approval_request`, `approval.service.js` `notifyApprovers`; and NEW-336) are stored and pushed but not listed. Proven with a temporary test 2026-12-02: owner saw 1 row, manager and front desk 0.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

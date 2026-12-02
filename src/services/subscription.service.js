@@ -873,6 +873,56 @@ const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, bra
   };
 };
 
+// ── GET /subscriptions/:id/cancel-preview ─────────────────────────────────────
+/**
+ * NEW-338: what the member loses if they cancel now, shown before they confirm. Read-only. Same ownership lookup as
+ * `cancel`; the refund figures are subscription-refund.service#quote's. `now` is injectable for tests.
+ */
+const previewCancel = async (userId, subscriptionId, { now = new Date() } = {}) => {
+  const { models, resolvedSubscriptionId, tenantDb } = await _resolveBySubscriptionId(subscriptionId, userId);
+  const sub = await models.MemberSubscription.findByPk(resolvedSubscriptionId);
+  if (!sub) throw createError('Subscription not found', 404);
+
+  const refundService = require('./subscription-refund.service');
+  const policy = await refundService.policyFor(tenantDb, sub.branchId);
+  let canCancel = true;
+  try {
+    assertCancellable(sub);
+  } catch (_) {
+    canCancel = false;
+  }
+  const base = {
+    canCancel,
+    status: sub.status,
+    endDate: sub.endDate,
+    daysLeft: 0,
+    refundsAllowed: policy.refundsAllowed,
+    refundWindowDays: policy.refundWindowDays,
+    windowEndsAt: null,
+    suggestedRefund: null,
+  };
+  if (!canCancel) return { ...base, message: `This subscription is already ${sub.status.toLowerCase()}.` };
+
+  // Days of access left in the branch's calendar, counted as quote() counts the unused days.
+  const today = require('./ledger.service').computeBusinessDate(now, policy.timezone);
+  const from = today > sub.startDate ? today : sub.startDate;
+  const daysLeft = Math.max(0, Math.round((Date.parse(`${sub.endDate}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000));
+
+  const q = await refundService.quote(tenantDb, sub, { now });
+  const suggestedRefund = q.eligible && Number(q.suggestedAmount) > 0 ? { amount: q.suggestedAmount, currency: q.currency } : null;
+
+  const lost = `Cancelling ends your access now and cannot be undone. You have ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left.`;
+  let refund;
+  if (suggestedRefund) {
+    refund = `After cancelling you can ask for a refund (suggested ${require('../utils/currency.utils').moneyText(suggestedRefund.amount, suggestedRefund.currency)}). The branch decides and returns the money itself.`;
+  } else if (q.eligible) {
+    refund = 'There is no unused amount to suggest as a refund.';
+  } else {
+    refund = `No refund: ${q.reason}.`;
+  }
+  return { ...base, daysLeft, windowEndsAt: q.windowEndsAt || null, suggestedRefund, message: `${lost} ${refund}` };
+};
+
 // ── GET /subscriptions/:id/detail ─────────────────────────────────────────────
 const getMySubscriptionDetail = async (userId, subscriptionId) => {
   const { models, index, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
@@ -1187,7 +1237,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
 };
 
 module.exports = {
-  subscribe, listMySubscriptions, freeze, unfreeze, cancel, renew, changePlan,
+  subscribe, listMySubscriptions, freeze, unfreeze, cancel, previewCancel, renew, changePlan,
   listForStaff, getForStaff, previewSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
   getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeSubscription,

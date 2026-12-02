@@ -1573,6 +1573,23 @@ limit). Read-only, no new route:
 Branch list cards (BranchCard in lists, nearby, map, featured) do not carry it. These responses are public and may be
 cached by a CDN for up to 60 s, so a policy change can take that long to show.
 
+### L3. `GET /subscriptions/:id/cancel-preview` (new route)
+
+The member's own subscription only (the same lookup as `POST /subscriptions/:id/cancel`): anyone else's is **404**; no
+token 401. Read-only. Answer (`data`):
+
+| Key | Type | Notes |
+|---|---|---|
+| `canCancel` | boolean | false when CANCELLED or EXPIRED |
+| `status` | `PENDING` \| `ACTIVE` \| `FROZEN` \| `EXPIRED` \| `CANCELLED` | |
+| `endDate` | `YYYY-MM-DD` | |
+| `daysLeft` | integer | days of access lost, in the branch's calendar, from today (or the start date if later); 0 when `canCancel` is false |
+| `refundsAllowed` | boolean | the branch policy |
+| `refundWindowDays` | integer \| null | |
+| `windowEndsAt` | ISO-8601 \| null | set when refunds are on, a payment exists and the branch has a window (also when it has passed) |
+| `suggestedRefund` | `{ amount: "1234.00", currency: "PKR" }` \| null | the quote's prorated suggestion; null when nothing would be suggested. Not a promise: the member asks after cancelling and the branch decides |
+| `message` | string | one or two English sentences, ready to show |
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1594,3 +1611,4 @@ cached by a CDN for up to 60 s, so a policy change can take that long to show.
 | 2026-11-30 | A4 K6: `approval_request` and `approval_<outcome>` carry their metadata (NEW-324). | Claude Code (Opus 5.5), session 174 |
 | 2026-12-02 | A5 L1 (§14, owner): host notification `subscription_cancelled_by_member` (event `subscription_updated`) when a member cancels their own subscription. | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L2 (§14, owner): `refundPolicy { refundsAllowed, refundWindowDays }` on `GET /discovery/branches/:branchId` and on the branches of `GET /discovery/businesses/:businessId`. | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A5 L3 (§14, owner): new route `GET /subscriptions/:id/cancel-preview`. | Claude Code (Sonnet 5.5), session 176 |
