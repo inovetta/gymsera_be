@@ -15,12 +15,23 @@ const mapRole = (backendRole) => {
 };
 
 /**
- * List paginated notifications for a user, filtered by their recipient role.
+ * NEW-339 / NEW-345: the notification roles a user may read: the one of their account role, plus `host` and `staff`
+ * while they are active staff somewhere. An invited team member's account role stays MEMBER, so the account role
+ * alone hid those notifications from them. One platform read (UserOrgIndex, through membershipService); it only
+ * widens what a user sees of rows already addressed to them.
+ */
+const readableRoles = async (userId, backendRole) => {
+  const role = mapRole(backendRole);
+  const memberships = await require('./membership.service').listUserTenants(userId, { activeOnly: true });
+  return memberships.length > 0 ? [...new Set([role, 'host', 'staff'])] : [role];
+};
+
+/**
+ * List paginated notifications for a user, filtered by their recipient roles.
  * Priority = 'high' notifications are sorted to the top, followed by newest first.
  */
 const listNotifications = async (userId, backendRole, { page = 1, limit = 20, offset = 0 } = {}) => {
-  const role = mapRole(backendRole);
-  const where = { userId, role };
+  const where = { userId, role: await readableRoles(userId, backendRole) };
 
   const { count, rows } = await Notification.findAndCountAll({
     where,
@@ -47,7 +58,7 @@ const listNotifications = async (userId, backendRole, { page = 1, limit = 20, of
  * Get count of unread notifications for a user/role.
  */
 const getUnreadCount = async (userId, backendRole) => {
-  const role = mapRole(backendRole);
+  const role = await readableRoles(userId, backendRole);
   const unreadCount = await Notification.count({
     where: { userId, role, isRead: false },
   });
@@ -58,8 +69,8 @@ const getUnreadCount = async (userId, backendRole) => {
  * Mark a single notification as read.
  */
 const markAsRead = async (id, userId, backendRole) => {
-  // RT-03: scoped to the caller's notification role, like the list.
-  const role = mapRole(backendRole);
+  // RT-03: scoped to the caller's notification roles, like the list.
+  const role = await readableRoles(userId, backendRole);
   const notification = await Notification.findOne({ where: { id, userId, role } });
   if (!notification) {
     const err = new Error('Notification not found');
@@ -76,7 +87,7 @@ const markAsRead = async (id, userId, backendRole) => {
  * Mark all notifications for a user as read.
  */
 const markAllAsRead = async (userId, backendRole) => {
-  const role = mapRole(backendRole);
+  const role = await readableRoles(userId, backendRole);
   await Notification.update(
     { isRead: true },
     { where: { userId, role, isRead: false } }

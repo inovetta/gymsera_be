@@ -312,7 +312,7 @@ const notifyMember = async (request, outcome, reason) => {
     message: outcome === 'approved'
       ? `Your refund of ${request.currency} ${request.approvedAmount} was approved. The gym will return the money to you.`
       : `Your refund request was declined.${reason ? ` Reason: ${reason}` : ''}`,
-    data: { refundRequestId: request.id, subscriptionId: request.subscriptionId },
+    metadataJson: { refundRequestId: request.id, subscriptionId: request.subscriptionId },
   }).catch(() => {});
 };
 

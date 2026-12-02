@@ -4558,6 +4558,57 @@ Server branch `feat/host-journey-fixes` (worktree `../gymsera_be_hostjourney`, f
 
 **Full be suite after NEW-324 / NEW-325 (run 2026-11-30 → 2026-12-01, local Docker MySQL 5.7 on 3308, corrected test variables, 10511 s: the Mac slept / was loaded and the run crossed midnight into a new month):** 403 / 410 files, 4002 / 4015 tests. Failing files: `staging-script` (no `mysqldump`, known); `new-303-m1a-response-shapes` G11 (the NEW-324 `approval_request` deep link `/host/approvals` is not in contract G11; deep link removed, metadata kept); `new-252-refund-revenue`, `new-44-report-permissions` (this-month / this-year totals; the run crossed 1 December), `tenant-migration-dry-run-safety`, `new-135-staging-tenant-host-guard`, `new-47-owner-member-role-access`. Re-run of those six plus `new-324` on the branch after the deep-link change: **7 files, 60 / 60**; the same six on base `696dce0`: 58 / 58. The ZKTeco files that failed in the first run on the agent's test variables all passed in this run.
 
+### NEW-336 to NEW-339, NEW-344, NEW-345: a member cancels their own subscription (owner, 2026-12-02)
+
+Branch `feat/member-cancel-notify` from `origin/main` `c72c81b`. Contract A5 (§14 of `API_CONTRACT_V2.md`). Owner rule
+for this work: refund rules and money logic unchanged.
+
+**NEW-336, FIXED: nobody on the host side was told when a member cancelled.**
+- **Issue:** `POST /subscriptions/:id/cancel` is immediate and final, and sent no notification.
+- **Root cause:** `subscription.service.js` `cancel` was only the ownership lookup and `_cancelRow` (`:511-513` on `c72c81b`).
+- **Pattern reused:** `notifications.service#createNotification` (row, socket, push); `access.service#resolve` for who holds `subscriptions.view`; `refundService.memberStatus` for `refundRequestable`.
+- **Fix:** new `member-cancel-notice.service.js`, called after the committed cancel on the member path only: owner plus staff with `subscriptions.view` at the branch, minus the canceller; type `subscription_cancelled_by_member`, event `subscription_updated`, deep link `/host/subscriptions` (already in K6). Every failure is caught and logged.
+- **Regression test:** `tests/regression/new-336-member-cancel-notification.test.js` (4). On the old code 3 red; "a staff cancel notifies nobody" is a guard and passes on both.
+
+**NEW-337, FIXED: travellers could not see a branch's refund policy.**
+- **Issue:** no public response carried `refunds_allowed` / `refund_window_days`.
+- **Root cause:** `discovery.service.js` `getGym` did not read the two columns (`:529` on `c72c81b`), and `getBranchDetail` answered the list card (`:630`).
+- **Pattern reused:** the branch rows `getGym` already reads for the public detail.
+- **Fix:** `refundPolicy { refundsAllowed, refundWindowDays }` on each branch of the business detail and on `branch` of the branch detail; not added to the cached list cards. Swagger entries for both routes.
+- **Regression test:** `tests/regression/new-337-public-refund-policy.test.js` (5). On the old code 4 red; "list cards do not carry it" is a guard and passes on both.
+
+**NEW-338, FIXED: a member could not see what a cancel would lose before confirming.**
+- **Issue:** the only member read was `GET /subscriptions/:id/refund-request`, which before a cancel gives no days left and no end date.
+- **Root cause:** no preview route (`subscriptions.routes.js`).
+- **Pattern reused:** the ownership lookup of `cancel` (`_resolveBySubscriptionId`), `assertCancellable`, `refundService.policyFor` and `refundService.quote`.
+- **Fix:** `GET /subscriptions/:id/cancel-preview` (`subscription.service#previewCancel`), read-only. Swagger entry.
+- **Regression test:** `tests/regression/new-338-cancel-preview.test.js` (7). On the old code 6 red; the "someone else's is 404" case passes on both because the route did not exist.
+
+**NEW-339, FIXED (owner 2026-12-02): staff did not see host notifications in their in-app list.**
+- **Issue:** a really invited manager or front desk (`POST /team/invites`) has account role `MEMBER`, the same as a traveller, so `GET /notifications`, the unread count and both mark-read routes covered only their `role: 'traveler'` rows. `role: 'host'` rows written for them (`approval_request`, NEW-336) were stored and pushed but not listed.
+- **Root cause:** `notifications.service.js` filtered on `mapRole(account role)` in `listNotifications`, `getUnreadCount`, `markAsRead` and `markAllAsRead`; staff membership lives in `role_assignments`, not in the account role (`team.service.js:263-270` creates `MEMBER`).
+- **Pattern reused:** `membershipService.listUserTenants(userId, { activeOnly: true })` (platform `UserOrgIndex`), as `hasPortalAccess` does (NEW-43).
+- **Fix:** one helper `readableRoles(userId, accountRole)`: the mapped account role, plus `host` for active staff; used by the four functions (and so by `/me` bootstrap's unread count). How notifications are saved is unchanged; no migration; the routes take no role query parameter, before or after.
+- **Limits:** `UserOrgIndex` follows assignment writes, not `validUntil` passing, so a time-limited assignment that has run out still reads its own old `host` rows (no new ones: recipients are resolved with the dates). Removed and suspended staff do not.
+- **Regression test:** `tests/regression/new-339-staff-host-notifications.test.js` (7: owner, invited manager, invited front desk, traveller, removed staff, traveller who becomes staff, NEW-336 end to end). On the old code 5 red; the owner and traveller cases are guards and pass on both.
+
+**NEW-345, FIXED (owner 2026-12-02): the same invited staff did not see `role: 'staff'` rows.**
+- **Issue:** `staff_action_approved` / `staff_action_rejected` ("Request Approved" / "Request Rejected") were not listed, counted or markable for a `MEMBER` account.
+- **Root cause:** `payment.service.js` writes them with `role: 'staff'` (`:626`, `:748`); only a `BRANCH_MANAGER` account maps to `staff`, and `readableRoles` (NEW-339) added `host` only.
+- **Pattern reused:** `readableRoles`.
+- **Fix:** active staff read their account role plus `host` and `staff`. The helper no longer returns early for a `GYM_HOST` account, so a host who is staff elsewhere is covered; an account with no active assignment reads only its own role, as before.
+- **Regression test:** `tests/regression/new-345-staff-role-notifications.test.js` (6). On the old code 3 red (invited manager, invited front desk, host who is staff elsewhere); the traveller, removed-staff and owner cases are guards.
+
+**NEW-344, FIXED (owner 2026-12-02; found by the app work on cancel clarity): `refund_approved` / `refund_rejected` arrived without ids.**
+- **Issue:** the member's refund decision had no `subscriptionId` or `refundRequestId` on the row, the socket payload or the push.
+- **Root cause:** `subscription-refund.service.js` `notifyMember` passed `data:`; `notifications.service#createNotification` takes `metadataJson` / `metadata`, so it was dropped (the NEW-324 defect again).
+- **Pattern reused:** `createNotification`'s `metadataJson`.
+- **Fix:** `metadataJson: { refundRequestId, subscriptionId }`. Refund rules and money logic unchanged. No deep link added.
+- **Regression test:** `tests/regression/new-344-refund-decision-metadata.test.js` (2: approve, reject; row, both socket events, push). On the old code 2 / 2 red.
+- **Same defect seen elsewhere, not fixed:** `team.service.js` `team_invite` and `payout-account.service.js` `SECURITY_ALERT` also pass `data:`. The latter also calls `pushService.sendToUser` with positional arguments although it takes `(userId, { title, body, data })` (read in the code, not run).
+
+**Test run for NEW-339 (2026-12-02).** Related files only, on `gymsera-test-mysql57` (3308): notifications, subscriptions, refunds, NEW-336 to NEW-339, realtime, approvals and the source guards: 39 / 39 files, 255 / 255 tests. The full suite was not run (owner: CI runs it on the PR). Test database repair (owner GO): the disk-full run left `gymsera_test_tenant_2/invoices.ibd` without a table; `DROP DATABASE` failed on it (errno 39), so that one file was removed in the container and the database dropped.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

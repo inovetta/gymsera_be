@@ -17,12 +17,16 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-30 (host journey fixes started) |
-| Updated by | Claude Code (Opus 5.5), session 174 |
-| Current prompt | **Host journey fixes (owner, 2026-11-30):** (1) Become-a-host step 7 multi-photo upload fails on iPhone, cover stored twice; (2) host push + in-app + realtime on business / business-document approve and reject; (3) realtime event for the CMS review queue; (4) Become-a-host draft fully server-side, resume on any device; (5) contract in `docs/API_CONTRACT_V2.md`. Server branch `feat/host-journey-fixes` (worktree `../gymsera_be_hostjourney`, from `origin/main` `696dce0`, no upstream set). Never push / merge main, no deploy. |
-| Prompt status | `DONE` |
+| Last updated | 2026-12-02 (member cancel: notification, public refund policy, cancel preview) |
+| Updated by | Claude Code (Sonnet 5.5), session 176 |
+| Current prompt | **Member cancel (owner, 2026-12-02):** (1) notify the host side when a member cancels; (2) refund policy on the public branch / business detail; (3) `GET /subscriptions/:id/cancel-preview`; (4) contract, handoff, spec §13; (5) full suite, push, no PR. Refund rules and money logic unchanged. Server branch `feat/member-cancel-notify` (worktree `../gymsera_be_cancel`, from `origin/main` `c72c81b`). |
+| Prompt status | `DONE` (NEW-336 to NEW-339 pushed; full suite left to CI on the PR, owner 2026-12-02) |
 | Issue in progress | (none) |
 | Step within issue | (none) |
+
+**Member cancel (2026-12-02).** Commits: NEW-336 `0ee19ea`, NEW-337 `e36120e`, NEW-338 `57bf8b6`. Spec §13 "NEW-336 to NEW-339", contract §14 amendment A5. No migration, no new env variable.
+
+**Next action:** **Owner:** open the PR `feat/member-cancel-notify` into `main`; CI runs the full suite (it has not passed locally: the only full run was void, disk full). Do not run the full suite locally without the owner's word. NEW-345 (staff read `role: 'staff'` rows) is fixed. NEW-344 (refund decision ids) is fixed. NEW numbers: 336-339 and 344-345 here, 340-343 the app's cancel clarity (`docs/cancel-subscription-clarity-app`, local; a trial merge conflicts only in this file; the spec merges cleanly but keeps B.s "NEW-344 found, not fixed" row, which is now out of date). Not fixed: `team_invite` and the payout `SECURITY_ALERT` drop their metadata the same way (spec §13 NEW-344). The test database on 3308 is repaired. **App agent:** show `refundPolicy` on the branch page, call cancel-preview before the cancel confirmation, handle type `subscription_cancelled_by_member`.
 
 **Host journey fixes (2026-11-30), `DONE`, local only (branch `feat/host-journey-fixes`, not pushed, no PR, not deployed).** Spec §13 "NEW-317 to NEW-322" (also NEW-323), §14 R-122, contract §13 amendment A4 (K1-K5). Commits: NEW-317 `d6eb94d` (photos scaled to 2560 px, upload error codes, 5 files a request, R2 timeouts, IIS 60 MB, 3-5 photos), NEW-322 `c352b93` (held first branch editable more than once), NEW-318 `4b1528a` (cover listed once, safe remove / replace), NEW-319 `20ab545` (business / document decision notifications), NEW-320 `b7e79a1` (`review_queue_updated` to platform admins), NEW-323 `c68f640` (`organization_*` notification names), NEW-321 `0666619` (server-side Become a Host draft, `GET /organizations/me/onboarding`), contract `3a6e8f9`, A4 K6 table `a589f98`, NEW-325 `df85c08` (approval-photo removal idempotent, R-84 test changed on purpose), NEW-324 `7cf5791` + follow-up (approval notification metadata; no deep link, `/host/approvals` is not in G11). Branch pushed to `origin/feat/host-journey-fixes` (2026-11-30); PR not opened. Full suite after NEW-324 / NEW-325: 403 / 410 (spec §13), re-run of the failures green.
 
@@ -1026,3 +1030,6 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 172 | 2026-11-25 | Claude Code (Sonnet 5.5) | NEW-303 M2 (took over from Codex) | M2, M2d (R-121) and M3 pushed; backend for NEW-303 done | task complete | yes |
 | 173 | 2026-11-30 | Claude Code (Opus 5.5) | Sign-up Verify banner, intro artwork, intro once | NEW-313 `62020ae` (reproduced on local API, root cause `otp_provider.dart:18`), NEW-314 `4c58b6d`, NEW-316 `6c0b35d`, NEW-315 recorded; app suite 669/669 | task complete | yes |
 | 174 | 2026-11-30 | Claude Code (Opus 5.5) | Host journey fixes (photos, notifications, admin realtime, resume) | NEW-317 `d6eb94d`, NEW-322 `c352b93`, NEW-318 `4b1528a`, NEW-319 `20ab545`, NEW-320 `b7e79a1`, NEW-323 `c68f640`, NEW-321 `0666619` (R-122), contract A4 `3a6e8f9`; full suite 393/409 (16 env/known, re-run green) | task complete | yes |
+| 176 | 2026-12-02 | Claude Code (Sonnet 5.5) | Member cancel: host notification, public refund policy, cancel preview | NEW-336 `0ee19ea`, NEW-337 `e36120e`, NEW-338 `57bf8b6`, NEW-339 recorded; related suites green; full suite void (disk full) | blocked (disk space) | yes |
+| 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-339 staff read host notifications; test database repair | NEW-339 fixed with 7 tests; related files 39/39, 255/255; NEW-345 recorded | task complete | yes |
+| 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-345 staff-role rows, NEW-344 refund decision ids | both fixed with tests that fail on the old code; related files green | task complete | yes |

@@ -526,15 +526,16 @@ const getGym = async (id) => {
             businessId: gymIdToUse,
           },
           // R-113 H6: hoursJson and timezone for the week and "open now" (Branch#toJSON).
-          attributes: ['id', 'businessId', 'branchName', 'address', 'phone', 'openingTime', 'closingTime', 'hoursJson', 'timezone', 'facilitiesJson', 'imagesJson', 'latitude', 'longitude', 'cityId', 'areaId'],
+          // NEW-337: the refund policy columns become `refundPolicy` below.
+          attributes: ['id', 'businessId', 'branchName', 'address', 'phone', 'openingTime', 'closingTime', 'hoursJson', 'timezone', 'facilitiesJson', 'imagesJson', 'latitude', 'longitude', 'cityId', 'areaId', 'refundsAllowed', 'refundWindowDays'],
           order: [['createdAt', 'ASC']],
         }),
       ]);
 
       branches = branches.map(b => {
         // R-113 H6: the same branch object as everywhere else (Branch#toJSON adds the week and "open now").
-        const plainBranch = b.toJSON();
-        return plainBranch;
+        const { refundsAllowed, refundWindowDays, ...plainBranch } = b.toJSON();
+        return { ...plainBranch, refundPolicy: { refundsAllowed: Boolean(refundsAllowed), refundWindowDays: refundWindowDays != null ? Number(refundWindowDays) : null } };
       });
 
       // If we found by branchRecord, let's override title and other branch specific fields in the listing
@@ -633,9 +634,11 @@ const getBranchDetail = async (branchId) => {
   if (!card) throw createError('This gym is not available right now.', 404, 'gym_not_available');
   const currencyOf = new Map(cards.map((b) => [b.id, b.currency]));
   const { business, membershipPlans } = await getBusinessPublic(card.businessId);
-  const { branches: _branches, ...businessOnly } = business;
+  const { branches, ...businessOnly } = business;
+  // NEW-337: this branch's refund policy, on the detail only (never on the cached list cards).
+  const own = branches.find((b) => b.id === branchId);
   return {
-    branch: card,
+    branch: { ...card, refundPolicy: own ? own.refundPolicy : null },
     business: businessOnly,
     // BUG-09: a plan says which currency it is sold in: its own branch's, and at this branch a business-wide plan is sold in this branch's currency.
     membershipPlans: membershipPlans

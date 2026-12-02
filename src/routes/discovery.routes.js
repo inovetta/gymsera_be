@@ -449,6 +449,85 @@ router.get('/branches', publicCache, validate(validators.listGyms), controller.l
  *         description: Gym not found or inactive
  */
 router.get('/businesses/:businessId', publicCache, validate(validators.getGym), controller.getBusiness);
+/**
+ * @swagger
+ * /discovery/businesses/{businessId}:
+ *   get:
+ *     summary: Public business detail; each branch carries its refund policy (NEW-337)
+ *     tags: [Discovery]
+ *     security: []
+ *     parameters:
+ *       - in: path
+ *         name: businessId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: "{ business, membershipPlans }"
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     business:
+ *                       type: object
+ *                       properties:
+ *                         branches:
+ *                           type: array
+ *                           items:
+ *                             type: object
+ *                             properties:
+ *                               refundPolicy:
+ *                                 type: object
+ *                                 properties:
+ *                                   refundsAllowed: { type: boolean }
+ *                                   refundWindowDays: { type: integer, nullable: true, description: "Days from the payment; null = no limit" }
+ *                     membershipPlans: { type: array, items: { type: object } }
+ *       404:
+ *         description: Business not found or not live
+ */
+/**
+ * @swagger
+ * /discovery/branches/{branchId}:
+ *   get:
+ *     summary: Public branch detail, with the branch's refund policy (NEW-337)
+ *     tags: [Discovery]
+ *     security: []
+ *     parameters:
+ *       - in: path
+ *         name: branchId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: "{ branch, business, membershipPlans }"
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     branch:
+ *                       type: object
+ *                       properties:
+ *                         refundPolicy:
+ *                           type: object
+ *                           nullable: true
+ *                           properties:
+ *                             refundsAllowed: { type: boolean }
+ *                             refundWindowDays: { type: integer, nullable: true, description: "Days from the payment; null = no limit" }
+ *                     business: { type: object }
+ *                     membershipPlans: { type: array, items: { type: object } }
+ *       404:
+ *         description: gym_not_available
+ */
 // API contract v2 §3 BranchDetail: { branch, business, membershipPlans }.
 router.get('/branches/:branchId', publicCache, validate(validators.getBranch), controller.getBranch);
 

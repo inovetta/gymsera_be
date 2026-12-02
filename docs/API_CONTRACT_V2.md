@@ -1536,6 +1536,73 @@ Admins also receive `organization_submitted_review` as a notification (K3) on `n
 | removed from this application before (audit log) | **200 `{ removedFrom: null, alreadyRemoved: true }`**; nothing changes |
 | never on this application | 404 `photo_not_found` |
 
+## 14. Amendment A5 (owner, 2026-12-02: a member cancels their own subscription)
+
+Where this section and earlier sections differ, this section wins. Server: `feat/member-cancel-notify`; spec §13
+NEW-336 to NEW-339, NEW-344 and NEW-345 (NEW-340 to NEW-343 are app work). Refund rules and money logic are unchanged.
+
+### L1. Host notification `subscription_cancelled_by_member` (adds a row to K6)
+
+Sent when a member cancels their own subscription (`POST /subscriptions/:id/cancel`) to the owner and to the staff who
+hold `subscriptions.view` at that branch, never to the person who cancelled. A staff cancel
+(`POST /subscriptions/staff/:id/cancel`) sends nothing. Delivered as K6 describes (row, `new_notification` /
+`notification`, push). A notification that fails never fails the cancel.
+
+| `type` | `event` | `deepLink` | `role` |
+|---|---|---|---|
+| `subscription_cancelled_by_member` | `subscription_updated` | `/host/subscriptions` | `host` |
+
+`metadataJson` (also in push `data`, where every value is a string and a `null` key is left out):
+`{ event, organizationId, businessId, branchId, subscriptionId, planName, memberName, endDate, refundRequestable,
+cancelledAt }`. `memberName` is the first name and the last name's initial (`Ayesha K.`; one word stays as it is;
+`A member` when there is no name). `endDate` is `YYYY-MM-DD`, `cancelledAt` ISO-8601. `refundRequestable` (boolean) is
+`canRequest` of `GET /subscriptions/:id/refund-request` right after the cancel.
+
+Who reads `role: "host"` rows: see L4.
+
+### L2. `refundPolicy` on the public branch detail
+
+`refundPolicy: { "refundsAllowed": boolean, "refundWindowDays": integer | null }` (days from the payment; `null` = no
+limit). Read-only, no new route:
+
+- `GET /discovery/branches/:branchId` → `data.branch.refundPolicy` (`null` only if the policy could not be read; show
+  nothing then, do not assume).
+- `GET /discovery/businesses/:businessId` → `data.business.branches[].refundPolicy`.
+
+Branch list cards (BranchCard in lists, nearby, map, featured) do not carry it. These responses are public and may be
+cached by a CDN for up to 60 s, so a policy change can take that long to show.
+
+### L3. `GET /subscriptions/:id/cancel-preview` (new route)
+
+The member's own subscription only (the same lookup as `POST /subscriptions/:id/cancel`): anyone else's is **404**; no
+token 401. Read-only. Answer (`data`):
+
+| Key | Type | Notes |
+|---|---|---|
+| `canCancel` | boolean | false when CANCELLED or EXPIRED |
+| `status` | `PENDING` \| `ACTIVE` \| `FROZEN` \| `EXPIRED` \| `CANCELLED` | |
+| `endDate` | `YYYY-MM-DD` | |
+| `daysLeft` | integer | days of access lost, in the branch's calendar, from today (or the start date if later); 0 when `canCancel` is false |
+| `refundsAllowed` | boolean | the branch policy |
+| `refundWindowDays` | integer \| null | |
+| `windowEndsAt` | ISO-8601 \| null | set when refunds are on, a payment exists and the branch has a window (also when it has passed) |
+| `suggestedRefund` | `{ amount: "1234.00", currency: "PKR" }` \| null | the quote's prorated suggestion; null when nothing would be suggested. Not a promise: the member asks after cancelling and the branch decides |
+| `message` | string | one or two English sentences, ready to show |
+
+### L4. Which rows `GET /notifications` covers (NEW-339, NEW-345)
+
+`GET /notifications`, `GET /notifications/unread-count`, `PATCH /notifications/:id/read` and `…/read-all` cover the
+caller's own rows with the role of their account (`traveler`, `host`, `staff` or `admin`) **plus `host` and `staff`
+while they are active staff in any organization**. An invited team member (account role `MEMBER`) therefore reads
+`traveler`, `host` and `staff` rows together; a traveller reads neither `host` nor `staff` rows; removed or suspended
+staff stop reading them. Request and response shapes are unchanged.
+
+### L5. Member refund decision notifications (NEW-344)
+
+`refund_approved` / `refund_rejected` (`role: "traveler"`, to the member) carry
+`metadataJson: { refundRequestId, subscriptionId }`, on the row, the socket events and push `data`. `event` is the
+`type`; there is no deep link.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1555,3 +1622,9 @@ Admins also receive `organization_submitted_review` as a notification (K3) on `n
 | 2026-11-30 | A4 K6: the full list of notification types and socket events a host receives (payload fields per channel), the admin event, and the `business_updated` event-vs-type note. | Claude Code (Opus 5.5), session 174 |
 | 2026-11-30 | A4 K7: approval-photo removal is idempotent (200 `alreadyRemoved` for a photo already removed; 404 only for one never on the application). | Claude Code (Opus 5.5), session 174 |
 | 2026-11-30 | A4 K6: `approval_request` and `approval_<outcome>` carry their metadata (NEW-324). | Claude Code (Opus 5.5), session 174 |
+| 2026-12-02 | A5 L1 (§14, owner): host notification `subscription_cancelled_by_member` (event `subscription_updated`) when a member cancels their own subscription. | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A5 L2 (§14, owner): `refundPolicy { refundsAllowed, refundWindowDays }` on `GET /discovery/branches/:branchId` and on the branches of `GET /discovery/businesses/:businessId`. | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A5 L3 (§14, owner): new route `GET /subscriptions/:id/cancel-preview`. | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A5 L4 (§14, owner): the notification list, unread count and mark-read routes include `role: "host"` rows for active staff (NEW-339). | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A5 L4 (§14, owner): active staff also read `role: "staff"` rows (NEW-345). | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A5 L5 (§14, owner): `refund_approved` / `refund_rejected` carry `refundRequestId` and `subscriptionId` (NEW-344). | Claude Code (Sonnet 5.5), session 176 |
