@@ -73,6 +73,18 @@ module.exports = (sequelize) => {
         type: DataTypes.STRING(30),
         allowNull: true,
       },
+      // Additive response-only breakdown. Membership discounts currently mean
+      // the joining fee was explicitly waived; persisting the amount in the
+      // existing discount column keeps totals correct without a schema change.
+      lineItems: {
+        type: DataTypes.VIRTUAL,
+        get() {
+          const amount = Number(this.getDataValue('discountAmount') || 0);
+          return this.getDataValue('invoiceType') === 'MEMBERSHIP' && amount > 0
+            ? [{ type: 'DISCOUNT', label: 'Joining fee waived', amount: amount.toFixed(2) }]
+            : [];
+        },
+      },
     },
     {
       tableName: 'invoices',

@@ -363,6 +363,9 @@ const enrollMember = async (req, res, next) => {
     // before); REQUEST tier files an approval request (202); no tier is a 403.
     const { branchId } = req.body;
     if (!branchId) throw createError('A branch is required to enrol a member', 400);
+    if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
+      throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+    }
 
     const accessService = require('../services/access.service');
     const approvalService = require('../services/approval.service');

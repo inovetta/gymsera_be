@@ -1510,6 +1510,9 @@ const lookupBranchMember = async (req, res, next) => {
 const createBranchMember = async (req, res, next) => {
   try {
     const { branchId } = req.params;
+    if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
+      throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+    }
     const result = await gymService.enrollMember(
       req.tenantDb,
       req.user.organizationId,

@@ -134,7 +134,7 @@ const _resolveBySubscriptionId = async (subscriptionId, userId) => {
  * plan price + security fee + joining fee (waived when the member already had
  * a non-pending membership at this branch). The client never sends a price.
  */
-const priceFirstPayment = async (models, plan, userId, branchId) => {
+const priceFirstPayment = async (models, plan, userId, branchId, { waiveJoiningFee = false } = {}) => {
   const hasPreviousSubscription = await models.MemberSubscription.findOne({
     where: {
       userId,
@@ -145,9 +145,20 @@ const priceFirstPayment = async (models, plan, userId, branchId) => {
     },
   });
   const subtotalMinor = toMinorUnits(plan.price);
-  const joiningMinor = hasPreviousSubscription ? 0 : toMinorUnits(plan.joiningFee || 0);
+  const planJoiningMinor = toMinorUnits(plan.joiningFee || 0);
+  const isNewMember = !hasPreviousSubscription;
+  const joiningFeeWaived = isNewMember && waiveJoiningFee === true && planJoiningMinor > 0;
+  const joiningMinor = hasPreviousSubscription || joiningFeeWaived ? 0 : planJoiningMinor;
   const securityMinor = toMinorUnits(plan.securityFee || 0);
-  return { subtotalMinor, joiningMinor, securityMinor, totalAmountMinor: subtotalMinor + joiningMinor + securityMinor };
+  return {
+    subtotalMinor,
+    joiningMinor,
+    securityMinor,
+    totalAmountMinor: subtotalMinor + joiningMinor + securityMinor,
+    isNewMember,
+    joiningFeeWaived,
+    waivedJoiningMinor: joiningFeeWaived ? planJoiningMinor : 0,
+  };
 };
 
 /**
@@ -844,7 +855,7 @@ const getForStaff = async (tenantDb, subscriptionId) => {
 };
 
 // ── Preview: dry-run date + price calculation without DB commit ───────────────
-const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, branchId }) => {
+const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, branchId, userId, waiveJoiningFee = false }) => {
   const { MembershipPlan, Branch } = tenantDb.models;
 
   const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
@@ -856,10 +867,8 @@ const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, bra
     || require('./ledger.service').computeBusinessDate(new Date(), branch ? branch.timezone : undefined);
   const endDate = _calcEndDate(start, plan.durationType, plan.durationValue);
 
-  const priceMinor = toMinorUnits(plan.price);
-  const joiningMinor = toMinorUnits(plan.joiningFee || 0);
-  const securityMinor = toMinorUnits(plan.securityFee || 0);
-  const totalMinor = priceMinor + joiningMinor + securityMinor;
+  const priced = await priceFirstPayment(tenantDb.models, plan, userId || null, branchId || null, { waiveJoiningFee });
+  const { subtotalMinor: priceMinor, joiningMinor, securityMinor, totalAmountMinor: totalMinor } = priced;
 
   return {
     plan: { id: plan.id, name: plan.name, durationType: plan.durationType, durationValue: plan.durationValue },
@@ -868,7 +877,10 @@ const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, bra
     price: toMajorUnitsNumber(priceMinor),
     joiningFee: toMajorUnitsNumber(joiningMinor),
     securityFee: toMajorUnitsNumber(securityMinor),
+    total: toMajorUnitsNumber(totalMinor),
     totalPrice: toMajorUnitsNumber(totalMinor),
+    isNewMember: priced.isNewMember,
+    joiningFeeWaived: priced.joiningFeeWaived,
     autoRenew: autoRenew ?? false,
   };
 };

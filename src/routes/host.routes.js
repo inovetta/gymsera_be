@@ -16,6 +16,7 @@ const idempotency = require('../middleware/idempotency');
 const gymsValidators = require('../validators/gyms.validator');
 const validate = require('../middleware/validate');
 const upload = require('../middleware/upload');
+const subscriptionsValidators = require('../validators/subscriptions.validator');
 const STAGING_IMAGES_PER_REQUEST = 5; // NEW-317, = MAX_BRANCH_PHOTOS
 
 const router = Router();
@@ -251,7 +252,7 @@ router.delete(
 // Branch-scoped endpoints for Branch Detail screen tabs
 router.get('/branches/:branchId/dashboard', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('dashboard.view'), hostController.getBranchDashboard);
 router.get('/branches/:branchId/members/lookup', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.view'), hostController.lookupBranchMember);
-router.post('/branches/:branchId/members', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.create'), validate.allowBody(['email', 'fullName', 'phone', 'planId', 'startDate', 'notes', 'paymentMethod']), hostController.createBranchMember);
+router.post('/branches/:branchId/members', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.create'), validate.strict(subscriptionsValidators.manualJoiningFeeFields, { allow: ['email', 'fullName', 'phone', 'planId', 'startDate', 'notes', 'paymentMethod', 'waiveJoiningFee'] }), hostController.createBranchMember);
 router.get('/branches/:branchId/members', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.view'), hostController.getBranchMembers);
 router.get('/branches/:branchId/checkins', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('checkins.view'), hostController.getBranchCheckins);
 router.get('/branches/:branchId/announcements', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('announcements.view'), hostController.getBranchAnnouncements);

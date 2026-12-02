@@ -13,7 +13,7 @@ const { getNextInvoiceNumber } = require('./invoice-sequence.service');
 
 const _createInvoice = async (
   models,
-  { userId, payment, subscription, plan, createdBy, createdByRole, branchId },
+  { userId, payment, subscription, plan, createdBy, createdByRole, branchId, waivedJoiningMinor = 0 },
   transaction = null
 ) => {
   const { Invoice } = models;
@@ -42,7 +42,7 @@ const _createInvoice = async (
       referenceEntityId: subscription.id,
       branchId: branchId || subscription?.branchId || payment?.branchId || null,
       subtotal: fromMinorUnits(subtotalMinor),
-      discountAmount: '0.00',
+      discountAmount: fromMinorUnits(waivedJoiningMinor),
       taxAmount: '0.00',
       totalAmount: fromMinorUnits(totalAmountMinor),
       dueDate,
@@ -423,7 +423,7 @@ const _assertBranchTakesPayments = (branch) => {
   }
 };
 
-const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waiveJoiningFee = false) => {
+const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waiveJoiningFee = false, auditContext = {}) => {
   const { Payment, Invoice, MemberSubscription, MembershipPlan } = tenantDb.models;
 
   const payment = await Payment.findByPk(paymentId);
@@ -442,13 +442,41 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   let finalAmountMinor = toMinorUnits(payment.amount);
+  let waivedJoiningMinor = 0;
+  let membershipPrice = null;
+  let membershipSubscription = null;
+  let membershipPlan = null;
+  if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+    membershipSubscription = await MemberSubscription.findByPk(payment.referenceEntityId);
+    membershipPlan = membershipSubscription
+      ? await MembershipPlan.findByPk(membershipSubscription.membershipPlanId)
+      : null;
+    // A few isolated unit tests intentionally stub only findByPk. Production
+    // models always have findOne; the additive response fields may be omitted
+    // from those narrow stubs without changing the verify mutation they test.
+    if (membershipSubscription && membershipPlan && typeof MemberSubscription.findOne === 'function') {
+      membershipPrice = await require('./subscription.service').priceFirstPayment(
+        tenantDb.models,
+        membershipPlan,
+        membershipSubscription.userId,
+        membershipSubscription.branchId,
+        { waiveJoiningFee: waiveJoiningFee === true || waiveJoiningFee === 'true' }
+      );
+    }
+  }
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP' && (waiveJoiningFee === true || waiveJoiningFee === 'true')) {
-    const subscription = await MemberSubscription.findByPk(payment.referenceEntityId);
-    if (subscription) {
-      const plan = await MembershipPlan.findByPk(subscription.membershipPlanId);
-      const joiningFeeMinor = toMinorUnits(plan?.joiningFee || 0);
-      if (joiningFeeMinor > 0) {
-        finalAmountMinor = Math.max(0, finalAmountMinor - joiningFeeMinor);
+    if (membershipSubscription) {
+      const joiningFeeMinor = toMinorUnits(membershipPlan?.joiningFee || 0);
+      if (membershipPlan && joiningFeeMinor > 0) {
+        // Subtract only the joining fee actually present in this payment. A
+        // returning member's payment already excludes it, and a previously
+        // reduced staff payment must never be waived twice.
+        const includedJoiningMinor = Math.max(
+          0,
+          finalAmountMinor - toMinorUnits(membershipPlan.price) - toMinorUnits(membershipPlan.securityFee || 0)
+        );
+        waivedJoiningMinor = Math.min(joiningFeeMinor, includedJoiningMinor);
+        finalAmountMinor -= waivedJoiningMinor;
       }
     }
   }
@@ -500,7 +528,12 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
 
   if (payment.referenceEntityId) {
     const [invoicesUpdated] = await Invoice.update(
-      { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount },
+      {
+        status: InvoiceStatus.PAID,
+        paidAt: new Date(),
+        totalAmount: finalAmount,
+        ...(waivedJoiningMinor > 0 ? { discountAmount: fromMinorUnits(waivedJoiningMinor) } : {}),
+      },
       { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED } }
     );
 
@@ -525,6 +558,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
               createdBy: verifiedByUserId,
               createdByRole: 'HOST',
               branchId: payment.branchId || subscription.branchId,
+              waivedJoiningMinor,
             });
           }
         }
@@ -545,6 +579,33 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change.planId);
       }
     }
+  }
+
+  if (waivedJoiningMinor > 0) {
+    await require('./audit.service').record(
+      {
+        tenantDb,
+        userId: verifiedByUserId,
+        roleKey: auditContext.roleKey || auditContext.actorRole || null,
+        branchId: payment.branchId,
+        req: auditContext.req,
+      },
+      {
+        action: 'payments.waive_joining_fee',
+        targetType: 'Payment',
+        targetId: payment.id,
+        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: finalAmount },
+      }
+    );
+  }
+
+  if (membershipPrice) {
+      payment.setDataValue('price', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.subtotalMinor));
+      payment.setDataValue('joiningFee', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.joiningMinor));
+      payment.setDataValue('securityFee', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.securityMinor));
+      payment.setDataValue('total', require('../utils/money.utils').toMajorUnitsNumber(finalAmountMinor));
+      payment.setDataValue('isNewMember', membershipPrice.isNewMember);
+      payment.setDataValue('joiningFeeWaived', waivedJoiningMinor > 0);
   }
 
   // Create unified in-app notifications
@@ -679,7 +740,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     // Permission already checked by the controller (payments.verify on this
     // payment's own branch) — it needs the branch to resolve that, which is why
     // the check lives there instead of here.
-    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee);
+    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole });
 
   } else if (action === 'reject') {
     const rejectableStatuses = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];

@@ -29,6 +29,12 @@ register({
     if (!payload.planId) {
       throw createError('A membership plan is required', 400);
     }
+    if (payload.waiveJoiningFee !== undefined && typeof payload.waiveJoiningFee !== 'boolean') {
+      throw createError('waiveJoiningFee must be true or false', 422, 'validation_error');
+    }
+    if (payload.waiveJoiningFee === true && !ctx.grants.has('payments.waive_joining_fee')) {
+      throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+    }
 
     // Re-checked at approval time: the plan may have been archived between the
     // request and the decision. `enrollMember` itself re-derives this same plan,

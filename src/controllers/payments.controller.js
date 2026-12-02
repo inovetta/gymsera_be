@@ -145,6 +145,10 @@ const verifyOrReject = async (req, res, next) => {
     if (!allowed) {
       throw createError('Payment not found', 404);
     }
+    if (req.body.action === 'verify' && req.body.waiveJoiningFee === true
+      && !(await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'))) {
+      throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+    }
 
     const payment = await paymentService.verifyOrRejectPayment(
       req.tenantDb,

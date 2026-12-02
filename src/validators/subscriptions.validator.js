@@ -110,4 +110,25 @@ const refundPolicy = [
   body('refundWindowDays').optional({ values: 'null' }).isInt({ min: 1, max: 3650 }).toInt().withMessage('refundWindowDays must be 1 to 3650, or empty for no limit'),
 ];
 
-module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, changePlan, staffCancel, refundRequest, decideRefund, refundPolicy };
+const manualJoiningFeeFields = [
+  body('waiveJoiningFee').optional().isBoolean({ strict: true }).withMessage('waiveJoiningFee must be true or false'),
+];
+
+const staffPreview = [
+  body('planId').notEmpty().isUUID(4).withMessage('planId must be a valid UUID'),
+  body('branchId').optional({ values: 'null' }).isUUID(4).withMessage('branchId must be a valid UUID'),
+  body('userId').optional({ values: 'null' }).isUUID(4).withMessage('userId must be a valid UUID'),
+  body('startDate').optional().isISO8601({ strict: true }).withMessage('startDate must be a valid ISO date'),
+  body('autoRenew').optional().isBoolean({ strict: true }).withMessage('autoRenew must be true or false'),
+  ...manualJoiningFeeFields,
+];
+
+const staffCreate = [
+  body('userId').notEmpty().isUUID(4).withMessage('userId must be a valid UUID'),
+  body('planId').notEmpty().isUUID(4).withMessage('planId must be a valid UUID'),
+  body('branchId').notEmpty().isUUID(4).withMessage('branchId must be a valid UUID'),
+  body('startDate').optional().isISO8601({ strict: true }).withMessage('startDate must be a valid ISO date'),
+  ...manualJoiningFeeFields,
+];
+
+module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, changePlan, staffCancel, refundRequest, decideRefund, refundPolicy, manualJoiningFeeFields, staffPreview, staffCreate };

@@ -1675,6 +1675,28 @@ On `POST /host/businesses`, `POST /host/branches`, `PATCH /organizations/:organi
 (`visitLimit` < 1, others < 0) takes the default. `durationValue` counts units of `durationType` (`QUARTERLY` 1 is
 3 months, `YEARLY` 1 is 1 year).
 
+## 18. Amendment A9 (2026-12-02: host operations round 2)
+
+Where this section and an earlier section differ, this section wins. Server branch `feat/host-ops-round2`; spec §13 NEW-355 to NEW-359.
+
+### N1. Manual enrollment joining fee and waiver (NEW-355, R-125)
+
+One server rule applies to traveller checkout and every manual staff/host path: `joiningFee` is charged only when the member has no earlier subscription at that branch whose status is other than `PENDING`. An earlier `ACTIVE`, `FROZEN`, `EXPIRED` or `CANCELLED` row makes it zero.
+
+These bodies accept optional boolean `waiveJoiningFee` (unknown fields remain refused):
+
+- `POST /subscriptions/staff`
+- `POST /subscriptions/preview` (also optional `userId` for the returning-member check)
+- the `members.create` command payload, including `POST /organizations/me/members/enroll` and `POST /host/branches/:branchId/members`
+
+`true` requires `payments.waive_joining_fee` at the branch. It is on by default for OWNER and ORG_ADMIN, off for every other preset, and grantable per role in Team & Access. Without it: 403 `permission_denied`; absent / false is unchanged. `POST /payments/:paymentId/action` with `{ action: "verify", waiveJoiningFee: true }` uses the same permission.
+
+Preview and manual/payment results add these server-computed fields (existing fields stay):
+
+`{ price, joiningFee, securityFee, total, isNewMember, joiningFeeWaived }`.
+
+`joiningFeeWaived` is true only when an explicit permitted waiver removed a positive amount; it is false when a returning member owes no joining fee by rule. The stored payment amount, invoice total and revenue all use `total`. An explicit waiver is stored as the invoice `discountAmount`; invoice `lineItems` includes `{ type: "DISCOUNT", label: "Joining fee waived", amount }`. Audit action `payments.waive_joining_fee` records the actor, waived amount and final payment amount.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1705,3 +1727,4 @@ On `POST /host/businesses`, `POST /host/branches`, `PATCH /organizations/:organi
 | 2026-12-02 | A6 M3 (§15, R-124): `error.details` of a request-validation 422 is `[{ field, message, code? }]` (was `{ errors }`) (NEW-353). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A8 (§16): `isVerified` on `GET /organizations/me/members` (NEW-404). | Claude Code (Sonnet 5.5), Agent C |
 | 2026-12-02 | A7 (§17): every `packages[]` plan field reaches the plan built (NEW-370). | Claude Code (Sonnet 5.5), Agent B |
+| 2026-12-02 | A9 N1 (§18): one-time joining fee on manual enrollment; permissioned waiver, reduced payment/invoice/revenue and audit (NEW-355, R-125). | Codex (GPT-5), Agent A |

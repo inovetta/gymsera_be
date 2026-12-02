@@ -153,6 +153,9 @@ const getForStaff = async (req, res, next) => {
 // ── POST /subscriptions/preview — dry-run calculation ─────────────────────────
 const preview = async (req, res, next) => {
   try {
+    if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, req.body.branchId || req.branchId, 'payments.waive_joining_fee'))) {
+      throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+    }
     const result = await subscriptionService.previewSubscription(req.tenantDb, { branchId: req.branchId, ...req.body });
     return sendSuccess(res, result, 'Preview calculated');
   } catch (err) {
@@ -251,13 +254,16 @@ const upgradeSubscription = async (req, res, next) => {
 // ── POST /subscriptions/staff ─────────────────────────────────────────────────
 const createStaffSubscription = async (req, res, next) => {
   try {
-    const { userId, planId, branchId, startDate, notes, paymentMethod } = req.body;
+    const { userId, planId, branchId, startDate, notes, paymentMethod, waiveJoiningFee } = req.body;
     const { User } = require('../models/platform');
     const gymService = require('../services/gym.service');
     const { createError } = require('../utils/response.utils');
 
     const user = await User.findByPk(userId);
     if (!user) return next(createError('User not found', 404));
+    if (waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
+      throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+    }
 
     const result = await gymService.enrollMember(
       req.tenantDb,
@@ -271,6 +277,7 @@ const createStaffSubscription = async (req, res, next) => {
         startDate,
         notes,
         paymentMethod,
+        waiveJoiningFee,
       },
       req.user
     );

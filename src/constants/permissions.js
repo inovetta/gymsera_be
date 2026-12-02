@@ -294,6 +294,13 @@ const CATALOGUE = [
         note: 'At REQUEST tier the cash lands in the collection box pending verification.',
       },
       { key: 'payments.verify', label: 'Verify a payment', tiers: ['A', 'A', 'A', 'x', 'x', 'x', 'x'] },
+      {
+        key: 'payments.waive_joining_fee',
+        label: 'Waive joining fee',
+        dangerous: true,
+        tiers: ['D', 'D', 'x', 'x', 'x', 'x', 'x'],
+        note: 'Removes money from a membership charge. Every use is audited.',
+      },
       { key: 'payments.refund', label: 'Issue a refund', approvable: true, dangerous: true, tiers: ['D', 'D', 'R', 'x', 'x', 'x', 'x'] },
       { key: 'payments.collection_box.view', label: 'View the collection box', tiers: ['F', 'F', 'F', 'V', 'V', 'x', 'x'] },
       {

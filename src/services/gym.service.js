@@ -1844,7 +1844,7 @@ const searchMember = async (email) => {
  *   the member. The subscription likewise stays PENDING until that verify,
  *   the same as any other collected-not-yet-verified payment in this app.
  */
-const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, notes, paymentMethod }, enroller = { role: 'GYM_HOST' }, collection = null) => {
+const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, notes, paymentMethod, waiveJoiningFee = false }, enroller = { role: 'GYM_HOST' }, collection = null) => {
   const { MemberSubscription, MembershipPlan, MemberProfile } = tenantDb.models;
   const enrollerRole = typeof enroller === 'string' ? enroller : (enroller?.role || 'GYM_HOST');
   const enrollerId = typeof enroller === 'object' && enroller !== null
@@ -1877,6 +1877,16 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   // GLB-01: "today" is the branch's today, not the server's.
   const { computeBusinessDate } = require('./ledger.service');
   const today = computeBusinessDate(new Date(), branch.timezone);
+  // NEW-355: the traveller and manual paths share exactly one rule. Price this
+  // before a superseded PENDING row is cancelled below; pending never counts as
+  // an earlier membership merely because this request cancels it.
+  const priced = await require('./subscription.service').priceFirstPayment(
+    tenantDb.models,
+    plan,
+    user.id,
+    branchId,
+    { waiveJoiningFee }
+  );
   const existing = await MemberSubscription.findOne({
     where: { userId: user.id, branchId, status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.PENDING] },
     order: [['createdAt', 'DESC']],
@@ -1979,8 +1989,8 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const { Payment, Invoice } = tenantDb.models;
   // Integer minor units, never float sums (PAY-02, FLOW-08).
   const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
-  const subtotalMinor = toMinorUnits(plan.price);
-  const totalAmountMinor = subtotalMinor + toMinorUnits(plan.joiningFee || 0) + toMinorUnits(plan.securityFee || 0);
+  const subtotalMinor = priced.subtotalMinor;
+  const totalAmountMinor = priced.totalAmountMinor;
   const subtotal = fromMinorUnits(subtotalMinor);
   const totalAmount = fromMinorUnits(totalAmountMinor);
 
@@ -2020,7 +2030,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     referenceEntityId: subscription.id,
     branchId,
     subtotal,
-    discountAmount: 0,
+    discountAmount: fromMinorUnits(priced.waivedJoiningMinor),
     taxAmount: 0,
     totalAmount,
     dueDate: today,
@@ -2030,7 +2040,31 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     createdByRole: recordCreatedByRole,
   });
 
-  return { user, subscription, userCreated, payment, invoice };
+  if (priced.joiningFeeWaived) {
+    await require('./audit.service').record(
+      { tenantDb, userId: enrollerId, roleKey: recordCreatedByRole, branchId },
+      {
+        action: 'payments.waive_joining_fee',
+        targetType: 'Payment',
+        targetId: payment.id,
+        after: { waivedAmount: fromMinorUnits(priced.waivedJoiningMinor), paymentAmount: totalAmount },
+      }
+    );
+  }
+
+  return {
+    user,
+    subscription,
+    userCreated,
+    payment,
+    invoice,
+    price: require('../utils/money.utils').toMajorUnitsNumber(priced.subtotalMinor),
+    joiningFee: require('../utils/money.utils').toMajorUnitsNumber(priced.joiningMinor),
+    securityFee: require('../utils/money.utils').toMajorUnitsNumber(priced.securityMinor),
+    total: require('../utils/money.utils').toMajorUnitsNumber(priced.totalAmountMinor),
+    isNewMember: priced.isNewMember,
+    joiningFeeWaived: priced.joiningFeeWaived,
+  };
 };
 
 /**
