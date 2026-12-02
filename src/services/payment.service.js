@@ -161,6 +161,44 @@ const expireStalePendingPayments = async (tenantDb, { now = new Date(), batchSiz
   return result;
 };
 
+/**
+ * NEW-364 (R-127): a payment on a PENDING membership is what activates it, so it may not be below the
+ * preview total (priceFirstPayment). `waiveJoiningFee` (permission checked by the caller) lowers that
+ * total by the joining fee. Payments on any other membership are not priced here.
+ * → the joining fee actually left uncollected, in minor units.
+ */
+const _assertPendingMembershipAmount = async (tenantDb, data) => {
+  if ((data.paymentFor || 'MEMBERSHIP') !== 'MEMBERSHIP' || !data.referenceEntityId) return 0;
+  const { MemberSubscription, MembershipPlan } = tenantDb.models;
+  const sub = await MemberSubscription.findByPk(data.referenceEntityId);
+  if (!sub || sub.status !== 'PENDING') return 0;
+  const plan = await MembershipPlan.findByPk(sub.membershipPlanId);
+  if (!plan) return 0;
+
+  const priced = await require('./subscription.service').priceFirstPayment(
+    tenantDb.models, plan, sub.userId, sub.branchId, { waiveJoiningFee: data.waiveJoiningFee === true }
+  );
+  const amountMinor = toMinorUnits(data.amount);
+  if (amountMinor < priced.totalAmountMinor) {
+    const { toMajorUnitsNumber } = require('../utils/money.utils');
+    const err = createError(
+      `The amount is below the ${fromMinorUnits(priced.totalAmountMinor)} due for this membership`,
+      422,
+      'amount_below_expected'
+    );
+    err.details = {
+      expectedAmount: toMajorUnitsNumber(priced.totalAmountMinor),
+      price: toMajorUnitsNumber(priced.subtotalMinor),
+      joiningFee: toMajorUnitsNumber(priced.joiningMinor),
+      securityFee: toMajorUnitsNumber(priced.securityMinor),
+      joiningFeeWaived: priced.joiningFeeWaived,
+    };
+    throw err;
+  }
+  const fullMinor = priced.totalAmountMinor + priced.waivedJoiningMinor;
+  return Math.min(priced.waivedJoiningMinor, Math.max(0, fullMinor - amountMinor));
+};
+
 // ── POST /payments ─────────────────────────────────────────────────────────────
 /**
  * Record a payment.
@@ -206,6 +244,8 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       assertBranchNotBillingLocked(branch);
     }
   }
+
+  const waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data);
 
   const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, data.branchId);
   const isTest = data.method === 'TEST' && process.env.NODE_ENV !== 'production';
@@ -284,6 +324,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
               createdBy: staffUserId,
               createdByRole: resolvedRole,
               branchId: data.branchId || subscription.branchId,
+              waivedJoiningMinor,
             },
             tx
           );
@@ -298,6 +339,18 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   });
 
   if (data.branchId) ledgerService.notifyLedgerUpdated(tenantDb.organizationId, data.branchId, businessDate);
+
+  if (waivedJoiningMinor > 0) {
+    await require('./audit.service').record(
+      { tenantDb, userId: staffUserId, roleKey: resolvedRole, branchId: data.branchId },
+      {
+        action: 'payments.waive_joining_fee',
+        targetType: 'Payment',
+        targetId: payment.id,
+        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(payment.amount)) },
+      }
+    );
+  }
 
   if (!autoComplete) {
     try {

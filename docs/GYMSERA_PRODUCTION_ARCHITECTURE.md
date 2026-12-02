@@ -4839,6 +4839,13 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 
 **Round 2b related tests (local MySQL 5.7):** 94 files, 1292 / 1296; the 4 are `new-336` (`JWT_SECRET is not set` in this shell, the same on `origin/main`), 4 / 4 with a throwaway secret. Full suite not run (CI).
 
+**NEW-364, FIXED (round 2c, R-127): `POST /payments` could activate a pending membership for any amount.**
+- **Root cause:** `payment.service.js#recordPayment` stored `data.amount` unchecked.
+- **Pattern reused:** `subscription.service.js#priceFirstPayment` (the preview's function), the NEW-355 waiver permission, invoice discount and audit.
+- **Fix:** when `referenceEntityId` is a `PENDING` membership (`paymentFor` `MEMBERSHIP` or left out), an amount below the total is 422 `amount_below_expected`. `waiveJoiningFee: true` needs `payments.waive_joining_fee` (403 `permission_denied`), lowers the minimum by the joining fee and is audited; payment, invoice and revenue hold the amount sent. Other memberships (renewals) are not checked. Flow-by-flow list: contract A10 P7.
+- **Regression / result:** `tests/regression/new-364-pending-membership-amount.test.js` (8): 6 red before, 8 / 8 after.
+- **Not changed:** a payment already stored `PENDING` at a low amount is not re-priced when it is verified; a payment whose `userId` differs from the membership's is still accepted (priced for the membership's member).
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

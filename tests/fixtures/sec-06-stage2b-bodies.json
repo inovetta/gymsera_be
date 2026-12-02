@@ -442,7 +442,8 @@
     "paymentFor",
     "referenceEntityId",
     "shift",
-    "userId"
+    "userId",
+    "waiveJoiningFee"
    ],
    "clientKeys": [
     "amount",

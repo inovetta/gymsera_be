@@ -39,6 +39,8 @@ const recordPayment = [
   body('notes')
     .optional({ nullable: true })
     .isString().isLength({ max: 500 }),
+  // NEW-364: lets a pending membership be paid without its joining fee.
+  body('waiveJoiningFee').optional().isBoolean({ strict: true }).withMessage('waiveJoiningFee must be true or false'),
 ];
 
 // ── GET /payments ──────────────────────────────────────────────────────────────

@@ -28,6 +28,9 @@ const recordPayment = async (req, res, next) => {
         branchId ? 403 : 400
       );
     }
+    if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
+      throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+    }
     const isDirect = await hasDirectBranchAccess(req, branchId, 'payments.record');
 
     // The resolved branchId (subscription fallback included) must actually reach
