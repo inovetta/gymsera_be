@@ -4789,7 +4789,7 @@ CMS branch `feat/host-ops-round2` (from `origin/main` `81d7b6f`; first commit `2
 | NEW-406 `09fa76e`, `ee3c5c4` | Staff could not set a member's photo in the CMS; attendance showed initials only. Members list, member detail and subscriptions already showed photos (NOT REPRODUCED there) | Add / Change photo on the member page: `POST /host/branches/:branchId/members/:memberUserId/photo` (field `image`, JPEG / PNG / WebP, 10 MB) at a branch the member subscribes at where `members.update` is held; the unused `/users/:id/profile-image` client call is removed; attendance renders the row's `user` (A9 N3) | `new-406-member-photo`, `new-406-attendance-member` |
 | NEW-407 `794baa4` | No amount shown in Add Member or when approving; no waiver; Record Payment added `price + joiningFee + securityFee` in the browser | Breakdown from `POST /subscriptions/preview` (`userId`, `waiveJoiningFee`); "New member" line and Waive switch (`payments.waive_joining_fee`) only when the API says `isNewMember`; Record Payment sends the preview total | `new-407-joining-fee` (new components: the file does not load on the old code) |
 | NEW-408 `f06d60a`, `ee3c5c4` | No start date when approving a member's request | Optional date for `subscriptions.set_start_date`, sent only as `startDate` on `POST /payments/:id/action` `verify`; today to +30 days in the branch timezone (A9 N2). Activate without payment sends none | `new-408-start-date` |
-| NEW-409 `639a6c4` | Attendance check-in / check-out times were always "—": the API sends `checkInAt` / `checkOutAt`, the CMS read `checkInTime` / `checkOutTime` | Mapped in `lib/api/attendance.ts` | `new-409-attendance-times` (fails on the old code) |
+| NEW-409 `639a6c4`, `a9b8d59` | Attendance check-in / check-out times were always "—": the API sends `checkInAt` / `checkOutAt`, the CMS read `checkInTime` / `checkOutTime` | The three attendance tables read `checkInAt` / `checkOutAt` directly (the first fix's renaming layer in `lib/api/attendance.ts` is removed). The Branch column fills from the row's `branch.branchName` (A10 P5) | `new-409-attendance-rows` |
 
 **Role matrix (owner item 4): no CMS change.** Team & access renders `GET /team/meta/permissions`, so new catalogue keys appear when the server adds them.
 
@@ -4797,9 +4797,11 @@ CMS branch `feat/host-ops-round2` (from `origin/main` `81d7b6f`; first commit `2
 
 **Behaviour changes.** Approving a membership payment from the Payments list or the member page now opens a dialog first (it was one click). Record Payment asks the server for the amount, so it fails for a plan the preview refuses (deleted plan). Deleted plans have no menu.
 
-**Expenses: no CMS screen** (owner, round 2b: skip). **Open:** attendance rows carry no branch object, so the web Branch column stays "—" (not part of A9). `members.update` at the "needs approval" tier passes the photo route directly (server behaviour, read in `middleware/can.js`, not run).
+**Expenses: no CMS screen** (owner, round 2b: skip). `members.update` replaces a member photo at once for every holder, with no approval step (A10 P3).
 
 Tests: 48 related files, 253 / 253; `tsc --noEmit` clean; lint adds no warning. Full suite not run (CI). Not checked in a browser or against a running API.
+
+**Activate without payment (`3bf1605`).** The button is hidden without `payments.verify` at the membership's branch (member page and subscription detail), and a 403 `permission_denied` reads "You do not have permission to activate a membership without payment here." The server rule is Agent A's round 2c. Test `activate-without-payment` (5 of 6 fail on the old code).
 
 ### NEW-360 onwards: host operations round 2b, Agent A (2026-12-02)
 
