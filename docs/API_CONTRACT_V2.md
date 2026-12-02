@@ -1589,13 +1589,13 @@ token 401. Read-only. Answer (`data`):
 | `suggestedRefund` | `{ amount: "1234.00", currency: "PKR" }` \| null | the quote's prorated suggestion; null when nothing would be suggested. Not a promise: the member asks after cancelling and the branch decides |
 | `message` | string | one or two English sentences, ready to show |
 
-### L4. Which rows `GET /notifications` covers (NEW-339)
+### L4. Which rows `GET /notifications` covers (NEW-339, NEW-345)
 
 `GET /notifications`, `GET /notifications/unread-count`, `PATCH /notifications/:id/read` and `…/read-all` cover the
-caller's own rows with the role of their account (`traveler`, `host`, `staff` or `admin`) **plus `host` while they are
-active staff in any organization**. An invited team member (account role `MEMBER`) therefore reads `traveler` and
-`host` rows together; a traveller never reads `host` rows; removed or suspended staff stop reading them. Request and
-response shapes are unchanged. Not covered (NEW-340): `role: "staff"` rows for a `MEMBER` account.
+caller's own rows with the role of their account (`traveler`, `host`, `staff` or `admin`) **plus `host` and `staff`
+while they are active staff in any organization**. An invited team member (account role `MEMBER`) therefore reads
+`traveler`, `host` and `staff` rows together; a traveller reads neither `host` nor `staff` rows; removed or suspended
+staff stop reading them. Request and response shapes are unchanged.
 
 ## 9. Change log
 
@@ -1620,3 +1620,4 @@ response shapes are unchanged. Not covered (NEW-340): `role: "staff"` rows for a
 | 2026-12-02 | A5 L2 (§14, owner): `refundPolicy { refundsAllowed, refundWindowDays }` on `GET /discovery/branches/:branchId` and on the branches of `GET /discovery/businesses/:businessId`. | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L3 (§14, owner): new route `GET /subscriptions/:id/cancel-preview`. | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L4 (§14, owner): the notification list, unread count and mark-read routes include `role: "host"` rows for active staff (NEW-339). | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A5 L4 (§14, owner): active staff also read `role: "staff"` rows (NEW-345). | Claude Code (Sonnet 5.5), session 176 |

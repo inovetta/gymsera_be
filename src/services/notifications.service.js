@@ -15,16 +15,15 @@ const mapRole = (backendRole) => {
 };
 
 /**
- * NEW-339: the notification roles a user may read: the one of their account role, plus `host` while they are active
- * staff somewhere. An invited team member's account role stays MEMBER, so the account role alone hid every host
- * notification from them. One platform read (UserOrgIndex, through membershipService); it only widens what a user
- * sees of rows already addressed to them.
+ * NEW-339 / NEW-345: the notification roles a user may read: the one of their account role, plus `host` and `staff`
+ * while they are active staff somewhere. An invited team member's account role stays MEMBER, so the account role
+ * alone hid those notifications from them. One platform read (UserOrgIndex, through membershipService); it only
+ * widens what a user sees of rows already addressed to them.
  */
 const readableRoles = async (userId, backendRole) => {
   const role = mapRole(backendRole);
-  if (role === 'host') return [role];
   const memberships = await require('./membership.service').listUserTenants(userId, { activeOnly: true });
-  return memberships.length > 0 ? [role, 'host'] : [role];
+  return memberships.length > 0 ? [...new Set([role, 'host', 'staff'])] : [role];
 };
 
 /**
