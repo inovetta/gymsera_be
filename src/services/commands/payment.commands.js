@@ -3,6 +3,7 @@
  */
 const { register } = require('./index');
 const { createError } = require('../../utils/response.utils');
+const { assertAtBranch } = require('../../utils/branchAccess.utils');
 const { PaymentStatus } = require('../../constants/payment-status');
 const { toMinorUnits, fromMinorUnits, toMajorUnitsNumber, sumMinor } = require('../../utils/money.utils');
 const { UserGymMembership } = require('../../models/platform');
@@ -140,6 +141,7 @@ register({
     if (!payment) {
       throw createError('Payment not found', 404);
     }
+    assertAtBranch(ctx.branchId, payment.branchId, 'That payment');
 
     if (payment.status === PaymentStatus.REFUNDED) {
       const err = createError('Payment has already been fully refunded', 422);

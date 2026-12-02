@@ -65,19 +65,19 @@ router.use(authenticate, tenantContext);
  *         description: Payment recorded; invoice auto-generated for membership payments
  */
 const idempotency = require('../middleware/idempotency');
-const { hasBranchAccess } = require('../utils/branchAccess.utils');
+const { hasBranchAccess, assertAtBranch } = require('../utils/branchAccess.utils');
 
 const requirePaymentBranchAccess = async (req, _res, next) => {
   try {
+    // NEW-365: a payment against a membership is at that membership's branch, whatever the body says.
     let branchId = req.body?.branchId || null;
-    if (!branchId && req.body?.paymentFor === 'MEMBERSHIP' && req.body?.referenceEntityId) {
-      const { MemberSubscription } = req.tenantDb?.models || {};
-      if (MemberSubscription) {
-        const subscription = await MemberSubscription.findByPk(req.body.referenceEntityId, {
-          attributes: ['id', 'branchId'],
-        });
-        branchId = subscription?.branchId || null;
-      }
+    const { MemberSubscription } = req.tenantDb?.models || {};
+    if (MemberSubscription && typeof req.body?.referenceEntityId === 'string') {
+      const subscription = await MemberSubscription.findByPk(req.body.referenceEntityId, {
+        attributes: ['id', 'branchId'],
+      });
+      assertAtBranch(branchId, subscription?.branchId, 'That membership');
+      branchId = subscription?.branchId || branchId;
     }
     if (!(await hasBranchAccess(req, branchId, 'payments.record'))) {
       const err = new Error(

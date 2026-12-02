@@ -11,14 +11,8 @@ const recordPayment = async (req, res, next) => {
     // The host's own cash-payment screens never send branchId on this call — it's
     // derived from the subscription being paid for, same fallback
     // paymentService.recordPayment already uses when it creates the invoice.
-    let branchId = req.body.branchId || null;
-    if (!branchId && req.body.paymentFor === 'MEMBERSHIP' && req.body.referenceEntityId) {
-      const { MemberSubscription } = req.tenantDb.models;
-      const subscription = await MemberSubscription.findByPk(req.body.referenceEntityId, {
-        attributes: ['id', 'branchId'],
-      });
-      branchId = subscription?.branchId || null;
-    }
+    // Resolved by the route (requirePaymentBranchAccess): the membership's branch when there is one.
+    const branchId = req.resolvedBranchId || null;
 
     if (!(await hasBranchAccess(req, branchId, 'payments.record'))) {
       throw createError(
@@ -103,16 +97,31 @@ const listPayments = async (req, res, next) => {
   }
 };
 
+/**
+ * NEW-365: verifying activates the membership, so a payment filed under another branch than its
+ * membership also needs payments.verify there.
+ */
+const assertMayVerifyMembership = async (req, payment) => {
+  if (!payment.referenceEntityId) return;
+  const { MemberSubscription } = req.tenantDb.models;
+  const subscription = await MemberSubscription?.findByPk(payment.referenceEntityId, { attributes: ['id', 'branchId'] });
+  if (!subscription?.branchId || subscription.branchId === payment.branchId) return;
+  if (!(await hasBranchAccess(req, subscription.branchId, 'payments.verify'))) {
+    throw createError('That membership belongs to another branch', 403, 'permission_denied');
+  }
+};
+
 // ── POST /payments/:id/verify ──────────────────────────────────────────────────
 const verifyPayment = async (req, res, next) => {
   try {
     const { Payment } = req.tenantDb.models;
-    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
+    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'referenceEntityId'] });
     if (!existing) throw createError('Payment not found', 404);
 
     if (!(await hasBranchAccess(req, existing.branchId, 'payments.verify'))) {
       throw createError('Payment not found', 404);
     }
+    await assertMayVerifyMembership(req, existing);
 
     const payment = await paymentService.verifyPayment(
       req.tenantDb,
@@ -133,7 +142,7 @@ const ACTION_PERMISSION = { collect: 'payments.record', verify: 'payments.verify
 const verifyOrReject = async (req, res, next) => {
   try {
     const { Payment } = req.tenantDb.models;
-    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
+    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'referenceEntityId'] });
     if (!existing) throw createError('Payment not found', 404);
 
     const permissionKey = ACTION_PERMISSION[req.body.action];
@@ -151,6 +160,7 @@ const verifyOrReject = async (req, res, next) => {
     if (!allowed) {
       throw createError('Payment not found', 404);
     }
+    if (req.body.action === 'verify') await assertMayVerifyMembership(req, existing);
     if (req.body.action === 'verify' && req.body.waiveJoiningFee === true
       && !(await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');

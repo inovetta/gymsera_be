@@ -4846,6 +4846,14 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 - **Regression / result:** `tests/regression/new-364-pending-membership-amount.test.js` (8): 6 red before, 8 / 8 after.
 - **Not changed:** a payment already stored `PENDING` at a low amount is not re-priced when it is verified; a payment whose `userId` differs from the membership's is still accepted (priced for the membership's member).
 
+**NEW-365, FIXED (round 2c, R-128, security): a permission held at one branch reached another.**
+- **Root cause:** `POST /actions/:actionKey` resolves grants at the request's `branchId`, but `member.commands.js` / `plan.commands.js` / `payout.commands.js` read `payload.branchId`, and `subscriptions.create`, `subscriptions.plan.change`, `payments.refund` and `ledger.close` took a record id without checking its branch. `POST /payments` preferred the body's `branchId` over the membership's. Staff action requests stored any branch or subscription id.
+- **Pattern reused:** the rule `subscriptions.pause` / `cancel` already apply (`requireSubscriptionAtBranch`), as one helper `branchAccess.utils.js#assertAtBranch`.
+- **Fix:** 403 `permission_denied` when the payload's `branchId` or the record is at another branch (checked at the request and again at approval); `POST /payments` takes the membership's branch and refuses a different `branchId`; verifying a payment filed under another branch also needs `payments.verify` at the membership's branch; staff action requests are checked when sent and when approved (this also stops an approval reaching another gym's subscription).
+- **Routes checked, already safe:** `POST /organizations/me/members/enroll`, `/host/branches/:branchId/members` (URL branch), `/subscriptions/staff/:id/freeze|cancel`, refund decisions, `members.update`, `expenses.create`, `announcements.create`, `schedule.class.create`, `ledger.verify`.
+- **Regression / result:** `tests/regression/new-365-cross-branch-actions.test.js` (15).
+- **Not changed:** a plan of another branch can still be named when enrolling at one's own (the membership is at the caller's branch, priced by that plan); `/payments/collection-action` skips the branch check for a payment with no branch (it only marks it collected).
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
