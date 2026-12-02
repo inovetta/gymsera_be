@@ -4621,6 +4621,40 @@ Branch `fix/new-370-branch-plan-fields` from `origin/main` `83a49aa`. App side o
 - **Result:** with 6 related files, 39 / 39 (two runs). Full suite not run (CI). Local runs need `DISABLE_REDIS=true` or one fixed `TENANT_CONN_ENCRYPTION_KEY`, else cached tenant connections answer `bad decrypt`.
 - **Existing data is not repaired.** Plans built before this fix keep joining fee 0, security fee 0, no visit limit, 0 freeze days and not-trial. A held first business not yet approved is built correctly after deploy.
 
+### NEW-371 to NEW-374: app, host ops round 1 (owner, 2026-12-02, Agent B)
+
+App branch `fix/host-ops-round1` (gyms_era) from `origin/master` `a53f6b1`, pushed, no PR. Server contract read: amendment A6 on `feat/verify-notify-validation-details` `24edc5e` (the prompt named `fix/host-ops-round1`, which does not exist on the server).
+
+**NEW-371, FIXED: Become a Host / Add Business / Add Branch sent the wrong plan duration.**
+- **Issue:** a daily plan was sent as `MONTHLY`, weekly always as 1, quarterly as `QUARTERLY` x 3 (9 months), yearly as `YEARLY` x 12 (12 years).
+- **Root cause:** `plan_format.dart` matched the type by substring (`'DAILY'` does not contain `'DAY'`) and fixed `durationValue`; `business-date.utils.js` `addPlanDuration` multiplies by it.
+- **Pattern reused:** `formatPlansForApi`.
+- **Fix:** the type and value typed are sent; a label with no value is one of its unit.
+- **Regression test:** `new_371_wizard_plan_fields_test.dart` (7). Old code: 5 red; `MONTHLY` and the fee round trip are guards.
+- **Existing data is not repaired** (see below).
+
+**NEW-372, FIXED: the two plan editors lost or changed fields.**
+- **Root cause:** `create_or_edit_plan_dialog.dart` read fees as `tryParse ?? 0` with no validator ("1,000" saved 0) and reopened amounts with `toStringAsFixed(0)`; `membership_plans_repository.dart` never sent a cleared visit limit; `package_editor_screen.dart` saved `durationValue: 1`, never sent its "Public Visibility" switch (so new packages were hidden while it showed on) and had no Quarterly item.
+- **Fix:** validators on fee / limit / freeze fields (`plan_fields.dart`), decimals kept, `visitLimit: null` when emptied, duration value kept while the type is, switch saved as `isPublic`, Quarterly added, save errors through `saveErrorText`.
+- **Regression test:** `new_372_plan_edit_screens_test.dart` (10). All red on the old code.
+- **Seen, not changed:** the package editor has no joining / security fee or freeze fields (PATCH keeps them); it writes three invented feature lines into a plan with no description; its price is labelled `$` in every currency; the wizard's plan list passes no currency.
+
+**NEW-373, FIXED: `business_verified` / `business_unverified` showed no banner.**
+- **Root cause:** `host_live_refresh.dart` `kHostBannerTypes` did not name them (the `business_updated` event already refreshed).
+- **Fix:** both types, with fallback titles. **Test:** `new_373_verified_badge_notifications_test.dart` (2, both red).
+
+**NEW-374, FIXED: a refused request did not name the failed fields.**
+- **Root cause:** `error_interceptor.dart` never read `error.details` for a validation 422.
+- **Pattern reused:** `ErrorInterceptor`, `saveErrorText`.
+- **Fix:** `field_errors.dart` reads the A6 list, the older `{ errors }` and `{ fields }`; "Label: message", no label when the message already names it; without `error.details` the text is as before.
+- **Test:** `new_374_validation_field_names_test.dart` (5). Old code: 4 red.
+
+**Test run (app).** The 4 new files (23; 18 red before the fixes) and the 69 related files: 496 / 496. Analyzer output on the changed files is unchanged (8 earlier notes). Full suite and a device check not done.
+
+**Plans already stored wrongly (owner).** NEW-370 / NEW-371 do not repair rows. Per tenant database, to find plans to check:
+`SELECT id, name, durationType, durationValue, joiningFee, securityFee, visitLimit, freezeLimitDays, isTrial FROM membership_plans WHERE (durationType = 'QUARTERLY' AND durationValue = 3) OR (durationType = 'YEARLY' AND durationValue = 12);`
+(column names not checked against the live schema; read only). A wrongly `MONTHLY` daily plan cannot be told from a real monthly one. Subscriptions already sold keep their end dates. A Become a Host draft saved by an older build holds the old values: reopen each plan and check it.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

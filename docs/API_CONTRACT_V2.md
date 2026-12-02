@@ -1603,6 +1603,18 @@ staff stop reading them. Request and response shapes are unchanged.
 `metadataJson: { refundRequestId, subscriptionId }`, on the row, the socket events and push `data`. `event` is the
 `type`; there is no deep link.
 
+## 17. Amendment A7 (2026-12-02: every plan field of `packages[]`)
+
+Server: `fix/new-370-branch-plan-fields`; spec §13 NEW-370.
+
+On `POST /host/businesses`, `POST /host/branches`, `PATCH /organizations/:organizationId/first-business` and
+`/host/businesses/:businessId/first-branch` (built at business approval), each `packages[]` item may carry
+`name`, `price`, `description`, `durationType`, `durationValue`, `joiningFee`, `securityFee`, `visitLimit`,
+`freezeLimitDays`, `isTrial`, `isPublic`, and the plan built keeps all of them. Before, `joiningFee`, `securityFee`,
+`visitLimit`, `freezeLimitDays` and `isTrial` took defaults. A blank, non-numeric or out-of-range number
+(`visitLimit` < 1, others < 0) takes the default. `durationValue` counts units of `durationType` (`QUARTERLY` 1 is
+3 months, `YEARLY` 1 is 1 year).
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1628,3 +1640,4 @@ staff stop reading them. Request and response shapes are unchanged.
 | 2026-12-02 | A5 L4 (§14, owner): the notification list, unread count and mark-read routes include `role: "host"` rows for active staff (NEW-339). | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L4 (§14, owner): active staff also read `role: "staff"` rows (NEW-345). | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L5 (§14, owner): `refund_approved` / `refund_rejected` carry `refundRequestId` and `subscriptionId` (NEW-344). | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A7 (§17): every `packages[]` plan field reaches the plan built (NEW-370). | Claude Code (Sonnet 5.5), Agent B |
