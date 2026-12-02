@@ -4570,6 +4570,13 @@ for this work: refund rules and money logic unchanged.
 - **Fix:** new `member-cancel-notice.service.js`, called after the committed cancel on the member path only: owner plus staff with `subscriptions.view` at the branch, minus the canceller; type `subscription_cancelled_by_member`, event `subscription_updated`, deep link `/host/subscriptions` (already in K6). Every failure is caught and logged.
 - **Regression test:** `tests/regression/new-336-member-cancel-notification.test.js` (4). On the old code 3 red; "a staff cancel notifies nobody" is a guard and passes on both.
 
+**NEW-337, FIXED: travellers could not see a branch's refund policy.**
+- **Issue:** no public response carried `refunds_allowed` / `refund_window_days`.
+- **Root cause:** `discovery.service.js` `getGym` did not read the two columns (`:529` on `c72c81b`), and `getBranchDetail` answered the list card (`:630`).
+- **Pattern reused:** the branch rows `getGym` already reads for the public detail.
+- **Fix:** `refundPolicy { refundsAllowed, refundWindowDays }` on each branch of the business detail and on `branch` of the branch detail; not added to the cached list cards. Swagger entries for both routes.
+- **Regression test:** `tests/regression/new-337-public-refund-policy.test.js` (5). On the old code 4 red; "list cards do not carry it" is a guard and passes on both.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

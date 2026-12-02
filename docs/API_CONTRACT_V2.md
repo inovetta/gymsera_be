@@ -1561,6 +1561,18 @@ cancelledAt }`. `memberName` is the first name and the last name's initial (`Aye
 Known limit (NEW-339, not changed here): `GET /notifications` lists rows by the account's role, so a staff account
 (`BRANCH_MANAGER`) gets the socket event and the push but does not see `role: "host"` rows in its list.
 
+### L2. `refundPolicy` on the public branch detail
+
+`refundPolicy: { "refundsAllowed": boolean, "refundWindowDays": integer | null }` (days from the payment; `null` = no
+limit). Read-only, no new route:
+
+- `GET /discovery/branches/:branchId` → `data.branch.refundPolicy` (`null` only if the policy could not be read; show
+  nothing then, do not assume).
+- `GET /discovery/businesses/:businessId` → `data.business.branches[].refundPolicy`.
+
+Branch list cards (BranchCard in lists, nearby, map, featured) do not carry it. These responses are public and may be
+cached by a CDN for up to 60 s, so a policy change can take that long to show.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1581,3 +1593,4 @@ Known limit (NEW-339, not changed here): `GET /notifications` lists rows by the 
 | 2026-11-30 | A4 K7: approval-photo removal is idempotent (200 `alreadyRemoved` for a photo already removed; 404 only for one never on the application). | Claude Code (Opus 5.5), session 174 |
 | 2026-11-30 | A4 K6: `approval_request` and `approval_<outcome>` carry their metadata (NEW-324). | Claude Code (Opus 5.5), session 174 |
 | 2026-12-02 | A5 L1 (§14, owner): host notification `subscription_cancelled_by_member` (event `subscription_updated`) when a member cancels their own subscription. | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A5 L2 (§14, owner): `refundPolicy { refundsAllowed, refundWindowDays }` on `GET /discovery/branches/:branchId` and on the branches of `GET /discovery/businesses/:businessId`. | Claude Code (Sonnet 5.5), session 176 |
