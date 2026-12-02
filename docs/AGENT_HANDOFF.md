@@ -24,7 +24,7 @@ next agent won't know it.
 | Issue in progress | (none) |
 | Step within issue | (none) |
 
-**Cancel clarity, app (2026-12-02, session 177), `DONE`:** `gyms_era` `feat/cancel-subscription-clarity` (worktree `../gyms_era_cancel`) `a4870d2`, `59ee931`, `41325cf`, pushed, no PR. Spec §13 "NEW-340 to NEW-343", §14 R-123. Analyze 144, tests 750 / 750. Not run on a device. **Owner:** open the app PR. The server gap the app work found (refund decision ids) is fixed as NEW-344 above.
+**Cancel clarity, app (2026-12-02, session 177), `DONE`:** `gyms_era` `feat/cancel-subscription-clarity` (worktree `../gyms_era_cancel`) `a4870d2`, `59ee931`, `41325cf`, `7d9d737` (NEW-348, wizard photo order), pushed, no PR. Spec §13 "NEW-340 to NEW-343" and "NEW-348", §14 R-123. Analyze 144, tests 754 / 754. These docs: `docs/cancel-subscription-clarity-app`, pushed, on top of `feat/member-cancel-notify` (346 and 347 are reserved for session 176). Not run on a device. **Owner:** open the app PR. The server gap the app work found (refund decision ids) is fixed as NEW-344 above.
 
 **Member cancel (2026-12-02).** Commits: NEW-336 `0ee19ea`, NEW-337 `e36120e`, NEW-338 `57bf8b6`. Spec §13 "NEW-336 to NEW-339", contract §14 amendment A5. No migration, no new env variable.
 
@@ -1036,3 +1036,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-339 staff read host notifications; test database repair | NEW-339 fixed with 7 tests; related files 39/39, 255/255; NEW-345 recorded | task complete | yes |
 | 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-345 staff-role rows, NEW-344 refund decision ids | both fixed with tests that fail on the old code; related files green | task complete | yes |
 | 177 | 2026-12-02 | Claude Code (Sonnet 5.5) | Cancel clarity in the app | NEW-340 `59ee931`, NEW-341 and NEW-343 `41325cf`, NEW-342 `a4870d2`, NEW-344 found (fixed by session 176); app suite 750/750, analyze 144 | task complete | yes |
+| 177 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | Photo step intermittent test; docs rebase | NEW-348 `7d9d737`; app suite 754/754; docs pushed | task complete | yes |

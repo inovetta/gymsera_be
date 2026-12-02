@@ -4623,6 +4623,17 @@ Repo `gyms_era`, branch `feat/cancel-subscription-clarity` from `origin/master` 
 
 Results: `flutter analyze` 144 (unchanged); `flutter test` 750 / 750 on `41325cf`. `new_330_photos_step_test.dart` "a HEIC ..." (asserts the order concurrent uploads start in) failed in 2 earlier full runs on the branch and passed in 2 of 2 on `origin/master`; this work does not touch it. Not run on a device.
 
+### NEW-348: wizard photo order and cover followed the upload that finished first (owner, 2026-12-02)
+
+Repo `gyms_era`, `feat/cancel-subscription-clarity` `7d9d737`.
+
+- **Issue:** the wizard's Photos step says the first photo is the cover, but the saved order was the order the uploads finished in. Found while investigating an intermittent failure of `new_330_photos_step_test.dart`.
+- **Root cause (app):** `setup_controller.dart` `_photoArrived` appended each URL to `draft.photos`; the cover is `photos.first` (`setup_draft.dart:276`, `branch_setup_service.dart:76,88`). After the wizard closed, two arrivals also read the same saved draft and one overwrote the other, losing a photo.
+- **Fix:** each URL is placed by the order it was picked (also on retry); saves after close run one at a time. The batch uploads elsewhere send one request, and the server keeps file order (`storage.service.js` `Promise.all`).
+- **Root cause of the intermittent failure (test only, two flaws):** it asserted the order concurrent requests start in (depends on file read times); "picking 7 keeps 5" answered uploads only while one was pending, so under load two were never answered and it timed out.
+- **Regression test:** 4 in `new_330_photos_step_test.dart` "photo order (NEW-348)", all red on the old controller.
+- **Results:** the file, 30 idle + 30 CPU-loaded runs each. Before: branch 1/30 and 7/30 failed, `origin/master` 1/30 and 3/30. After: 0/30 and 0/30. `flutter test` 754 / 754 three times, analyze 144. Not run on a device. `master` has the app race and both test flaws until this branch is merged.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
