@@ -23,6 +23,7 @@ const { runCommitteeReminders } = require('../../src/jobs/committee-reminders.cr
 const { runScheduledJob } = require('../../src/jobs/scheduled-jobs');
 const { PERMISSIONS, getCatalogueForClient } = require('../../src/constants/permissions');
 const { ROLE_PRESETS } = require('../../src/constants/roles');
+const { daysFromToday } = require('../harness/dates');
 
 let app;
 let dbHarness;
@@ -148,8 +149,8 @@ describe('MY COMMITTEE permissions & isolation', () => {
       subscriptionId: '00000000-0000-4000-8000-000000000999',
       businessName: 'Alpha Fitness Downtown',
       planName: 'Test Plan',
-      startDate: '2026-01-01',
-      endDate: '2026-12-31',
+      startDate: daysFromToday(-30),
+      endDate: daysFromToday(400),
       status: 'ACTIVE',
     });
     expect(

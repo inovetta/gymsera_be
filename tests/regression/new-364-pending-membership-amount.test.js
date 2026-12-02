@@ -7,6 +7,7 @@ const { setupTestDatabases, teardownTestDatabases, setupPersonas } = require('..
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { buildTwoBranchTeam, teamMember } = require('../harness/two-branch-team');
 const { createUser } = require('../harness/factories');
+const { daysFromToday } = require('../harness/dates');
 
 let app;
 let h;
@@ -32,7 +33,7 @@ const subscription = async (status = 'PENDING') => {
   const user = await createUser({ email: `m${seq}@new364.test`, fullName: 'Member' });
   const sub = await h.tenant1.models.MemberSubscription.create({
     userId: user.id, branchId: team.branchA.id, membershipPlanId: plan.id,
-    startDate: '2026-12-01', endDate: '2027-01-01', status,
+    startDate: daysFromToday(-1), endDate: daysFromToday(400), status,
   });
   return sub;
 };

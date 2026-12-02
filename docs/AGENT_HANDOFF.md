@@ -17,9 +17,9 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-03 (Agent A My Committee Round 3b complete; Agent C CMS A11 preserved) |
-| Updated by | Gemini, session 189 (Agent A) |
-| Current prompt | **Agent A, My Committee Round 3b (owner, 2026-12-03):** min 2 participants, non-future payment/payout dates (owner tz), payout re-record editability, weekly/monthly `dueDay` precision, Windows PowerShell migration 033 production runbook (`docs/runbooks/committee-migration-033.md`). Server branch `feat/my-committee`. |
+| Last updated | 2026-12-03 (Agent A CI fixes NEW-413 on PR #256 complete) |
+| Updated by | Gemini, session 190 (Agent A) |
+| Current prompt | **Agent A, CI fixes on `feat/my-committee` / PR #256 (owner, 2026-12-03):** `NEW-413` fixing shard 1 (`new-207`, `new-206`) and shard 3 (`new-303-m1a`, `new-303-m3`, `new-127-fresh-approval-invariant`). Server branch `feat/my-committee`. |
 | Prompt status | `DONE` (pushed to `origin/feat/my-committee`, no PR) |
 | Issue in progress | (none) |
 | Step within issue | (none) |
@@ -1081,4 +1081,5 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 186 (Agent C) | 2026-12-02 | Claude Code (Sonnet 5.5) | CMS: My Committee page, form, schedule, payments, payout, archive | NEW-450 to NEW-452; CMS branch and docs pushed; server contract not yet available | task complete | yes |
 | 187 (Agent A) | 2026-12-03 | Gemini | Server: My Committee personal tracker (migration 033, `/host/committees`, `committee.manage`, reminder cron, separation tests, A11) | NEW-410, NEW-411, R-142, contract A11; branch `feat/my-committee` pushed (`ae0a809`), no PR | task complete | yes |
 | 188 (Agent C) | 2026-12-03 | Claude Code (Sonnet 5.5) | CMS: align My Committee with A11; edit and remove payments; show refusals | NEW-453; CMS branch and docs pushed | task complete | yes |
-| 189 (Agent A) | 2026-12-03 | Gemini | Server: My Committee Round 3b (min 2 participants, non-future dates, payout re-record, weekly/monthly dueDay precision, Windows PowerShell migration 033 runbook) | NEW-412, R-143, A11 updated, `docs/runbooks/committee-migration-033.md`; branch `feat/my-committee` pushed, no PR | task complete | yes |
+| 189 (Agent A) | 2026-12-03 | Gemini | Server: My Committee Round 3b (min 2 participants, non-future dates, payout re-record, weekly/monthly dueDay precision, Windows PowerShell migration 033 runbook) | NEW-412, R-143, A11 updated, `docs/runbooks/committee-migration-033.md`; branch `feat/my-committee` pushed (`5cd4e9f`), no PR | task complete | yes |
+| 190 (Agent A) | 2026-12-03 | Gemini | Server: CI shard 1 & 3 fixes (`new-207` future dates in `new-364/365/368/369/410`, `new-206` `.env.example`, `new-303-m1a` deepLink, `new-303-m3` m32 check, `new-127-fresh-approval` 55 tables) | NEW-413; branch `feat/my-committee` pushed, no PR | task complete | yes |

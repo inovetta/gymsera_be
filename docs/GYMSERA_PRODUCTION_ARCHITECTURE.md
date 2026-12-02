@@ -4936,6 +4936,21 @@ App branch `feat/host-ops-round2` (gyms_era) `c557d13`, against contract A10 P6.
   - Documented and regression-tested payout editing via re-calling `POST /api/v1/host/committees/:id/payout`, plus weekly `dueDay` (`1 = Monday` ... `7 = Sunday`) and monthly `1..31` clamping, and added Windows PowerShell migration `033` production runbook `docs/runbooks/committee-migration-033.md`.
 - **Regression / result:** `tests/regression/new-412-committee-round3b-rules.test.js` fails on `ae0a809` (old Round 3a code) and passes on `feat/my-committee` Round 3b.
 
+#### NEW-413 — CI shard 1 & shard 3 test/config fixes for migration 033, deepLink, `.env.example`, and future test dates (FIXED)
+- **Issue:** PR #256 CI shards 1/3 and 3/3 failed on 5 real checks:
+  1. Shard 1/3: `new-207-no-future-calendar-dates.test.js` flagged `'2027-01-01'` in `new-364`, `new-365` (x2), `new-368`, `new-369` (x2) (already failing on `origin/main` `bfc8966`) and `'2026-12-31'` in `new-410`.
+  2. Shard 1/3: `new-206-env-example-complete.test.js` flagged `COMMITTEE_REMINDERS_CRON` missing from `.env.example`.
+  3. Shard 3/3: `new-303-m1a-response-shapes.test.js` flagged `/host/committees/<id>` from `committee-reminders.cron.js` not in its G11 `allowed` deep-link Set.
+  4. Shard 3/3: `new-303-m3-refund-policy-per-branch.test.js` checked `MIGRATIONS.at(-1).name === '032_branch_refund_policy'` (now `033_create_committee_tables`).
+  5. Shard 3/3: `new-127-fresh-approval-invariant.test.js` matched `table_count = 52` instead of `55` after migration `033` added 3 committee tables.
+- **Fix:**
+  - Replaced literal `'2027-01-01'`/`'2026-12-31'` end dates with `daysFromToday(...)` (`tests/harness/dates.js`) in `new-364`, `new-365`, `new-368`, `new-369`, and `new-410`.
+  - Documented `# COMMITTEE_REMINDERS_CRON=15 * * * *` in `.env.example`.
+  - Added `'/host/committees/<id>'` (real A11 route) to `allowed` in `new-303-m1a-response-shapes.test.js`.
+  - Updated `new-303-m3-refund-policy-per-branch.test.js` to check `MIGRATIONS.find((m) => m.version === 32)?.name === '032_branch_refund_policy'`.
+  - Updated `new-127-fresh-approval-invariant.test.js` (and `docs/sql/new-127-fresh-approval-check.sql` comment) to expect `>= 55` tables and match `actualTables.length` (`55`).
+- **Regression / result:** All 5 previously failing CI suites, all 5 updated `new-*` date files, and all 4 committee suites pass together on `feat/my-committee` (`npm run lint:src` 0 errors).
+
 ### NEW-450 to NEW-453: My Committee, CMS (Agent C, 2026-12-02; aligned with A11 2026-12-03)
 
 CMS branch `feat/my-committee` (gymsera_cms) from `origin/main` `09c42b0`. A new feature (owner): a tracker of the person's own money in a savings committee (BC / kisht). NEW-450 to NEW-452 were first built before the server contract, on assumed routes and fields; NEW-453 replaced those with **contract A11** (§20 of `API_CONTRACT_V2.md`). **Checked against the contract and the server code at `ae0a809`; never run against a running server.**
