@@ -1,6 +1,9 @@
 const attendanceService = require('../services/attendance.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
-const { resolveBranchScope, hasBranchAccess } = require('../utils/branchAccess.utils');
+const { resolveBranchScope, hasBranchAccess, branchIdsWithPermission } = require('../utils/branchAccess.utils');
+
+// NEW-367: where this caller may see member email and phone (null: everywhere).
+const piiBranches = (req) => branchIdsWithPermission(req, 'members.pii.view');
 
 // ── POST /attendance/device-notify ────────────────────────────────────────────
 const deviceNotify = async (req, res, next) => {
@@ -40,6 +43,7 @@ const list = async (req, res, next) => {
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
 
     const result = await attendanceService.list(req.tenantDb, {
+      piiBranchIds: await piiBranches(req),
       branchId: scope.branchId,
       branchIds: scope.branchIds,
       date:     date     || null,
@@ -63,6 +67,7 @@ const todayLogs = async (req, res, next) => {
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
 
     const result = await attendanceService.today(req.tenantDb, {
+      piiBranchIds: await piiBranches(req),
       branchId: scope.branchId,
       branchIds: scope.branchIds,
       page,
@@ -84,6 +89,7 @@ const rangeLogs = async (req, res, next) => {
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
 
     const result = await attendanceService.range(req.tenantDb, {
+      piiBranchIds: await piiBranches(req),
       from, to,
       branchId: scope.branchId,
       branchIds: scope.branchIds,
@@ -105,6 +111,7 @@ const memberHistory = async (req, res, next) => {
     const { branchId } = req.query;
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
     const result = await attendanceService.memberHistory(req.tenantDb, req.params.userId, {
+      piiBranchIds: await piiBranches(req),
       branchId: scope.branchId,
       branchIds: scope.branchIds,
       page,

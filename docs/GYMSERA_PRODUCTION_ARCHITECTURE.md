@@ -4859,6 +4859,12 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 - **Fix:** `members.create` at the body's branch, else 403 `permission_denied`. A holder at the "needs approval" tier still gets the pending membership as before.
 - **Regression / result:** `tests/regression/new-366-staff-subscription-permission.test.js` (5): 3 red before, 5 / 5 after.
 
+**NEW-367, FIXED (R-129): attendance rows sent member email and phone to roles without `members.pii.view`.**
+- **Root cause:** NEW-357 added `user.email` / `user.phone` to the attendance rows for anyone with `checkins.view`.
+- **Fix:** on `GET /attendance`, `/today`, `/range`, `/customer/:userId` the two fields are left out of rows at branches where the caller lacks `members.pii.view` (Trainer by default). Name and photo stay. Rows of closed branches carry them only for the owner and platform admins.
+- **Regression / result:** `tests/regression/new-367-attendance-contact-details.test.js` (3): 2 red before, 3 / 3 after.
+- **Open (not changed):** `members.pii.view` is not applied elsewhere: other staff routes that need only `members.view` (member list, member lookup), which a Trainer holds, still send email and phone.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

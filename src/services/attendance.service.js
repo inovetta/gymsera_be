@@ -13,7 +13,9 @@ const branchesById = async (tenantDb, rows) => {
   return new Map(branches.map((b) => [b.id, { id: b.id, branchName: b.branchName }]));
 };
 
-const _withDetails = async (tenantDb, rows) => {
+// NEW-367 (R-129): email and phone only where the caller holds members.pii.view at the row's branch.
+// `piiBranchIds`: that list, or null for every branch. Left out, they are withheld.
+const _withDetails = async (tenantDb, rows, piiBranchIds = []) => {
   const userIds = [...new Set(rows.map((row) => row.userId).filter(Boolean))];
   const { User } = require('../models/platform');
   const [users, branches] = await Promise.all([
@@ -27,9 +29,16 @@ const _withDetails = async (tenantDb, rows) => {
     branchesById(tenantDb, rows),
   ]);
   const byId = new Map(users.map((user) => [user.id, user]));
+  const userFor = (row) => {
+    const user = byId.get(row.userId);
+    if (!user) return null;
+    if (piiBranchIds === null || piiBranchIds.includes(row.branchId)) return user;
+    const { email, phone, ...rest } = user;
+    return rest;
+  };
   return rows.map((row) => ({
     ...row.toJSON(),
-    user: byId.get(row.userId) || null,
+    user: userFor(row),
     branch: branches.get(row.branchId) || null,
   }));
 };
@@ -236,7 +245,7 @@ const applyBranchScope = (where, branchId, branchIds) => {
 };
 
 // ── GET /attendance ────────────────────────────────────────────────────────────
-const list = async (tenantDb, { branchId, branchIds, date, userId, page, limit, offset }) => {
+const list = async (tenantDb, { branchId, branchIds, date, userId, page, limit, offset, piiBranchIds }) => {
   const { AttendanceLog } = tenantDb.models;
   const where = {};
 
@@ -257,7 +266,7 @@ const list = async (tenantDb, { branchId, branchIds, date, userId, page, limit, 
     offset,
   });
 
-  return { logs: await _withDetails(tenantDb, rows), pagination: buildPagination(count, page, limit) };
+  return { logs: await _withDetails(tenantDb, rows, piiBranchIds), pagination: buildPagination(count, page, limit) };
 };
 
 // ── POST /attendance/device-notify — biometric device push ────────────────────
@@ -363,7 +372,7 @@ const deviceScan = async (tenantDb, { deviceId, userId, branchId, eventTime, dir
 };
 
 // ── GET /attendance/today ─────────────────────────────────────────────────────
-const today = async (tenantDb, { branchId, branchIds, page, limit, offset }) => {
+const today = async (tenantDb, { branchId, branchIds, page, limit, offset, piiBranchIds }) => {
   const { AttendanceLog } = tenantDb.models;
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -382,11 +391,11 @@ const today = async (tenantDb, { branchId, branchIds, page, limit, offset }) => 
     offset,
   });
 
-  return { logs: await _withDetails(tenantDb, rows), pagination: buildPagination(count, page, limit) };
+  return { logs: await _withDetails(tenantDb, rows, piiBranchIds), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /attendance/range ─────────────────────────────────────────────────────
-const range = async (tenantDb, { from, to, branchId, branchIds, userId, page, limit, offset }) => {
+const range = async (tenantDb, { from, to, branchId, branchIds, userId, page, limit, offset, piiBranchIds }) => {
   const { AttendanceLog } = tenantDb.models;
 
   if (!from || !to) throw createError('from and to query params are required', 400);
@@ -407,10 +416,10 @@ const range = async (tenantDb, { from, to, branchId, branchIds, userId, page, li
     offset,
   });
 
-  return { logs: await _withDetails(tenantDb, rows), pagination: buildPagination(count, page, limit) };
+  return { logs: await _withDetails(tenantDb, rows, piiBranchIds), pagination: buildPagination(count, page, limit) };
 };
 
-const memberHistory = async (tenantDb, userId, { branchId, branchIds, page, limit, offset }) => {
+const memberHistory = async (tenantDb, userId, { branchId, branchIds, page, limit, offset, piiBranchIds }) => {
   const { AttendanceLog } = tenantDb.models;
 
   const where = { userId };
@@ -423,7 +432,7 @@ const memberHistory = async (tenantDb, userId, { branchId, branchIds, page, limi
     offset,
   });
 
-  return { logs: await _withDetails(tenantDb, rows), pagination: buildPagination(count, page, limit) };
+  return { logs: await _withDetails(tenantDb, rows, piiBranchIds), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /attendance/report/:period ─────────────────────────────────────────────
