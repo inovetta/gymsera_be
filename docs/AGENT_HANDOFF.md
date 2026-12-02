@@ -24,7 +24,7 @@ next agent won't know it.
 | Issue in progress | (none) |
 | Step within issue | (none) |
 
-**CMS round 1, Agent C (owner, 2026-12-02), `DONE`.** NEW-400 to NEW-403 and NEW-247 (spec §13). CMS `fix/host-ops-round1`; server `fix/new-247-member-list-verified` (worktree `../gymsera_be_verified`), which also holds these docs. **Owner next:** open both PRs, merge and deploy the server first (no migration, no setting), then the CMS. Agent A's A6 M3 (`error.details` becomes the list) was uncommitted when the CMS was written; the CMS reads both shapes. **Stopped after round 1.**
+**CMS round 1, Agent C (owner, 2026-12-02), `DONE`.** NEW-400 to NEW-404 (spec §13; NEW-404 is the old finding NEW-247). CMS `fix/host-ops-round1`; server `fix/new-247-member-list-verified` (worktree `../gymsera_be_verified`), which also holds these docs. **Owner next:** open both PRs, merge and deploy the server first (no migration, no setting), then the CMS. Agent A's A6 M3 (`error.details` becomes the list) was uncommitted when the CMS was written; the CMS reads both shapes. **Stopped after round 1.**
 
 **Agent A round 1 (2026-12-02).** NEW-350 `8c133f0`, NEW-351 `01c375e`, NEW-352 `947b25e`, NEW-353 `582465b`; spec §13 "NEW-350 to NEW-354", §14 R-124, contract §15 amendment A6. No migration, no new env variable. Tests: 4 new files 10 / 10 (9 red on the old code); 66 related files 849 / 850, the one failure (`new-303-m2-business-kyc`, §1.4 discovery) passes alone on old and new code (5 / 5). Full suite not run (CI). NEW-354 is OPEN.
 
@@ -1042,4 +1042,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-339 staff read host notifications; test database repair | NEW-339 fixed with 7 tests; related files 39/39, 255/255; NEW-345 recorded | task complete | yes |
 | 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-345 staff-role rows, NEW-344 refund decision ids | both fixed with tests that fail on the old code; related files green | task complete | yes |
 | 177 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Verified badge notifications, team invite / payout alert metadata, 422 field list | NEW-350 to NEW-353 fixed and tested; NEW-354 recorded; branch pushed | task complete |
-| C1 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 1 | NEW-400, NEW-401, NEW-402, NEW-403, NEW-247 | task complete | yes |
+| C1 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 1 | NEW-400, NEW-401, NEW-402, NEW-403, NEW-404 | task complete | yes |

@@ -1661,7 +1661,7 @@ or path, including the unknown-field refusal, and the held first branch check of
 Server: `fix/new-247-member-list-verified`. Additive; no client has to change.
 
 - `GET /organizations/me/members`: each member also carries `isVerified` (boolean), the same value `GET /users/:id` reports
-  (NEW-247). The join date stays `createdAt` in the list and `memberSince` on `GET /users/:id` (the same instant).
+  (NEW-404). The join date stays `createdAt` in the list and `memberSince` on `GET /users/:id` (the same instant).
 
 ## 9. Change log
 
@@ -1691,4 +1691,4 @@ Server: `fix/new-247-member-list-verified`. Additive; no client has to change.
 | 2026-12-02 | A6 M1 (§15): host notifications `business_verified` / `business_unverified` (event `business_updated`) (NEW-350). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A6 M2 (§15): `team_invite` and the payout `SECURITY_ALERT` carry their metadata (NEW-351, NEW-352). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A6 M3 (§15, R-124): `error.details` of a request-validation 422 is `[{ field, message, code? }]` (was `{ errors }`) (NEW-353). | Claude Code (Sonnet 5.5), Agent A |
-| 2026-12-02 | A8 (§16): `isVerified` on `GET /organizations/me/members` (NEW-247). | Claude Code (Sonnet 5.5), Agent C |
+| 2026-12-02 | A8 (§16): `isVerified` on `GET /organizations/me/members` (NEW-404). | Claude Code (Sonnet 5.5), Agent C |

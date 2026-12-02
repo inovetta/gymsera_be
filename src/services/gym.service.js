@@ -1786,7 +1786,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
 
   const { count, rows } = await User.findAndCountAll({
     where,
-    // NEW-247: isVerified too, the same column GET /users/:id reports (the list's Verified column).
+    // NEW-404: isVerified too, the same column GET /users/:id reports (the list's Verified column).
     attributes: ['id', 'fullName', 'email', 'phone', 'status', 'isVerified', 'profileImageUrl', 'createdAt'],
     order: [['createdAt', 'DESC']],
     limit,

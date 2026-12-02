@@ -1,5 +1,5 @@
 /**
- * NEW-247: the CMS Members list said Verified "No" for members whose detail page shows the green
+ * NEW-404 (the open finding NEW-247 of 2026-11-13): the CMS Members list said Verified "No" for members whose detail page shows the green
  * Verified badge. The detail reads `isVerified` from GET /users/:id; the list
  * (GET /organizations/me/members) never selected it. Both now report the same column, and the join
  * date the same instant (`createdAt` in the list, `memberSince` on the detail).
@@ -22,14 +22,14 @@ beforeAll(async () => {
 
   const tenantDb = harness.tenant1;
   const listing = await GymListing.findOne({ where: { organizationId: owner.organizationId } });
-  branch = await factories.createBranch(tenantDb, listing.id, { name: 'Verified 247' });
+  branch = await factories.createBranch(tenantDb, listing.id, { name: 'Verified 404' });
   const plan = await tenantDb.models.MembershipPlan.create({
-    businessId: branch.businessId, branchId: branch.id, name: 'Monthly 247', price: 1000,
+    businessId: branch.businessId, branchId: branch.id, name: 'Monthly 404', price: 1000,
     durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE',
   });
 
   for (const [key, isVerified] of [['verified', true], ['unverified', false]]) {
-    m[key] = await factories.createUser({ email: `${key}@new247.test`, fullName: `N247 ${key}`, role: 'MEMBER', isVerified });
+    m[key] = await factories.createUser({ email: `${key}@new404.test`, fullName: `N404 ${key}`, role: 'MEMBER', isVerified });
     await tenantDb.models.MemberSubscription.create({
       userId: m[key].id, membershipPlanId: plan.id, branchId: branch.id, status: 'ACTIVE',
       startDate: daysFromToday(-1), endDate: daysFromToday(29),
