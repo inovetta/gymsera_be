@@ -4801,6 +4801,16 @@ CMS branch `feat/host-ops-round2` (from `origin/main` `81d7b6f`; first commit `2
 
 Tests: 48 related files, 253 / 253; `tsc --noEmit` clean; lint adds no warning. Full suite not run (CI). Not checked in a browser or against a running API.
 
+### NEW-360 onwards: host operations round 2b, Agent A (2026-12-02)
+
+Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new setting.
+
+**NEW-360, FIXED: a staff request carried a joining-fee waiver past `payments.waive_joining_fee` (R-125).**
+- **Issue / root cause:** `staff-actions.routes.js` stored the `add_member` payload unchecked and, on the owner's approval, passed it to `enrollMember` with `waiveJoiningFee: true`. The approvals engine refused an unpermitted sender, but on approval `member.commands.js` checked the permission of the approver, not of the requester.
+- **Pattern reused:** `access.service.js#can` (resolved at the branch the member is enrolled at, `payload.branchId` or the request's branch).
+- **Fix:** `POST /staff/branches/:branchId/action-requests` answers 403 `permission_denied` and stores nothing. Both approval paths drop a waiver whose requester lacks the permission at approval time (this covers requests already stored and a permission removed since); the member is enrolled at the full amount and no waiver audit is written.
+- **Regression / result:** `tests/regression/new-360-staff-request-waiver.test.js` (8). Old code: 5 red, 3 guards green. New code: 8 / 8; NEW-355 6 / 6.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
