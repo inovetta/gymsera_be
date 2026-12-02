@@ -1757,9 +1757,63 @@ Permission `checkins.view` (default `OWNER`, `ORG_ADMIN`, `MANAGER`, `BR_ADMIN`,
 
 The host list holds only open or check-in-only rows (`attendanceType: "CHECK_IN"`); a checked-out visit leaves it. Use `GET /attendance` where check-out times are shown.
 
-### P6. `POST /payments` amount (not changed)
+### P6. Amount on a pending membership (`POST /api/v1/payments`, NEW-364, R-127)
 
-The server still stores the `amount` a client sends. No client has to change for round 2b. See spec §13 NEW-364.
+Applies when `referenceEntityId` is a membership with status `PENDING` and `paymentFor` is `MEMBERSHIP` or left out.
+
+- Minimum = `total` of `POST /subscriptions/preview` for that member, plan and branch (price + joining fee if a new member + security fee). That amount or more is accepted; a lower one is refused.
+- New optional body field `waiveJoiningFee` (boolean). `true` needs `payments.waive_joining_fee` at the membership's branch (default `OWNER`, `ORG_ADMIN`) and lowers the minimum by the joining fee. The payment, invoice and revenue hold the amount sent; the invoice `discountAmount` holds the waived part; audit `payments.waive_joining_fee`. Send the field whenever the user turned the waiver on, with the preview's reduced `total` as `amount`.
+- Refusal: **422** `error.code` `amount_below_expected`, `message` "The amount is below the 2600.00 due for this membership" (the figure varies), `error.details` `{ expectedAmount, price, joiningFee, securityFee, joiningFeeWaived }` (numbers). Nothing is written.
+- Refusal: **403** `permission_denied`, "You do not have permission to waive the joining fee here".
+- Every other membership status (renewals) and payments without `referenceEntityId` are not checked.
+
+### P7. Every flow that creates a payment
+
+| Flow | How the payment is created | Pending rule |
+|---|---|---|
+| Add Member (app, CMS; direct or by approval or staff request) | The server, at the preview total | Not applicable (server amount) |
+| Traveller subscribes, renews or upgrades (app, web) | The server (`POST /subscriptions`, `/subscriptions/:id/renew`, `/member/subscriptions/:id/upgrade`), `PENDING` | Not applicable; verifying it later is not re-priced |
+| Host Renew (app) | `subscriptions.create` makes the membership `ACTIVE`, then `POST /payments` with the plan price | **Not hit** |
+| Choose Plan for a lapsed member (app, owner) | `POST /subscriptions/staff` creates an `ACTIVE` membership and its payment, then `POST /payments` with the plan price (a second payment, as before) | **Not hit** |
+| Choose Plan by a team member whose app does not send a request instead (not verified on a device) | Same calls, but the membership is `PENDING` | **Hit**: refused when a security or joining fee is due |
+| Record Cash Payment (app, pending membership) | `POST /payments` | **Hit** |
+| App store build (`master`), waiver box off | sends price + joining + security | Accepted |
+| App store build (`master`), waiver box on | sends the reduced total without `waiveJoiningFee` | **Refused (422)** for a new member |
+| App `feat/host-ops-round2` (`4b4758e`, NEW-380) | sends the preview total, with `waiveJoiningFee: true` when the waiver is on | Accepted |
+| CMS Record Payment (member page, Subscriptions page) | `POST /payments`, preview total (`main`: price + joining + security); no waiver offered | **Hit**, accepted |
+| CMS Payments page, app Payments tab | `POST /payments` without `referenceEntityId`; activates nothing | Not hit |
+| Staff request `upgrade`, approved | The server | Not applicable |
+| Activate (no payment) | No payment | See P9 |
+
+### P8. One branch only (NEW-365, R-128; NEW-366)
+
+All refusals here are **403** `permission_denied`.
+
+| Route | Rule | `message` |
+|---|---|---|
+| `POST /actions/:actionKey` and `POST /approvals/:id/approve` | `payload.branchId`, if sent, equals the request's `branchId` | "The branch in this request belongs to another branch" |
+| `subscriptions.create`, `subscriptions.plan.change` | the subscription is at `branchId` | "That subscription belongs to another branch" |
+| `payments.refund`, `ledger.close` | the payment / ledger day is at `branchId` | "That payment / That ledger day belongs to another branch" |
+| `POST /payments` | the membership's branch is the payment's branch; a different `branchId` is refused. Without `branchId` the membership's is used | "That membership belongs to another branch" (or the usual record-payments refusal) |
+| `POST /payments/:id/action` `verify`, `/verify` | a payment filed under another branch than its membership needs `payments.verify` at both | "That membership belongs to another branch" |
+| `POST /staff/branches/:branchId/action-requests` and its approval | `payload.branchId` and `payload.subscriptionId` belong to `:branchId` | "The branch in this request belongs to another branch" / "That subscription does not belong to this branch" |
+| `POST /subscriptions/staff` | `members.create` at `branchId` (default `OWNER`, `ORG_ADMIN`, `MANAGER`, `BR_ADMIN`, `DESK`) | "You do not have permission to add members at this branch" |
+
+`subscriptions.pause` / `subscriptions.cancel` for another branch's membership stay **409**, as before.
+
+### P9. Activate without payment (NEW-368, R-130)
+
+`POST /api/v1/subscriptions/staff/:id/activate` (no body).
+
+- Permission: `payments.verify` at the membership's branch. Held by default by `OWNER`, `ORG_ADMIN` and `MANAGER` (Branch Manager); `BR_ADMIN`, `DESK`, `TRAINER` and `SUPPORT` do not hold it unless it is granted to them.
+- Refusal with `subscriptions.view` but without it: **403**, `error.code` `permission_denied`, `message` **"You do not have permission to activate a membership without payment here"**.
+- With neither permission at that branch: **404** "Subscription not found". Already active or cancelled: 409, as before.
+- Audit `subscriptions.activate_without_payment`.
+- Clients: show Activate only when the user holds `payments.verify` at the membership's branch, and show the 403 `message`.
+
+### P10. Contact details in attendance rows (NEW-367, R-129)
+
+This changes P5. On `GET /attendance`, `/today`, `/range`, `/customer/:userId`, `user.email` and `user.phone` are **absent** (not null) on rows at a branch where the caller lacks `members.pii.view` (default holders: every role with `checkins.view` except `TRAINER`). `user.fullName` and `user.profileImageUrl` are always sent.
 
 ## 9. Change log
 
@@ -1800,3 +1854,4 @@ The server still stores the `amount` a client sends. No client has to change for
 | 2026-12-02 | A10 P2 (§19): the four member-add / preview routes of A9 N1 log unknown fields until R-61, as before (NEW-361). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A10 P3-P6 (§19): member photo and start date routes confirmed; attendance rows add `branch` (host list also `checkInAt` / `checkOutAt`); payment amount unchanged (NEW-362 to NEW-364). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A10 P1 (§19): a joining-fee waiver in a staff request needs the requester's permission (NEW-360). | Claude Code (Sonnet 5.5), Agent A |
+| 2026-12-02 | A10 P6-P10 (§19), replacing the earlier P6: amount rule on pending memberships, payment flows, one-branch rule, activate permission, attendance contact details (NEW-364 to NEW-368, R-127 to R-130). | Claude Code (Sonnet 5.5), Agent A |
