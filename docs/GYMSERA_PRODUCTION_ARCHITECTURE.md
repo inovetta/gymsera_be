@@ -4631,6 +4631,15 @@ Branch `feat/verify-notify-validation-details` (from `origin/main` `83a49aa`). N
 - **Fix:** `metadataJson: { event: 'payout_details_changed', organizationId }`; the direct push is now only the fallback when the row cannot be written, with the right arguments.
 - **Regression test:** `tests/regression/new-352-payout-alert-notification.test.js` (2, both red on the old code).
 
+**NEW-353, FIXED (R-124): `error.details` of a validation 422 was not the list of failed fields.**
+- **Verified:** the fields were already named, in `errors`, `data.errors` and `error.details.errors` (unknown fields included). What was missing is the shape `error.details = [{ field, message }]`.
+- **Root cause:** `middleware/validate.js` passed `{ errors }` as `details`.
+- **Fix:** `validate`, `validate.strict` and `validate.allowBody` pass the array; `assertFirstBranch` (the same refusal outside a route chain) too. `response.utils#sendError` keeps `errors` and `data.errors` for an array. Status, code and message unchanged.
+- **Clients:** app, CMS and website read top-level `errors` first, so no client change is needed. The website's `error.details.errors` fallback (`src/lib/api/error-copy.ts`) is now unused.
+- **Tests changed on purpose:** `new-317-photo-upload-limits` and `new-321-onboarding-resume` read `error.details.errors`; they now read `error.details`.
+- **Regression test:** `tests/regression/new-353-validation-error-fields.test.js` (4, all red on the old code).
+- **Limit:** `first-branch.validator.js` reports `field: "firstBranch"` (or `""` for a whole body) for any key inside; the message names the key. Not changed.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

@@ -29,7 +29,8 @@ const build = (validations, allowedFields, stage = 1) => async (req, res, next) 
   }
 
   if (errorDetails.length) {
-    return sendError(res, 422, 'Validation failed', 'validation_error', { errors: errorDetails });
+    // NEW-353 (R-124): `error.details` is the list of failed fields, [{ field, message, code? }].
+    return sendError(res, 422, 'Validation failed', 'validation_error', errorDetails);
   }
 
   next();

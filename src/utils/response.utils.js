@@ -43,6 +43,10 @@ const sendError = (res, statusCode = 500, message = 'Internal server error', cod
 
   if (res.locals) res.locals.errorCode = code; // NEW-123: the error journal's `code`
 
+  // NEW-353: a list of failed fields is `error.details` as it is; `errors` and `data.errors` keep carrying it.
+  const fieldList = Array.isArray(details);
+  const errors = fieldList ? details : details?.errors;
+
   const errorObj = {
     code,
     message,
@@ -55,9 +59,9 @@ const sendError = (res, statusCode = 500, message = 'Internal server error', cod
     message,
     code,
     error: errorObj,
-    ...(details && { data: details }),
+    ...(details && { data: fieldList ? { errors: details } : details }),
     ...(requestId && { requestId }),
-    ...(details?.errors && { errors: details.errors }),
+    ...(errors && { errors }),
   };
 
   return res.status(statusCode).json(body);
