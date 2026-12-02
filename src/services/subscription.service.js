@@ -509,8 +509,11 @@ const unfreeze = async (userId, subscriptionId) => {
 
 // ── POST /subscriptions/:id/cancel ────────────────────────────────────────────
 const cancel = async (userId, subscriptionId) => {
-  const { models, index, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
-  return _cancelRow(models, resolvedSubscriptionId, { index, notFound: 'Subscription not found in tenant database' });
+  const { models, index, resolvedSubscriptionId, tenantDb, organizationId } = await _resolveBySubscriptionId(subscriptionId, userId);
+  const sub = await _cancelRow(models, resolvedSubscriptionId, { index, notFound: 'Subscription not found in tenant database' });
+  // NEW-336: the host side is told only about a member's own cancel (staffCancel sends nothing). Never throws.
+  await require('./member-cancel-notice.service').notifyHostOfMemberCancel({ tenantDb, organizationId, subscription: sub, businessId: index.businessId });
+  return sub;
 };
 
 /**

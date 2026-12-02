@@ -4558,6 +4558,18 @@ Server branch `feat/host-journey-fixes` (worktree `../gymsera_be_hostjourney`, f
 
 **Full be suite after NEW-324 / NEW-325 (run 2026-11-30 → 2026-12-01, local Docker MySQL 5.7 on 3308, corrected test variables, 10511 s: the Mac slept / was loaded and the run crossed midnight into a new month):** 403 / 410 files, 4002 / 4015 tests. Failing files: `staging-script` (no `mysqldump`, known); `new-303-m1a-response-shapes` G11 (the NEW-324 `approval_request` deep link `/host/approvals` is not in contract G11; deep link removed, metadata kept); `new-252-refund-revenue`, `new-44-report-permissions` (this-month / this-year totals; the run crossed 1 December), `tenant-migration-dry-run-safety`, `new-135-staging-tenant-host-guard`, `new-47-owner-member-role-access`. Re-run of those six plus `new-324` on the branch after the deep-link change: **7 files, 60 / 60**; the same six on base `696dce0`: 58 / 58. The ZKTeco files that failed in the first run on the agent's test variables all passed in this run.
 
+### NEW-336 to NEW-339: a member cancels their own subscription (owner, 2026-12-02)
+
+Branch `feat/member-cancel-notify` from `origin/main` `c72c81b`. Contract A5 (§14 of `API_CONTRACT_V2.md`). Owner rule
+for this work: refund rules and money logic unchanged.
+
+**NEW-336, FIXED: nobody on the host side was told when a member cancelled.**
+- **Issue:** `POST /subscriptions/:id/cancel` is immediate and final, and sent no notification.
+- **Root cause:** `subscription.service.js` `cancel` was only the ownership lookup and `_cancelRow` (`:511-513` on `c72c81b`).
+- **Pattern reused:** `notifications.service#createNotification` (row, socket, push); `access.service#resolve` for who holds `subscriptions.view`; `refundService.memberStatus` for `refundRequestable`.
+- **Fix:** new `member-cancel-notice.service.js`, called after the committed cancel on the member path only: owner plus staff with `subscriptions.view` at the branch, minus the canceller; type `subscription_cancelled_by_member`, event `subscription_updated`, deep link `/host/subscriptions` (already in K6). Every failure is caught and logged.
+- **Regression test:** `tests/regression/new-336-member-cancel-notification.test.js` (4). On the old code 3 red; "a staff cancel notifies nobody" is a guard and passes on both.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

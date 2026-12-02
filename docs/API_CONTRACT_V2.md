@@ -1536,6 +1536,31 @@ Admins also receive `organization_submitted_review` as a notification (K3) on `n
 | removed from this application before (audit log) | **200 `{ removedFrom: null, alreadyRemoved: true }`**; nothing changes |
 | never on this application | 404 `photo_not_found` |
 
+## 14. Amendment A5 (owner, 2026-12-02: a member cancels their own subscription)
+
+Where this section and earlier sections differ, this section wins. Server: `feat/member-cancel-notify`; spec §13
+NEW-336 to NEW-339. Refund rules and money logic are unchanged.
+
+### L1. Host notification `subscription_cancelled_by_member` (adds a row to K6)
+
+Sent when a member cancels their own subscription (`POST /subscriptions/:id/cancel`) to the owner and to the staff who
+hold `subscriptions.view` at that branch, never to the person who cancelled. A staff cancel
+(`POST /subscriptions/staff/:id/cancel`) sends nothing. Delivered as K6 describes (row, `new_notification` /
+`notification`, push). A notification that fails never fails the cancel.
+
+| `type` | `event` | `deepLink` | `role` |
+|---|---|---|---|
+| `subscription_cancelled_by_member` | `subscription_updated` | `/host/subscriptions` | `host` |
+
+`metadataJson` (also in push `data`, where every value is a string and a `null` key is left out):
+`{ event, organizationId, businessId, branchId, subscriptionId, planName, memberName, endDate, refundRequestable,
+cancelledAt }`. `memberName` is the first name and the last name's initial (`Ayesha K.`; one word stays as it is;
+`A member` when there is no name). `endDate` is `YYYY-MM-DD`, `cancelledAt` ISO-8601. `refundRequestable` (boolean) is
+`canRequest` of `GET /subscriptions/:id/refund-request` right after the cancel.
+
+Known limit (NEW-339, not changed here): `GET /notifications` lists rows by the account's role, so a staff account
+(`BRANCH_MANAGER`) gets the socket event and the push but does not see `role: "host"` rows in its list.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1555,3 +1580,4 @@ Admins also receive `organization_submitted_review` as a notification (K3) on `n
 | 2026-11-30 | A4 K6: the full list of notification types and socket events a host receives (payload fields per channel), the admin event, and the `business_updated` event-vs-type note. | Claude Code (Opus 5.5), session 174 |
 | 2026-11-30 | A4 K7: approval-photo removal is idempotent (200 `alreadyRemoved` for a photo already removed; 404 only for one never on the application). | Claude Code (Opus 5.5), session 174 |
 | 2026-11-30 | A4 K6: `approval_request` and `approval_<outcome>` carry their metadata (NEW-324). | Claude Code (Opus 5.5), session 174 |
+| 2026-12-02 | A5 L1 (§14, owner): host notification `subscription_cancelled_by_member` (event `subscription_updated`) when a member cancels their own subscription. | Claude Code (Sonnet 5.5), session 176 |

@@ -139,7 +139,9 @@ router.post('/:id/freeze', validate.strict(validators.freeze), controller.freeze
  *         schema: { type: string, format: uuid }
  *     responses:
  *       200:
- *         description: Subscription cancelled
+ *         description: Subscription cancelled. The owner and the staff with subscriptions.view at the branch are notified (NEW-336).
+ *       404:
+ *         description: Not the caller's subscription
  *       409:
  *         description: Already cancelled or expired
  */
