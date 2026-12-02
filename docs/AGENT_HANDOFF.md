@@ -17,16 +17,16 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Agent A host ops round 2: NEW-357 member photo complete) |
+| Last updated | 2026-12-02 (Agent A host ops round 2: NEW-358 recurring expenses verified) |
 | Updated by | Codex (GPT-5), session 179 (Agent A) |
 | Current prompt | **Agent A, host ops round 2 (owner, 2026-12-02):** joining fee, traveller approval start date, member photos, recurring expenses, NEW-354 notification roles, read-only plan audit. Server branch `feat/host-ops-round2` from `origin/main` `4b8375d`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-358: recurring expense acceptance verification |
-| Step within issue | NEW-357 code/test/docs complete; next add regression proof and record NOT REPRODUCED if still green on old code. |
+| Issue in progress | NEW-354: notification audience role |
+| Step within issue | NEW-358 NOT REPRODUCED with 2/2 regression; next change payout alert and team invite saved role to host and prove invited-staff readability. |
 
 **CMS round 1, Agent C (owner, 2026-12-02), `DONE`.** NEW-400 to NEW-404 (spec §13; NEW-404 is the old finding NEW-247). CMS `fix/host-ops-round1`; server `fix/new-247-member-list-verified` (worktree `../gymsera_be_verified`), which also holds these docs. **Owner next:** open both PRs, merge and deploy the server first (no migration, no setting), then the CMS. Agent A's A6 M3 (`error.details` becomes the list) was uncommitted when the CMS was written; the CMS reads both shapes. **Stopped after round 1.**
 
-**Agent A host ops round 2 (2026-12-02), IN PROGRESS.** NEW-355 `64b9aac`; NEW-356 `f45dec8`. NEW-357 code/test/docs complete: existing user photo source enriched into missing subscription, attendance, dashboard and lookup responses; new branch `members.update` replacement route reuses sanitizer/storage and audits without image data. New 2 / 2 (both red old), focused 7 files 97 / 97. Contract A9 N1-N3; decisions R-125/R-126. **Next:** NEW-358 recurring-expense regression proof; then NEW-354.
+**Agent A host ops round 2 (2026-12-02), IN PROGRESS.** NEW-355 `64b9aac`; NEW-356 `f45dec8`; NEW-357 `cdccc0f`. NEW-358 NOT REPRODUCED: host create/update and shared command already persist all three recurrence fields and have no instalment counter; regression 2 / 2 green on old code. Contract A9 N1-N4; decisions R-125/R-126. **Next:** NEW-354 notification roles/readability.
 
 **Agent A round 1 (2026-12-02).** NEW-350 `8c133f0`, NEW-351 `01c375e`, NEW-352 `947b25e`, NEW-353 `582465b`; spec §13 "NEW-350 to NEW-354", §14 R-124, contract §15 amendment A6. No migration, no new env variable. Tests: 4 new files 10 / 10 (9 red on the old code); 66 related files 849 / 850, the one failure (`new-303-m2-business-kyc`, §1.4 discovery) passes alone on old and new code (5 / 5). Full suite not run (CI). NEW-354 is OPEN.
 

@@ -4732,6 +4732,11 @@ Branch `feat/host-ops-round2` from `origin/main` `4b8375d`. Contract amendment A
 - **Fix:** the missing list/detail payloads batch-enrich their existing user object. New `POST /host/branches/:branchId/members/:memberUserId/photo` requires a membership at that branch plus `members.update`, sanitizes and stores one image, replaces the URL, removes the prior managed object where possible, and audits boolean before/after photo presence (never image bytes or URL).
 - **Regression / result:** `tests/regression/new-357-member-photo.test.js` (2): all named surfaces and replacement/storage/audit. Old code: 2 / 2 red; new 2 / 2. Focused subscription/attendance/upload/branch compatibility: 7 files, 97 / 97.
 
+**NEW-358, NOT REPRODUCED: recurring expense fields are not rejected.**
+- **Verification:** host routes already allow `isRecurring`, `recurrenceFrequency`, and `recurrenceEndDate` on POST and PATCH (`host.routes.js`); `expenses.controller.js#createExpense/updateExpense`, `commands/expense.commands.js`, and the legacy staff approval conversion all persist them. The `Expense` model has no instalment/installment counter.
+- **Pattern reused / fix:** no production fix. Added only `tests/regression/new-358-recurring-expenses.test.js`, exercising host create/update and the shared `/actions/expenses.create` path used by gated clients.
+- **Result:** 2 / 2 green on the pre-change implementation. Contract A9 N4 records the already-live shape.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

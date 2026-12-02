@@ -1705,6 +1705,10 @@ Preview and manual/payment results add these server-computed fields (existing fi
 
 `POST /host/branches/:branchId/members/:memberUserId/photo` accepts one sanitized JPEG, PNG or WebP in multipart field `image`, with the shared 10 MB image limit. The target must have a subscription at that branch and the caller needs branch permission `members.update`. It replaces `User.profileImageUrl`, removes the prior managed object when possible, and audits `members.photo.update` without storing image bytes or URLs in the audit. Staff member lists/details, subscription list/detail rows, member lookup, dashboard/check-in rows and attendance list rows expose `profileImageUrl` in their existing user/member object.
 
+### N4. Recurring expenses verified (NEW-358)
+
+Both host expense create/update and the shared `expenses.create` command accept and persist `isRecurring`, `recurrenceFrequency`, and `recurrenceEndDate`. There is no instalment/installment counter in this contract or model.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1738,3 +1742,4 @@ Preview and manual/payment results add these server-computed fields (existing fi
 | 2026-12-02 | A9 N1 (§18): one-time joining fee on manual enrollment; permissioned waiver, reduced payment/invoice/revenue and audit (NEW-355, R-125). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A9 N2 (§18): permissioned branch-local traveller start date on payment approval (NEW-356, R-126). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A9 N3 (§18): branch-scoped, sanitized and audited staff member-photo replacement plus photo response surfaces (NEW-357). | Codex (GPT-5), Agent A |
+| 2026-12-02 | A9 N4 (§18): confirmed recurring expense fields on host CRUD and shared command; no instalment counter (NEW-358, NOT REPRODUCED). | Codex (GPT-5), Agent A |
