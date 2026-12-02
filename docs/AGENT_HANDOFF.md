@@ -17,8 +17,8 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-03 (Agent A My Committee server tracker complete) |
-| Updated by | Gemini, session 187 (Agent A) |
+| Last updated | 2026-12-03 (Agent C: CMS My Committee aligned with A11) |
+| Updated by | Claude Code (Sonnet 5.5), session 188 (Agent C) |
 | Current prompt | **Agent A, My Committee personal tracker (owner, 2026-12-03):** tenant migration 033 (`committees`, `committee_rounds`, `committee_payments`), `/api/v1/host/committees`, `committee.manage`, `committee-reminders` cron, hard financial separation, contract A11. Server branch `feat/my-committee`. |
 | Prompt status | `DONE` (pushed to `origin/feat/my-committee`, no PR) |
 | Issue in progress | (none) |
@@ -34,7 +34,7 @@ next agent won't know it.
   6. **Restart & scheduler:** touch `web.config` to restart IIS. Where `SCHEDULED_JOBS=external` is used, register a Task Scheduler job running hourly (`15 * * * *` equivalent): `node src/scripts/run-scheduled-job.js committee-reminders`. Optional env var: `COMMITTEE_REMINDERS_CRON` (defaults to `15 * * * *`).
 - **Next action (for Agent B app / Agent C CMS / Owner):** build/align app & CMS UIs against contract Amendment A11 (§20): routes live under `/api/v1/host/committees*`, payment creation takes `:roundId` (`POST /host/committees/:committeeId/rounds/:roundId/payments`), payout uses `POST /host/committees/:committeeId/payout`, fields use `roundAmount`, lowercase `weekly`|`monthly`, lowercase `active`|`completed`|`archived`, `summary.totalRemaining`, `summary.overdueRoundsCount`, permission `committee.manage` (hidden from platform admins and default non-owner roles), reminder notifications `committee_due_soon` / `committee_due_today` (`metadataJson.event = 'committee_updated'`). Deploy server first (with migration 033) before shipping clients.
 
-**My Committee, CMS (Agent C, 2026-12-02), `DONE`, pushed, no PR.** NEW-450 to NEW-452 (spec §13), CMS `feat/my-committee` `c0ca16c`. No R number, no contract amendment. **Built before the server contract:** the assumed routes and fields are listed in spec §13; none of it has run against a server. **Next (Agent C, when Agent A's contract is pushed):** compare it with spec §13, change `gymsera_cms/src/lib/api/committees.ts` (and the notification link in `src/lib/notifications/links.ts`), rerun `tests/components/new-45*`. **Owner:** deploy the server before the CMS. **Agent A:** this docs commit is on `origin/feat/my-committee`; rebase onto it before pushing and keep both sides.
+**My Committee, CMS (Agent C, 2026-12-03), `DONE`, pushed, no PR.** NEW-450 to NEW-453 (spec §13), CMS `feat/my-committee` `ccf0ba1`, aligned with contract A11; no R number, no contract amendment. Not run against a running server. **Next:** owner merges and deploys the server (migration 033) before the CMS, then tries it in a browser. **Agent A:** two server points are listed in spec §13 (no idempotency on a payment; future dates and one participant accepted).
 
 **Agent A host ops round 2c (2026-12-02), DONE.** NEW-364 (amount on pending memberships), NEW-365 (cross-branch), NEW-366 (`POST /subscriptions/staff` had no permission check), NEW-367 (attendance email / phone), NEW-368 (activate needs `payments.verify`); NEW-369 (renewing a pending membership is 409, R-131); R-127 to R-131; contract A10 P6-P10. No migration, no new env variable. Full suite not run (CI). **Next action:** **Agent B (app)** (`4b4758e` sends the waiver, NEW-380; `d88c986` gates Activate, NEW-384): show `amount_below_expected`; `change_plan_screen.dart` still records `plan.price` (contract A10 P7). **Agent C (CMS):** hide Activate without `payments.verify`; show the 403 message. **Owner:** ship the app `feat/host-ops-round2` build with the server deploy (the waiver box on Record Cash Payment in `master` builds is refused by the new server); open the PR.
 
@@ -1085,3 +1085,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 185 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | App: 422 amount_below_expected on payment screens | NEW-385; app branch and docs pushed | task complete | yes |
 | 186 (Agent C) | 2026-12-02 | Claude Code (Sonnet 5.5) | CMS: My Committee page, form, schedule, payments, payout, archive | NEW-450 to NEW-452; CMS branch and docs pushed; server contract not yet available | task complete | yes |
 | 187 (Agent A) | 2026-12-03 | Gemini | Server: My Committee personal tracker (migration 033, `/host/committees`, `committee.manage`, reminder cron, separation tests, A11) | NEW-410, NEW-411, R-142, contract A11; branch `feat/my-committee` pushed, no PR | task complete | yes |
+| 188 (Agent C) | 2026-12-03 | Claude Code (Sonnet 5.5) | CMS: align My Committee with A11; edit and remove payments; show refusals | NEW-453; CMS branch and docs pushed | task complete | yes |

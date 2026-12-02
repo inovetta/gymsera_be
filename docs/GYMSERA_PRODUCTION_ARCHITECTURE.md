@@ -4926,21 +4926,24 @@ App branch `feat/host-ops-round2` (gyms_era) `c557d13`, against contract A10 P6.
 - **Fix:** Kept committee models (`Committee`, `CommitteeRound`, `CommitteePayment`) isolated from `Transaction`, `Invoice`, `LedgerEntry`, and `Payout`; added a regression test asserting dashboard metrics, revenue totals, ledger entries, report exports, and payouts are byte-for-byte/value-identical before and after creating committee records, partial payments, and payouts.
 - **Regression / result:** `tests/regression/new-411-committee-separation.test.js` (1/1) fails on `origin/main` (`bfc8966`, 404 on `/api/v1/host/committees`) and passes on `feat/my-committee`.
 
-### NEW-450 to NEW-452: My Committee, CMS (Agent C, 2026-12-02)
+### NEW-450 to NEW-453: My Committee, CMS (Agent C, 2026-12-02; aligned with A11 2026-12-03)
 
-CMS branch `feat/my-committee` (gymsera_cms) from `origin/main` `09c42b0`. A new feature (owner), not a defect: a personal tracker of the person's own money in a savings committee (BC / kisht). **Built before the server contract existed; nothing here has run against a server.**
+CMS branch `feat/my-committee` (gymsera_cms) from `origin/main` `09c42b0`. A new feature (owner): a tracker of the person's own money in a savings committee (BC / kisht). NEW-450 to NEW-452 were first built before the server contract, on assumed routes and fields; NEW-453 replaced those with **contract A11** (§20 of `API_CONTRACT_V2.md`). **Checked against the contract and the server code at `ae0a809`; never run against a running server.**
 
-- **NEW-450** `966eefa`: menu entry "My Committee" (`/gym/committee`) only with `committee.manage` held organization-wide (owner by default; hidden from platform admins); list with progress, next due, net position, overdue; add form; "Show archived". Without the permission the page makes no committee call.
-- **NEW-451** `f73f9a6`: `/gym/committee/[id]`: summary cards, round schedule, record payment (partial), record or change payout, edit (only changed fields are sent), archive (no delete); reminder deep links.
-- **NEW-452** `c0ca16c`: a source scan fails if any file outside the feature mentions committees (dashboard, reports, ledger, payments, invoices, payouts, admin); the Team & access editor shows the permission from the server catalogue (no CMS list to change).
-- **Tests:** `new-450`, `new-451`, `new-452` (CMS `tests/components`). The `new-450` and `new-451` files cannot pass on the old code (the modules do not exist). `new-452` passes on the old code: it is a guard; a planted mention in the dashboard turns it red. `sidebar-permissions` owner menu now includes the entry. `tsc` clean. Full suite not run (CI).
-
-**What the CMS assumes of the server (the server contract wins; change `src/lib/api/committees.ts`):**
-- Routes under `/api/v1`: `GET /committees` (`?includeArchived=true`) → `data.committees`; `POST /committees`, `GET|PATCH /committees/:id` → `data.committee`; `DELETE /committees/:id` archives; `POST /committees/:id/rounds/:roundNumber/payments {amount, paidDate, note?}` with `Idempotency-Key`, **adds** a payment; `PUT /committees/:id/payout {amount, receivedDate}` records or replaces.
-- Fields: `id, name, amountPerRound, participants, frequency (WEEKLY|MONTHLY), startDate, dueDay (monthly 1-31; weekly 1 = Monday … 7 = Sunday), payoutTurn, expectedPayoutAmount, payoutReceivedDate, payoutReceivedAmount, notes, status (ACTIVE|COMPLETED|ARCHIVED), currency?, timezone?`, `summary {totalPaid, totalToPay, payoutReceived, netPosition, nextDueDate, nextDueAmount, overdueRounds, paidRounds, totalRounds}` on list and detail, `rounds[] {roundNumber, dueDate, amountDue, amountPaid, paidDate, note}` on detail. Dates `YYYY-MM-DD`, amounts major units.
-- `committee.manage` appears in `GET /me/context` `orgPermissions` and in `GET /team/meta/permissions`.
-- Reminder `deepLink`: `/host/committees` or `/host/committees/:id`.
-- Round status is derived in the CMS: paid; else overdue (due before today in `timezone`, the browser's if absent); else partly paid; else due soon (3 days or less); else not due yet.
+ - **NEW-450** `966eefa`: menu entry "My Committee" (`/gym/committee`) only with `committee.manage` held organization-wide (hidden from platform admins); list with progress, next due, net position, overdue; add form; "Show archived". Without the permission the page makes no committee call.
+ - **NEW-451** `f73f9a6`: `/gym/committee/[id]`: summary cards, round schedule, record payment (partial), record or change payout, edit (only changed fields are sent), archive (no delete); reminder deep links.
+ - **NEW-452** `c0ca16c`: a source scan fails if any CMS file outside the feature mentions committees; the Team & access editor shows the permission from the server catalogue.
+ - **NEW-453** `ccf0ba1`. **Issue:** the client did not match A11 (`/committees`, round numbers, `PUT` payout, upper-case enums, `amountPerRound` / `totalToPay` / `overdueRounds`), so every call would have failed. **Root cause:** `src/lib/api/committees.ts` was written before the contract. **Pattern reused:** `apiClient`, `ConfirmDialog`, the money dialog, `describeRequestError`. **Fix:**
+   - Routes `/host/committees*`; list `?status=all` for archived; payments by `:roundId`; `POST` payout (with `note`); `weekly|monthly`, `active|completed|archived`; decimal-string amounts; A11 field names; paid / partial / overdue come from the server (`status`, `isOverdue`).
+   - Edit payment and Remove payment (`PATCH` / `DELETE .../payments/:paymentId`), removal confirmed.
+   - `committee_schedule_locked` names the fields (the form also closes the five inputs once a payment exists); `overpayment_not_allowed` and `error.details` are shown under their inputs.
+   - Due day: optional on create (server takes it from the start date), 1-31 monthly with the last day in shorter months, 1-7 weekly; a changed frequency always sends the due day shown. Participants up to 200; amounts in the committee's currency.
+   - "Due soon" is due today or tomorrow (the reminder days), no longer within 3 days.
+   - The `Idempotency-Key` header is gone: A11 defines none and the route does not read it.
+ - **CMS rules stricter than A11 (owner asked to keep them):** at least 2 participants (A11 allows 1; an existing one-participant committee stays editable) and no future payment or payout date (A11 accepts one). The server enforces neither.
+ - **Tests:** `new-450` to `new-453` (CMS `tests/components`), related suites 167 / 167, `tsc` clean. Against `c0ca16c`, 27 of the 50 committee tests fail. Full suite not run (CI).
+ - **Open for the server (Agent A), seen while reading `committee.service.js`, not tested:** (1) `POST .../payments` has no idempotency protection, so a retry after a lost response can record a partial payment twice; (2) future `paidDate` / `receivedDate` and `participants: 1` are accepted.
+ - **Not done in the CMS:** the `committee_updated` socket event is not listened to (the page reloads after its own changes only).
 
 ## 14. Remaining risks and open decisions
 
