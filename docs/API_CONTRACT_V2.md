@@ -1817,6 +1817,129 @@ All refusals here are **403** `permission_denied`.
 
 This changes P5. On `GET /attendance`, `/today`, `/range`, `/customer/:userId`, `user.email` and `user.phone` are **absent** (not null) on rows at a branch where the caller lacks `members.pii.view` (default holders: every role with `checkins.view` except `TRAINER`). `user.fullName` and `user.profileImageUrl` are always sent.
 
+## 20. Amendment A11 (2026-12-03: My Committee personal tracker — NEW-410, NEW-411, R-142)
+
+Personal savings committee ("BC" / "kisht") tracker for the organization owner. Tracks only what the owner pays in each round, when their payout arrives, and what remains to pay. Not a committee manager: no member lists, draws, organiser tools, or instalment counters.
+
+### Separation & privacy guarantees (NEW-411, R-142)
+
+- **Fully separate tables** (`committees`, `committee_rounds`, `committee_payments` in tenant migration `033_create_committee_tables`; `TARGET_SCHEMA_VERSION = 33`).
+- A committee payment or payout is **never** revenue, expense, profit, invoice, tax, or ledger, and never appears in host dashboards, ledger, financial reports, CSV/PDF exports, or payouts.
+- **Permission & scope:** New org-scoped permission `committee.manage` (`orgOnly: true`, default granted to `OWNER` only — **not** `ORG_ADMIN`, staff, or members; grantable per org-scoped role via Role & Permission management). Every route requires `authenticate`, `refusePlatformAdmin.committee` (`403 committee_not_for_platform_admins` — platform admins never see or list committees), `tenantContext.forTeamRoutes`, and `can('committee.manage', { orgWide: true })` (`403 forbidden`). No branch header is required; scope is organization-wide (`owner`-level).
+- **Money & dates:** Amounts use decimal strings with 2 fractional digits (`"5000.00"`), arithmetic uses minor units (`toMinorUnits` / `fromMinorUnits`). Schedules and `isOverdue` / `today` calculations use the committee's IANA timezone (defaulting to the owner's latest active `DeviceToken.timezone`, then first active/any `Branch.timezone`, then `Asia/Karachi`).
+- **Audit & realtime:** Every create, update, archive, payment create/update/delete, and payout recording writes an `AuditLog` entry (`committee.create`, `committee.update`, `committee.archive`, `committee.payment.create`, `committee.payment.update`, `committee.payment.delete`, `committee.payout.record`) and emits socket event `committee_updated` to the organization's host room.
+
+### Common errors across all `/api/v1/host/committees*` routes
+
+| HTTP | `error.code` | When | `error.details` |
+|---|---|---|---|
+| `401` | `unauthorized` | Missing/invalid bearer token | — |
+| `403` | `committee_not_for_platform_admins` | Caller is a `platformAdmin` | — |
+| `403` | `forbidden` | Caller lacks `committee.manage` | — |
+| `404` | `organization_not_found` / `not_found` | Unresolved `X-Organization-Id` or non-member | — |
+| `422` | `validation_error` / `UNKNOWN_FIELD` | Invalid params/body or unknown JSON key (`validate.strict`) | `[{ field, message }]` |
+
+### `GET /api/v1/host/committees`
+
+List committees for the organization.
+
+- **Query:** `status` optional — one of `active`, `completed`, `archived`, `all`. When omitted, returns `active` and `completed` committees (excludes `archived`).
+- **Response `200`:** `{ success: true, message: "Committees retrieved", data: { committees: CommitteeSummaryItem[] } }`
+  - Each item includes scalar committee fields (`id`, `name`, `roundAmount`, `participants`, `frequency`, `startDate`, `dueDay`, `payoutTurn`, `expectedPayoutAmount`, `currency`, `timezone`, `notes`, `status`, `payoutReceivedAmount`, `payoutReceivedDate`, `payoutNote`, `createdBy`, `archivedAt`, `archivedBy`, `createdAt`, `updatedAt`) and server-computed `summary` (`rounds` is omitted on list items).
+  - `summary`: `{ currency, totalScheduled, totalPaid, totalRemaining, expectedPayout, payoutReceived, payoutReceivedDate, netPosition, nextDueDate, nextDueAmount, nextDueRoundNumber, overdueRoundsCount, overdueAmount, paidRounds, totalRounds }`, where `netPosition = (payoutReceived ?? 0) - totalPaid`.
+
+### `POST /api/v1/host/committees`
+
+Create a committee and generate `participants` rounds in one transaction.
+
+- **Body (strict — unknown keys rejected with `422`):**
+  - `name` (required, string, trimmed non-empty, max `150`)
+  - `roundAmount` (required, positive money `> 0`, `<= 999999999.99`, up to 2 decimal places)
+  - `participants` (required, int `1..200`)
+  - `frequency` (required, `"weekly"` | `"monthly"`)
+  - `startDate` (required, `YYYY-MM-DD`)
+  - `dueDay` (optional nullable int; `"monthly"` `1..31` with month-end clamping e.g. `31` -> `28`/`29` in Feb, `30` in Apr; `"weekly"` ISO weekday `1..7` Mon..Sun; defaults from `startDate`)
+  - `payoutTurn` (required, int `1..participants`)
+  - `expectedPayoutAmount` (optional nullable positive money; defaults to `roundAmount * participants`)
+  - `currency` (optional nullable supported ISO 4217 code; defaults to branch currency or `"PKR"`)
+  - `timezone` (optional nullable valid IANA timezone)
+  - `notes` (optional nullable string, max `2000`)
+- **Schedule generation:**
+  - `monthly`: round `1` starts on the first month matching `dueDay` >= `startDate` (clamped to month length; if `startDate` day <= clamped day in month 0, round 1 lands in `startDate`'s month, otherwise the next month), then `+1` calendar month per round with `dueDay` clamped to each month's last day.
+  - `weekly`: round `1` starts on the first ISO weekday `dueDay` (`1..7`) on or after `startDate`, then `+7` calendar days per round.
+- **Response `201`:** `{ success: true, message: "Committee created", data: { committee } }` (includes full `summary` and `rounds[]` ordered by `roundNumber` ascending).
+
+### `GET /api/v1/host/committees/:committeeId`
+
+Get a single committee with its `summary`, `rounds[]` (`amountRemaining`, `isOverdue`, nested `payments[]` ordered by `paidDate` asc, `createdAt` asc), and status.
+
+- **Params:** `committeeId` (UUID)
+- **Response `200`:** `{ success: true, message: "Committee retrieved", data: { committee } }`
+- **Errors:** `404 committee_not_found`
+
+### `PATCH /api/v1/host/committees/:committeeId`
+
+Update committee fields. Safe schedule regeneration runs automatically if any of `startDate`, `frequency`, `participants`, `dueDay`, or `roundAmount` changes **while zero payments are recorded**.
+
+- **Body (strict, all optional):** `name`, `roundAmount`, `participants`, `frequency`, `startDate`, `dueDay`, `payoutTurn`, `expectedPayoutAmount`, `currency`, `timezone`, `status` (`active`|`completed`|`archived`), `notes`.
+- **Response `200`:** `{ success: true, message: "Committee updated", data: { committee } }`
+- **Errors:**
+  - `404 committee_not_found`
+  - `409 committee_archived` — archived committees cannot be edited
+  - `409 committee_schedule_locked` — one or more payments exist and payload attempts to change `startDate`, `frequency`, `participants`, `dueDay`, or `roundAmount`; `error.details` lists `[{ field, message }]` for each conflicting field
+  - `422 validation_error` — e.g. invalid `dueDay` for `frequency` or `payoutTurn > participants` (`error.details` identifies the field)
+
+### `DELETE /api/v1/host/committees/:committeeId`
+
+Soft-archive a committee (sets `status = "archived"`, `archivedAt`, `archivedBy`; idempotent if already archived). Rejects non-empty bodies (`validate.strict`).
+
+- **Response `200`:** `{ success: true, message: "Committee archived", data: { committee, alreadyArchived?: true } }`
+- **Errors:** `404 committee_not_found`
+
+### `POST /api/v1/host/committees/:committeeId/rounds/:roundId/payments`
+
+Record a partial or full payment for a round. Round status becomes `"partial"` until `amountPaid == amountDue`, then `"paid"`. Auto-transitions committee `active -> completed` if all rounds are `"paid"` and `payoutReceivedDate` is set.
+
+- **Body (strict):** `amount` (required, positive money), `paidDate` (optional nullable `YYYY-MM-DD`, defaults to today in committee timezone), `note` (optional nullable string, max `1000`).
+- **Response `201`:** `{ success: true, message: "Committee payment recorded", data: { payment, round, committee } }`
+- **Errors:**
+  - `404 committee_not_found`, `404 committee_round_not_found`
+  - `409 committee_archived`
+  - `422 overpayment_not_allowed` (`error.details: [{ field: "amount", message }]`) when `existingPaid + amount > round.amountDue`
+
+### `PATCH /api/v1/host/committees/:committeeId/payments/:paymentId`
+
+Edit an existing payment's `amount`, `paidDate`, and/or `note`. Recomputes round and committee totals/status.
+
+- **Body (strict, optional):** `amount`, `paidDate`, `note`
+- **Response `200`:** `{ success: true, message: "Committee payment updated", data: { payment, round, committee } }`
+- **Errors:** `404 committee_not_found`, `404 committee_payment_not_found`, `409 committee_archived`, `422 overpayment_not_allowed` (`field: "amount"`)
+
+### `DELETE /api/v1/host/committees/:committeeId/payments/:paymentId`
+
+Remove a recorded payment and recompute round/committee status (`paid -> partial/pending`, `completed -> active` if needed).
+
+- **Response `200`:** `{ success: true, message: "Committee payment removed", data: { round, committee } }`
+- **Errors:** `404 committee_not_found`, `404 committee_payment_not_found`, `409 committee_archived`
+
+### `POST /api/v1/host/committees/:committeeId/payout`
+
+Record or update payout received for the committee (received amount can differ from `expectedPayoutAmount`). Transitions committee `active -> completed` if all rounds are already `"paid"`.
+
+- **Body (strict):** `amount` (required, positive money), `receivedDate` (optional nullable `YYYY-MM-DD`, defaults to today in committee timezone), `note` (optional nullable string, max `1000`).
+- **Response `200`:** `{ success: true, message: "Committee payout recorded", data: { committee } }`
+- **Errors:** `404 committee_not_found`, `409 committee_archived`, `422 validation_error`
+
+### Reminder notifications & cron (`committee-reminders`)
+
+- Scheduled job `'committee-reminders'` (`COMMITTEE_REMINDERS_CRON`, default `'15 * * * *'`), using distributed lock `cron:committee-reminders`.
+- For each `active` committee, computes `todayStr` in `committee.timezone` and checks unpaid (`pending` or `partial`) rounds:
+  - Day before `dueDate` (`dueDate == addDays(todayStr, 1)`): notification type `committee_due_soon` (`priority: "normal"`).
+  - On `dueDate` (`dueDate == todayStr`): notification type `committee_due_today` (`priority: "high"`).
+- Dispatched exclusively to `tenant.ownerUserId` with `role: "host"` via `notificationsService.createNotification` (3 channels: in-app DB row, socket event, FCM push). Staff/members/admins never receive these notifications.
+- Payload includes `deepLink: "/host/committees/" + committee.id` and `metadataJson: { event: "committee_updated", organizationId, committeeId, roundId, roundNumber, dueDate, amountDue, amountRemaining, currency }`.
+- Idempotent across restarts: atomically claims `due_soon_notified_at` / `due_today_notified_at` in `committee_rounds` before dispatching (releasing the claim only if delivery throws).
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1857,3 +1980,4 @@ This changes P5. On `GET /attendance`, `/today`, `/range`, `/customer/:userId`, 
 | 2026-12-02 | A10 P3-P6 (§19): member photo and start date routes confirmed; attendance rows add `branch` (host list also `checkInAt` / `checkOutAt`); payment amount unchanged (NEW-362 to NEW-364). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A10 P1 (§19): a joining-fee waiver in a staff request needs the requester's permission (NEW-360). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A10 P6-P10 (§19), replacing the earlier P6: amount rule on pending memberships, payment flows, one-branch rule, activate permission, attendance contact details (NEW-364 to NEW-368, R-127 to R-130). | Claude Code (Sonnet 5.5), Agent A |
+| 2026-12-03 | A11 (§20): My Committee personal tracker (`committees`, `committee_rounds`, `committee_payments`, `/api/v1/host/committees*`, `committee.manage`, `committee-reminders` cron, table/report separation — NEW-410, NEW-411, R-142). | Gemini, Agent A |

@@ -30,4 +30,10 @@ refusePlatformAdmin.deviceWrite = refusePlatformAdmin(
   'Platform admins can see a gym\'s devices but not change them.'
 );
 
+// MY COMMITTEE: personal tracker private to the organization owner; platform admins never see or mutate it.
+refusePlatformAdmin.committee = refusePlatformAdmin(
+  'committee_not_for_platform_admins',
+  'Committees are private to the organization owner.'
+);
+
 module.exports = refusePlatformAdmin;

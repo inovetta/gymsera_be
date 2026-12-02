@@ -17,12 +17,22 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Agent A host ops round 2c complete) |
-| Updated by | Claude Code (Sonnet 5.5), session 184 (Agent A) |
-| Current prompt | **Agent A, host ops round 2c (owner, 2026-12-02):** amount rule on pending memberships, cross-branch access, attendance contact details, contract. Server branch `feat/host-ops-round2`. |
-| Prompt status | `DONE` (round 2c; push branch, no PR) |
+| Last updated | 2026-12-03 (Agent A My Committee server tracker complete) |
+| Updated by | Gemini, session 187 (Agent A) |
+| Current prompt | **Agent A, My Committee personal tracker (owner, 2026-12-03):** tenant migration 033 (`committees`, `committee_rounds`, `committee_payments`), `/api/v1/host/committees`, `committee.manage`, `committee-reminders` cron, hard financial separation, contract A11. Server branch `feat/my-committee`. |
+| Prompt status | `DONE` (pushed to `origin/feat/my-committee`, no PR) |
 | Issue in progress | (none) |
 | Step within issue | (none) |
+
+**Agent A, My Committee personal tracker (2026-12-03), DONE.** Branch `feat/my-committee` off `origin/main` (`bfc8966`, rebased onto Agent C's docs commit `8d7ae68`). NEW-410 & NEW-411 (spec §13), decision R-142 (spec §14), contract Amendment A11 (§20 of `docs/API_CONTRACT_V2.md`). Permission `committee.manage` (`orgOnly: true`, default `OWNER` only, not `ORG_ADMIN`; `refusePlatformAdmin.committee` blocks platform admins with `403`). Full test suite not run locally (left to CI per prompt rule).
+- **Mandatory backup & production migration steps (`033_create_committee_tables`, target `v33`):**
+  1. **Back up first:** take a full backup (`mysqldump`) of the platform database **and every active tenant database** before applying any schema change. (Rollback SQL comments live in `src/database/tenant-migration-runner.js` under v33.)
+  2. **Deploy code:** update to the merged release commit and run `npm install --omit=dev`.
+  3. **Dry-run:** `node src/scripts/run-tenant-migrations.js --dry-run` (confirm every active tenant reports `WOULD RUN 1 migration(s): 033_create_committee_tables`, zero writes).
+  4. **Apply migration:** `node src/scripts/run-tenant-migrations.js` (creates `committees`, `committee_rounds`, `committee_payments`; no existing financial/gym tables touched).
+  5. **Verify schema target:** run `node src/scripts/run-tenant-migrations.js --check` (must exit `0` with `OK: every tenant database is at the target.`) and verify `/health/tenant-schema` reports target `v33` with no behind/failed tenants.
+  6. **Restart & scheduler:** touch `web.config` to restart IIS. Where `SCHEDULED_JOBS=external` is used, register a Task Scheduler job running hourly (`15 * * * *` equivalent): `node src/scripts/run-scheduled-job.js committee-reminders`. Optional env var: `COMMITTEE_REMINDERS_CRON` (defaults to `15 * * * *`).
+- **Next action (for Agent B app / Agent C CMS / Owner):** build/align app & CMS UIs against contract Amendment A11 (§20): routes live under `/api/v1/host/committees*`, payment creation takes `:roundId` (`POST /host/committees/:committeeId/rounds/:roundId/payments`), payout uses `POST /host/committees/:committeeId/payout`, fields use `roundAmount`, lowercase `weekly`|`monthly`, lowercase `active`|`completed`|`archived`, `summary.totalRemaining`, `summary.overdueRoundsCount`, permission `committee.manage` (hidden from platform admins and default non-owner roles), reminder notifications `committee_due_soon` / `committee_due_today` (`metadataJson.event = 'committee_updated'`). Deploy server first (with migration 033) before shipping clients.
 
 **My Committee, CMS (Agent C, 2026-12-02), `DONE`, pushed, no PR.** NEW-450 to NEW-452 (spec §13), CMS `feat/my-committee` `c0ca16c`. No R number, no contract amendment. **Built before the server contract:** the assumed routes and fields are listed in spec §13; none of it has run against a server. **Next (Agent C, when Agent A's contract is pushed):** compare it with spec §13, change `gymsera_cms/src/lib/api/committees.ts` (and the notification link in `src/lib/notifications/links.ts`), rerun `tests/components/new-45*`. **Owner:** deploy the server before the CMS. **Agent A:** this docs commit is on `origin/feat/my-committee`; rebase onto it before pushing and keep both sides.
 
@@ -1074,3 +1084,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 184 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2c: pending-payment amount, cross-branch access, attendance contact details, activate permission | NEW-364 to NEW-368 fixed; branch pushed, no PR | task complete | yes |
 | 185 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | App: 422 amount_below_expected on payment screens | NEW-385; app branch and docs pushed | task complete | yes |
 | 186 (Agent C) | 2026-12-02 | Claude Code (Sonnet 5.5) | CMS: My Committee page, form, schedule, payments, payout, archive | NEW-450 to NEW-452; CMS branch and docs pushed; server contract not yet available | task complete | yes |
+| 187 (Agent A) | 2026-12-03 | Gemini | Server: My Committee personal tracker (migration 033, `/host/committees`, `committee.manage`, reminder cron, separation tests, A11) | NEW-410, NEW-411, R-142, contract A11; branch `feat/my-committee` pushed, no PR | task complete | yes |

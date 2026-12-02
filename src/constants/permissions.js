@@ -468,6 +468,20 @@ const CATALOGUE = [
       { key: 'ledger.monthly.view', label: 'View Monthly Ledger', tiers: ['F', 'F', 'F', 'x', 'x', 'x', 'x'] },
     ],
   },
+
+  {
+    module: 'committee',
+    label: 'My Committee',
+    permissions: [
+      {
+        key: 'committee.manage',
+        label: 'Manage personal committees',
+        orgOnly: true,
+        tiers: ['D', 'x', 'x', 'x', 'x', 'x', 'x'],
+        note: 'Personal savings committee tracker for the organization owner by default; grantable per org-scoped role.',
+      },
+    ],
+  },
 ];
 
 // ── Derived indexes ──────────────────────────────────────────────────────────

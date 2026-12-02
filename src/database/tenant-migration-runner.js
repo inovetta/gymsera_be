@@ -1575,6 +1575,126 @@ const MIGRATIONS = [
       return null;
     },
   },
+  {
+    // MY COMMITTEE: personal savings committee ("BC" / "kisht") tracker for the organization owner.
+    // Fully separate tenant tables; never revenue, expense, profit, invoice, tax or ledger.
+    // ROLLBACK (deploy the previous API build FIRST):
+    //   DROP TABLE IF EXISTS `committee_payments`;
+    //   DROP TABLE IF EXISTS `committee_rounds`;
+    //   DROP TABLE IF EXISTS `committees`;
+    //   DELETE FROM `schema_migrations` WHERE `version` = 33;
+    version: 33,
+    name: '033_create_committee_tables',
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+
+      const checkConflict = async (table, requiredCol) => {
+        const [tbl] = await sequelize.query(
+          'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+          { replacements: [table], type: QueryTypes.SELECT }
+        );
+        if (!tbl) return null;
+        const [col] = await sequelize.query(
+          'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+          { replacements: [table, requiredCol], type: QueryTypes.SELECT }
+        );
+        if (!col) {
+          console.warn(
+            `[TenantMigration] SKIPPING 033: ${table} table exists without ${requiredCol} column. Resolve it by hand, then re-run.`
+          );
+          return {
+            skipped: true,
+            reason: 'table_exists_with_other_schema',
+            table,
+          };
+        }
+        return null;
+      };
+
+      for (const [table, col] of [
+        ['committees', 'round_amount'],
+        ['committee_rounds', 'due_date'],
+        ['committee_payments', 'paid_date'],
+      ]) {
+        const conflict = await checkConflict(table, col);
+        if (conflict) return conflict;
+      }
+
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS \`committees\` (
+          \`id\` CHAR(36) NOT NULL,
+          \`name\` VARCHAR(150) NOT NULL,
+          \`round_amount\` DECIMAL(12, 2) NOT NULL,
+          \`participants\` INT UNSIGNED NOT NULL,
+          \`frequency\` ENUM('weekly', 'monthly') NOT NULL,
+          \`start_date\` DATE NOT NULL,
+          \`due_day\` TINYINT UNSIGNED NOT NULL,
+          \`payout_turn\` INT UNSIGNED NOT NULL,
+          \`expected_payout_amount\` DECIMAL(12, 2) NOT NULL,
+          \`currency\` VARCHAR(3) NOT NULL DEFAULT 'PKR',
+          \`timezone\` VARCHAR(64) NOT NULL DEFAULT 'Asia/Karachi',
+          \`notes\` TEXT NULL,
+          \`status\` ENUM('active', 'completed', 'archived') NOT NULL DEFAULT 'active',
+          \`payout_received_amount\` DECIMAL(12, 2) NULL,
+          \`payout_received_date\` DATE NULL,
+          \`payout_note\` TEXT NULL,
+          \`created_by\` CHAR(36) NOT NULL,
+          \`archived_at\` DATETIME NULL,
+          \`archived_by\` CHAR(36) NULL,
+          \`created_at\` DATETIME NOT NULL,
+          \`updated_at\` DATETIME NOT NULL,
+          PRIMARY KEY (\`id\`),
+          KEY \`committees_status_idx\` (\`status\`),
+          KEY \`committees_start_date_idx\` (\`start_date\`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS \`committee_rounds\` (
+          \`id\` CHAR(36) NOT NULL,
+          \`committee_id\` CHAR(36) NOT NULL,
+          \`round_number\` INT UNSIGNED NOT NULL,
+          \`due_date\` DATE NOT NULL,
+          \`amount_due\` DECIMAL(12, 2) NOT NULL,
+          \`amount_paid\` DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+          \`paid_date\` DATE NULL,
+          \`note\` TEXT NULL,
+          \`status\` ENUM('pending', 'partial', 'paid') NOT NULL DEFAULT 'pending',
+          \`due_soon_notified_at\` DATETIME NULL,
+          \`due_today_notified_at\` DATETIME NULL,
+          \`created_at\` DATETIME NOT NULL,
+          \`updated_at\` DATETIME NOT NULL,
+          PRIMARY KEY (\`id\`),
+          UNIQUE KEY \`committee_rounds_committee_round_unique\` (\`committee_id\`, \`round_number\`),
+          KEY \`committee_rounds_due_date_status_idx\` (\`due_date\`, \`status\`),
+          CONSTRAINT \`fk_committee_rounds_committee\` FOREIGN KEY (\`committee_id\`) REFERENCES \`committees\` (\`id\`) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS \`committee_payments\` (
+          \`id\` CHAR(36) NOT NULL,
+          \`committee_id\` CHAR(36) NOT NULL,
+          \`round_id\` CHAR(36) NOT NULL,
+          \`amount\` DECIMAL(12, 2) NOT NULL,
+          \`paid_date\` DATE NOT NULL,
+          \`note\` TEXT NULL,
+          \`created_by\` CHAR(36) NOT NULL,
+          \`updated_by\` CHAR(36) NULL,
+          \`created_at\` DATETIME NOT NULL,
+          \`updated_at\` DATETIME NOT NULL,
+          PRIMARY KEY (\`id\`),
+          KEY \`committee_payments_committee_id_idx\` (\`committee_id\`),
+          KEY \`committee_payments_round_id_idx\` (\`round_id\`),
+          KEY \`committee_payments_paid_date_idx\` (\`paid_date\`),
+          CONSTRAINT \`fk_committee_payments_committee\` FOREIGN KEY (\`committee_id\`) REFERENCES \`committees\` (\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_committee_payments_round\` FOREIGN KEY (\`round_id\`) REFERENCES \`committee_rounds\` (\`id\`) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+
+      return null;
+    },
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
