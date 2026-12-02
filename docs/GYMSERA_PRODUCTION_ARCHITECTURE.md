@@ -4609,6 +4609,18 @@ for this work: refund rules and money logic unchanged.
 
 **Test run for NEW-339 (2026-12-02).** Related files only, on `gymsera-test-mysql57` (3308): notifications, subscriptions, refunds, NEW-336 to NEW-339, realtime, approvals and the source guards: 39 / 39 files, 255 / 255 tests. The full suite was not run (owner: CI runs it on the PR). Test database repair (owner GO): the disk-full run left `gymsera_test_tenant_2/invoices.ibd` without a table; `DROP DATABASE` failed on it (errno 39), so that one file was removed in the container and the database dropped.
 
+### NEW-370: the joining fee (and four more plan fields) was lost when a branch was built with plans (owner, 2026-12-02)
+
+Branch `fix/new-370-branch-plan-fields` from `origin/main` `83a49aa`. App side of the same report: NEW-371, NEW-372.
+
+- **Issue:** a joining fee typed in the Become a Host plans step was saved as 0.
+- **Root cause:** `gym.service.js` `_createBranchRecord` passed `createPlan` only name, price, duration, description and `isPublic`, so `joiningFee`, `securityFee`, `visitLimit`, `freezeLimitDays` and `isTrial` took defaults. This is the path of a held first business (business approval), Add Business and Add Branch. `tenant-provisioning.service.js` step 4 reads all the fields but returns before its plan block while the first business is held `PENDING` (NEW-303 M2d). The app sends the right keys (`plan_format.dart`).
+- **Pattern reused:** the one `createPlan`.
+- **Fix:** pass the five fields. `packages.*` has no route rule for them, so a blank, non-numeric or out-of-range value takes the default (bounds of the plan routes). No migration.
+- **Regression test:** `tests/regression/new-370-held-branch-plan-fields.test.js` (1). Red on the old code (`joiningFee` 0, expected 500).
+- **Result:** with 6 related files, 39 / 39 (two runs). Full suite not run (CI). Local runs need `DISABLE_REDIS=true` or one fixed `TENANT_CONN_ENCRYPTION_KEY`, else cached tenant connections answer `bad decrypt`.
+- **Existing data is not repaired.** Plans built before this fix keep joining fee 0, security fee 0, no visit limit, 0 freeze days and not-trial. A held first business not yet approved is built correctly after deploy.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
