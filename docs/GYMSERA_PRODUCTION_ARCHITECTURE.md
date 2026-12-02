@@ -4839,6 +4839,27 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 
 **Round 2b related tests (local MySQL 5.7):** 94 files, 1292 / 1296; the 4 are `new-336` (`JWT_SECRET is not set` in this shell, the same on `origin/main`), 4 / 4 with a throwaway secret. Full suite not run (CI).
 
+### NEW-380 to NEW-383: host operations round 2b, app (Agent B, 2026-12-02)
+
+App branch `feat/host-ops-round2` (gyms_era) `4b4758e`, against contract A10 (§19). No contract change.
+
+**NEW-380, FIXED: a waiver was recorded without saying so, and a refused one had no clear message.**
+- **Root cause:** `host_subscription_detail_dialog.dart` sent only the reduced `amount` on Record Cash Payment (NEW-364 point c).
+- **Fix:** `POST /payments` carries `waiveJoiningFee: true` with the waived total, only with `payments.waive_joining_fee`; not sent while the waived total is unknown. Add Member offers the waiver on the `add_member` request again to permission holders (checked by the server since NEW-360; NEW-375 had hidden it). A 403 `permission_denied` on a waiver, on either request route or direct add, shows one sentence, switches the waiver off and keeps the form.
+- **Regression / result:** `new_380_waiver_server_rules_test.dart` (5): on `24621fc` 3 red, 2 guards green.
+- **Note for NEW-364 (round 2c):** `waiveJoiningFee` is not yet in the `POST /payments` validator: stage 2 logs it; if unknown fields are rejected there before 2c, the call answers 422. `change_plan_screen.dart` and `renew_subscription_screen.dart` still record `plan.price`.
+
+**Endpoint check (A10 P5).** `CheckInsScreen` (owner, team) reads `/host/branches/:branchId/checkins` and shows the check-in time only; a checked-out visit leaves that list. Recent check-ins on the dashboards read `/host/branches/:branchId/dashboard`; member history and profile read `/attendance/customer/:userId`; the scanner reads its own answer. **No app screen shows a check-out time**, so none moved. **No screen shows email or phone from an attendance row.** The rows still carry both to a trainer (NEW-363 open point 2, server).
+
+**NEW-381, FIXED: member attendance history showed no date or time.** It read `checkInTime`; the API sends `checkInAt` (`member_attendance_history_screen.dart`).
+
+**NEW-382, FIXED: the staff tab's recent check-ins showed no name and a raw timestamp** (`staff_gyms_tab_screen.dart` read `memberName` / `fullName` / `checkInTime`; the dashboard sends `name` / `time`). It also shows the photo or initials, missed in NEW-377.
+- **Regression (381, 382):** `new_381_attendance_screens_test.dart` (3): on `24621fc` 2 red, the contact-details guard green.
+
+**NEW-383, FIXED: the owner profile's photo upload sent no `X-Organization-Id`.** Path, field `image` and `members.update` already matched A10 P3. Test added to `new_377_member_photo_test.dart` (red on `24621fc`).
+
+**Result:** 9 related test files 64 / 64; analyzer as on `origin/master` (0 errors). Full suite not run (CI). Not tried on a device or against a running server.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
