@@ -4811,6 +4811,11 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 - **Fix:** `POST /staff/branches/:branchId/action-requests` answers 403 `permission_denied` and stores nothing. Both approval paths drop a waiver whose requester lacks the permission at approval time (this covers requests already stored and a permission removed since); the member is enrolled at the full amount and no waiver audit is written.
 - **Regression / result:** `tests/regression/new-360-staff-request-waiver.test.js` (8). Old code: 5 red, 3 guards green. New code: 8 / 8; NEW-355 6 / 6.
 
+**NEW-361, FIXED: round 2 turned four stage-2 routes into reject mode and left the SEC-06 guard red.**
+- **Issue / root cause:** NEW-355 replaced `validate.allowBody` with `validate.strict(...)` without `stage: 2` on `POST /organizations/me/members/enroll`, `/host/branches/:branchId/members`, `/subscriptions/preview` and `/subscriptions/staff`, so an unknown body field answered 422 before the R-61 date (2026-12-20). `sec-06-stage2b-tier1` and `sec-06-stage2c-tier2` failed 5 cases (the fifth: `startDate` on the payment action was not in the fixture).
+- **Fix:** `stage: 2` on the four routes (the `waiveJoiningFee` / `userId` type checks stay); the two fixtures list the fields added by NEW-355 / NEW-356. No client key was removed from a fixture.
+- **Regression / result:** the two SEC-06 suites (5 red before, green after) and NEW-355.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

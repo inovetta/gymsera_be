@@ -273,7 +273,7 @@ const staffRoles = [UserRole.GYM_HOST, UserRole.BRANCH_MANAGER, UserRole.PLATFOR
  *       200:
  *         description: Calculated subscription preview
  */
-router.post('/preview', tenantContext, authorize(...staffRoles), validate.strict(validators.staffPreview, { allow: ['planId', 'startDate', 'autoRenew', 'branchId', 'userId', 'waiveJoiningFee'] }), controller.preview);
+router.post('/preview', tenantContext, authorize(...staffRoles), validate.strict(validators.staffPreview, { allow: ['planId', 'startDate', 'autoRenew', 'branchId', 'userId', 'waiveJoiningFee'], stage: 2 }), controller.preview);
 
 /**
  * @swagger
@@ -372,7 +372,7 @@ router.get('/staff/:id', tenantContext, authorize(...staffRoles), controller.get
  *         description: Already active or cancelled
  */
 router.post('/staff/:id/activate', tenantContext, authorize(...staffRoles), validate.allowBody([]), controller.activateSubscription);
-router.post('/staff', tenantContext, authorize(...staffRoles), validate.strict(validators.staffCreate, { allow: ['branchId', 'notes', 'paymentMethod', 'planId', 'startDate', 'userId', 'waiveJoiningFee'] }), controller.createStaffSubscription);
+router.post('/staff', tenantContext, authorize(...staffRoles), validate.strict(validators.staffCreate, { allow: ['branchId', 'notes', 'paymentMethod', 'planId', 'startDate', 'userId', 'waiveJoiningFee'], stage: 2 }), controller.createStaffSubscription);
 
 /**
  * @swagger

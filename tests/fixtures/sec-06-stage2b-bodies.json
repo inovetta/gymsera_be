@@ -466,6 +466,7 @@
     "notes",
     "rejectedReason",
     "shift",
+    "startDate",
     "waiveJoiningFee"
    ],
    "clientKeys": [

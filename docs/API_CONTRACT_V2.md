@@ -1725,6 +1725,10 @@ Where this section and an earlier section differ, this section wins. Server bran
 
 `POST /staff/branches/:branchId/action-requests` with `actionType: "add_member"` and `payload.waiveJoiningFee: true` answers 403 `permission_denied` when the sender does not hold `payments.waive_joining_fee` at the branch the member would join. The same holds for `members.create` requests (as in A9 N1). When a request is approved, a waiver whose requester lacks the permission at that time is ignored: the approval succeeds and the member is charged in full.
 
+### P2. Unknown fields on the A9 N1 routes (NEW-361)
+
+This replaces "unknown fields remain refused" in A9 N1. `POST /organizations/me/members/enroll`, `POST /host/branches/:branchId/members`, `POST /subscriptions/preview` and `POST /subscriptions/staff` are stage-2 routes: an unknown field is logged, and refused only from R-61's switch. `waiveJoiningFee` must still be a boolean.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1761,4 +1765,5 @@ Where this section and an earlier section differ, this section wins. Server bran
 | 2026-12-02 | A9 N4 (§18): confirmed recurring expense fields on host CRUD and shared command; no instalment counter (NEW-358, NOT REPRODUCED). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A9 N5 (§18): payout security and immediate team-access notifications use the host in-app audience (NEW-354). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A9 N6 (§18): SELECT-only cross-tenant plan anomaly report, identifiers/counts/plan IDs only (NEW-359). | Codex (GPT-5), Agent A |
+| 2026-12-02 | A10 P2 (§19): the four member-add / preview routes of A9 N1 log unknown fields until R-61, as before (NEW-361). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A10 P1 (§19): a joining-fee waiver in a staff request needs the requester's permission (NEW-360). | Claude Code (Sonnet 5.5), Agent A |
