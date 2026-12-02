@@ -51,6 +51,11 @@ const registerTenantModels = (sequelize) => {
   // NEW-253: members' refund requests (tenant migration 028).
   const RefundRequest = require('./RefundRequest.model')(sequelize);
 
+  // ── My Committee (personal tracker, tenant migration 033) ────────────────────
+  const Committee = require('./Committee.model')(sequelize);
+  const CommitteeRound = require('./CommitteeRound.model')(sequelize);
+  const CommitteePayment = require('./CommitteePayment.model')(sequelize);
+
   // ── Associations ─────────────────────────────────────────────────────────────
 
   // Branch ↔ Payout
@@ -144,6 +149,14 @@ const registerTenantModels = (sequelize) => {
   Expense.hasMany(Expense, { foreignKey: 'recurringTemplateId', as: 'generatedInstances' });
   Expense.belongsTo(Expense, { foreignKey: 'recurringTemplateId', as: 'template' });
 
+  // Committee ↔ CommitteeRound ↔ CommitteePayment
+  Committee.hasMany(CommitteeRound, { foreignKey: 'committeeId', as: 'rounds', onDelete: 'CASCADE' });
+  CommitteeRound.belongsTo(Committee, { foreignKey: 'committeeId', as: 'committee' });
+  Committee.hasMany(CommitteePayment, { foreignKey: 'committeeId', as: 'payments', onDelete: 'CASCADE' });
+  CommitteePayment.belongsTo(Committee, { foreignKey: 'committeeId', as: 'committee' });
+  CommitteeRound.hasMany(CommitteePayment, { foreignKey: 'roundId', as: 'payments', onDelete: 'CASCADE' });
+  CommitteePayment.belongsTo(CommitteeRound, { foreignKey: 'roundId', as: 'round' });
+
   // Discovery snapshot (PERF-06): any write to what the public listing is built
   // from drops the cached snapshot immediately.
   require('../../services/discovery-cache.service').watchModels([Gym, Branch, MembershipPlan]);
@@ -183,6 +196,9 @@ const registerTenantModels = (sequelize) => {
     Payout,
     InvoiceSequence,
     RefundRequest,
+    Committee,
+    CommitteeRound,
+    CommitteePayment,
   };
 };
 

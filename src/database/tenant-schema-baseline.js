@@ -106,6 +106,9 @@ const ADDS = {
     tables: ['businesses'],
     columns: { branches: ['business_id'], membership_plans: ['business_id'], expense_categories: ['business_id'] },
   },
+  33: {
+    tables: ['committees', 'committee_rounds', 'committee_payments'],
+  },
 };
 
 // R-120: a table renamed by a later migration, looked up under its old name on a database before that
@@ -363,6 +366,18 @@ const PROBES = {
       const r = columnOfType(s, 'branches', column, (c) => INT_TYPES.includes(type(c)));
       if (r.state !== 'present') return r;
       if (s.col('businesses', column)) return missing(`businesses.${column} still exists`);
+    }
+    return present();
+  },
+  // 033: personal committee tracker tables.
+  33: async (s) => {
+    for (const [table, column] of [
+      ['committees', 'round_amount'],
+      ['committee_rounds', 'due_date'],
+      ['committee_payments', 'paid_date'],
+    ]) {
+      const r = tableWithColumn(s, table, column);
+      if (r.state !== 'present') return r;
     }
     return present();
   },

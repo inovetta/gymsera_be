@@ -23,6 +23,8 @@ const JOBS = {
   'device-sync': () => deviceJob('device-sync', 280000, (j) => j.runSync()), // every 5 minutes
   'device-audit': () => deviceJob('device-audit', 3500000, (j) => j.runAudit()), // hourly
   'device-retention': () => deviceJob('device-retention', 3500000, (j) => j.runRetention()), // daily
+  // Hourly across owner timezones (idempotent per round): committee due-soon and due-today reminders to owner only.
+  'committee-reminders': () => require('./committee-reminders.cron').runCommitteeReminders(),
 };
 
 async function deviceJob(name, ttlMs, fn) {

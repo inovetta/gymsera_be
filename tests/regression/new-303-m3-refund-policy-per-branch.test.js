@@ -33,7 +33,7 @@ afterAll(async () => {
 });
 
 test('migration 032: the policy columns are on branches (off by default) and gone from the business table', async () => {
-  expect(MIGRATIONS.at(-1).name).toBe('032_branch_refund_policy');
+  expect(MIGRATIONS.find((m) => m.version === 32)?.name).toBe('032_branch_refund_policy');
   const seq = db1.sequelize;
   expect(await rename.columnInfo(seq, 'branches', 'refunds_allowed')).toBeTruthy();
   expect(await rename.columnInfo(seq, 'branches', 'refund_window_days')).toBeTruthy();

@@ -4906,6 +4906,70 @@ App branch `feat/host-ops-round2` (gyms_era) `c557d13`, against contract A10 P6.
 - **Regression / result:** `new_385_amount_below_expected_test.dart` (4): the 3 screen tests red on `d88c986`; 199 related tests pass. No test for the Payments tab form. Not run against a server or device.
 - **Not changed:** the amount Change Plan and Renew send is still `plan.price`.
 
+### NEW-410 to NEW-411: My Committee (personal tracker), Agent A (2026-12-03)
+
+#### NEW-410 — My Committee tenant tables, host API, schedule engine, permissions, and reminder cron (FIXED)
+- **Issue:** Owners lacked a private way in host tools to track personal savings committees ("BC" / "kisht") run outside the gym (round schedule, partial payments, received payout, net position, due reminders) without polluting gym business records.
+- **Root cause:** No committee schema (`committees`, `committee_rounds`, `committee_payments`), permission (`committee.manage`), API (`/api/v1/host/committees`), or due-date reminder cron existed (`origin/main` `bfc8966`).
+- **Pattern reused:** Tenant migration runner & baseline (`src/database/tenant-migration-runner.js`, `src/database/tenant-schema-baseline.js` bumped to `TARGET_SCHEMA_VERSION = 33`), org-scoped role permission matrix (`src/constants/permissions.js`, `can('committee.manage', { orgWide: true })`), `refusePlatformAdmin`, `validate.strict` + `error.details`, `money.utils.js` minor-unit arithmetic, `auditService.record`, `notificationsService.createNotification` + `withDistributedLock`.
+- **Fix:**
+  - Migration `033_create_committee_tables` creates `committees`, `committee_rounds`, and `committee_payments`; models & associations registered in `src/models/tenant/index.js`.
+  - Added `committee.manage` (`orgOnly: true`, default `OWNER` only, not `ORG_ADMIN`) and `refusePlatformAdmin.committee` (`403 committee_not_for_platform_admins`).
+  - Added `committee.service.js`, `committee.validator.js`, `committee.controller.js`, `host-committees.routes.js` mounted at `/api/v1/host/committees` with strict validation, weekly/monthly (month-end clamped) schedule generation in owner timezone, safe schedule regeneration only before first payment (`409 committee_schedule_locked` otherwise), partial payment + overpayment guard (`422 overpayment_not_allowed`), edit/remove payment, record payout, soft archive (`409 committee_archived`), server-computed summary, audit logs, and `committee_updated` socket emit.
+  - Added `committee-reminders.cron.js` (`'15 * * * *'`) registered in `scheduled-jobs.js` and `server.js` sending idempotent `committee_due_soon` and `committee_due_today` owner-only notifications (`due_soon_notified_at` / `due_today_notified_at`).
+- **Regression / result:** `tests/integration/new-410-committee-migration-033.test.js` (3/3) and `tests/regression/new-410-committee-tracker.test.js` (15/15) — both failed on `origin/main` (`bfc8966`), pass on `feat/my-committee`. Related migration/access/notification suites pass against MySQL 5.7.
+
+#### NEW-411 — Hard financial and reporting separation of committee tables (FIXED)
+- **Issue:** Risk that personal committee payments or payouts ever leak into gym revenue, dashboard, ledger, invoices, reports, exports, or payouts.
+- **Root cause:** Requirement guardrail: committee entries are strictly personal savings tracking, not gym accounting (`origin/main` `bfc8966`).
+- **Pattern reused:** Existing revenue (`revenue.service.js`), dashboard (`host-dashboard.controller.js`), ledger (`ledger.service.js`), report/export (`reports.controller.js` / `analytics.service.js`), and payout (`payout.service.js`) services remain completely uncoupled from committee tables.
+- **Fix:** Kept committee models (`Committee`, `CommitteeRound`, `CommitteePayment`) isolated from `Transaction`, `Invoice`, `LedgerEntry`, and `Payout`; added a regression test asserting dashboard metrics, revenue totals, ledger entries, report exports, and payouts are byte-for-byte/value-identical before and after creating committee records, partial payments, and payouts.
+- **Regression / result:** `tests/regression/new-411-committee-separation.test.js` (1/1) fails on `origin/main` (`bfc8966`, 404 on `/api/v1/host/committees`) and passes on `feat/my-committee`.
+
+#### NEW-412 — Round 3b rules: minimum 2 participants, non-future payment/payout dates, editable payout re-recording, weekly/monthly dueDay precision (FIXED)
+- **Issue:** Round 3b contract & server enforcement: `participants` allowed `1`, `paidDate`/`receivedDate` allowed future dates, payout re-recording lacked explicit contract/regression coverage, and weekly weekday numbering (`1 = Monday .. 7 = Sunday`) needed explicit documentation.
+- **Root cause:** Initial validator/service allowed `participants >= 1` and did not compare `paidDate`/`receivedDate` against `computeBusinessDate(new Date(), committee.timezone)`.
+- **Pattern reused:** Existing `computeBusinessDate` + `fieldError(422, 'validation_error', ..., [{ field, message }])` pattern in `committee.service.js` and `committee.validator.js`.
+- **Fix:**
+  - Enforced `participants` integer `2..200` on create and update (`422 validation_error`, `field: 'participants'`).
+  - Rejected `paidDate > todayInTz` (on payment create & edit) and `receivedDate > todayInTz` (on payout record) using the committee/owner timezone (`422 validation_error`).
+  - Documented and regression-tested payout editing via re-calling `POST /api/v1/host/committees/:id/payout`, plus weekly `dueDay` (`1 = Monday` ... `7 = Sunday`) and monthly `1..31` clamping, and added Windows PowerShell migration `033` production runbook `docs/runbooks/committee-migration-033.md`.
+- **Regression / result:** `tests/regression/new-412-committee-round3b-rules.test.js` fails on `ae0a809` (old Round 3a code) and passes on `feat/my-committee` Round 3b.
+
+#### NEW-413 — CI shard 1 & shard 3 test/config fixes for migration 033, deepLink, `.env.example`, and future test dates (FIXED)
+- **Issue:** PR #256 CI shards 1/3 and 3/3 failed on 5 real checks:
+  1. Shard 1/3: `new-207-no-future-calendar-dates.test.js` flagged `'2027-01-01'` in `new-364`, `new-365` (x2), `new-368`, `new-369` (x2) (already failing on `origin/main` `bfc8966`) and `'2026-12-31'` in `new-410`.
+  2. Shard 1/3: `new-206-env-example-complete.test.js` flagged `COMMITTEE_REMINDERS_CRON` missing from `.env.example`.
+  3. Shard 3/3: `new-303-m1a-response-shapes.test.js` flagged `/host/committees/<id>` from `committee-reminders.cron.js` not in its G11 `allowed` deep-link Set.
+  4. Shard 3/3: `new-303-m3-refund-policy-per-branch.test.js` checked `MIGRATIONS.at(-1).name === '032_branch_refund_policy'` (now `033_create_committee_tables`).
+  5. Shard 3/3: `new-127-fresh-approval-invariant.test.js` matched `table_count = 52` instead of `55` after migration `033` added 3 committee tables.
+- **Fix:**
+  - Replaced literal `'2027-01-01'`/`'2026-12-31'` end dates with `daysFromToday(...)` (`tests/harness/dates.js`) in `new-364`, `new-365`, `new-368`, `new-369`, and `new-410`.
+  - Documented `# COMMITTEE_REMINDERS_CRON=15 * * * *` in `.env.example`.
+  - Added `'/host/committees/<id>'` (real A11 route) to `allowed` in `new-303-m1a-response-shapes.test.js`.
+  - Updated `new-303-m3-refund-policy-per-branch.test.js` to check `MIGRATIONS.find((m) => m.version === 32)?.name === '032_branch_refund_policy'`.
+  - Updated `new-127-fresh-approval-invariant.test.js` (and `docs/sql/new-127-fresh-approval-check.sql` comment) to expect `>= 55` tables and match `actualTables.length` (`55`).
+- **Regression / result:** All 5 previously failing CI suites, all 5 updated `new-*` date files, and all 4 committee suites pass together on `feat/my-committee` (`npm run lint:src` 0 errors).
+
+### NEW-450 to NEW-453: My Committee, CMS (Agent C, 2026-12-02; aligned with A11 2026-12-03)
+
+CMS branch `feat/my-committee` (gymsera_cms) from `origin/main` `09c42b0`. A new feature (owner): a tracker of the person's own money in a savings committee (BC / kisht). NEW-450 to NEW-452 were first built before the server contract, on assumed routes and fields; NEW-453 replaced those with **contract A11** (§20 of `API_CONTRACT_V2.md`). **Checked against the contract and the server code at `ae0a809`; never run against a running server.**
+
+ - **NEW-450** `966eefa`: menu entry "My Committee" (`/gym/committee`) only with `committee.manage` held organization-wide (hidden from platform admins); list with progress, next due, net position, overdue; add form; "Show archived". Without the permission the page makes no committee call.
+ - **NEW-451** `f73f9a6`: `/gym/committee/[id]`: summary cards, round schedule, record payment (partial), record or change payout, edit (only changed fields are sent), archive (no delete); reminder deep links.
+ - **NEW-452** `c0ca16c`: a source scan fails if any CMS file outside the feature mentions committees; the Team & access editor shows the permission from the server catalogue.
+ - **NEW-453** `ccf0ba1`. **Issue:** the client did not match A11 (`/committees`, round numbers, `PUT` payout, upper-case enums, `amountPerRound` / `totalToPay` / `overdueRounds`), so every call would have failed. **Root cause:** `src/lib/api/committees.ts` was written before the contract. **Pattern reused:** `apiClient`, `ConfirmDialog`, the money dialog, `describeRequestError`. **Fix:**
+   - Routes `/host/committees*`; list `?status=all` for archived; payments by `:roundId`; `POST` payout (with `note`); `weekly|monthly`, `active|completed|archived`; decimal-string amounts; A11 field names; paid / partial / overdue come from the server (`status`, `isOverdue`).
+   - Edit payment and Remove payment (`PATCH` / `DELETE .../payments/:paymentId`), removal confirmed.
+   - `committee_schedule_locked` names the fields (the form also closes the five inputs once a payment exists); `overpayment_not_allowed` and `error.details` are shown under their inputs.
+   - Due day: optional on create (server takes it from the start date), 1-31 monthly with the last day in shorter months, 1-7 weekly; a changed frequency always sends the due day shown. Participants up to 200; amounts in the committee's currency.
+   - "Due soon" is due today or tomorrow (the reminder days), no longer within 3 days.
+   - The `Idempotency-Key` header is gone: A11 defines none and the route does not read it.
+ - **CMS rules stricter than A11 (owner asked to keep them):** at least 2 participants (A11 allows 1; an existing one-participant committee stays editable) and no future payment or payout date (A11 accepts one). The server enforces neither.
+ - **Tests:** `new-450` to `new-453` (CMS `tests/components`), related suites 167 / 167, `tsc` clean. Against `c0ca16c`, 27 of the 50 committee tests fail. Full suite not run (CI).
+ - **Open for the server (Agent A), seen while reading `committee.service.js`, not tested:** (1) `POST .../payments` has no idempotency protection, so a retry after a lost response can record a partial payment twice; (2) future `paidDate` / `receivedDate` and `participants: 1` are accepted.
+ - **Not done in the CMS:** the `committee_updated` socket event is not listened to (the page reloads after its own changes only).
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
@@ -5041,6 +5105,8 @@ App branch `feat/host-ops-round2` (gyms_era) `c557d13`, against contract A10 P6.
 | R-130 | Who may activate a membership with no payment | Amir | **DECIDED 2026-12-02 (asked in round 2c):** `payments.verify` at the membership's branch (Owner, Org Admin, Branch Manager by default; grantable), audited (NEW-368). |
 | R-131 | Renewing a membership still waiting for its first payment | Amir | **DECIDED 2026-12-02 (owner):** refused with 409 on staff paths too, as on the member's own renew (NEW-369). |
 | R-120 | Clean names, no old-build compatibility, no backfill (`docs/NAMING_AND_DATA_DICTIONARY.md`, `docs/API_CONTRACT_V2.md`) | Amir | **DECIDED 2026-11-22 (prompt).** (1) No real hosts, all data is test data: **drop all old-build compatibility** (enterprise spec §2.4 and the legacy-field / Top-hosts workarounds removed; older builds are stopped by the force-update gate at the cut-over). (2) **Backfill NEW-303f dropped**: the launch wipe (R-79, run by the owner) plus demo data created through the new flows replace it. (3) Glossary: Organization = `organizations` (was `tenants`), Business = `businesses` (tenant DB) + `business_listings` (platform), Branch = `branches`; "tenant" only for the per-organization database mechanism. (4) D-1: option S, one UUID per business. (5) D-2: `tenant_id` / `tenantId` → `organization_id` / `organizationId` in the same cut-over. (6) D-3 (a): `first_business_name` / `first_business_description`. (7) D-4: `member_subscription_index`. (8) D-5: new organization codes use `ORG-`. (9) D-6: legacy tables are not renamed. (10) D-7: traveller copy keeps "gym", host screens say "Business", identifiers never use "gym". (11) Fixes F1, F2, F3, F7, F8 and F9 (remove the logo / cover fallback to the first business) inside the work; F4 within the route cleanup; F5 deferred. (12) Launch timing not decided; the work is the same either way. (13) Order: docs branch with these decisions (no merge); API contract freeze (`API_CONTRACT_V2.md`) to unblock app, CMS and website; then server: rename helper, business tables / columns, organization tables / columns, option S, enterprise P1 redone in the new names (`feat/enterprise-p1` on hold), tier A and `tenantId` renames; full be suite on local MySQL 5.7 after every step. No merge, no deploy, no push to main, no production access, no wipe. Supersedes in R-119: (1) `organizationName` additive / `business_name` kept, (5) QAbrand kept, (9) `gyms` refund columns kept and the old-build rule, (10) backfill in the deploy order. Agent reading (owner may veto): the unused `gyms.refunds_allowed` / `refund_window_days` are dropped. |
+| R-142 | My Committee personal tracker isolation, `committee.manage` owner-only default, reminder cadence (`NEW-410`, `NEW-411`) | Amir | **DECIDED 2026-12-03 (prompt):** Fully separate tenant tables (`committees`, `committee_rounds`, `committee_payments`), never part of gym revenue/ledger/dashboard/reports/exports/payouts. `committee.manage` is org-wide and enabled by default for `OWNER` only (not `ORG_ADMIN`), grantable per role; platform admins blocked (`403`). Soft archive via `DELETE`. Reminders sent only to owner (`committee_due_soon`, `committee_due_today`, `event: committee_updated`). |
+| R-143 | My Committee Round 3b validation & schedule precision (`NEW-412`) | Amir | **DECIDED 2026-12-03 (prompt):** `participants` minimum is `2` (`2..200`); `paidDate` and `receivedDate` cannot be in the future in owner timezone; payout edits re-call `POST /host/committees/:id/payout`; weekly `dueDay` is ISO weekday `1 = Monday .. 7 = Sunday`; monthly `dueDay` is `1..31` with month-end clamping. |
 
 **P1 owner and date (§17.2).** Recorded above as R-39 to R-62 from [`P1_OWNER_DATE.md`](P1_OWNER_DATE.md) (filled by the owner, merged in #147). R-63 to R-69 record the §17 criteria accepted as launch gaps, each with a date. R-72 to R-78 are the Phase 7 owner decisions D1 to D7 (`GYMSERA_PRODUCTION_FIX_PROMPTS.md` §1), recorded 2026-10-26.
 
