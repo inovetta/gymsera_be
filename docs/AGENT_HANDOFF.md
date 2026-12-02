@@ -28,6 +28,8 @@ next agent won't know it.
 
 **Agent B, app (2026-12-02), `DONE`.** NEW-384 (spec §13): Activate (No Payment) needs `payments.verify`; app `d88c986`, pushed, no PR. **Next for app:** Change Plan and Renew wait for Agent A's final amount rule.
 
+**Agent B, app (2026-12-02), `DONE`.** NEW-385 (spec §13): 422 `amount_below_expected` is shown with the expected total; app `c557d13`, pushed, no PR. **Open:** Change Plan and Renew still send `plan.price`.
+
 **Agent B host ops round 2b, app (2026-12-02), `DONE`.** NEW-380 to NEW-383 (spec §13), app `feat/host-ops-round2` `4b4758e`, pushed, no PR. No contract amendment. **Owner next:** merge and deploy the server first, then the app; try on a device. **Next for app (when asked):** round 2c rule "a lower amount on a pending membership is refused unless waived" is **not** coded; check `change_plan_screen.dart` and `renew_subscription_screen.dart`, which record `plan.price`.
 
 
@@ -1068,3 +1070,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 182 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2b, app: waiver on payments and requests, attendance endpoints, photo route | NEW-380 to NEW-383; app branch and docs pushed | task complete | yes |
 | 183 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | App: Activate (No Payment) gated by payments.verify | NEW-384; app branch and docs pushed | task complete | yes |
 | 184 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2c: pending-payment amount, cross-branch access, attendance contact details, activate permission | NEW-364 to NEW-368 fixed; branch pushed, no PR | task complete | yes |
+| 185 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | App: 422 amount_below_expected on payment screens | NEW-385; app branch and docs pushed | task complete | yes |

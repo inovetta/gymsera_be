@@ -4896,6 +4896,14 @@ App branch `feat/host-ops-round2` (gyms_era) `d88c986`.
 - **Read in code, not run:** `subscription.service.js#renew` with `approvedByHost` calls `applyRenewal` before its "still waiting for its first payment" check, and `applyRenewal` skips only `CANCELLED`, so `subscriptions.create` (and an approved staff `renew` request) sets a `PENDING` membership `ACTIVE`. A Branch Admin holds `subscriptions.create` directly. This gets around NEW-364 and NEW-368.
 - **Proposed:** refuse a `PENDING` membership (409) on the host path as the member path does.
 
+### NEW-385: a payment below the pending membership's total, app (Agent B, 2026-12-02)
+
+App branch `feat/host-ops-round2` (gyms_era) `c557d13`, against contract A10 P6.
+- **Issue / root cause:** the app had no handling for 422 `amount_below_expected`. `host_subscription_detail_dialog.dart` closed Record Cash Payment before sending; `change_plan_screen.dart` printed the raw exception; `renew_subscription_screen.dart` swallowed it and showed "Renewal Completed!".
+- **Fix:** `AmountBelowExpectedException` from `error.details`; one sentence with the expected total and its breakdown. Record Cash Payment stays open and filled until the server accepts, and reads the preview again (any other error now also keeps it open). Change Plan and Renew keep the form, say the membership changed but is not paid, and disable the button so it is not created or renewed twice. The Payments tab record form shows the same sentence (it sends no `referenceEntityId`, so the server does not check it).
+- **Regression / result:** `new_385_amount_below_expected_test.dart` (4): the 3 screen tests red on `d88c986`; 199 related tests pass. No test for the Payments tab form. Not run against a server or device.
+- **Not changed:** the amount Change Plan and Renew send is still `plan.price`.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
