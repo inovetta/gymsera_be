@@ -4587,6 +4587,8 @@ for this work: refund rules and money logic unchanged.
 **NEW-339, FOUND, NOT FIXED (owner's call): staff do not see host notifications in their in-app list.**
 - **Issue:** `notifications.service.js` `listNotifications` filters on `mapRole(account role)` (`:23-25`), so a `BRANCH_MANAGER` account reads only `role: 'staff'` rows. Rows written for staff with `role: 'host'` (`approval_request`, `approval.service.js` `notifyApprovers`; and NEW-336) are stored and pushed but not listed. Proven with a temporary test 2026-12-02: owner saw 1 row, manager and front desk 0.
 
+**Test runs for NEW-336 to NEW-338 (2026-12-02, local Docker MySQL 5.7 on 3308).** Related suites on the final code: 60 files; 56 passed in the first run, the other 4 failed only because `TENANT_DB_ADMIN_USER` / `TENANT_DB_ADMIN_PASS` were not set and passed 27 / 27 once set. **Full suite on `57bf8b6`: NOT DONE.** The run is void: the disk filled up (`ENOSPC`, 189 MB left), 317 of 413 files failed and Docker Desktop could not start afterwards. Those results say nothing about the code.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
