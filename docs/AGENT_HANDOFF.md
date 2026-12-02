@@ -24,6 +24,8 @@ next agent won't know it.
 | Issue in progress | (none) |
 | Step within issue | (none) |
 
+**CMS round 1, Agent C (owner, 2026-12-02), `DONE`.** NEW-400 to NEW-403 and NEW-247 (spec §13). CMS `fix/host-ops-round1`; server `fix/new-247-member-list-verified` (worktree `../gymsera_be_verified`), which also holds these docs. **Owner next:** open both PRs, merge and deploy the server first (no migration, no setting), then the CMS. Agent A's A6 M3 (`error.details` becomes the list) was uncommitted when the CMS was written; the CMS reads both shapes. **Stopped after round 1.**
+
 **Member cancel (2026-12-02).** Commits: NEW-336 `0ee19ea`, NEW-337 `e36120e`, NEW-338 `57bf8b6`. Spec §13 "NEW-336 to NEW-339", contract §14 amendment A5. No migration, no new env variable.
 
 **Next action:** **Owner:** open the PR `feat/member-cancel-notify` into `main`; CI runs the full suite (it has not passed locally: the only full run was void, disk full). Do not run the full suite locally without the owner's word. NEW-345 (staff read `role: 'staff'` rows) is fixed. NEW-344 (refund decision ids) is fixed. NEW numbers: 336-339 and 344-345 here, 340-343 the app's cancel clarity (`docs/cancel-subscription-clarity-app`, local; a trial merge conflicts only in this file; the spec merges cleanly but keeps B.s "NEW-344 found, not fixed" row, which is now out of date). Not fixed: `team_invite` and the payout `SECURITY_ALERT` drop their metadata the same way (spec §13 NEW-344). The test database on 3308 is repaired. **App agent:** show `refundPolicy` on the branch page, call cancel-preview before the cancel confirmation, handle type `subscription_cancelled_by_member`.
@@ -1033,3 +1035,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 176 | 2026-12-02 | Claude Code (Sonnet 5.5) | Member cancel: host notification, public refund policy, cancel preview | NEW-336 `0ee19ea`, NEW-337 `e36120e`, NEW-338 `57bf8b6`, NEW-339 recorded; related suites green; full suite void (disk full) | blocked (disk space) | yes |
 | 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-339 staff read host notifications; test database repair | NEW-339 fixed with 7 tests; related files 39/39, 255/255; NEW-345 recorded | task complete | yes |
 | 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-345 staff-role rows, NEW-344 refund decision ids | both fixed with tests that fail on the old code; related files green | task complete | yes |
+| C1 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 1 | NEW-400, NEW-401, NEW-402, NEW-403, NEW-247 | task complete | yes |

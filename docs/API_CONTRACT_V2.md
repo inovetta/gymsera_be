@@ -1603,6 +1603,13 @@ staff stop reading them. Request and response shapes are unchanged.
 `metadataJson: { refundRequestId, subscriptionId }`, on the row, the socket events and push `data`. `event` is the
 `type`; there is no deep link.
 
+## 16. Amendment A8 (owner, 2026-12-02: member list fields)
+
+Server: `fix/new-247-member-list-verified`. Additive; no client has to change.
+
+- `GET /organizations/me/members`: each member also carries `isVerified` (boolean), the same value `GET /users/:id` reports
+  (NEW-247). The join date stays `createdAt` in the list and `memberSince` on `GET /users/:id` (the same instant).
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1628,3 +1635,4 @@ staff stop reading them. Request and response shapes are unchanged.
 | 2026-12-02 | A5 L4 (§14, owner): the notification list, unread count and mark-read routes include `role: "host"` rows for active staff (NEW-339). | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L4 (§14, owner): active staff also read `role: "staff"` rows (NEW-345). | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L5 (§14, owner): `refund_approved` / `refund_rejected` carry `refundRequestId` and `subscriptionId` (NEW-344). | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A8 (§16): `isVerified` on `GET /organizations/me/members` (NEW-247). | Claude Code (Sonnet 5.5), Agent C |

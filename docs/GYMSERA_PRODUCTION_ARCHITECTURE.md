@@ -4609,6 +4609,23 @@ for this work: refund rules and money logic unchanged.
 
 **Test run for NEW-339 (2026-12-02).** Related files only, on `gymsera-test-mysql57` (3308): notifications, subscriptions, refunds, NEW-336 to NEW-339, realtime, approvals and the source guards: 39 / 39 files, 255 / 255 tests. The full suite was not run (owner: CI runs it on the PR). Test database repair (owner GO): the disk-full run left `gymsera_test_tenant_2/invoices.ibd` without a table; `DROP DATABASE` failed on it (errno 39), so that one file was removed in the container and the database dropped.
 
+### NEW-400 to NEW-403, NEW-247: CMS round 1, plan form, field names, member screens, verify refresh (owner, 2026-12-02)
+
+CMS branch `fix/host-ops-round1` (from `main` `aaa4964`); server branch `fix/new-247-member-list-verified` (from `main` `83a49aa`).
+No migration, no new setting. Numbers start at 400: another session was already using NEW-390.
+
+| ID | Issue → root cause | Fix | Regression test |
+|---|---|---|---|
+| NEW-400 | CMS plan edit failed with "Some information you entered is invalid". `gym/plans/page.tsx` sent the whole form: `branchId`, which `PATCH /membership-plans/:id` does not declare (`validate.strict`), and an empty Visit Limit as `0` (`z.coerce.number()`), while the API requires at least 1. | Update sends only the declared fields; an empty Visit Limit is `null` (on edit it removes the limit); 0 is stopped in the form; the Branch select is off on edit (a plan keeps its branch). | CMS `new-400-plan-form-fields` 5 (red 5 / 5) |
+| NEW-401 | A request-validation 422 never named the field: `error-copy.ts` / `request-errors.ts` showed the shared sentence, and pages printing `response.data.message` showed "Validation failed". | `lib/api/validation-fields.ts` reads `error.details` (the list, A6 M3, or `{ errors }` as on `main`); the shared sentence gains "Fields: …"; the client adds the names to the validator's generic message only. Without details the text is unchanged. | CMS `new-401-validation-field-names` 6 (4 of the first 5 red; the fifth keeps the old text) |
+| NEW-247 | Members list Verified "No" for members whose detail shows Verified: `gym.service.js` `listMembers` never selected `isVerified`. | The list returns `isVerified` (contract A8). CMS shows "—" if an older API leaves it out. | be `new-247-member-list-verified` 1; `new-244-member-plan-status` field list gains `isVerified` |
+| NEW-402 | Member detail header read "Joined –": it read `createdAt`; `GET /users/:id` sends `memberSince`. | CMS reads `memberSince` (typed as `UserDetail`). | CMS `new-402-member-screens-agree` 3 (2 red; the list case passed before, its defect is the server's) |
+| NEW-403 | After Verify / Remove verification the Overview tab's documents and the organizations list stayed old; no CMS page reacted to a business notification. | The review panel also refetches those; `lib/realtime/business-events.ts`: `business_verified`, `business_unverified` and event `business_updated` refetch the business pages. | CMS `new-403-business-verify-refresh` 5 (both page cases red on the old panel; the event cases test a new module) |
+
+Found, not fixed: the plans page offers "Edit Plan" on an inactive plan, but `updatePlan` finds only `status: 'ACTIVE'` plans (404 "Plan not found").
+
+Results: CMS related tests green, `tsc` and lint of changed files clean; full CMS suite left to CI. Server: `new-247` red on `main` (1 / 1), then `new-247`, `new-244-*` and `new-48` 33 / 33 on local MySQL 5.7; full suite left to CI.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
