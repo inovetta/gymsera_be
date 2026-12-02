@@ -69,7 +69,7 @@ const committeeValidators = {
     body('participants')
       .custom((v) => {
         if (v === undefined || v === null || v === '') throw new Error('participants is required');
-        if (!isStrictInt(1, 200)(v)) throw new Error('participants must be an integer between 1 and 200');
+        if (!isStrictInt(2, 200)(v)) throw new Error('participants must be an integer between 2 and 200');
         return true;
       }),
     body('frequency')
@@ -150,7 +150,7 @@ const committeeValidators = {
     body('participants')
       .optional()
       .custom((v) => {
-        if (!isStrictInt(1, 200)(v)) throw new Error('participants must be an integer between 1 and 200');
+        if (!isStrictInt(2, 200)(v)) throw new Error('participants must be an integer between 2 and 200');
         return true;
       }),
     body('frequency')

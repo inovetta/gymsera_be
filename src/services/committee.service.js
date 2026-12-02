@@ -429,6 +429,11 @@ const createCommittee = async (ctx, payload) => {
   const startDate = payload.startDate;
   const payoutTurn = Number(payload.payoutTurn);
 
+  if (!Number.isInteger(participants) || participants < 2 || participants > 200) {
+    throw fieldError(422, 'validation_error', 'Validation failed', [
+      { field: 'participants', message: 'participants must be an integer between 2 and 200' },
+    ]);
+  }
   if (!isValidCalendarDate(startDate)) {
     throw fieldError(422, 'validation_error', 'Validation failed', [
       { field: 'startDate', message: 'startDate must be a valid YYYY-MM-DD date' },
@@ -566,6 +571,11 @@ const updateCommittee = async (ctx, committeeId, payload) => {
     const nextRoundAmountStr = fromMinorUnits(nextRoundAmountMinor);
     const nextPayoutTurn = payload.payoutTurn !== undefined ? Number(payload.payoutTurn) : committee.payoutTurn;
 
+    if (!Number.isInteger(nextParticipants) || nextParticipants < 2 || nextParticipants > 200) {
+      throw fieldError(422, 'validation_error', 'Validation failed', [
+        { field: 'participants', message: 'participants must be an integer between 2 and 200' },
+      ]);
+    }
     if (payload.startDate !== undefined && !isValidCalendarDate(nextStartDate)) {
       throw fieldError(422, 'validation_error', 'Validation failed', [
         { field: 'startDate', message: 'startDate must be a valid YYYY-MM-DD date' },
@@ -786,14 +796,20 @@ const recordRoundPayment = async (ctx, committeeId, roundId, payload) => {
       );
     }
 
+    const todayInTz = computeBusinessDate(new Date(), comm.timezone || DEFAULT_TIMEZONE);
     const paidDate =
       payload.paidDate !== undefined && payload.paidDate !== null && payload.paidDate !== ''
         ? payload.paidDate
-        : computeBusinessDate(new Date(), comm.timezone || DEFAULT_TIMEZONE);
+        : todayInTz;
 
     if (!isValidCalendarDate(paidDate)) {
       throw fieldError(422, 'validation_error', 'Validation failed', [
         { field: 'paidDate', message: 'paidDate must be a valid YYYY-MM-DD date' },
+      ]);
+    }
+    if (paidDate > todayInTz) {
+      throw fieldError(422, 'validation_error', 'Validation failed', [
+        { field: 'paidDate', message: 'paidDate cannot be in the future' },
       ]);
     }
 
@@ -893,10 +909,16 @@ const updatePayment = async (ctx, committeeId, paymentId, payload) => {
       );
     }
 
+    const todayInTz = computeBusinessDate(new Date(), comm.timezone || DEFAULT_TIMEZONE);
     const nextPaidDate = payload.paidDate !== undefined ? payload.paidDate : pay.paidDate;
     if (!isValidCalendarDate(nextPaidDate)) {
       throw fieldError(422, 'validation_error', 'Validation failed', [
         { field: 'paidDate', message: 'paidDate must be a valid YYYY-MM-DD date' },
+      ]);
+    }
+    if (nextPaidDate > todayInTz) {
+      throw fieldError(422, 'validation_error', 'Validation failed', [
+        { field: 'paidDate', message: 'paidDate cannot be in the future' },
       ]);
     }
 
@@ -1016,14 +1038,20 @@ const recordPayout = async (ctx, committeeId, payload) => {
       ]);
     }
 
+    const todayInTz = computeBusinessDate(new Date(), comm.timezone || DEFAULT_TIMEZONE);
     const receivedDate =
       payload.receivedDate !== undefined && payload.receivedDate !== null && payload.receivedDate !== ''
         ? payload.receivedDate
-        : computeBusinessDate(new Date(), comm.timezone || DEFAULT_TIMEZONE);
+        : todayInTz;
 
     if (!isValidCalendarDate(receivedDate)) {
       throw fieldError(422, 'validation_error', 'Validation failed', [
         { field: 'receivedDate', message: 'receivedDate must be a valid YYYY-MM-DD date' },
+      ]);
+    }
+    if (receivedDate > todayInTz) {
+      throw fieldError(422, 'validation_error', 'Validation failed', [
+        { field: 'receivedDate', message: 'receivedDate cannot be in the future' },
       ]);
     }
 

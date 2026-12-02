@@ -1855,18 +1855,18 @@ Create a committee and generate `participants` rounds in one transaction.
 - **Body (strict — unknown keys rejected with `422`):**
   - `name` (required, string, trimmed non-empty, max `150`)
   - `roundAmount` (required, positive money `> 0`, `<= 999999999.99`, up to 2 decimal places)
-  - `participants` (required, int `1..200`)
+  - `participants` (required, int `2..200` — minimum 2 participants enforced)
   - `frequency` (required, `"weekly"` | `"monthly"`)
   - `startDate` (required, `YYYY-MM-DD`)
-  - `dueDay` (optional nullable int; `"monthly"` `1..31` with month-end clamping e.g. `31` -> `28`/`29` in Feb, `30` in Apr; `"weekly"` ISO weekday `1..7` Mon..Sun; defaults from `startDate`)
+  - `dueDay` (optional nullable int; `"monthly"` day `1..31` with month-end clamping e.g. `31` -> `28`/`29` in Feb, `30` in Apr; `"weekly"` ISO 8601 weekday `1..7` where **`1 = Monday`, `2 = Tuesday`, `3 = Wednesday`, `4 = Thursday`, `5 = Friday`, `6 = Saturday`, `7 = Sunday`**; defaults from `startDate`)
   - `payoutTurn` (required, int `1..participants`)
   - `expectedPayoutAmount` (optional nullable positive money; defaults to `roundAmount * participants`)
   - `currency` (optional nullable supported ISO 4217 code; defaults to branch currency or `"PKR"`)
   - `timezone` (optional nullable valid IANA timezone)
   - `notes` (optional nullable string, max `2000`)
 - **Schedule generation:**
-  - `monthly`: round `1` starts on the first month matching `dueDay` >= `startDate` (clamped to month length; if `startDate` day <= clamped day in month 0, round 1 lands in `startDate`'s month, otherwise the next month), then `+1` calendar month per round with `dueDay` clamped to each month's last day.
-  - `weekly`: round `1` starts on the first ISO weekday `dueDay` (`1..7`) on or after `startDate`, then `+7` calendar days per round.
+  - `monthly`: `dueDay` is day of month `1..31` with month-end clamping (`min(dueDay, daysInMonth)` — e.g. `31` -> `28`/`29` in Feb, `30` in Apr/Jun/Sep/Nov). Round `1` lands in `startDate`'s month if `dueDay >= day(startDate)`, otherwise the next month; subsequent rounds advance `+1` calendar month per round with clamping.
+  - `weekly`: `dueDay` is ISO 8601 weekday `1..7` (**`1 = Monday` ... `7 = Sunday`**). Round `1` falls on the first matching weekday on or after `startDate`; subsequent rounds step `+7` calendar days per round.
 - **Response `201`:** `{ success: true, message: "Committee created", data: { committee } }` (includes full `summary` and `rounds[]` ordered by `roundNumber` ascending).
 
 ### `GET /api/v1/host/committees/:committeeId`
@@ -1881,7 +1881,7 @@ Get a single committee with its `summary`, `rounds[]` (`amountRemaining`, `isOve
 
 Update committee fields. Safe schedule regeneration runs automatically if any of `startDate`, `frequency`, `participants`, `dueDay`, or `roundAmount` changes **while zero payments are recorded**.
 
-- **Body (strict, all optional):** `name`, `roundAmount`, `participants`, `frequency`, `startDate`, `dueDay`, `payoutTurn`, `expectedPayoutAmount`, `currency`, `timezone`, `status` (`active`|`completed`|`archived`), `notes`.
+- **Body (strict, all optional):** `name`, `roundAmount`, `participants` (`2..200`), `frequency`, `startDate`, `dueDay` (weekly ISO `1..7` Mon..Sun; monthly `1..31`), `payoutTurn`, `expectedPayoutAmount`, `currency`, `timezone`, `status` (`active`|`completed`|`archived`), `notes`.
 - **Response `200`:** `{ success: true, message: "Committee updated", data: { committee } }`
 - **Errors:**
   - `404 committee_not_found`
@@ -1900,20 +1900,21 @@ Soft-archive a committee (sets `status = "archived"`, `archivedAt`, `archivedBy`
 
 Record a partial or full payment for a round. Round status becomes `"partial"` until `amountPaid == amountDue`, then `"paid"`. Auto-transitions committee `active -> completed` if all rounds are `"paid"` and `payoutReceivedDate` is set.
 
-- **Body (strict):** `amount` (required, positive money), `paidDate` (optional nullable `YYYY-MM-DD`, defaults to today in committee timezone), `note` (optional nullable string, max `1000`).
+- **Body (strict):** `amount` (required, positive money), `paidDate` (optional nullable `YYYY-MM-DD`, defaults to today in committee/owner timezone; **cannot be in the future** relative to today in the committee/owner timezone), `note` (optional nullable string, max `1000`).
 - **Response `201`:** `{ success: true, message: "Committee payment recorded", data: { payment, round, committee } }`
 - **Errors:**
   - `404 committee_not_found`, `404 committee_round_not_found`
   - `409 committee_archived`
+  - `422 validation_error` (`error.details: [{ field: "paidDate", message }]`) when `paidDate` is invalid or in the future in committee timezone
   - `422 overpayment_not_allowed` (`error.details: [{ field: "amount", message }]`) when `existingPaid + amount > round.amountDue`
 
 ### `PATCH /api/v1/host/committees/:committeeId/payments/:paymentId`
 
-Edit an existing payment's `amount`, `paidDate`, and/or `note`. Recomputes round and committee totals/status.
+Edit an existing payment's `amount`, `paidDate`, and/or `note`. Recomputes round and committee totals/status. `paidDate` cannot be in the future in the committee/owner timezone.
 
 - **Body (strict, optional):** `amount`, `paidDate`, `note`
 - **Response `200`:** `{ success: true, message: "Committee payment updated", data: { payment, round, committee } }`
-- **Errors:** `404 committee_not_found`, `404 committee_payment_not_found`, `409 committee_archived`, `422 overpayment_not_allowed` (`field: "amount"`)
+- **Errors:** `404 committee_not_found`, `404 committee_payment_not_found`, `409 committee_archived`, `422 validation_error` (e.g. future `paidDate`), `422 overpayment_not_allowed` (`field: "amount"`)
 
 ### `DELETE /api/v1/host/committees/:committeeId/payments/:paymentId`
 
@@ -1924,11 +1925,11 @@ Remove a recorded payment and recompute round/committee status (`paid -> partial
 
 ### `POST /api/v1/host/committees/:committeeId/payout`
 
-Record or update payout received for the committee (received amount can differ from `expectedPayoutAmount`). Transitions committee `active -> completed` if all rounds are already `"paid"`.
+Record or edit payout received for the committee. **A payout can be edited at any time (including when `status` is `"completed"`) by calling `POST /api/v1/host/committees/:committeeId/payout` again** with the updated `amount`, `receivedDate`, and/or `note` (audited with before/after snapshots). Received amount can differ from `expectedPayoutAmount`. Transitions committee `active -> completed` if all rounds are already `"paid"`. Refused only when `archived`.
 
-- **Body (strict):** `amount` (required, positive money), `receivedDate` (optional nullable `YYYY-MM-DD`, defaults to today in committee timezone), `note` (optional nullable string, max `1000`).
+- **Body (strict):** `amount` (required, positive money), `receivedDate` (optional nullable `YYYY-MM-DD`, defaults to today in committee/owner timezone; **cannot be in the future** relative to today in the committee/owner timezone), `note` (optional nullable string, max `1000`; omitted keeps existing `payoutNote`, `null` clears it).
 - **Response `200`:** `{ success: true, message: "Committee payout recorded", data: { committee } }`
-- **Errors:** `404 committee_not_found`, `409 committee_archived`, `422 validation_error`
+- **Errors:** `404 committee_not_found`, `409 committee_archived`, `422 validation_error` (e.g. future `receivedDate`)
 
 ### Reminder notifications & cron (`committee-reminders`)
 
@@ -1981,3 +1982,4 @@ Record or update payout received for the committee (received amount can differ f
 | 2026-12-02 | A10 P1 (§19): a joining-fee waiver in a staff request needs the requester's permission (NEW-360). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A10 P6-P10 (§19), replacing the earlier P6: amount rule on pending memberships, payment flows, one-branch rule, activate permission, attendance contact details (NEW-364 to NEW-368, R-127 to R-130). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-03 | A11 (§20): My Committee personal tracker (`committees`, `committee_rounds`, `committee_payments`, `/api/v1/host/committees*`, `committee.manage`, `committee-reminders` cron, table/report separation — NEW-410, NEW-411, R-142). | Gemini, Agent A |
+| 2026-12-03 | A11 Round 3b (§20, NEW-412, R-143): min `2` participants, non-future `paidDate`/`receivedDate` in owner timezone, payout editable by re-calling `POST .../payout`, explicit weekly `dueDay` (`1=Mon..7=Sun`) and monthly (`1..31` month-end clamp). | Gemini, Agent A |
