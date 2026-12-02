@@ -4827,6 +4827,18 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 - **Regression / result:** `tests/regression/new-363-attendance-list-fields.test.js` (5): 5 red before, 5 green after.
 - **Open (not changed):** (1) `getBranchCheckins` lists only `attendanceType = 'CHECK_IN'` and a check-out changes the type to `CHECK_OUT`, so a checked-out visit leaves that list and its `checkOutAt` is always null there; use `GET /attendance` where both times matter. (2) Since NEW-357 the `/attendance` rows send `user.email` and `user.phone` to anyone with `checkins.view`, which includes Trainer, who does not hold `members.pii.view`.
 
+**NEW-364, OPEN (owner to decide): `POST /payments` accepts any amount for a membership.**
+- **Verified** with a temporary probe: a Branch Admin recorded `1` against a pending membership of a 2000 plan (500 joining, 100 security): 201, the membership became `ACTIVE`, no waiver audit. `payment.service.js#recordPayment` stores `data.amount`; nothing compares it with the plan.
+- **Not changed:** requiring `priceFirstPayment`'s total on every `MEMBERSHIP` payment would refuse existing flows. (a) App, host Renew (`renew_subscription_screen.dart`): renews, then records `plan.price`; the preview total adds the security fee, so a plan with one would be refused, and the screen only logs that error, so the payment would silently be missing. (b) App, Choose Plan for a lapsed member (`change_plan_screen.dart`): creates the subscription, then records `plan.price`. (c) App branch `feat/host-ops-round2`, Record Cash Payment with the waiver on: sends the reduced total and no `waiveJoiningFee`.
+- **Smallest safe change proposed:** check only when `referenceEntityId` is a `PENDING` membership (the only case where this route grants access): expected = `priceFirstPayment` total; lower is 422 `amount_below_expected` unless `waiveJoiningFee: true` with `payments.waive_joining_fee`, then audit and invoice discount as NEW-355. Renewals of active memberships stay as they are. Needed with it: the app sends `waiveJoiningFee: true` from Record Cash Payment (the CMS already sends the preview total and offers no waiver there). Not covered by this: renewal amounts, and payments without `referenceEntityId` (CMS Payments page, app Payments tab), which activate nothing.
+- **Also seen (read, not run):** flow (b) records a second payment for the owner, whose subscription creation already recorded a completed one.
+
+**NEW-365, OPEN (security, owner to decide): a team member of one branch can act at another.**
+- **Verified** with the same probe, as a Branch Admin of branch A only: (1) `POST /actions/members.create` with `branchId: A` and `payload.branchId: B` enrolled at B (200): permissions are resolved for the first, `member.commands.js` enrolls at the second. (2) `POST /payments` with `branchId: A` and a `referenceEntityId` of branch B activated B's membership (201). `POST /organizations/me/members/enroll` refused (403) and `/host/branches/:branchId/members` uses the URL's branch.
+- Both predate this branch. NEW-360 already checks the waiver at the branch the member joins.
+
+**Round 2b related tests (local MySQL 5.7):** 94 files, 1292 / 1296; the 4 are `new-336` (`JWT_SECRET is not set` in this shell, the same on `origin/main`), 4 / 4 with a throwaway secret. Full suite not run (CI).
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

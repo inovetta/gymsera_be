@@ -17,12 +17,14 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Agent A host ops round 2 complete) |
-| Updated by | Codex (GPT-5), session 179 (Agent A) |
-| Current prompt | **Agent A, host ops round 2 (owner, 2026-12-02):** joining fee, traveller approval start date, member photos, recurring expenses, NEW-354 notification roles, read-only plan audit. Server branch `feat/host-ops-round2` from `origin/main` `4b8375d`. |
-| Prompt status | `DONE` (round 2 complete; push branch, no PR) |
+| Last updated | 2026-12-02 (Agent A host ops round 2b complete) |
+| Updated by | Claude Code (Sonnet 5.5), session 181 (Agent A) |
+| Current prompt | **Agent A, host ops round 2b (owner, 2026-12-02):** waiver bypass in staff requests, `POST /payments` amount, contract for photo / start date / attendance, attendance fields. Server branch `feat/host-ops-round2`. |
+| Prompt status | `DONE` (round 2b; push branch, no PR) |
 | Issue in progress | (none) |
 | Step within issue | (none) |
+
+**Agent A host ops round 2b (2026-12-02), DONE.** NEW-360 `e4c1fed` (waiver bypass), NEW-361 `45e6bc6` (round 2 had left the SEC-06 guard red), NEW-362 `0b70a1c` (NOT REPRODUCED), NEW-363 (attendance fields); NEW-364 (payment amount) and NEW-365 (cross-branch actions) are OPEN, spec §13. Contract A10 (§19). No migration, no new env variable. Full suite not run (CI). **Next action:** **Owner:** decide NEW-364 and NEW-365 and the two points under NEW-363; open the PR. **Agent C:** read contract A10; the CMS needs no new call.
 
 **CMS rounds 2 and 2b, Agent C (owner, 2026-12-02), `DONE`, pushed, no PR.** CMS `feat/host-ops-round2` `ee3c5c4` (NEW-405 to NEW-409, aligned with contract A9, spec §13). No contract amendment and no R number from Agent C. No expense screen (owner: skip). **Next:** Agent C checks Agent A's round 2b for changes to the CMS calls (403 on a waiver without permission, payment amount checks) and adds the error messages, when the owner says Agent A has reported. **Owner:** deploy the server before the CMS.
 
@@ -1055,3 +1057,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 179 (Agent A) | 2026-12-02 | Codex (GPT-5) | Host ops round 2: joining fee, traveller start date, member photo, recurring expenses, NEW-354, read-only plan audit | NEW-354 to NEW-359 complete; branch pushed, no PR | task complete | yes |
 | 180 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2, app: joining fee, start date, member photo, expense edit, draft review | NEW-375 to NEW-379; app branch and docs pushed | task complete | yes |
 | C2 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 2 | NEW-405 to NEW-409 | task complete | yes |
+| 181 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2b: staff-request waiver, payment amount, contract, attendance fields | NEW-360, NEW-361, NEW-363 fixed; NEW-362 not reproduced; NEW-364, NEW-365 open; branch pushed, no PR | task complete | yes |

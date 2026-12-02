@@ -1729,6 +1729,38 @@ Where this section and an earlier section differ, this section wins. Server bran
 
 This replaces "unknown fields remain refused" in A9 N1. `POST /organizations/me/members/enroll`, `POST /host/branches/:branchId/members`, `POST /subscriptions/preview` and `POST /subscriptions/staff` are stage-2 routes: an unknown field is logged, and refused only from R-61's switch. `waiveJoiningFee` must still be a boolean.
 
+### P3. Setting a member photo (A9 N3, confirmed; NEW-362)
+
+- `POST /api/v1/host/branches/:branchId/members/:memberUserId/photo`, headers `Authorization` and `X-Organization-Id`.
+- Body: `multipart/form-data` with one file field `image` (JPEG, PNG or WebP, at most 10 MB) and no other field.
+- Permission: `members.update` at `:branchId`. Held by default by `OWNER`, `ORG_ADMIN`, `MANAGER`, `BR_ADMIN` and `DESK`; `TRAINER` and `SUPPORT` only when it is granted to them. No owner or manager role is needed beyond that. The photo is replaced at once for every holder (no approval step).
+- 200 `data: { profileImageUrl }`. Refusals: 403 without the permission; 404 when the member has no subscription at that branch; 413 `file_too_large`; 422 `image_required`, `unsupported_file_type`, `unexpected_file_field`.
+
+### P4. Start date when approving (A9 N2, confirmed)
+
+- `POST /api/v1/payments/:paymentId/action`, headers `Authorization` and `X-Organization-Id`.
+- Body (JSON): `{ "action": "verify", "startDate": "YYYY-MM-DD" }`; `waiveJoiningFee` (boolean) and `notes` stay optional.
+- Permissions at the payment's branch: `payments.verify` (default `OWNER`, `ORG_ADMIN`, `MANAGER`) and, only when `startDate` is sent, `subscriptions.set_start_date` (default `OWNER`, `ORG_ADMIN`). Either can be granted to another role. A `MANAGER` approves without a date unless granted the second one. `waiveJoiningFee: true` needs `payments.waive_joining_fee` (default `OWNER`, `ORG_ADMIN`).
+- Refusals: 404 without `payments.verify`; 403 `permission_denied` without the second permission; 422 `start_date_not_allowed` (not `verify`, or not a traveller's pending membership), 422 `start_date_out_of_range` (before today or more than 30 days ahead, branch timezone), 422 for a wrong format.
+
+### P5. Attendance list fields (NEW-363)
+
+Permission `checkins.view` (default `OWNER`, `ORG_ADMIN`, `MANAGER`, `BR_ADMIN`, `DESK`, `TRAINER`; `SUPPORT` only when granted). No field was renamed or removed.
+
+| Wanted | `GET /api/v1/attendance`, `/today`, `/range?from&to`, `/customer/:userId` (`data.logs[]`) | `GET /api/v1/host/branches/:branchId/checkins` (`data.logs[]`) |
+|---|---|---|
+| Member name | `user.fullName` | `user.fullName` (also `userName`) |
+| Photo (may be null) | `user.profileImageUrl` | `user.profileImageUrl` |
+| Branch name | `branch.branchName` (**new**, `branch { id, branchName }`) | `branch.branchName` (**new**) |
+| Check-in | `checkInAt` | `checkInAt` (**new**; `createdAt` is the same value) |
+| Check-out (null while inside) | `checkOutAt` | `checkOutAt` (**new**, see below) |
+
+The host list holds only open or check-in-only rows (`attendanceType: "CHECK_IN"`); a checked-out visit leaves it. Use `GET /attendance` where check-out times are shown.
+
+### P6. `POST /payments` amount (not changed)
+
+The server still stores the `amount` a client sends. No client has to change for round 2b. See spec §13 NEW-364.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1766,4 +1798,5 @@ This replaces "unknown fields remain refused" in A9 N1. `POST /organizations/me/
 | 2026-12-02 | A9 N5 (§18): payout security and immediate team-access notifications use the host in-app audience (NEW-354). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A9 N6 (§18): SELECT-only cross-tenant plan anomaly report, identifiers/counts/plan IDs only (NEW-359). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A10 P2 (§19): the four member-add / preview routes of A9 N1 log unknown fields until R-61, as before (NEW-361). | Claude Code (Sonnet 5.5), Agent A |
+| 2026-12-02 | A10 P3-P6 (§19): member photo and start date routes confirmed; attendance rows add `branch` (host list also `checkInAt` / `checkOutAt`); payment amount unchanged (NEW-362 to NEW-364). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A10 P1 (§19): a joining-fee waiver in a staff request needs the requester's permission (NEW-360). | Claude Code (Sonnet 5.5), Agent A |
