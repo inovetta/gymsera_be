@@ -4611,7 +4611,7 @@ for this work: refund rules and money logic unchanged.
 
 ### NEW-340 to NEW-343: cancel clarity in the app (owner, 2026-12-02)
 
-Repo `gyms_era`, branch `feat/cancel-subscription-clarity` from `origin/master` `cd7bc7a`, pushed, no PR. Reads contract A5. The server gap this work found (refund decision notifications without `subscriptionId`) is NEW-344 above.
+Repo `gyms_era`, branch `feat/cancel-subscription-clarity` from `origin/master` `cd7bc7a`, pushed, no PR. Reads contract A5.
 
 | ID | Status | Issue and root cause (app paths on `cd7bc7a`) | Fix, reuse, regression test |
 |---|---|---|---|
@@ -4619,6 +4619,7 @@ Repo `gyms_era`, branch `feat/cancel-subscription-clarity` from `origin/master` 
 | NEW-341 | DONE | After cancel, a gym without refunds showed nothing (`refunds_repository.dart` `MemberRefundStatus.label`, R-103 item 7); a refund decision did not re-read the screen (`notification_service.dart` default case) and a tap opened Home. | Reuses `RefundSection` and `myRefundStatusProvider`; R-123. `41325cf`, `cancel_clarity_after_and_host_test.dart`, `new253_subscription_refunds_test.dart` (updated for R-123) |
 | NEW-342 | DONE | The gym page showed no refund policy before subscribing (`gym_detail_screen.dart` bottom bar). | "Refunds: ..." from `branch.refundPolicy`; nothing when absent. `a4870d2`, `cancel_clarity_gym_refund_line_test.dart` |
 | NEW-343 | DONE | A member's cancel refreshed only the member's list and Today (`notification_service.dart` `subscription_updated`), not the host's Members and Subscriptions screens. | Those providers re-read; NEW-332 banner; deep link followed. `41325cf`, same test file |
+| NEW-344 | FIXED by the server (`8efbebe`) | Found by this work: `refund_approved` / `refund_rejected` arrived without `subscriptionId` (`notifyMember` passed `data:`). | Server fix and test in the NEW-344 entry above (contract A5 L5). The app already reads `metadataJson.subscriptionId`; no app change. |
 
 Results: `flutter analyze` 144 (unchanged); `flutter test` 750 / 750 on `41325cf`. `new_330_photos_step_test.dart` "a HEIC ..." (asserts the order concurrent uploads start in) failed in 2 earlier full runs on the branch and passed in 2 of 2 on `origin/master`; this work does not touch it. Not run on a device.
 
