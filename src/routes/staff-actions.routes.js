@@ -2,12 +2,14 @@ const { Router } = require('express');
 const { Op } = require('sequelize');
 const authenticate = require('../middleware/authenticate');
 const validate = require('../middleware/validate');
-const { Tenant, User, Notification } = require('../models/platform');
+const { Tenant, User, Notification, UserGymMembership } = require('../models/platform');
+const { assertAtBranch } = require('../utils/branchAccess.utils');
 const TenantDbManager = require('../database/TenantDbManager');
 const { createError, sendSuccess } = require('../utils/response.utils');
 const notificationsService = require('../services/notifications.service');
 const gymService = require('../services/gym.service');
 const subscriptionService = require('../services/subscription.service');
+const accessService = require('../services/access.service');
 
 const router = Router();
 router.use(authenticate);
@@ -88,6 +90,48 @@ const _resolveRequestById = async (requestId) => {
   throw createError('Action request not found', 404);
 };
 
+// The payload is JSON; a client may have sent it as a string.
+const _parsePayload = (payload) => {
+  if (typeof payload !== 'string') return payload || {};
+  try {
+    return JSON.parse(payload) || {};
+  } catch (_) {
+    return {};
+  }
+};
+
+// NEW-360: may this requester waive the joining fee where the member would be enrolled?
+const _mayWaive = (tenantDb, organizationId, userId, branchId) =>
+  accessService.can(tenantDb, organizationId, userId, 'payments.waive_joining_fee', branchId);
+
+// StaffActionRequest.staffId is a GymStaff id, or a role assignment id when the requester has no HR row.
+const _requesterUserId = async (tenantDb, staffId) => {
+  const row = (await tenantDb.models.GymStaff.findByPk(staffId))
+    || (await tenantDb.models.RoleAssignment.findByPk(staffId));
+  return row ? row.userId : null;
+};
+
+/**
+ * NEW-365: a request is made at one branch and the owner reviews it there, so everything it names must
+ * be at that branch. Without this an approval could reach another branch, or (the member services look a
+ * subscription up across the platform) another gym.
+ */
+const _assertPayloadAtBranch = async (tenantDb, organizationId, branchId, actionType, payload) => {
+  if (actionType === 'submit_expense') return;
+  assertAtBranch(branchId, payload.branchId, 'The branch in this request');
+  if (actionType === 'add_member' || !payload.subscriptionId) return;
+  const { MemberSubscription } = tenantDb.models;
+  let sub = await MemberSubscription.findByPk(payload.subscriptionId);
+  if (!sub) {
+    // The member services also take the platform index id.
+    const index = await UserGymMembership.findOne({ where: { id: payload.subscriptionId, organizationId } });
+    if (index) sub = await MemberSubscription.findByPk(index.subscriptionId);
+  }
+  if (!sub || sub.branchId !== branchId) {
+    throw createError('That subscription does not belong to this branch', 403, 'permission_denied');
+  }
+};
+
 // Helper to map type to action text
 const _getActionText = (type) => {
   if (type === 'add_member') return 'add a member';
@@ -118,6 +162,14 @@ router.post('/branches/:branchId/action-requests', validate.allowBody(['actionTy
     const staff = await _resolveActiveStaff(tenantDb, branchId, req.user);
     if (!staff) {
       throw createError('Access denied: You are not active staff at this branch', 403);
+    }
+
+    const sent = _parsePayload(payload);
+    await _assertPayloadAtBranch(tenantDb, tenant.id, branchId, actionType, sent);
+    // NEW-360: refuse a waiver the requester may not grant, before the host ever sees it.
+    if (actionType === 'add_member' && sent.waiveJoiningFee === true
+      && !(await _mayWaive(tenantDb, tenant.id, req.user.id, sent.branchId || branchId))) {
+      throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
 
     // Create pending request
@@ -267,8 +319,18 @@ router.post('/host/action-requests/:requestId/approve', validate.allowBody([]), 
     }
     let actionResult = null;
 
+    // NEW-365: requests stored before this check are held to it too (the request stays pending).
+    await _assertPayloadAtBranch(tenantDb, tenant.id, request.branchId, request.actionType, payload || {});
+
     // Execute underlying host action
     if (request.actionType === 'add_member') {
+      // NEW-360: the owner approving does not give the requester's waiver a permission they lack.
+      if (payload.waiveJoiningFee === true) {
+        const requesterId = await _requesterUserId(tenantDb, request.staffId);
+        const permitted = requesterId
+          && await _mayWaive(tenantDb, tenant.id, requesterId, payload.branchId || request.branchId);
+        if (!permitted) payload = { ...payload, waiveJoiningFee: false };
+      }
       // Walk-in enrollment
       actionResult = await gymService.enrollMember(
         tenantDb,

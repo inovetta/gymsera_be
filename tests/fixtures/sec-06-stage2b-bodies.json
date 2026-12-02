@@ -442,7 +442,8 @@
     "paymentFor",
     "referenceEntityId",
     "shift",
-    "userId"
+    "userId",
+    "waiveJoiningFee"
    ],
    "clientKeys": [
     "amount",
@@ -466,6 +467,7 @@
     "notes",
     "rejectedReason",
     "shift",
+    "startDate",
     "waiveJoiningFee"
    ],
    "clientKeys": [

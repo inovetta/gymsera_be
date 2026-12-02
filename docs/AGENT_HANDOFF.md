@@ -17,14 +17,31 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Agent A: verified badge notifications, notification metadata, 422 field list) |
-| Updated by | Claude Code (Sonnet 5.5), session 177 (Agent A) |
-| Current prompt | **Agent A, round 1 (owner, 2026-12-02):** NEW-350 to NEW-353. Server branch `feat/verify-notify-validation-details` (worktree `../gymsera_be_vnotify`, from `origin/main` `83a49aa`). Numbers: A uses NEW-350 to 369 and R-124 to 129; B NEW-370 to 389 and R-130 to 135; C NEW-390 to 409 and R-136 to 141. |
-| Prompt status | `DONE` (round 1 pushed; no PR; stop and report) |
+| Last updated | 2026-12-02 (Agent A host ops round 2c complete) |
+| Updated by | Claude Code (Sonnet 5.5), session 184 (Agent A) |
+| Current prompt | **Agent A, host ops round 2c (owner, 2026-12-02):** amount rule on pending memberships, cross-branch access, attendance contact details, contract. Server branch `feat/host-ops-round2`. |
+| Prompt status | `DONE` (round 2c; push branch, no PR) |
 | Issue in progress | (none) |
 | Step within issue | (none) |
 
+**Agent A host ops round 2c (2026-12-02), DONE.** NEW-364 (amount on pending memberships), NEW-365 (cross-branch), NEW-366 (`POST /subscriptions/staff` had no permission check), NEW-367 (attendance email / phone), NEW-368 (activate needs `payments.verify`); NEW-369 (renewing a pending membership is 409, R-131); R-127 to R-131; contract A10 P6-P10. No migration, no new env variable. Full suite not run (CI). **Next action:** **Agent B (app)** (`4b4758e` sends the waiver, NEW-380; `d88c986` gates Activate, NEW-384): show `amount_below_expected`; `change_plan_screen.dart` still records `plan.price` (contract A10 P7). **Agent C (CMS):** hide Activate without `payments.verify`; show the 403 message. **Owner:** ship the app `feat/host-ops-round2` build with the server deploy (the waiver box on Record Cash Payment in `master` builds is refused by the new server); open the PR.
+
+**Agent B, app (2026-12-02), `DONE`.** NEW-384 (spec §13): Activate (No Payment) needs `payments.verify`; app `d88c986`, pushed, no PR. **Next for app:** Change Plan and Renew wait for Agent A's final amount rule.
+
+**Agent B, app (2026-12-02), `DONE`.** NEW-385 (spec §13): 422 `amount_below_expected` is shown with the expected total; app `c557d13`, pushed, no PR. **Open:** Change Plan and Renew still send `plan.price`.
+
+**Agent B host ops round 2b, app (2026-12-02), `DONE`.** NEW-380 to NEW-383 (spec §13), app `feat/host-ops-round2` `4b4758e`, pushed, no PR. No contract amendment. **Owner next:** merge and deploy the server first, then the app; try on a device. **Next for app (when asked):** round 2c rule "a lower amount on a pending membership is refused unless waived" is **not** coded; check `change_plan_screen.dart` and `renew_subscription_screen.dart`, which record `plan.price`.
+
+
+**Agent A host ops round 2b (2026-12-02), DONE.** NEW-360 `e4c1fed` (waiver bypass), NEW-361 `45e6bc6` (round 2 had left the SEC-06 guard red), NEW-362 `0b70a1c` (NOT REPRODUCED), NEW-363 (attendance fields); NEW-364 (payment amount) and NEW-365 (cross-branch actions) are OPEN, spec §13. Contract A10 (§19). No migration, no new env variable. Full suite not run (CI). **Next action:** **Owner:** decide NEW-364 and NEW-365 and the two points under NEW-363; open the PR. **Agent C:** read contract A10; the CMS needs no new call.
+
+**CMS rounds 2 and 2b, Agent C (owner, 2026-12-02), `DONE`, pushed, no PR.** CMS `feat/host-ops-round2` `ee3c5c4` (NEW-405 to NEW-409, aligned with contract A9, spec §13). No contract amendment and no R number from Agent C. No expense screen (owner: skip). **Next:** Agent C checks Agent A's round 2b for changes to the CMS calls (403 on a waiver without permission, payment amount checks) and adds the error messages, when the owner says Agent A has reported. **Owner:** deploy the server before the CMS.
+
 **CMS round 1, Agent C (owner, 2026-12-02), `DONE`.** NEW-400 to NEW-404 (spec §13; NEW-404 is the old finding NEW-247). CMS `fix/host-ops-round1`; server `fix/new-247-member-list-verified` (worktree `../gymsera_be_verified`), which also holds these docs. **Owner next:** open both PRs, merge and deploy the server first (no migration, no setting), then the CMS. Agent A's A6 M3 (`error.details` becomes the list) was uncommitted when the CMS was written; the CMS reads both shapes. **Stopped after round 1.**
+
+**Agent B host ops round 2, app (2026-12-02), `DONE`.** NEW-375 to NEW-379 (spec §13), app branch `feat/host-ops-round2` (`24621fc`), pushed, no PR. No contract amendment (uses A9). **Owner next:** merge and deploy the server branch first, then the app; try on a device; decide the two open server points under spec §13 NEW-375 to 379. **Stopped after round 2.**
+
+**Agent A host ops round 2 (2026-12-02), DONE.** Branch `feat/host-ops-round2` from `origin/main` `4b8375d`. NEW-355 `64b9aac`; NEW-356 `f45dec8`; NEW-357 `cdccc0f`; NEW-358 `f2a9ec9` NOT REPRODUCED; NEW-354 `fd69125`; NEW-359 final commit follows this checkpoint. Contract amendment A9 N1-N6; decisions R-125/R-126. No migration or new environment variable. The NEW-359 script is SELECT-only, was not run on shared/live data, prints only IDs/counts/plan IDs, and **changes nothing**. **Next:** owner reviews `feat/host-ops-round2`; run the report later with `node scripts/report-host-plan-anomalies.js` if desired.
 
 **Agent A round 1 (2026-12-02).** NEW-350 `8c133f0`, NEW-351 `01c375e`, NEW-352 `947b25e`, NEW-353 `582465b`; spec §13 "NEW-350 to NEW-354", §14 R-124, contract §15 amendment A6. No migration, no new env variable. Tests: 4 new files 10 / 10 (9 red on the old code); 66 related files 849 / 850, the one failure (`new-303-m2-business-kyc`, §1.4 discovery) passes alone on old and new code (5 / 5). Full suite not run (CI). NEW-354 is OPEN.
 
@@ -1046,3 +1063,11 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 177 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Verified badge notifications, team invite / payout alert metadata, 422 field list | NEW-350 to NEW-353 fixed and tested; NEW-354 recorded; branch pushed | task complete |
 | C1 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 1 | NEW-400, NEW-401, NEW-402, NEW-403, NEW-404 | task complete | yes |
 | 178 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 1: plan fields, verified badge banner, field names on 422 | NEW-370 to NEW-374; app and server branches pushed | task complete | yes |
+| 179 (Agent A) | 2026-12-02 | Codex (GPT-5) | Host ops round 2: joining fee, traveller start date, member photo, recurring expenses, NEW-354, read-only plan audit | NEW-354 to NEW-359 complete; branch pushed, no PR | task complete | yes |
+| 180 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2, app: joining fee, start date, member photo, expense edit, draft review | NEW-375 to NEW-379; app branch and docs pushed | task complete | yes |
+| C2 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 2 | NEW-405 to NEW-409 | task complete | yes |
+| 181 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2b: staff-request waiver, payment amount, contract, attendance fields | NEW-360, NEW-361, NEW-363 fixed; NEW-362 not reproduced; NEW-364, NEW-365 open; branch pushed, no PR | task complete | yes |
+| 182 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2b, app: waiver on payments and requests, attendance endpoints, photo route | NEW-380 to NEW-383; app branch and docs pushed | task complete | yes |
+| 183 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | App: Activate (No Payment) gated by payments.verify | NEW-384; app branch and docs pushed | task complete | yes |
+| 184 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2c: pending-payment amount, cross-branch access, attendance contact details, activate permission | NEW-364 to NEW-368 fixed; branch pushed, no PR | task complete | yes |
+| 185 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | App: 422 amount_below_expected on payment screens | NEW-385; app branch and docs pushed | task complete | yes |

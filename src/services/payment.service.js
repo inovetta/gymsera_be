@@ -13,7 +13,7 @@ const { getNextInvoiceNumber } = require('./invoice-sequence.service');
 
 const _createInvoice = async (
   models,
-  { userId, payment, subscription, plan, createdBy, createdByRole, branchId },
+  { userId, payment, subscription, plan, createdBy, createdByRole, branchId, waivedJoiningMinor = 0 },
   transaction = null
 ) => {
   const { Invoice } = models;
@@ -42,7 +42,7 @@ const _createInvoice = async (
       referenceEntityId: subscription.id,
       branchId: branchId || subscription?.branchId || payment?.branchId || null,
       subtotal: fromMinorUnits(subtotalMinor),
-      discountAmount: '0.00',
+      discountAmount: fromMinorUnits(waivedJoiningMinor),
       taxAmount: '0.00',
       totalAmount: fromMinorUnits(totalAmountMinor),
       dueDate,
@@ -62,13 +62,15 @@ const _createInvoice = async (
  * Transactional: updates MemberSubscription inside transaction, and syncs platform
  * UserGymMembership after transaction commit.
  */
-const _activateSubscription = async (tenantDb, subscriptionId, transaction = null) => {
+const _activateSubscription = async (tenantDb, subscriptionId, transaction = null, requestedStartDate = null) => {
   const { MemberSubscription } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId, transaction ? { transaction } : {});
   if (sub && sub.status === 'PENDING') {
     const qrCode = sub.qrCode || `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
     // BUG-31: a traveller's request starts on the day it is approved.
-    const dates = await require('./subscription.service').datesOnApproval(tenantDb.models, sub, transaction);
+    const dates = await require('./subscription.service').datesOnApproval(
+      tenantDb.models, sub, transaction, requestedStartDate
+    );
     const activated = { status: 'ACTIVE', ...(dates || {}) };
     await sub.update({ ...activated, qrCode }, transaction ? { transaction } : {});
     if (transaction) {
@@ -159,6 +161,44 @@ const expireStalePendingPayments = async (tenantDb, { now = new Date(), batchSiz
   return result;
 };
 
+/**
+ * NEW-364 (R-127): a payment on a PENDING membership is what activates it, so it may not be below the
+ * preview total (priceFirstPayment). `waiveJoiningFee` (permission checked by the caller) lowers that
+ * total by the joining fee. Payments on any other membership are not priced here.
+ * → the joining fee actually left uncollected, in minor units.
+ */
+const _assertPendingMembershipAmount = async (tenantDb, data) => {
+  if ((data.paymentFor || 'MEMBERSHIP') !== 'MEMBERSHIP' || !data.referenceEntityId) return 0;
+  const { MemberSubscription, MembershipPlan } = tenantDb.models;
+  const sub = await MemberSubscription.findByPk(data.referenceEntityId);
+  if (!sub || sub.status !== 'PENDING') return 0;
+  const plan = await MembershipPlan.findByPk(sub.membershipPlanId);
+  if (!plan) return 0;
+
+  const priced = await require('./subscription.service').priceFirstPayment(
+    tenantDb.models, plan, sub.userId, sub.branchId, { waiveJoiningFee: data.waiveJoiningFee === true }
+  );
+  const amountMinor = toMinorUnits(data.amount);
+  if (amountMinor < priced.totalAmountMinor) {
+    const { toMajorUnitsNumber } = require('../utils/money.utils');
+    const err = createError(
+      `The amount is below the ${fromMinorUnits(priced.totalAmountMinor)} due for this membership`,
+      422,
+      'amount_below_expected'
+    );
+    err.details = {
+      expectedAmount: toMajorUnitsNumber(priced.totalAmountMinor),
+      price: toMajorUnitsNumber(priced.subtotalMinor),
+      joiningFee: toMajorUnitsNumber(priced.joiningMinor),
+      securityFee: toMajorUnitsNumber(priced.securityMinor),
+      joiningFeeWaived: priced.joiningFeeWaived,
+    };
+    throw err;
+  }
+  const fullMinor = priced.totalAmountMinor + priced.waivedJoiningMinor;
+  return Math.min(priced.waivedJoiningMinor, Math.max(0, fullMinor - amountMinor));
+};
+
 // ── POST /payments ─────────────────────────────────────────────────────────────
 /**
  * Record a payment.
@@ -204,6 +244,8 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       assertBranchNotBillingLocked(branch);
     }
   }
+
+  const waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data);
 
   const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, data.branchId);
   const isTest = data.method === 'TEST' && process.env.NODE_ENV !== 'production';
@@ -282,6 +324,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
               createdBy: staffUserId,
               createdByRole: resolvedRole,
               branchId: data.branchId || subscription.branchId,
+              waivedJoiningMinor,
             },
             tx
           );
@@ -296,6 +339,18 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   });
 
   if (data.branchId) ledgerService.notifyLedgerUpdated(tenantDb.organizationId, data.branchId, businessDate);
+
+  if (waivedJoiningMinor > 0) {
+    await require('./audit.service').record(
+      { tenantDb, userId: staffUserId, roleKey: resolvedRole, branchId: data.branchId },
+      {
+        action: 'payments.waive_joining_fee',
+        targetType: 'Payment',
+        targetId: payment.id,
+        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(payment.amount)) },
+      }
+    );
+  }
 
   if (!autoComplete) {
     try {
@@ -423,11 +478,15 @@ const _assertBranchTakesPayments = (branch) => {
   }
 };
 
-const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waiveJoiningFee = false) => {
+const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waiveJoiningFee = false, auditContext = {}) => {
   const { Payment, Invoice, MemberSubscription, MembershipPlan } = tenantDb.models;
 
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
+  const requestedStartDate = auditContext.startDate || null;
+  if (requestedStartDate && payment.paymentFor !== 'MEMBERSHIP') {
+    throw createError('A start date can only be set when approving a membership payment', 422, 'start_date_not_allowed');
+  }
 
   const branch = await _paymentBranch(tenantDb, payment);
   _assertBranchTakesPayments(branch);
@@ -442,13 +501,51 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   let finalAmountMinor = toMinorUnits(payment.amount);
+  let waivedJoiningMinor = 0;
+  let membershipPrice = null;
+  let membershipSubscription = null;
+  let membershipPlan = null;
+  if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+    membershipSubscription = await MemberSubscription.findByPk(payment.referenceEntityId);
+    membershipPlan = membershipSubscription
+      ? await MembershipPlan.findByPk(membershipSubscription.membershipPlanId)
+      : null;
+    // A few isolated unit tests intentionally stub only findByPk. Production
+    // models always have findOne; the additive response fields may be omitted
+    // from those narrow stubs without changing the verify mutation they test.
+    if (membershipSubscription && membershipPlan && typeof MemberSubscription.findOne === 'function') {
+      membershipPrice = await require('./subscription.service').priceFirstPayment(
+        tenantDb.models,
+        membershipPlan,
+        membershipSubscription.userId,
+        membershipSubscription.branchId,
+        { waiveJoiningFee: waiveJoiningFee === true || waiveJoiningFee === 'true' }
+      );
+    }
+  }
+  // Validate the override before completing the payment or invoice. Activation
+  // calls the same authority again when it writes the final dates.
+  if (requestedStartDate) {
+    if (!membershipSubscription) {
+      throw createError('The membership for this payment was not found', 422, 'start_date_not_allowed');
+    }
+    await require('./subscription.service').datesOnApproval(
+      tenantDb.models, membershipSubscription, null, requestedStartDate
+    );
+  }
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP' && (waiveJoiningFee === true || waiveJoiningFee === 'true')) {
-    const subscription = await MemberSubscription.findByPk(payment.referenceEntityId);
-    if (subscription) {
-      const plan = await MembershipPlan.findByPk(subscription.membershipPlanId);
-      const joiningFeeMinor = toMinorUnits(plan?.joiningFee || 0);
-      if (joiningFeeMinor > 0) {
-        finalAmountMinor = Math.max(0, finalAmountMinor - joiningFeeMinor);
+    if (membershipSubscription) {
+      const joiningFeeMinor = toMinorUnits(membershipPlan?.joiningFee || 0);
+      if (membershipPlan && joiningFeeMinor > 0) {
+        // Subtract only the joining fee actually present in this payment. A
+        // returning member's payment already excludes it, and a previously
+        // reduced staff payment must never be waived twice.
+        const includedJoiningMinor = Math.max(
+          0,
+          finalAmountMinor - toMinorUnits(membershipPlan.price) - toMinorUnits(membershipPlan.securityFee || 0)
+        );
+        waivedJoiningMinor = Math.min(joiningFeeMinor, includedJoiningMinor);
+        finalAmountMinor -= waivedJoiningMinor;
       }
     }
   }
@@ -500,7 +597,12 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
 
   if (payment.referenceEntityId) {
     const [invoicesUpdated] = await Invoice.update(
-      { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount },
+      {
+        status: InvoiceStatus.PAID,
+        paidAt: new Date(),
+        totalAmount: finalAmount,
+        ...(waivedJoiningMinor > 0 ? { discountAmount: fromMinorUnits(waivedJoiningMinor) } : {}),
+      },
       { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED } }
     );
 
@@ -525,6 +627,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
               createdBy: verifiedByUserId,
               createdByRole: 'HOST',
               branchId: payment.branchId || subscription.branchId,
+              waivedJoiningMinor,
             });
           }
         }
@@ -534,7 +637,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     }
 
     if (payment.paymentFor === 'MEMBERSHIP') {
-      await _activateSubscription(tenantDb, payment.referenceEntityId);
+      await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate);
 
       // FLOW-08: the change this payment paid for applies only now.
       const subscriptionService = require('./subscription.service');
@@ -545,6 +648,51 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change.planId);
       }
     }
+  }
+
+  if (waivedJoiningMinor > 0) {
+    await require('./audit.service').record(
+      {
+        tenantDb,
+        userId: verifiedByUserId,
+        roleKey: auditContext.roleKey || auditContext.actorRole || null,
+        branchId: payment.branchId,
+        req: auditContext.req,
+      },
+      {
+        action: 'payments.waive_joining_fee',
+        targetType: 'Payment',
+        targetId: payment.id,
+        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: finalAmount },
+      }
+    );
+  }
+
+  if (requestedStartDate) {
+    await require('./audit.service').record(
+      {
+        tenantDb,
+        userId: verifiedByUserId,
+        roleKey: auditContext.roleKey || auditContext.actorRole || null,
+        branchId: payment.branchId,
+        req: auditContext.req,
+      },
+      {
+        action: 'subscriptions.set_start_date',
+        targetType: 'MemberSubscription',
+        targetId: payment.referenceEntityId,
+        after: { startDate: requestedStartDate },
+      }
+    );
+  }
+
+  if (membershipPrice) {
+      payment.setDataValue('price', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.subtotalMinor));
+      payment.setDataValue('joiningFee', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.joiningMinor));
+      payment.setDataValue('securityFee', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.securityMinor));
+      payment.setDataValue('total', require('../utils/money.utils').toMajorUnitsNumber(finalAmountMinor));
+      payment.setDataValue('isNewMember', membershipPrice.isNewMember);
+      payment.setDataValue('joiningFeeWaived', waivedJoiningMinor > 0);
   }
 
   // Create unified in-app notifications
@@ -648,7 +796,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
  *  verify   → (PENDING | STAFF_COLLECTED) → COMPLETED (step 2)
  *  reject   → (PENDING | STAFF_COLLECTED) → FAILED
  */
-const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, shift }) => {
+const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, startDate, shift }) => {
   const { Payment, Invoice } = tenantDb.models;
 
   const payment = await Payment.findByPk(paymentId);
@@ -679,7 +827,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     // Permission already checked by the controller (payments.verify on this
     // payment's own branch) — it needs the branch to resolve that, which is why
     // the check lives there instead of here.
-    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee);
+    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate });
 
   } else if (action === 'reject') {
     const rejectableStatuses = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];

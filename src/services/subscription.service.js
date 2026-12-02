@@ -134,7 +134,7 @@ const _resolveBySubscriptionId = async (subscriptionId, userId) => {
  * plan price + security fee + joining fee (waived when the member already had
  * a non-pending membership at this branch). The client never sends a price.
  */
-const priceFirstPayment = async (models, plan, userId, branchId) => {
+const priceFirstPayment = async (models, plan, userId, branchId, { waiveJoiningFee = false } = {}) => {
   const hasPreviousSubscription = await models.MemberSubscription.findOne({
     where: {
       userId,
@@ -145,9 +145,20 @@ const priceFirstPayment = async (models, plan, userId, branchId) => {
     },
   });
   const subtotalMinor = toMinorUnits(plan.price);
-  const joiningMinor = hasPreviousSubscription ? 0 : toMinorUnits(plan.joiningFee || 0);
+  const planJoiningMinor = toMinorUnits(plan.joiningFee || 0);
+  const isNewMember = !hasPreviousSubscription;
+  const joiningFeeWaived = isNewMember && waiveJoiningFee === true && planJoiningMinor > 0;
+  const joiningMinor = hasPreviousSubscription || joiningFeeWaived ? 0 : planJoiningMinor;
   const securityMinor = toMinorUnits(plan.securityFee || 0);
-  return { subtotalMinor, joiningMinor, securityMinor, totalAmountMinor: subtotalMinor + joiningMinor + securityMinor };
+  return {
+    subtotalMinor,
+    joiningMinor,
+    securityMinor,
+    totalAmountMinor: subtotalMinor + joiningMinor + securityMinor,
+    isNewMember,
+    joiningFeeWaived,
+    waivedJoiningMinor: joiningFeeWaived ? planJoiningMinor : 0,
+  };
 };
 
 /**
@@ -195,13 +206,34 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId }) => {
  * it, in the branch's timezone; the dates written when it was sent were only an estimate.
  * A membership staff entered keeps the start date they chose (null = keep the dates).
  */
-const datesOnApproval = async (models, sub, transaction = null) => {
-  if (sub.createdByRole !== 'MEMBER') return null;
+const datesOnApproval = async (models, sub, transaction = null, requestedStartDate = null) => {
+  if (requestedStartDate && sub.status !== 'PENDING') {
+    throw createError('A start date can only be set for a pending membership', 422, 'start_date_not_allowed');
+  }
+  if (sub.createdByRole !== 'MEMBER') {
+    if (requestedStartDate) throw createError('A start date can only be set for a traveller pending membership', 422, 'start_date_not_allowed');
+    return null;
+  }
   const opts = transaction ? { transaction } : {};
   const plan = await models.MembershipPlan.findByPk(sub.membershipPlanId, opts);
   if (!plan) return null;
   const branch = sub.branchId ? await models.Branch.findByPk(sub.branchId, { ...opts, attributes: ['id', 'timezone'] }) : null;
-  const startDate = require('./ledger.service').computeBusinessDate(new Date(), branch ? branch.timezone : undefined);
+  const today = require('./ledger.service').computeBusinessDate(new Date(), branch ? branch.timezone : undefined);
+  let startDate = today;
+  if (requestedStartDate) {
+    const [year, month, day] = String(requestedStartDate).split('-').map(Number);
+    const canonical = Number.isInteger(year) && Number.isInteger(month) && Number.isInteger(day)
+      ? new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10)
+      : null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(requestedStartDate) || canonical !== requestedStartDate) {
+      throw createError('startDate must be an ISO date (YYYY-MM-DD)', 422, 'validation_failed');
+    }
+    const { addDays } = require('../utils/business-date.utils');
+    if (requestedStartDate < today || requestedStartDate > addDays(today, 30)) {
+      throw createError('startDate must be from today through 30 days ahead in the branch timezone', 422, 'start_date_out_of_range');
+    }
+    startDate = requestedStartDate;
+  }
   return { startDate, endDate: _calcEndDate(startDate, plan.durationType, plan.durationValue) };
 };
 
@@ -613,6 +645,13 @@ const applyRenewal = async (models, subscriptionId, planId, customStartDate = nu
   return { subscription: await sub.reload(), qrCode: newQr };
 };
 
+/** A membership that never had its first payment cannot be renewed, by the member or by staff. */
+const assertNotAwaitingFirstPayment = (subscription) => {
+  if (subscription.status === SubscriptionStatus.PENDING) {
+    throw createError('This membership is still waiting for its first payment', 409);
+  }
+};
+
 // ── POST /subscriptions/:id/renew ─────────────────────────────────────────────
 // Member path (NEW-40): records a PENDING renewal payment at the server price;
 // the extension applies only when that payment is verified. `approvedByHost`
@@ -652,13 +691,13 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
     throw createError('The associated membership plan is no longer available', 409);
   }
 
+  // NEW-369: before the host path too, or a renewal would activate a membership nobody has paid for.
+  assertNotAwaitingFirstPayment(sub);
+
   if (approvedByHost) {
     return applyRenewal(models, sub.id, plan.id, customStartDate);
   }
 
-  if (sub.status === SubscriptionStatus.PENDING) {
-    throw createError('This membership is still waiting for its first payment', 409);
-  }
   const openPayment = await Payment.findOne({
     where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES },
   });
@@ -780,7 +819,8 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   // API-08: the row enrichment and the latest-payment lookup do not depend on
   // each other (reads only), so they run together.
   const subIds = rows.map((r) => r.id);
-  const [enrichedSubs, payments] = await Promise.all([
+  const userIds = [...new Set(rows.map((r) => r.userId).filter(Boolean))];
+  const [enrichedSubs, payments, users] = await Promise.all([
     enrichAuditDetails(tenantDb, rows),
     subIds.length
       ? Payment.findAll({
@@ -793,6 +833,13 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
         raw: true,
       })
       : [],
+    userIds.length
+      ? require('../models/platform').User.findAll({
+        where: { id: { [Op.in]: userIds } },
+        attributes: ['id', 'fullName', 'email', 'phone', 'profileImageUrl'],
+        raw: true,
+      })
+      : [],
   ]);
 
   // Keep only the latest payment per subscription
@@ -801,8 +848,10 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     if (!paymentMap[p.referenceEntityId]) paymentMap[p.referenceEntityId] = p;
   }
 
+  const userMap = new Map(users.map((u) => [u.id, u]));
   const subscriptions = enrichedSubs.map((s) => ({
     ...s,
+    user: userMap.get(s.userId) || null,
     latestPayment: paymentMap[s.id] || null,
   }));
 
@@ -827,6 +876,10 @@ const getForStaff = async (tenantDb, subscriptionId) => {
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enrichedSub] = await enrichAuditDetails(tenantDb, [sub]);
+  const user = await require('../models/platform').User.findByPk(sub.userId, {
+    attributes: ['id', 'fullName', 'email', 'phone', 'profileImageUrl'],
+    raw: true,
+  });
 
   const payments = await Payment.findAll({
     where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP' },
@@ -840,11 +893,15 @@ const getForStaff = async (tenantDb, subscriptionId) => {
   });
   const [enrichedInvoice] = invoice ? await enrichAuditDetails(tenantDb, [invoice]) : [null];
 
-  return { subscription: enrichedSub, payments: enrichedPayments, invoice: enrichedInvoice };
+  return {
+    subscription: { ...enrichedSub, user: user || null },
+    payments: enrichedPayments,
+    invoice: enrichedInvoice,
+  };
 };
 
 // ── Preview: dry-run date + price calculation without DB commit ───────────────
-const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, branchId }) => {
+const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, branchId, userId, waiveJoiningFee = false }) => {
   const { MembershipPlan, Branch } = tenantDb.models;
 
   const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
@@ -856,10 +913,8 @@ const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, bra
     || require('./ledger.service').computeBusinessDate(new Date(), branch ? branch.timezone : undefined);
   const endDate = _calcEndDate(start, plan.durationType, plan.durationValue);
 
-  const priceMinor = toMinorUnits(plan.price);
-  const joiningMinor = toMinorUnits(plan.joiningFee || 0);
-  const securityMinor = toMinorUnits(plan.securityFee || 0);
-  const totalMinor = priceMinor + joiningMinor + securityMinor;
+  const priced = await priceFirstPayment(tenantDb.models, plan, userId || null, branchId || null, { waiveJoiningFee });
+  const { subtotalMinor: priceMinor, joiningMinor, securityMinor, totalAmountMinor: totalMinor } = priced;
 
   return {
     plan: { id: plan.id, name: plan.name, durationType: plan.durationType, durationValue: plan.durationValue },
@@ -868,7 +923,10 @@ const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, bra
     price: toMajorUnitsNumber(priceMinor),
     joiningFee: toMajorUnitsNumber(joiningMinor),
     securityFee: toMajorUnitsNumber(securityMinor),
+    total: toMajorUnitsNumber(totalMinor),
     totalPrice: toMajorUnitsNumber(totalMinor),
+    isNewMember: priced.isNewMember,
+    joiningFeeWaived: priced.joiningFeeWaived,
     autoRenew: autoRenew ?? false,
   };
 };
@@ -1237,6 +1295,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
 };
 
 module.exports = {
+  assertNotAwaitingFirstPayment,
   subscribe, listMySubscriptions, freeze, unfreeze, cancel, previewCancel, renew, changePlan,
   listForStaff, getForStaff, previewSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,

@@ -6,6 +6,7 @@
  */
 const { register } = require('./index');
 const { createError } = require('../../utils/response.utils');
+const { assertAtBranch } = require('../../utils/branchAccess.utils');
 
 const requireSubscription = async (ctx, payload) => {
   if (!payload || !payload.subscriptionId) {
@@ -30,7 +31,10 @@ register({
   actionKey: 'subscriptions.create',
   summarize: (p) => `Renew — ${p.memberName || p.memberUserId || 'member'}`,
   validate: async (ctx, payload) => {
-    await requireSubscription(ctx, payload);
+    const sub = await requireSubscription(ctx, payload);
+    assertAtBranch(ctx.branchId, sub.branchId, 'That subscription');
+    // NEW-369: refused when asked, not only when it would run.
+    require('../subscription.service').assertNotAwaitingFirstPayment(sub);
   },
   execute: async (_ctx, payload) => {
     const subscriptionService = require('../subscription.service');
@@ -48,7 +52,8 @@ register({
   actionKey: 'subscriptions.plan.change',
   summarize: (p) => `Change plan — ${p.memberName || p.memberUserId || 'member'}${p.newPlanName ? ` → ${p.newPlanName}` : ''}`,
   validate: async (ctx, payload) => {
-    await requireSubscription(ctx, payload);
+    const sub = await requireSubscription(ctx, payload);
+    assertAtBranch(ctx.branchId, sub.branchId, 'That subscription');
     await requireLivePlan(ctx, payload.newPlanId);
   },
   execute: async (_ctx, payload) => {

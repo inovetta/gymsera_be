@@ -106,7 +106,8 @@
     "paymentMethod",
     "phone",
     "planId",
-    "startDate"
+    "startDate",
+    "waiveJoiningFee"
    ],
    "clientKeys": [
     "branchId",
@@ -433,7 +434,8 @@
     "paymentMethod",
     "phone",
     "planId",
-    "startDate"
+    "startDate",
+    "waiveJoiningFee"
    ],
    "clientKeys": [
     "email",
@@ -548,7 +550,9 @@
     "autoRenew",
     "branchId",
     "planId",
-    "startDate"
+    "startDate",
+    "userId",
+    "waiveJoiningFee"
    ],
    "clientKeys": [
     "autoRenew",
@@ -571,7 +575,8 @@
     "paymentMethod",
     "planId",
     "startDate",
-    "userId"
+    "userId",
+    "waiveJoiningFee"
    ],
    "clientKeys": [
     "branchId",

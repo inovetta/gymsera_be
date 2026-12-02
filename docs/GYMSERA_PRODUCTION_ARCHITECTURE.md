@@ -4640,9 +4640,10 @@ Branch `feat/verify-notify-validation-details` (from `origin/main` `83a49aa`). N
 - **Regression test:** `tests/regression/new-353-validation-error-fields.test.js` (4, all red on the old code).
 - **Limit:** `first-branch.validator.js` reports `field: "firstBranch"` (or `""` for a whole body) for any key inside; the message names the key. Not changed.
 
-**NEW-354, OPEN (read in the code, not run): the payout alert and `team_invite` rows may be invisible in the in-app list.**
-- `payout-account.service.js` passes no `role`, so the row is `traveler`; `notifications.service#readableRoles` gives a `GYM_HOST` account only `host` (and `staff`), so an owner would get the push but not see the row. `team_invite` is written `role: 'traveler'` too: a `GYM_HOST` invitee would not see it.
-- Not fixed: outside this task. Likely fix for the payout alert: `role: 'host'`.
+**NEW-354, FIXED: the payout alert and `team_invite` rows could be absent from the host in-app list.**
+- **Issue / root cause:** `payout-account.service.js` passed no role, so `createNotification` defaulted its owner-addressed security row to `traveler`; `team.service.js#notifyInvitee` explicitly stored the team invite as `traveler`. Host surfaces read host/staff roles through `notifications.service#readableRoles`.
+- **Pattern reused / fix:** both owner/team rows now use the existing `host` audience. No second notification or role resolver was added. Immediate team assignments are ACTIVE and indexed before notification, so `readableRoles` includes `host` even though the invitee's platform account remains MEMBER.
+- **Regression / result:** extended `new-351-team-invite-notification-metadata` and `new-352-payout-alert-notification`: stored role plus in-app list visibility. Old code: 2 / 3 red (the payout write-failure push fallback is unchanged); new 3 / 3. Focused staff/host notification and payout compatibility: 5 files, 22 / 22.
 
 ### NEW-400 to NEW-404: CMS round 1, plan form, field names, member screens, verify refresh (owner, 2026-12-02)
 
@@ -4708,6 +4709,202 @@ App branch `fix/host-ops-round1` (gyms_era) from `origin/master` `a53f6b1`, push
 **Plans already stored wrongly (owner).** NEW-370 / NEW-371 do not repair rows. Per tenant database, to find plans to check:
 `SELECT id, name, durationType, durationValue, joiningFee, securityFee, visitLimit, freezeLimitDays, isTrial FROM membership_plans WHERE (durationType = 'QUARTERLY' AND durationValue = 3) OR (durationType = 'YEARLY' AND durationValue = 12);`
 (column names not checked against the live schema; read only). A wrongly `MONTHLY` daily plan cannot be told from a real monthly one. Subscriptions already sold keep their end dates. A Become a Host draft saved by an older build holds the old values: reopen each plan and check it.
+
+### NEW-355 to NEW-359: host operations round 2, Agent A (2026-12-02)
+
+Branch `feat/host-ops-round2` from `origin/main` `4b8375d`. Contract amendment A9. No migration and no new setting.
+
+**NEW-355, FIXED: manual enrolment charged a joining fee more than once and could report money the host did not collect.**
+- **Issue / root cause:** `gym.service.js#enrollMember` and `subscription.service.js#previewSubscription` each summed `plan.joiningFee` unconditionally. A host enrollment completed its payment immediately, so payment, invoice and dashboard revenue all included the uncollected fee. `payment.service.js#verifyPayment` also accepted `waiveJoiningFee` without a distinct permission.
+- **Pattern reused:** `subscription.service.js#priceFirstPayment`, the traveller rule: any earlier non-PENDING subscription at the same branch makes the joining fee zero. Manual enrollment and preview now call it; no second rule was added.
+- **Fix:** `POST /subscriptions/staff`, `/subscriptions/preview`, `/organizations/me/members/enroll`, `/host/branches/:branchId/members`, and the `members.create` command accept boolean `waiveJoiningFee`. New catalogue permission `payments.waive_joining_fee` is DIRECT for OWNER and ORG_ADMIN and OFF by default for all others, but remains grantable through Team & Access. A requested waiver without it is 403 `permission_denied`; absent / false is unchanged. The existing payment verify action has the same gate. Payments and invoice totals use only collected money; an explicit waiver is `discountAmount` plus invoice `lineItems[]` label `Joining fee waived`; audit action `payments.waive_joining_fee` records actor, waived amount and final payment amount. Preview and manual/payment answers add `{ price, joiningFee, securityFee, total, isNewMember, joiningFeeWaived }` (`totalPrice` stays on preview for compatibility).
+- **Regression:** `tests/regression/new-355-manual-joining-fee.test.js` (6): new charged, returning not charged, authorized waiver, unauthorized 403, collected revenue, and dashboard sum. Old code: 5 / 6 red; the existing dashboard-sums-completed-payments guard was already green. New code: 6 / 6. Focused compatibility: 9 files, 113 / 113.
+- **Result:** no stored payment or invoice is rewritten. Revenue remains the shared completed-payment sum (`revenue.service.js`); the source amount is now correct.
+
+**NEW-356, FIXED: a host could not set the start date while approving a traveller membership.**
+- **Issue / root cause:** the payment action rejected `startDate`, and `_activateSubscription` always called `datesOnApproval` with approval-day only. No distinct permission or audit existed.
+- **Pattern reused:** `subscription.service.js#datesOnApproval`, `_calcEndDate`, branch-local `ledger.service.js#computeBusinessDate`, and the existing `_activateSubscription` update. That update already creates/keeps the QR, synchronizes `UserGymMembership`, and fires the member-subscription device hook.
+- **Fix:** payment action verify accepts an ISO calendar date only for a traveller-created pending membership, inclusive branch-local range today through day 30. It validates before any payment mutation, recomputes end date, and requires new grantable `subscriptions.set_start_date` (DIRECT OWNER/ORG_ADMIN, off for all others). Missing grant is 403 `permission_denied`; audit records actor and chosen date.
+- **Regression / result:** `tests/regression/new-356-approval-start-date.test.js` (5): future full sync/audit, today, yesterday rejected atomically, day 31 rejected atomically, manager without grant rejected atomically. Old code rejects the unknown body field, so 5 / 5 fail; new 5 / 5. Focused activation/date/RBAC compatibility: 8 files, 94 / 94.
+
+**NEW-357, FIXED: member photos were absent from subscription/attendance responses and there was no branch-scoped audited replacement route.**
+- **Issue / root cause:** member list and member detail already selected `User.profileImageUrl`, as did the QR scan and host branch check-in list. `subscription.service.js#listForStaff/getForStaff`, the generic attendance list/today/range/history functions, dashboard `recentCheckins`, and host member lookup omitted it. The existing `/users/:id/profile-image` route used literal roles and had no `members.update` gate or domain audit.
+- **Pattern reused:** the platform `User.profileImageUrl`, shared `upload.image('image')` sanitizer/10 MB limit, `storage.service`, branch permission middleware and `audit.service`.
+- **Fix:** the missing list/detail payloads batch-enrich their existing user object. New `POST /host/branches/:branchId/members/:memberUserId/photo` requires a membership at that branch plus `members.update`, sanitizes and stores one image, replaces the URL, removes the prior managed object where possible, and audits boolean before/after photo presence (never image bytes or URL).
+- **Regression / result:** `tests/regression/new-357-member-photo.test.js` (2): all named surfaces and replacement/storage/audit. Old code: 2 / 2 red; new 2 / 2. Focused subscription/attendance/upload/branch compatibility: 7 files, 97 / 97.
+
+**NEW-358, NOT REPRODUCED: recurring expense fields are not rejected.**
+- **Verification:** host routes already allow `isRecurring`, `recurrenceFrequency`, and `recurrenceEndDate` on POST and PATCH (`host.routes.js`); `expenses.controller.js#createExpense/updateExpense`, `commands/expense.commands.js`, and the legacy staff approval conversion all persist them. The `Expense` model has no instalment/installment counter.
+- **Pattern reused / fix:** no production fix. Added only `tests/regression/new-358-recurring-expenses.test.js`, exercising host create/update and the shared `/actions/expenses.create` path used by gated clients.
+- **Result:** 2 / 2 green on the pre-change implementation. Contract A9 N4 records the already-live shape.
+
+**NEW-359, ADDED: read-only plan anomaly report for the owner to run later.**
+- **Issue:** the owner needs counts and plan IDs across every tenant without exposing personal data, names, database details or secrets, and without any mutation.
+- **Pattern reused:** the existing encrypted tenant connection format and MySQL session read-only guard. The report opens single-connection pools and executes only the exported SELECT statements.
+- **Fix:** `scripts/report-host-plan-anomalies.js` groups by business and prints only organization/business IDs, counts and plan-ID arrays for: paid Become-a-Host plans with zero joining fee; quarterly duration above 4; yearly above 1; weekly/daily above 12. Become-a-Host provenance is conservatively matched against the stored first-branch draft package for the organization's earliest business; no name is emitted. Connection/decryption errors produce an ID plus failure count only, never the raw error.
+- **Safety / result:** **this script changes nothing.** It was not run against shared/live data; the owner runs it later. `tests/regression/new-359-read-only-plan-report.test.js` proves all exported data queries are SELECT-only, threshold/provenance grouping, and the output-key privacy boundary: 3 / 3.
+
+### NEW-375 to NEW-379: host operations round 2, app (Agent B, 2026-12-02)
+
+App branch `feat/host-ops-round2` (gyms_era) from `origin/master` `5a9d4e4`, uses contract amendment A9 (§18). No contract change, no new dependency, no version bump. **Deploy the server branch first:** the app sends A9's new fields.
+
+**NEW-375, FIXED: staff saw no fee breakdown, and the joining fee waive was ungated or missing.**
+- **Issue / root cause:** both Add Member screens (`add_member_screen.dart`, `team_members_workspace_screen.dart`) showed only the plan price. `host_subscription_detail_dialog.dart` offered a waive checkbox to everyone on Verify and on Record Cash Payment, and added up the cash total itself; the other verify buttons showed nothing.
+- **Pattern reused / fix:** one section (`quoted_fee_section.dart`) over `POST /subscriptions/preview`: plan, joining, security, total and the "New member" sentence. The switch needs `payments.waive_joining_fee`; a waived total is asked from the server. Every verify button (subscription detail, payments tab, member payment and subscription history, team sheet) shows it for a pending membership. Record Cash Payment records the server's total. The team "collected?" question and receipt use that total.
+- **Regression:** `new_375_joining_fee_test.dart` (5, all red on the old code); `new_376_verify_payment_test.dart` (permission held and off).
+
+**NEW-376, FIXED: no start date when approving a traveller's request.**
+- **Fix:** on a traveller's pending membership, with `subscriptions.set_start_date`, the verify screens offer a date from the branch's today (the preview's `startDate`) to 30 days after. Nothing is sent unless one is picked.
+- **Regression:** `new_376_verify_payment_test.dart` (8; does not compile on the old code).
+
+**NEW-377, FIXED: member photos were not shown on lists and staff could not set one.**
+- **Root cause:** Members tab, team Members and Subscriptions, host Subscriptions, subscription detail, check-in and recent check-in rows drew one letter or an icon; the app had no member photo upload.
+- **Pattern reused / fix:** `PersonAvatar` (photo or initials) on those rows; `EditableMemberPhoto` on the member profile (owner, admin) and the team member sheet, gated by `members.update`, camera or gallery at 1600 px / JPEG 80 (`photo_upload.dart`), sent to A9 N3's route.
+- **Regression:** `new_377_member_photo_test.dart` (5; does not compile on the old code).
+
+**NEW-378, FIXED: a recorded expense could not be edited, and a recurring end date could not be removed.**
+- **Root cause:** no edit screen (`updateBranchExpense` had no caller); `add_expense_screen.dart` had no clear action. The switch, frequency and end date on Add Expense were already there. No instalment counter.
+- **Fix:** Add Expense also edits, opened from Expense Details with `expenses.delete` (the server's rule for `PATCH`). An entry generated by a series has no recurrence controls.
+- **Regression:** `new_378_expense_edit_test.dart` (6; does not compile on the old code).
+
+**NEW-379, FIXED: a Become a Host draft from an older build could be submitted with wrong plan values unseen.**
+- **Root cause:** the Review step listed plan names only (`step_widgets.dart` `ReviewStep`).
+- **Fix:** each plan's duration (in the server's units), price, joining and security fee as they will be sent, a "check before you submit" line and "Edit plans". No value is changed.
+- **Regression:** `new_379_review_plan_values_test.dart` (2; does not compile on the old code).
+- **Not covered:** a draft already past Review (server step `plan`) opens the plan screen, which shows no plan values.
+
+**Result:** 33 related test files 290 / 290; analyzer 0 errors. Full suite not run (CI). Not tried on a device or against a running server.
+
+**Open, server (found while wiring the app; read in the code, not run):**
+1. `POST /host/action-requests/:requestId/approve` passes an `add_member` request's raw payload to `enrollMember`, so `waiveJoiningFee: true` sent by staff without the permission is applied when the owner approves (`staff-actions.routes.js`). The app sends no waiver on that route.
+2. `POST /payments` stores the client's `amount`: a waiver taken on Record Cash Payment is gated only by the app, and leaves no `payments.waive_joining_fee` audit or invoice discount.
+
+### NEW-405 to NEW-409: CMS host ops round 2 (owner, 2026-12-02)
+
+CMS branch `feat/host-ops-round2` (from `origin/main` `81d7b6f`; first commit `231e67f` is the NEW-404 test comment rename). Built in round 2, then aligned with server contract A9 in round 2b (`ee3c5c4`).
+
+| ID | Issue and root cause | Fix | Test (CMS) |
+|---|---|---|---|
+| NEW-405 `c57863e` | "Edit Plan" on a deleted (INACTIVE) plan answered "Plan not found" (`membership-plan.service.js#updatePlan` looks for status ACTIVE). A deactivated plan (ACTIVE + `isDeactivated`) was labelled "Deactivate" (`gym/plans/page.tsx` read `status`) | No actions on a deleted plan (no route restores one). A deactivated plan reads Inactive and offers Activate (`POST /membership-plans/:id/status`) | `new-405-inactive-plan-actions` (2 of 3 fail on the old code) |
+| NEW-406 `09fa76e`, `ee3c5c4` | Staff could not set a member's photo in the CMS; attendance showed initials only. Members list, member detail and subscriptions already showed photos (NOT REPRODUCED there) | Add / Change photo on the member page: `POST /host/branches/:branchId/members/:memberUserId/photo` (field `image`, JPEG / PNG / WebP, 10 MB) at a branch the member subscribes at where `members.update` is held; the unused `/users/:id/profile-image` client call is removed; attendance renders the row's `user` (A9 N3) | `new-406-member-photo`, `new-406-attendance-member` |
+| NEW-407 `794baa4` | No amount shown in Add Member or when approving; no waiver; Record Payment added `price + joiningFee + securityFee` in the browser | Breakdown from `POST /subscriptions/preview` (`userId`, `waiveJoiningFee`); "New member" line and Waive switch (`payments.waive_joining_fee`) only when the API says `isNewMember`; Record Payment sends the preview total | `new-407-joining-fee` (new components: the file does not load on the old code) |
+| NEW-408 `f06d60a`, `ee3c5c4` | No start date when approving a member's request | Optional date for `subscriptions.set_start_date`, sent only as `startDate` on `POST /payments/:id/action` `verify`; today to +30 days in the branch timezone (A9 N2). Activate without payment sends none | `new-408-start-date` |
+| NEW-409 `639a6c4`, `a9b8d59` | Attendance check-in / check-out times were always "—": the API sends `checkInAt` / `checkOutAt`, the CMS read `checkInTime` / `checkOutTime` | The three attendance tables read `checkInAt` / `checkOutAt` directly (the first fix's renaming layer in `lib/api/attendance.ts` is removed). The Branch column fills from the row's `branch.branchName` (A10 P5) | `new-409-attendance-rows` |
+
+**Role matrix (owner item 4): no CMS change.** Team & access renders `GET /team/meta/permissions`, so new catalogue keys appear when the server adds them.
+
+**Expenses (owner item 5): NOT REPRODUCED.** The CMS has no Add Expense form or expense screen (only the totals in payouts and reports).
+
+**Behaviour changes.** Approving a membership payment from the Payments list or the member page now opens a dialog first (it was one click). Record Payment asks the server for the amount, so it fails for a plan the preview refuses (deleted plan). Deleted plans have no menu.
+
+**Expenses: no CMS screen** (owner, round 2b: skip). `members.update` replaces a member photo at once for every holder, with no approval step (A10 P3).
+
+Tests: 48 related files, 253 / 253; `tsc --noEmit` clean; lint adds no warning. Full suite not run (CI). Not checked in a browser or against a running API.
+
+**Activate without payment (`3bf1605`).** The button is hidden without `payments.verify` at the membership's branch (member page and subscription detail), and a 403 `permission_denied` reads "You do not have permission to activate a membership without payment here." The server rule is Agent A's round 2c. Test `activate-without-payment` (5 of 6 fail on the old code).
+
+### NEW-360 onwards: host operations round 2b, Agent A (2026-12-02)
+
+Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new setting.
+
+**NEW-360, FIXED: a staff request carried a joining-fee waiver past `payments.waive_joining_fee` (R-125).**
+- **Issue / root cause:** `staff-actions.routes.js` stored the `add_member` payload unchecked and, on the owner's approval, passed it to `enrollMember` with `waiveJoiningFee: true`. The approvals engine refused an unpermitted sender, but on approval `member.commands.js` checked the permission of the approver, not of the requester.
+- **Pattern reused:** `access.service.js#can` (resolved at the branch the member is enrolled at, `payload.branchId` or the request's branch).
+- **Fix:** `POST /staff/branches/:branchId/action-requests` answers 403 `permission_denied` and stores nothing. Both approval paths drop a waiver whose requester lacks the permission at approval time (this covers requests already stored and a permission removed since); the member is enrolled at the full amount and no waiver audit is written.
+- **Regression / result:** `tests/regression/new-360-staff-request-waiver.test.js` (8). Old code: 5 red, 3 guards green. New code: 8 / 8; NEW-355 6 / 6.
+
+**NEW-361, FIXED: round 2 turned four stage-2 routes into reject mode and left the SEC-06 guard red.**
+- **Issue / root cause:** NEW-355 replaced `validate.allowBody` with `validate.strict(...)` without `stage: 2` on `POST /organizations/me/members/enroll`, `/host/branches/:branchId/members`, `/subscriptions/preview` and `/subscriptions/staff`, so an unknown body field answered 422 before the R-61 date (2026-12-20). `sec-06-stage2b-tier1` and `sec-06-stage2c-tier2` failed 5 cases (the fifth: `startDate` on the payment action was not in the fixture).
+- **Fix:** `stage: 2` on the four routes (the `waiveJoiningFee` / `userId` type checks stay); the two fixtures list the fields added by NEW-355 / NEW-356. No client key was removed from a fixture.
+- **Regression / result:** the two SEC-06 suites (5 red before, green after) and NEW-355.
+
+**NEW-362, NOT REPRODUCED: no staff role holding `members.update` is refused on the member photo route.**
+- **Verification:** `upload.image` checks only the file. `authorize('GYM_HOST','BRANCH_MANAGER')` passes every active role assignment (`tenantContext.js#applyLegacyRoleShim`), and `can('members.update')` decides.
+- **Test added:** `tests/regression/new-362-member-photo-staff-roles.test.js` (6): Branch Admin, Front Desk, Trainer and Support with the permission upload (200); a Trainer without it and a Branch Admin of another branch get 403 and nothing is stored. No production change.
+- **Open (owner):** Front Desk holds `members.update` at the "needs approval" tier, and the photo is replaced at once: this route has no approval step.
+
+**NEW-363, FIXED: the staff attendance lists had no branch name, and the host list no times.**
+- **Issue / root cause:** `attendance.service.js` rows carried `user` (NEW-357) and both times but no branch object; `host.controller.js#getBranchCheckins` sent neither a branch nor `checkInAt` / `checkOutAt`.
+- **Fix:** additive only: `branch { id, branchName }` on `GET /attendance`, `/today`, `/range`, `/customer/:userId`; `branch`, `checkInAt`, `checkOutAt` on `GET /host/branches/:branchId/checkins`.
+- **Regression / result:** `tests/regression/new-363-attendance-list-fields.test.js` (5): 5 red before, 5 green after.
+- **Open (not changed):** (1) `getBranchCheckins` lists only `attendanceType = 'CHECK_IN'` and a check-out changes the type to `CHECK_OUT`, so a checked-out visit leaves that list and its `checkOutAt` is always null there; use `GET /attendance` where both times matter. (2) Since NEW-357 the `/attendance` rows send `user.email` and `user.phone` to anyone with `checkins.view`, which includes Trainer, who does not hold `members.pii.view`.
+
+**Round 2b related tests (local MySQL 5.7):** 94 files, 1292 / 1296; the 4 are `new-336` (`JWT_SECRET is not set` in this shell, the same on `origin/main`), 4 / 4 with a throwaway secret. Full suite not run (CI).
+
+**NEW-364, FIXED (round 2c, R-127): `POST /payments` could activate a pending membership for any amount.**
+- **Root cause:** `payment.service.js#recordPayment` stored `data.amount` unchecked.
+- **Pattern reused:** `subscription.service.js#priceFirstPayment` (the preview's function), the NEW-355 waiver permission, invoice discount and audit.
+- **Fix:** when `referenceEntityId` is a `PENDING` membership (`paymentFor` `MEMBERSHIP` or left out), an amount below the total is 422 `amount_below_expected`. `waiveJoiningFee: true` needs `payments.waive_joining_fee` (403 `permission_denied`), lowers the minimum by the joining fee and is audited; payment, invoice and revenue hold the amount sent. Other memberships (renewals) are not checked. Flow-by-flow list: contract A10 P7.
+- **Regression / result:** `tests/regression/new-364-pending-membership-amount.test.js` (8): 6 red before, 8 / 8 after.
+- **Not changed:** a payment already stored `PENDING` at a low amount is not re-priced when it is verified; a payment whose `userId` differs from the membership's is still accepted (priced for the membership's member).
+
+**NEW-365, FIXED (round 2c, R-128, security): a permission held at one branch reached another.**
+- **Root cause:** `POST /actions/:actionKey` resolves grants at the request's `branchId`, but `member.commands.js` / `plan.commands.js` / `payout.commands.js` read `payload.branchId`, and `subscriptions.create`, `subscriptions.plan.change`, `payments.refund` and `ledger.close` took a record id without checking its branch. `POST /payments` preferred the body's `branchId` over the membership's. Staff action requests stored any branch or subscription id.
+- **Pattern reused:** the rule `subscriptions.pause` / `cancel` already apply (`requireSubscriptionAtBranch`), as one helper `branchAccess.utils.js#assertAtBranch`.
+- **Fix:** 403 `permission_denied` when the payload's `branchId` or the record is at another branch (checked at the request and again at approval); `POST /payments` takes the membership's branch and refuses a different `branchId`; verifying a payment filed under another branch also needs `payments.verify` at the membership's branch; staff action requests are checked when sent and when approved (this also stops an approval reaching another gym's subscription).
+- **Routes checked, already safe:** `POST /organizations/me/members/enroll`, `/host/branches/:branchId/members` (URL branch), `/subscriptions/staff/:id/freeze|cancel`, refund decisions, `members.update`, `expenses.create`, `announcements.create`, `schedule.class.create`, `ledger.verify`.
+- **Regression / result:** `tests/regression/new-365-cross-branch-actions.test.js` (15).
+- **Not changed:** a plan of another branch can still be named when enrolling at one's own (the membership is at the caller's branch, priced by that plan); `/payments/collection-action` skips the branch check for a payment with no branch (it only marks it collected).
+
+**NEW-366, FIXED (security): `POST /subscriptions/staff` enrolled a member with no permission check.**
+- **Root cause:** the route had only `authorize(...)`, which every team role passes; the controller called `enrollMember` for any branch.
+- **Fix:** `members.create` at the body's branch, else 403 `permission_denied`. A holder at the "needs approval" tier still gets the pending membership as before.
+- **Regression / result:** `tests/regression/new-366-staff-subscription-permission.test.js` (5): 3 red before, 5 / 5 after.
+
+**NEW-367, FIXED (R-129): attendance rows sent member email and phone to roles without `members.pii.view`.**
+- **Root cause:** NEW-357 added `user.email` / `user.phone` to the attendance rows for anyone with `checkins.view`.
+- **Fix:** on `GET /attendance`, `/today`, `/range`, `/customer/:userId` the two fields are left out of rows at branches where the caller lacks `members.pii.view` (Trainer by default). Name and photo stay. Rows of closed branches carry them only for the owner and platform admins.
+- **Regression / result:** `tests/regression/new-367-attendance-contact-details.test.js` (3): 2 red before, 3 / 3 after.
+- **Open (not changed):** `members.pii.view` is not applied elsewhere: other staff routes that need only `members.view` (member list, member lookup), which a Trainer holds, still send email and phone.
+
+**NEW-368, FIXED (R-130, security): a membership could be activated with no payment by anyone who could view subscriptions.**
+- **Root cause:** `subscriptions.controller.js#activateSubscription` asked for `subscriptions.activate` (not in the catalogue) or `subscriptions.view`.
+- **Fix:** `payments.verify` at the membership's branch; with view only, 403 `permission_denied`; neither, 404. Audited as `subscriptions.activate_without_payment`.
+- **Regression / result:** `tests/regression/new-368-activate-without-payment.test.js` (6): 5 red before, 6 / 6 after.
+
+### NEW-380 to NEW-383: host operations round 2b, app (Agent B, 2026-12-02)
+
+App branch `feat/host-ops-round2` (gyms_era) `4b4758e`, against contract A10 (§19). No contract change.
+
+**NEW-380, FIXED: a waiver was recorded without saying so, and a refused one had no clear message.**
+- **Root cause:** `host_subscription_detail_dialog.dart` sent only the reduced `amount` on Record Cash Payment (NEW-364 point c).
+- **Fix:** `POST /payments` carries `waiveJoiningFee: true` with the waived total, only with `payments.waive_joining_fee`; not sent while the waived total is unknown. Add Member offers the waiver on the `add_member` request again to permission holders (checked by the server since NEW-360; NEW-375 had hidden it). A 403 `permission_denied` on a waiver, on either request route or direct add, shows one sentence, switches the waiver off and keeps the form.
+- **Regression / result:** `new_380_waiver_server_rules_test.dart` (5): on `24621fc` 3 red, 2 guards green.
+- **Note for NEW-364 (round 2c):** `waiveJoiningFee` is not yet in the `POST /payments` validator: stage 2 logs it; if unknown fields are rejected there before 2c, the call answers 422. `change_plan_screen.dart` and `renew_subscription_screen.dart` still record `plan.price`.
+
+**Endpoint check (A10 P5).** `CheckInsScreen` (owner, team) reads `/host/branches/:branchId/checkins` and shows the check-in time only; a checked-out visit leaves that list. Recent check-ins on the dashboards read `/host/branches/:branchId/dashboard`; member history and profile read `/attendance/customer/:userId`; the scanner reads its own answer. **No app screen shows a check-out time**, so none moved. **No screen shows email or phone from an attendance row.** The rows still carry both to a trainer (NEW-363 open point 2, server).
+
+**NEW-381, FIXED: member attendance history showed no date or time.** It read `checkInTime`; the API sends `checkInAt` (`member_attendance_history_screen.dart`).
+
+**NEW-382, FIXED: the staff tab's recent check-ins showed no name and a raw timestamp** (`staff_gyms_tab_screen.dart` read `memberName` / `fullName` / `checkInTime`; the dashboard sends `name` / `time`). It also shows the photo or initials, missed in NEW-377.
+- **Regression (381, 382):** `new_381_attendance_screens_test.dart` (3): on `24621fc` 2 red, the contact-details guard green.
+
+**NEW-383, FIXED: the owner profile's photo upload sent no `X-Organization-Id`.** Path, field `image` and `members.update` already matched A10 P3. Test added to `new_377_member_photo_test.dart` (red on `24621fc`).
+
+**Result:** 9 related test files 64 / 64; analyzer as on `origin/master` (0 errors). Full suite not run (CI). Not tried on a device or against a running server.
+
+### NEW-384: Activate (No Payment) needs payments.verify, app (Agent B, 2026-12-02)
+
+App branch `feat/host-ops-round2` (gyms_era) `d88c986`.
+- **Issue / root cause:** `host_subscription_detail_dialog.dart` showed Activate (No Payment) to everyone on a pending subscription, and a refusal printed the raw exception.
+- **Fix:** the button needs `payments.verify` at the membership's branch (`branchGrantProvider`); a 403 `permission_denied` (or `forbidden`) shows "You do not have permission to activate a membership without payment here." Another 403 code keeps the usual text. It is the app's only Activate button.
+- **Regression / result:** `new_384_activate_permission_test.dart` (5): 3 red on `4b4758e`, 2 guards green; 68 related tests pass. Coded from the owner prompt: the server change was not yet on the branch when this was written. Not run against a server or device.
+- **Not coded:** Change Plan and Renew payment amounts (waiting for Agent A's rule).
+
+
+**NEW-369, FIXED (R-131, security): renewing a pending membership activated it with no payment.**
+- **Root cause:** `subscription.service.js#renew` returned `applyRenewal` for the host path before its "still waiting for its first payment" check, and `applyRenewal` skips only `CANCELLED`.
+- **Pattern reused:** the member path's own 409, now one function (`assertNotAwaitingFirstPayment`).
+- **Fix:** checked before both paths, and in `subscriptions.create`'s validation so a request is refused rather than queued. Approving a staff `renew` request answers the same 409 and the request stays pending.
+- **Regression / result:** `tests/regression/new-369-renew-pending-membership.test.js` (4): 3 red before, 4 / 4 after.
+
+### NEW-385: a payment below the pending membership's total, app (Agent B, 2026-12-02)
+
+App branch `feat/host-ops-round2` (gyms_era) `c557d13`, against contract A10 P6.
+- **Issue / root cause:** the app had no handling for 422 `amount_below_expected`. `host_subscription_detail_dialog.dart` closed Record Cash Payment before sending; `change_plan_screen.dart` printed the raw exception; `renew_subscription_screen.dart` swallowed it and showed "Renewal Completed!".
+- **Fix:** `AmountBelowExpectedException` from `error.details`; one sentence with the expected total and its breakdown. Record Cash Payment stays open and filled until the server accepts, and reads the preview again (any other error now also keeps it open). Change Plan and Renew keep the form, say the membership changed but is not paid, and disable the button so it is not created or renewed twice. The Payments tab record form shows the same sentence (it sends no `referenceEntityId`, so the server does not check it).
+- **Regression / result:** `new_385_amount_below_expected_test.dart` (4): the 3 screen tests red on `d88c986`; 199 related tests pass. No test for the Payments tab form. Not run against a server or device.
+- **Not changed:** the amount Change Plan and Renew send is still `plan.price`.
 
 ## 14. Remaining risks and open decisions
 
@@ -4836,6 +5033,13 @@ App branch `fix/host-ops-round1` (gyms_era) from `origin/master` `a53f6b1`, push
 | R-121 | NEW-303 M2d: how the first business is approved | Amir | **DECIDED 2026-11-25 (prompt, "uniform"; ignores R-85 for this):** organization approval stays identity only (Owner ID, city, a visible plan, the photo check). It does NOT require proof of premises. Provisioning creates the first business PENDING (`kycStatus NOT_SUBMITTED`) with its first branch held (`firstBranchDraft`, one unbuilt slot), exactly like Add Business. The same business approval (`POST /admin/businesses/:id/approve`: `PROOF_OF_PREMISES` + 3 photos, else 422 `business_requirements_missing`) builds the first branch. The host uploads the proof through `/host/businesses/:id/kyc-documents`. Businesses an administrator creates stay APPROVED. |
 | R-122 | Become a Host draft: phone-only (contract J12) or server-side | Amir | **DECIDED 2026-11-30 (owner prompt "host journey fixes", item 4: "the Become-a-host draft must be fully server-side"; replaces contract A3 J12):** the first-time draft lives on the server so any device resumes it. The organization is registered at the first step (`POST /organizations/register`, unchanged); every step is saved with `PATCH /organizations/:organizationId/first-business` (any subset of the first-business keys, FirstBranch in draft mode: 0 to 5 photos, plans may be empty; the submit minimums apply at `POST`); `GET /organizations/me/onboarding` answers the whole state with a computed `currentStep`. Add Business / Add Branch drafts stay on the phone (enterprise §3.3, unchanged). Contract A4 K5; spec §13 NEW-321. |
 | R-124 | Shape of `error.details` on a request-validation 422 | Amir | **DECIDED 2026-12-02 (prompt):** `error.details = [{ field, message }]` on every response of `validate()` / `validate.strict()`, unknown fields named, status codes and message text unchanged (NEW-353). It replaces `error.details.errors`; `errors` and `data.errors` stay. |
+| R-125 | Who may waive a member joining fee | Amir | **DECIDED 2026-12-02 (owner prompt):** dedicated grantable permission `payments.waive_joining_fee`; OWNER and ORG_ADMIN on by default, everyone else off. It gates manual enrollment, staff preview and payment verification; every actual amount waived is audited (NEW-355, contract A9 N1). |
+| R-126 | Who may set a traveller membership start date on payment approval | Amir | **DECIDED 2026-12-02 (owner prompt):** dedicated grantable permission `subscriptions.set_start_date`; OWNER and ORG_ADMIN on by default, everyone else off. Date is branch-local today through day 30 and every use is audited (NEW-356, contract A9 N2). |
+| R-127 | Amount accepted on a pending membership | Amir | **DECIDED 2026-12-02 (round 2c prompt):** `POST /payments` on a `PENDING` membership refuses less than the preview total; `waiveJoiningFee` with `payments.waive_joining_fee` lowers it by the joining fee, audited. Renewal amounts stay unchecked (NEW-364). |
+| R-128 | Acting across branches | Amir | **DECIDED 2026-12-02 (round 2c prompt):** a permission held at one branch does not enrol, activate or change anything at another; refused with 403 `permission_denied` (NEW-365). |
+| R-129 | Member contact details in attendance rows | Amir | **DECIDED 2026-12-02 (round 2c prompt):** email and phone only where the caller holds `members.pii.view` (NEW-367). |
+| R-130 | Who may activate a membership with no payment | Amir | **DECIDED 2026-12-02 (asked in round 2c):** `payments.verify` at the membership's branch (Owner, Org Admin, Branch Manager by default; grantable), audited (NEW-368). |
+| R-131 | Renewing a membership still waiting for its first payment | Amir | **DECIDED 2026-12-02 (owner):** refused with 409 on staff paths too, as on the member's own renew (NEW-369). |
 | R-120 | Clean names, no old-build compatibility, no backfill (`docs/NAMING_AND_DATA_DICTIONARY.md`, `docs/API_CONTRACT_V2.md`) | Amir | **DECIDED 2026-11-22 (prompt).** (1) No real hosts, all data is test data: **drop all old-build compatibility** (enterprise spec §2.4 and the legacy-field / Top-hosts workarounds removed; older builds are stopped by the force-update gate at the cut-over). (2) **Backfill NEW-303f dropped**: the launch wipe (R-79, run by the owner) plus demo data created through the new flows replace it. (3) Glossary: Organization = `organizations` (was `tenants`), Business = `businesses` (tenant DB) + `business_listings` (platform), Branch = `branches`; "tenant" only for the per-organization database mechanism. (4) D-1: option S, one UUID per business. (5) D-2: `tenant_id` / `tenantId` → `organization_id` / `organizationId` in the same cut-over. (6) D-3 (a): `first_business_name` / `first_business_description`. (7) D-4: `member_subscription_index`. (8) D-5: new organization codes use `ORG-`. (9) D-6: legacy tables are not renamed. (10) D-7: traveller copy keeps "gym", host screens say "Business", identifiers never use "gym". (11) Fixes F1, F2, F3, F7, F8 and F9 (remove the logo / cover fallback to the first business) inside the work; F4 within the route cleanup; F5 deferred. (12) Launch timing not decided; the work is the same either way. (13) Order: docs branch with these decisions (no merge); API contract freeze (`API_CONTRACT_V2.md`) to unblock app, CMS and website; then server: rename helper, business tables / columns, organization tables / columns, option S, enterprise P1 redone in the new names (`feat/enterprise-p1` on hold), tier A and `tenantId` renames; full be suite on local MySQL 5.7 after every step. No merge, no deploy, no push to main, no production access, no wipe. Supersedes in R-119: (1) `organizationName` additive / `business_name` kept, (5) QAbrand kept, (9) `gyms` refund columns kept and the old-build rule, (10) backfill in the deploy order. Agent reading (owner may veto): the unused `gyms.refunds_allowed` / `refund_window_days` are dropped. |
 
 **P1 owner and date (§17.2).** Recorded above as R-39 to R-62 from [`P1_OWNER_DATE.md`](P1_OWNER_DATE.md) (filled by the owner, merged in #147). R-63 to R-69 record the §17 criteria accepted as launch gaps, each with a date. R-72 to R-78 are the Phase 7 owner decisions D1 to D7 (`GYMSERA_PRODUCTION_FIX_PROMPTS.md` §1), recorded 2026-10-26.

@@ -3,6 +3,23 @@
  */
 const { register } = require('./index');
 const { createError } = require('../../utils/response.utils');
+const accessService = require('../access.service');
+
+const WAIVE = 'payments.waive_joining_fee';
+
+/**
+ * NEW-360: a waiver belongs to whoever asked for it. The branch is the one the
+ * member is enrolled at, which the payload may name.
+ */
+const requesterMayWaive = (ctx, payload) => accessService.can(
+  ctx.tenantDb, ctx.organizationId, ctx.requestedBy, WAIVE, payload.branchId || ctx.branchId
+);
+
+/** On approval, a waiver whose requester lacks the permission is dropped. */
+const withRequesterWaiver = async (ctx, payload) => {
+  if (!ctx.approvalId || payload.waiveJoiningFee !== true) return payload;
+  return (await requesterMayWaive(ctx, payload)) ? payload : { ...payload, waiveJoiningFee: false };
+};
 
 /**
  * members.create — walk-in enrolment.
@@ -29,6 +46,20 @@ register({
     if (!payload.planId) {
       throw createError('A membership plan is required', 400);
     }
+    if (payload.waiveJoiningFee !== undefined && typeof payload.waiveJoiningFee !== 'boolean') {
+      throw createError('waiveJoiningFee must be true or false', 422, 'validation_error');
+    }
+    // Sending the request: the caller is the requester. Approving it: an
+    // unpermitted requester's waiver is dropped, so the approver needs nothing for it.
+    if ((await withRequesterWaiver(ctx, payload)).waiveJoiningFee === true) {
+      const branchId = payload.branchId || ctx.branchId;
+      const permitted = !ctx.approvalId && branchId !== ctx.branchId
+        ? await accessService.can(ctx.tenantDb, ctx.organizationId, ctx.userId, WAIVE, branchId)
+        : ctx.grants.has(WAIVE);
+      if (!permitted) {
+        throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+      }
+    }
 
     // Re-checked at approval time: the plan may have been archived between the
     // request and the decision. `enrollMember` itself re-derives this same plan,
@@ -48,7 +79,8 @@ register({
     // sibling keys), so this merge is the one place it has to happen, or
     // branchId arrives as undefined and every WHERE clause inside
     // enrollMember that filters by it fails with exactly that error.
-    const enrollPayload = { ...payload, branchId: payload.branchId || ctx.branchId };
+    const allowedPayload = await withRequesterWaiver(ctx, payload);
+    const enrollPayload = { ...allowedPayload, branchId: payload.branchId || ctx.branchId };
 
     // The enrolling identity is the approver on the approval path and the
     // actor on the direct path; either way it is someone who holds the

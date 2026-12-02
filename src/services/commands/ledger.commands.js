@@ -10,6 +10,7 @@
  */
 const { register } = require('./index');
 const { createError } = require('../../utils/response.utils');
+const { assertAtBranch } = require('../../utils/branchAccess.utils');
 
 /** Resolve the LedgerDay this payload is about, creating it if this is the first touch. */
 const resolveLedgerDay = async (ctx, payload) => {
@@ -38,6 +39,7 @@ register({
     // or a late payment may have landed against it — both are still fine to
     // close, the state just needs re-confirming, not assumed from request time.
     const day = await resolveLedgerDay(ctx, payload);
+    assertAtBranch(ctx.branchId, day.branchId, 'That ledger day');
     if (day.status === 'CLOSED') {
       throw createError('This day is already closed', 409);
     }

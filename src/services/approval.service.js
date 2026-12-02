@@ -17,6 +17,7 @@ const commands = require('./commands');
 const auditService = require('./audit.service');
 const accessService = require('./access.service');
 const { createError } = require('../utils/response.utils');
+const { assertAtBranch } = require('../utils/branchAccess.utils');
 const { getPermission, directKeyFor } = require('../constants/permissions');
 
 /** Fallback policy when a tenant has configured none for an action. */
@@ -88,6 +89,9 @@ const perform = async (ctx, actionKey, payload, opts = {}) => {
       403
     );
   }
+
+  // NEW-365: a payload may not name a branch other than the one the grants were resolved at.
+  assertAtBranch(ctx.branchId, payload && payload.branchId, 'The branch in this request');
 
   // Validate before either path. A request that could never succeed should fail
   // at the desk, not sit in an approver's inbox for a day first.
@@ -274,6 +278,7 @@ const decide = async (ctx, requestId, decision, reason = null) => {
   try {
     // Re-validate. Between request and decision the member may already exist, the
     // plan may have been archived, the branch may have hit capacity.
+    assertAtBranch(execCtx.branchId, request.payload && request.payload.branchId, 'The branch in this request');
     await command.validate(execCtx, request.payload);
     result = await command.execute(execCtx, request.payload);
   } catch (err) {

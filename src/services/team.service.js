@@ -747,7 +747,7 @@ const notifyInvitee = async (ctx, user, assignment, branchIds) => {
 
   await notificationsService.createNotification({
     userId: user.id,
-    role: 'traveler',
+    role: 'host',
     type: 'team_invite',
     title: `You're now ${meta.name || assignment.roleKey} at ${organizationName}`,
     message: `You have been given ${meta.name || assignment.roleKey} access to ${scopeText}.`,

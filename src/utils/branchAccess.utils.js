@@ -152,7 +152,19 @@ const resolveBranchScope = async (req, branchId, permissionKey, noun) => {
   return { branchId: null, branchIds };
 };
 
+/**
+ * NEW-365 (R-128): permissions were resolved at `actingBranchId`, so whatever the request touches must
+ * be at that branch. A caller with no acting branch holds organization-wide grants (or none at all,
+ * and was refused earlier).
+ */
+const assertAtBranch = (actingBranchId, targetBranchId, noun = 'That record') => {
+  if (actingBranchId && targetBranchId && targetBranchId !== actingBranchId) {
+    throw createError(`${noun} belongs to another branch`, 403, 'permission_denied');
+  }
+};
+
 module.exports = {
+  assertAtBranch,
   resolveBranchScope,
   hasBranchAccess,
   hasDirectBranchAccess,
