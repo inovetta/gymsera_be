@@ -4609,6 +4609,17 @@ for this work: refund rules and money logic unchanged.
 
 **Test run for NEW-339 (2026-12-02).** Related files only, on `gymsera-test-mysql57` (3308): notifications, subscriptions, refunds, NEW-336 to NEW-339, realtime, approvals and the source guards: 39 / 39 files, 255 / 255 tests. The full suite was not run (owner: CI runs it on the PR). Test database repair (owner GO): the disk-full run left `gymsera_test_tenant_2/invoices.ibd` without a table; `DROP DATABASE` failed on it (errno 39), so that one file was removed in the container and the database dropped.
 
+### NEW-350 to NEW-354: verified badge notifications, lost notification metadata, field names on 422 (2026-12-02, Agent A)
+
+Branch `feat/verify-notify-validation-details` (from `origin/main` `83a49aa`). No migration, no new env variable. Contract: `docs/API_CONTRACT_V2.md` §15 (amendment A6). Old code = the new tests run with `src/` at `83a49aa`: 9 of 10 red (the tenth, a refused verify notifies nobody, is a guard).
+
+**NEW-350, FIXED: giving or removing the verified badge told the host nothing.**
+- **Issue:** `POST` / `DELETE /admin/businesses/:id/verify` wrote no notification and sent no socket event or push.
+- **Root cause:** `business-kyc.service.js` `verify` / `unverify` ended after the audit row.
+- **Pattern reused:** `notifications.service#createNotification`, as `notifyDocumentReviewed` (NEW-319); the host lookup is now one helper, `hostUserIdOf`.
+- **Fix:** `business_verified` / `business_unverified` (`event: business_updated`, `{ organizationId, businessId, status }`, deep link `/host/businesses/:id`), only when the badge changes. A notification failure is logged and never undoes the decision.
+- **Regression test:** `tests/regression/new-350-business-verify-notifications.test.js` (3).
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

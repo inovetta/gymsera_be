@@ -154,6 +154,13 @@ const DOCUMENT_LABEL = {
   [KycDocumentType.BUSINESS_REGISTRATION]: 'business registration',
 };
 
+/** The user who hears about a business: its host, else the organization's owner. */
+const hostUserIdOf = async (listing) => {
+  if (listing.hostId) return listing.hostId;
+  const tenant = await Tenant.findByPk(listing.organizationId, { attributes: ['id', 'ownerUserId'] });
+  return tenant ? tenant.ownerUserId : null;
+};
+
 /**
  * NEW-319: the host hears about every document decision, in the app (row), live (socket) and by push, through
  * notifications.service#createNotification, the path `organization_approved` uses. A failure to notify never
@@ -161,11 +168,7 @@ const DOCUMENT_LABEL = {
  */
 const notifyDocumentReviewed = async ({ listing, doc, decision, reason }) => {
   try {
-    let hostUserId = listing.hostId || null;
-    if (!hostUserId) {
-      const tenant = await Tenant.findByPk(listing.organizationId, { attributes: ['id', 'ownerUserId'] });
-      hostUserId = tenant ? tenant.ownerUserId : null;
-    }
+    const hostUserId = await hostUserIdOf(listing);
     if (!hostUserId) return;
     const label = DOCUMENT_LABEL[doc.documentType] || 'document';
     const approved = decision === 'APPROVED';
@@ -194,14 +197,42 @@ const notifyDocumentReviewed = async ({ listing, doc, decision, reason }) => {
   }
 };
 
+/**
+ * NEW-350: the host hears when the verified badge is given or removed, on the same three channels as
+ * `business_approved`. A failure to notify never undoes the decision (logged).
+ */
+const notifyBadgeChanged = async (listing, verified) => {
+  const type = verified ? 'business_verified' : 'business_unverified';
+  try {
+    const hostUserId = await hostUserIdOf(listing);
+    if (!hostUserId) return;
+    await require('./notifications.service').createNotification({
+      userId: hostUserId,
+      role: 'host',
+      type,
+      title: verified ? 'Business Verified' : 'Verification Removed',
+      message: verified
+        ? `Your business "${listing.name}" is now verified.`
+        : `The verified badge was removed from your business "${listing.name}". Please upload your business registration again.`,
+      priority: 'high',
+      deepLink: `/host/businesses/${listing.id}`,
+      metadataJson: { event: 'business_updated', organizationId: listing.organizationId, businessId: listing.id, status: listing.status },
+    });
+  } catch (err) {
+    console.error(`[business-kyc] ${type} notification error:`, err.message);
+  }
+};
+
 /** POST /admin/businesses/:id/verify: needs an uploaded registration (422 registration_missing). */
 const verify = async ({ listing, adminUserId }) => {
   if (!hasRegistration(listing)) throw createError('Upload a business registration document first', 422, 'registration_missing');
   const docs = documentsOf(listing).map((d) => (d.documentType === KycDocumentType.BUSINESS_REGISTRATION && d.status !== 'APPROVED'
     ? { ...d, status: 'APPROVED', reviewedAt: new Date().toISOString(), reviewedBy: adminUserId, rejectionReason: null }
     : d));
+  const wasVerified = !!listing.verifiedAt;
   await listing.update({ verifiedAt: new Date(), verifiedBy: adminUserId, kycDocumentsJson: docs });
   await audit(adminUserId, 'business.verify', listing);
+  if (!wasVerified) await notifyBadgeChanged(listing, true);
   return listing;
 };
 
@@ -213,8 +244,10 @@ const unverify = async ({ listing, adminUserId }) => {
       ? { ...d, status: 'REJECTED', reviewedAt: now.toISOString(), reviewedBy: adminUserId, rejectionReason: 'Verification revoked' }
       : d
   ));
+  const wasVerified = !!listing.verifiedAt;
   await listing.update({ verifiedAt: null, verifiedBy: null, kycDocumentsJson: docs });
   await audit(adminUserId, 'business.unverify', listing);
+  if (wasVerified) await notifyBadgeChanged(listing, false);
   return listing;
 };
 
