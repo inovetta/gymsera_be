@@ -28,7 +28,7 @@ next agent won't know it.
 
 **Next action:** **Owner:** open the PR into `main`; decide NEW-354. If another branch also added a contract "§15 / A6", renumber one at merge. **App agent:** add `business_verified` / `business_unverified` to `kHostBannerTypes` (`host_live_refresh.dart`); the refresh already works through `event: business_updated`.
 
-**Several agents at once:** do not use `git stash` (one list for all worktrees: on 2026-12-02 Agent A popped Agent C's stash by mistake and restored it) and do not share the 3308 test database (fixed database names). Use your own `mysql:5.7` container on another port with `TEST_MYSQL_PORT`.
+**Several agents at once:** do not use `git stash` (one list for all worktrees: on 2026-12-02 Agent A popped the stash of branch `fix/new-390-branch-plan-fields` by mistake and restored it) and do not share the 3308 test database (fixed database names). Use your own `mysql:5.7` container on another port with `TEST_MYSQL_PORT`.
 
 **Member cancel (2026-12-02).** Commits: NEW-336 `0ee19ea`, NEW-337 `e36120e`, NEW-338 `57bf8b6`. Spec §13 "NEW-336 to NEW-339", contract §14 amendment A5. No migration, no new env variable.
 
