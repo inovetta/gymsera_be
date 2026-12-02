@@ -115,7 +115,7 @@ describe('NEW-317 a submitted first branch has 3 to 5 photos', () => {
     const tenant = await factories.createTenant({ ownerUserId: user.id, status: 'DRAFT', connectionStringEncrypted: 'PENDING_PROVISIONING' });
     return { tenant, as: () => asPersona('anonymous', { Authorization: `Bearer ${token}` }) };
   };
-  const photoError = (res) => res.body.error.details.errors.find((e) => e.field === 'firstBranch');
+  const photoError = (res) => res.body.error.details.find((e) => e.field === 'firstBranch');
 
   test('first-business: 2 photos → photos_too_few, 6 → photos_too_many, 3 and 5 accepted', async () => {
     const { tenant, as } = await draftHost();
@@ -152,12 +152,12 @@ describe('NEW-317 a submitted first branch has 3 to 5 photos', () => {
     const merged = await asPersona('owner').patch(`/host/businesses/${id}/first-branch`).send({ branchName: 'Renamed' });
     expect(merged.status).toBe(422);
     expect(merged.body.code).toBe('validation_error');
-    expect(merged.body.error.details.errors[0]).toMatchObject({ field: 'firstBranch', code: 'photos_too_few' });
+    expect(merged.body.error.details[0]).toMatchObject({ field: 'firstBranch', code: 'photos_too_few' });
 
     const six = await asPersona('owner').patch(`/host/businesses/${id}/first-branch`).send({ imagesJson: urls(6) });
     expect(six.status).toBe(422);
     expect(six.body.code).toBe('validation_error');
-    expect(six.body.error.details.errors[0]).toMatchObject({ code: 'photos_too_many' });
+    expect(six.body.error.details[0]).toMatchObject({ code: 'photos_too_many' });
     const four = await asPersona('owner').patch(`/host/businesses/${id}/first-branch`).send({ imagesJson: urls(4) });
     expect(four.status).toBe(200);
     expect((await GymListing.findByPk(id)).firstBranchDraft.imagesJson).toEqual(urls(4));

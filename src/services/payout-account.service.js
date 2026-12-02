@@ -104,17 +104,19 @@ const _notifyOwner = async (organizationId) => {
     const alertTitle = 'Security Alert: Payout Account Changed';
     const alertMsg = `Bank payout details for ${tenantRecord.firstBusinessName || 'your gym'} were updated. A 24-hour cooling period is in effect. If this wasn't you, contact support immediately.`;
 
+    const metadataJson = { event: 'payout_details_changed', organizationId };
+    // NEW-352: createNotification pushes the row itself; push directly only when the row could not be written.
     await notificationsService.createNotification({
       userId: ownerUser.id,
-      organizationId,
       title: alertTitle,
       body: alertMsg,
       type: 'SECURITY_ALERT',
-      data: { event: 'payout_details_changed' },
-    }).catch((e) => console.warn('[SEC-13] Notification error:', e.message));
-
-    await pushService.sendToUser(ownerUser.id, alertTitle, alertMsg, { type: 'SECURITY_ALERT' })
-      .catch((e) => console.warn('[SEC-13] Push error:', e.message));
+      metadataJson,
+    }).catch(async (e) => {
+      console.warn('[SEC-13] Notification error:', e.message);
+      await pushService.sendToUser(ownerUser.id, { title: alertTitle, body: alertMsg, data: { type: 'SECURITY_ALERT', ...metadataJson } })
+        .catch((pushErr) => console.warn('[SEC-13] Push error:', pushErr.message));
+    });
 
     if (ownerUser.email) {
       await emailService.sendMail({
