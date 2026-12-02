@@ -4625,6 +4625,12 @@ Branch `feat/verify-notify-validation-details` (from `origin/main` `83a49aa`). N
 - **Fix:** `metadataJson: { assignmentId, organizationId, roleKey }`.
 - **Regression test:** `tests/regression/new-351-team-invite-notification-metadata.test.js` (1, red on the old code).
 
+**NEW-352, FIXED (SEC-13): the payout "Security Alert" lost its metadata and sent a second, empty push.**
+- **Root cause:** `payout-account.service.js` `_notifyOwner` passed `data:` to `createNotification`, then called `push.service#sendToUser(userId, title, body, data)`, which takes `(userId, { title, body, data })`: the push had no title, body or data.
+- **Pattern reused:** `createNotification` already pushes its row.
+- **Fix:** `metadataJson: { event: 'payout_details_changed', organizationId }`; the direct push is now only the fallback when the row cannot be written, with the right arguments.
+- **Regression test:** `tests/regression/new-352-payout-alert-notification.test.js` (2, both red on the old code).
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
