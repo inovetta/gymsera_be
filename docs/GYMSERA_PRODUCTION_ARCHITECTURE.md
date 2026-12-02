@@ -4620,6 +4620,11 @@ Branch `feat/verify-notify-validation-details` (from `origin/main` `83a49aa`). N
 - **Fix:** `business_verified` / `business_unverified` (`event: business_updated`, `{ organizationId, businessId, status }`, deep link `/host/businesses/:id`), only when the badge changes. A notification failure is logged and never undoes the decision.
 - **Regression test:** `tests/regression/new-350-business-verify-notifications.test.js` (3).
 
+**NEW-351, FIXED: `team_invite` arrived without metadata.**
+- **Root cause:** `team.service.js` `notifyInvitee` passed `data:`; `createNotification` takes `metadataJson` (the NEW-344 defect).
+- **Fix:** `metadataJson: { assignmentId, organizationId, roleKey }`.
+- **Regression test:** `tests/regression/new-351-team-invite-notification-metadata.test.js` (1, red on the old code).
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
