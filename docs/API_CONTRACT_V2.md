@@ -1558,8 +1558,9 @@ cancelledAt }`. `memberName` is the first name and the last name's initial (`Aye
 `A member` when there is no name). `endDate` is `YYYY-MM-DD`, `cancelledAt` ISO-8601. `refundRequestable` (boolean) is
 `canRequest` of `GET /subscriptions/:id/refund-request` right after the cancel.
 
-Known limit (NEW-339, not changed here): `GET /notifications` lists rows by the account's role, so a staff account
-(`BRANCH_MANAGER`) gets the socket event and the push but does not see `role: "host"` rows in its list.
+Known limit (NEW-339, not changed here): `GET /notifications` lists rows by the account's role, and an invited staff
+member's account role is `MEMBER`, so staff get the socket event and the push but do not see `role: "host"` rows in
+their list or unread count.
 
 ### L2. `refundPolicy` on the public branch detail
 
