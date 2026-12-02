@@ -4816,6 +4816,11 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 - **Fix:** `stage: 2` on the four routes (the `waiveJoiningFee` / `userId` type checks stay); the two fixtures list the fields added by NEW-355 / NEW-356. No client key was removed from a fixture.
 - **Regression / result:** the two SEC-06 suites (5 red before, green after) and NEW-355.
 
+**NEW-362, NOT REPRODUCED: no staff role holding `members.update` is refused on the member photo route.**
+- **Verification:** `upload.image` checks only the file. `authorize('GYM_HOST','BRANCH_MANAGER')` passes every active role assignment (`tenantContext.js#applyLegacyRoleShim`), and `can('members.update')` decides.
+- **Test added:** `tests/regression/new-362-member-photo-staff-roles.test.js` (6): Branch Admin, Front Desk, Trainer and Support with the permission upload (200); a Trainer without it and a Branch Admin of another branch get 403 and nothing is stored. No production change.
+- **Open (owner):** Front Desk holds `members.update` at the "needs approval" tier, and the photo is replaced at once: this route has no approval step.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
