@@ -17,16 +17,16 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Agent A host ops round 2: NEW-354 notification roles fixed) |
+| Last updated | 2026-12-02 (Agent A host ops round 2 complete) |
 | Updated by | Codex (GPT-5), session 179 (Agent A) |
 | Current prompt | **Agent A, host ops round 2 (owner, 2026-12-02):** joining fee, traveller approval start date, member photos, recurring expenses, NEW-354 notification roles, read-only plan audit. Server branch `feat/host-ops-round2` from `origin/main` `4b8375d`. |
-| Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-359: read-only cross-tenant plan anomaly report |
-| Step within issue | NEW-354 code/test/docs complete; next implement and test the SELECT-only report script, document that it changes nothing. |
+| Prompt status | `DONE` (round 2 complete; push branch, no PR) |
+| Issue in progress | (none) |
+| Step within issue | (none) |
 
 **CMS round 1, Agent C (owner, 2026-12-02), `DONE`.** NEW-400 to NEW-404 (spec §13; NEW-404 is the old finding NEW-247). CMS `fix/host-ops-round1`; server `fix/new-247-member-list-verified` (worktree `../gymsera_be_verified`), which also holds these docs. **Owner next:** open both PRs, merge and deploy the server first (no migration, no setting), then the CMS. Agent A's A6 M3 (`error.details` becomes the list) was uncommitted when the CMS was written; the CMS reads both shapes. **Stopped after round 1.**
 
-**Agent A host ops round 2 (2026-12-02), IN PROGRESS.** NEW-355 `64b9aac`; NEW-356 `f45dec8`; NEW-357 `cdccc0f`; NEW-358 `f2a9ec9` NOT REPRODUCED. NEW-354 code/test/docs complete: payout security and team-access rows now use host audience; active indexed staff still read through existing `readableRoles`. New 3 / 3 (2 red old), focused 5 files 22 / 22. Contract A9 N1-N5; decisions R-125/R-126. **Next:** NEW-359 read-only plan report.
+**Agent A host ops round 2 (2026-12-02), DONE.** Branch `feat/host-ops-round2` from `origin/main` `4b8375d`. NEW-355 `64b9aac`; NEW-356 `f45dec8`; NEW-357 `cdccc0f`; NEW-358 `f2a9ec9` NOT REPRODUCED; NEW-354 `fd69125`; NEW-359 final commit follows this checkpoint. Contract amendment A9 N1-N6; decisions R-125/R-126. No migration or new environment variable. The NEW-359 script is SELECT-only, was not run on shared/live data, prints only IDs/counts/plan IDs, and **changes nothing**. **Next:** owner reviews `feat/host-ops-round2`; run the report later with `node scripts/report-host-plan-anomalies.js` if desired.
 
 **Agent A round 1 (2026-12-02).** NEW-350 `8c133f0`, NEW-351 `01c375e`, NEW-352 `947b25e`, NEW-353 `582465b`; spec §13 "NEW-350 to NEW-354", §14 R-124, contract §15 amendment A6. No migration, no new env variable. Tests: 4 new files 10 / 10 (9 red on the old code); 66 related files 849 / 850, the one failure (`new-303-m2-business-kyc`, §1.4 discovery) passes alone on old and new code (5 / 5). Full suite not run (CI). NEW-354 is OPEN.
 
@@ -1048,4 +1048,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 177 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Verified badge notifications, team invite / payout alert metadata, 422 field list | NEW-350 to NEW-353 fixed and tested; NEW-354 recorded; branch pushed | task complete |
 | C1 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 1 | NEW-400, NEW-401, NEW-402, NEW-403, NEW-404 | task complete | yes |
 | 178 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 1: plan fields, verified badge banner, field names on 422 | NEW-370 to NEW-374; app and server branches pushed | task complete | yes |
-| 179 (Agent A) | 2026-12-02 | Codex (GPT-5) | Host ops round 2: joining fee, traveller start date, member photo, recurring expenses, NEW-354, read-only plan audit | (in progress) | (open) | |
+| 179 (Agent A) | 2026-12-02 | Codex (GPT-5) | Host ops round 2: joining fee, traveller start date, member photo, recurring expenses, NEW-354, read-only plan audit | NEW-354 to NEW-359 complete; branch pushed, no PR | task complete | yes |

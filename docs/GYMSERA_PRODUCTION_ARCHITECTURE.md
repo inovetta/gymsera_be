@@ -4738,6 +4738,12 @@ Branch `feat/host-ops-round2` from `origin/main` `4b8375d`. Contract amendment A
 - **Pattern reused / fix:** no production fix. Added only `tests/regression/new-358-recurring-expenses.test.js`, exercising host create/update and the shared `/actions/expenses.create` path used by gated clients.
 - **Result:** 2 / 2 green on the pre-change implementation. Contract A9 N4 records the already-live shape.
 
+**NEW-359, ADDED: read-only plan anomaly report for the owner to run later.**
+- **Issue:** the owner needs counts and plan IDs across every tenant without exposing personal data, names, database details or secrets, and without any mutation.
+- **Pattern reused:** the existing encrypted tenant connection format and MySQL session read-only guard. The report opens single-connection pools and executes only the exported SELECT statements.
+- **Fix:** `scripts/report-host-plan-anomalies.js` groups by business and prints only organization/business IDs, counts and plan-ID arrays for: paid Become-a-Host plans with zero joining fee; quarterly duration above 4; yearly above 1; weekly/daily above 12. Become-a-Host provenance is conservatively matched against the stored first-branch draft package for the organization's earliest business; no name is emitted. Connection/decryption errors produce an ID plus failure count only, never the raw error.
+- **Safety / result:** **this script changes nothing.** It was not run against shared/live data; the owner runs it later. `tests/regression/new-359-read-only-plan-report.test.js` proves all exported data queries are SELECT-only, threshold/provenance grouping, and the output-key privacy boundary: 3 / 3.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

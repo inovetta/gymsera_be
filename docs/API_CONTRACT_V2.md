@@ -1713,6 +1713,10 @@ Both host expense create/update and the shared `expenses.create` command accept 
 
 The payout-details Security Alert addressed to the organization owner and the immediate team-access notification addressed to the added staff user are stored with notification `role: "host"`. Existing `readableRoles` makes host rows readable to active indexed team members whose platform account remains MEMBER.
 
+### N6. Read-only plan anomaly report (NEW-359)
+
+`node scripts/report-host-plan-anomalies.js` performs SELECTs only under read-only sessions and changes nothing. It prints one JSON row per business containing only `organizationId`, `gymId`, anomaly counts and plan-ID arrays, plus count-only summary/failure rows. It never prints business/person names, emails, phone numbers, database names, connection strings, secrets or raw database errors. Become-a-Host provenance is conservatively identified by matching a first-business plan to a package in the stored first-branch onboarding draft; duration thresholds apply to every plan.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1748,3 +1752,4 @@ The payout-details Security Alert addressed to the organization owner and the im
 | 2026-12-02 | A9 N3 (§18): branch-scoped, sanitized and audited staff member-photo replacement plus photo response surfaces (NEW-357). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A9 N4 (§18): confirmed recurring expense fields on host CRUD and shared command; no instalment counter (NEW-358, NOT REPRODUCED). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A9 N5 (§18): payout security and immediate team-access notifications use the host in-app audience (NEW-354). | Codex (GPT-5), Agent A |
+| 2026-12-02 | A9 N6 (§18): SELECT-only cross-tenant plan anomaly report, identifiers/counts/plan IDs only (NEW-359). | Codex (GPT-5), Agent A |
