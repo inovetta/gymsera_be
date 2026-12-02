@@ -70,7 +70,7 @@ const validateFirstBranch = (value, { partial = false, draft = false } = {}) => 
 
 /**
  * For code that validates outside a route chain (the held-branch PATCH merges the stored draft first): a refusal
- * becomes 422 `validation_error` with the same `errors[]` item a route chain sends. Before NEW-317 a refusal there
+ * becomes 422 `validation_error` with the same `error.details` item a route chain sends. Before NEW-317 a refusal there
  * reached the error handler without a status and was answered 500.
  */
 const assertFirstBranch = (value, options = {}) => {
@@ -81,7 +81,7 @@ const assertFirstBranch = (value, options = {}) => {
     const err = new Error('Validation failed');
     err.statusCode = 422;
     err.code = 'validation_error';
-    err.details = { errors: [{ field: 'firstBranch', message, ...(refusal && refusal.code && { code: refusal.code }) }] };
+    err.details = [{ field: 'firstBranch', message, ...(refusal && refusal.code && { code: refusal.code }) }];
     throw err;
   }
 };
