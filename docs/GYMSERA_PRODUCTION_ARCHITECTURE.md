@@ -4709,6 +4709,28 @@ App branch `fix/host-ops-round1` (gyms_era) from `origin/master` `a53f6b1`, push
 `SELECT id, name, durationType, durationValue, joiningFee, securityFee, visitLimit, freezeLimitDays, isTrial FROM membership_plans WHERE (durationType = 'QUARTERLY' AND durationValue = 3) OR (durationType = 'YEARLY' AND durationValue = 12);`
 (column names not checked against the live schema; read only). A wrongly `MONTHLY` daily plan cannot be told from a real monthly one. Subscriptions already sold keep their end dates. A Become a Host draft saved by an older build holds the old values: reopen each plan and check it.
 
+### NEW-405 to NEW-409: CMS host ops round 2 (owner, 2026-12-02)
+
+CMS branch `feat/host-ops-round2` (from `origin/main` `81d7b6f`; first commit `231e67f` is the NEW-404 test comment rename). Written while the server round 2 was not yet pushed: the joining fee shapes below were read from the server agent's uncommitted work, the start date and photo names are assumptions.
+
+| ID | Issue and root cause | Fix | Test (CMS) |
+|---|---|---|---|
+| NEW-405 `c57863e` | "Edit Plan" on a deleted (INACTIVE) plan answered "Plan not found" (`membership-plan.service.js#updatePlan` looks for status ACTIVE). A deactivated plan (ACTIVE + `isDeactivated`) was labelled "Deactivate" (`gym/plans/page.tsx` read `status`) | No actions on a deleted plan (no route restores one). A deactivated plan reads Inactive and offers Activate (`POST /membership-plans/:id/status`) | `new-405-inactive-plan-actions` (2 of 3 fail on the old code) |
+| NEW-406 `09fa76e` | Staff could not set a member's photo in the CMS; attendance showed initials only. Members list, member detail and subscriptions already showed photos (NOT REPRODUCED there) | Add / Change photo on the member page (`POST /users/:id/profile-image`, field `image`), for `members.photo.update`; attendance renders `user.profileImageUrl` when sent | `new-406-member-photo` (3 of 4 fail on the old code) |
+| NEW-407 `794baa4` | No amount shown in Add Member or when approving; no waiver; Record Payment added `price + joiningFee + securityFee` in the browser | Breakdown from `POST /subscriptions/preview` (`userId`, `waiveJoiningFee`); "New member" line and Waive switch (`payments.waive_joining_fee`) only when the API says `isNewMember`; Record Payment sends the preview total | `new-407-joining-fee` (new components: the file does not load on the old code) |
+| NEW-408 `f06d60a` | No start date when approving a member's request | Optional date (today to +30 days) for `subscriptions.set_start_date`, sent as `startDate` on activate and on payment verify | `new-408-start-date` (new module: the file does not load on the old code) |
+| NEW-409 `639a6c4` | Attendance check-in / check-out times were always "—": the API sends `checkInAt` / `checkOutAt`, the CMS read `checkInTime` / `checkOutTime` | Mapped in `lib/api/attendance.ts` | `new-409-attendance-times` (fails on the old code) |
+
+**Role matrix (owner item 4): no CMS change.** Team & access renders `GET /team/meta/permissions`, so new catalogue keys appear when the server adds them.
+
+**Expenses (owner item 5): NOT REPRODUCED.** The CMS has no Add Expense form or expense screen (only the totals in payouts and reports). Building one is a new screen: owner decision.
+
+**Behaviour changes.** Approving a membership payment from the Payments list or the member page now opens a dialog first (it was one click). Record Payment asks the server for the amount, so it fails for a plan the preview refuses (deleted plan). Deleted plans have no menu.
+
+**Waiting on the server.** (1) `startDate` on `POST /subscriptions/staff/:id/activate` and on `POST /payments/:id/action` verify, and the key `subscriptions.set_start_date`; today the server only logs unknown fields there, so the owner sees the picker and the date is ignored (activate says so, verify does not): deploy the server first. (2) The key `members.photo.update` and any new photo route. (3) `GET /attendance` and `/attendance/today` send raw log rows with no `user` or `branch`, so web attendance still has no names or photos.
+
+Tests: 26 related files, 163 / 163; `tsc --noEmit` clean; lint adds no warning. Full suite not run (CI). Not checked in a browser or against a running API.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

@@ -24,6 +24,8 @@ next agent won't know it.
 | Issue in progress | (none) |
 | Step within issue | (none) |
 
+**CMS round 2, Agent C (owner, 2026-12-02), `DONE`, pushed, no PR. Stopped after round 2.** CMS `feat/host-ops-round2` `f06d60a` (NEW-405 to NEW-409, spec §13); these docs are on server `docs/host-ops-round2-cms` (from `origin/main`, kept apart from the server agent's branch: merge it with or after `feat/host-ops-round2`). No contract amendment, no R number. **Next (server agent):** accept `startDate` on activate and payment verify, add `subscriptions.set_start_date` and a member photo key (the CMS assumes `members.photo.update`), send `user` and `branch` on `GET /attendance`. **If those names differ,** change `lib/subscriptions/start-date.ts` and `member-photo-button.tsx` in the CMS. **Owner:** deploy the server before the CMS; decide whether the CMS should get an expense screen.
+
 **CMS round 1, Agent C (owner, 2026-12-02), `DONE`.** NEW-400 to NEW-404 (spec §13; NEW-404 is the old finding NEW-247). CMS `fix/host-ops-round1`; server `fix/new-247-member-list-verified` (worktree `../gymsera_be_verified`), which also holds these docs. **Owner next:** open both PRs, merge and deploy the server first (no migration, no setting), then the CMS. Agent A's A6 M3 (`error.details` becomes the list) was uncommitted when the CMS was written; the CMS reads both shapes. **Stopped after round 1.**
 
 **Agent A round 1 (2026-12-02).** NEW-350 `8c133f0`, NEW-351 `01c375e`, NEW-352 `947b25e`, NEW-353 `582465b`; spec §13 "NEW-350 to NEW-354", §14 R-124, contract §15 amendment A6. No migration, no new env variable. Tests: 4 new files 10 / 10 (9 red on the old code); 66 related files 849 / 850, the one failure (`new-303-m2-business-kyc`, §1.4 discovery) passes alone on old and new code (5 / 5). Full suite not run (CI). NEW-354 is OPEN.
@@ -1046,3 +1048,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 177 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Verified badge notifications, team invite / payout alert metadata, 422 field list | NEW-350 to NEW-353 fixed and tested; NEW-354 recorded; branch pushed | task complete |
 | C1 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 1 | NEW-400, NEW-401, NEW-402, NEW-403, NEW-404 | task complete | yes |
 | 178 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 1: plan fields, verified badge banner, field names on 422 | NEW-370 to NEW-374; app and server branches pushed | task complete | yes |
+| C2 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 2 | NEW-405 to NEW-409 | task complete | yes |
