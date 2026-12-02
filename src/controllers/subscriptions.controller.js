@@ -204,10 +204,19 @@ const activateSubscription = async (req, res, next) => {
     const { MemberSubscription } = req.tenantDb.models;
     const existing = await MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
     if (!existing) throw createError('Subscription not found', 404);
-    if (existing.branchId && !(await hasBranchAccess(req, existing.branchId, 'subscriptions.activate') || await hasBranchAccess(req, existing.branchId, 'subscriptions.view'))) {
-      throw createError('Subscription not found', 404);
+    // NEW-368 (R-130): activating without payment takes the permission that approves a payment.
+    if (!(await hasBranchAccess(req, existing.branchId, 'payments.verify'))) {
+      // A branch the caller cannot see answers like a wrong id.
+      if (!(await hasBranchAccess(req, existing.branchId, 'subscriptions.view'))) {
+        throw createError('Subscription not found', 404);
+      }
+      throw createError('You do not have permission to activate a membership without payment here', 403, 'permission_denied');
     }
     const subscription = await subscriptionService.activateSubscription(req.tenantDb, req.params.id);
+    await require('../services/audit.service').record(
+      { tenantDb: req.tenantDb, userId: req.user.id || req.user.sub, roleKey: req.user.roleKey || req.user.role, branchId: existing.branchId, req },
+      { action: 'subscriptions.activate_without_payment', targetType: 'MemberSubscription', targetId: existing.id, after: { status: subscription.status } }
+    );
     return sendSuccess(res, { subscription }, 'Subscription activated');
   } catch (err) {
     next(err);
