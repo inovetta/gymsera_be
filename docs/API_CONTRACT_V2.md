@@ -1539,7 +1539,7 @@ Admins also receive `organization_submitted_review` as a notification (K3) on `n
 ## 14. Amendment A5 (owner, 2026-12-02: a member cancels their own subscription)
 
 Where this section and earlier sections differ, this section wins. Server: `feat/member-cancel-notify`; spec §13
-NEW-336 to NEW-339. Refund rules and money logic are unchanged.
+NEW-336 to NEW-339, NEW-344 and NEW-345 (NEW-340 to NEW-343 are app work). Refund rules and money logic are unchanged.
 
 ### L1. Host notification `subscription_cancelled_by_member` (adds a row to K6)
 
@@ -1597,6 +1597,12 @@ while they are active staff in any organization**. An invited team member (accou
 `traveler`, `host` and `staff` rows together; a traveller reads neither `host` nor `staff` rows; removed or suspended
 staff stop reading them. Request and response shapes are unchanged.
 
+### L5. Member refund decision notifications (NEW-344)
+
+`refund_approved` / `refund_rejected` (`role: "traveler"`, to the member) carry
+`metadataJson: { refundRequestId, subscriptionId }`, on the row, the socket events and push `data`. `event` is the
+`type`; there is no deep link.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1621,3 +1627,4 @@ staff stop reading them. Request and response shapes are unchanged.
 | 2026-12-02 | A5 L3 (§14, owner): new route `GET /subscriptions/:id/cancel-preview`. | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L4 (§14, owner): the notification list, unread count and mark-read routes include `role: "host"` rows for active staff (NEW-339). | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L4 (§14, owner): active staff also read `role: "staff"` rows (NEW-345). | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A5 L5 (§14, owner): `refund_approved` / `refund_rejected` carry `refundRequestId` and `subscriptionId` (NEW-344). | Claude Code (Sonnet 5.5), session 176 |

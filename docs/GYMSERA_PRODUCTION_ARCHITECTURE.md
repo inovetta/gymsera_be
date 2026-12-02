@@ -4558,7 +4558,7 @@ Server branch `feat/host-journey-fixes` (worktree `../gymsera_be_hostjourney`, f
 
 **Full be suite after NEW-324 / NEW-325 (run 2026-11-30 → 2026-12-01, local Docker MySQL 5.7 on 3308, corrected test variables, 10511 s: the Mac slept / was loaded and the run crossed midnight into a new month):** 403 / 410 files, 4002 / 4015 tests. Failing files: `staging-script` (no `mysqldump`, known); `new-303-m1a-response-shapes` G11 (the NEW-324 `approval_request` deep link `/host/approvals` is not in contract G11; deep link removed, metadata kept); `new-252-refund-revenue`, `new-44-report-permissions` (this-month / this-year totals; the run crossed 1 December), `tenant-migration-dry-run-safety`, `new-135-staging-tenant-host-guard`, `new-47-owner-member-role-access`. Re-run of those six plus `new-324` on the branch after the deep-link change: **7 files, 60 / 60**; the same six on base `696dce0`: 58 / 58. The ZKTeco files that failed in the first run on the agent's test variables all passed in this run.
 
-### NEW-336 to NEW-339: a member cancels their own subscription (owner, 2026-12-02)
+### NEW-336 to NEW-339, NEW-344, NEW-345: a member cancels their own subscription (owner, 2026-12-02)
 
 Branch `feat/member-cancel-notify` from `origin/main` `c72c81b`. Contract A5 (§14 of `API_CONTRACT_V2.md`). Owner rule
 for this work: refund rules and money logic unchanged.
@@ -4598,6 +4598,14 @@ for this work: refund rules and money logic unchanged.
 - **Pattern reused:** `readableRoles`.
 - **Fix:** active staff read their account role plus `host` and `staff`. The helper no longer returns early for a `GYM_HOST` account, so a host who is staff elsewhere is covered; an account with no active assignment reads only its own role, as before.
 - **Regression test:** `tests/regression/new-345-staff-role-notifications.test.js` (6). On the old code 3 red (invited manager, invited front desk, host who is staff elsewhere); the traveller, removed-staff and owner cases are guards.
+
+**NEW-344, FIXED (owner 2026-12-02; found by the app work on cancel clarity): `refund_approved` / `refund_rejected` arrived without ids.**
+- **Issue:** the member's refund decision had no `subscriptionId` or `refundRequestId` on the row, the socket payload or the push.
+- **Root cause:** `subscription-refund.service.js` `notifyMember` passed `data:`; `notifications.service#createNotification` takes `metadataJson` / `metadata`, so it was dropped (the NEW-324 defect again).
+- **Pattern reused:** `createNotification`'s `metadataJson`.
+- **Fix:** `metadataJson: { refundRequestId, subscriptionId }`. Refund rules and money logic unchanged. No deep link added.
+- **Regression test:** `tests/regression/new-344-refund-decision-metadata.test.js` (2: approve, reject; row, both socket events, push). On the old code 2 / 2 red.
+- **Same defect seen elsewhere, not fixed:** `team.service.js` `team_invite` and `payout-account.service.js` `SECURITY_ALERT` also pass `data:`. The latter also calls `pushService.sendToUser` with positional arguments although it takes `(userId, { title, body, data })` (read in the code, not run).
 
 **Test run for NEW-339 (2026-12-02).** Related files only, on `gymsera-test-mysql57` (3308): notifications, subscriptions, refunds, NEW-336 to NEW-339, realtime, approvals and the source guards: 39 / 39 files, 255 / 255 tests. The full suite was not run (owner: CI runs it on the PR). Test database repair (owner GO): the disk-full run left `gymsera_test_tenant_2/invoices.ibd` without a table; `DROP DATABASE` failed on it (errno 39), so that one file was removed in the container and the database dropped.
 
