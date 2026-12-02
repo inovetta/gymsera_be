@@ -24,6 +24,8 @@ next agent won't know it.
 | Issue in progress | (none) |
 | Step within issue | (none) |
 
+**Cancel clarity, app (2026-12-02, session 177), `DONE`:** `gyms_era` `feat/cancel-subscription-clarity` (worktree `../gyms_era_cancel`) `a4870d2`, `59ee931`, `41325cf`, pushed, no PR. Spec §13 "NEW-340 to NEW-343", §14 R-123. Analyze 144, tests 750 / 750. Not run on a device. **Owner:** open the app PR. The server gap the app work found (refund decision ids) is fixed as NEW-344 above.
+
 **Member cancel (2026-12-02).** Commits: NEW-336 `0ee19ea`, NEW-337 `e36120e`, NEW-338 `57bf8b6`. Spec §13 "NEW-336 to NEW-339", contract §14 amendment A5. No migration, no new env variable.
 
 **Next action:** **Owner:** open the PR `feat/member-cancel-notify` into `main`; CI runs the full suite (it has not passed locally: the only full run was void, disk full). Do not run the full suite locally without the owner's word. NEW-345 (staff read `role: 'staff'` rows) is fixed. NEW-344 (refund decision ids) is fixed. NEW numbers: 336-339 and 344-345 here, 340-343 the app's cancel clarity (`docs/cancel-subscription-clarity-app`, local; a trial merge conflicts only in this file; the spec merges cleanly but keeps B.s "NEW-344 found, not fixed" row, which is now out of date). Not fixed: `team_invite` and the payout `SECURITY_ALERT` drop their metadata the same way (spec §13 NEW-344). The test database on 3308 is repaired. **App agent:** show `refundPolicy` on the branch page, call cancel-preview before the cancel confirmation, handle type `subscription_cancelled_by_member`.
@@ -1033,3 +1035,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 176 | 2026-12-02 | Claude Code (Sonnet 5.5) | Member cancel: host notification, public refund policy, cancel preview | NEW-336 `0ee19ea`, NEW-337 `e36120e`, NEW-338 `57bf8b6`, NEW-339 recorded; related suites green; full suite void (disk full) | blocked (disk space) | yes |
 | 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-339 staff read host notifications; test database repair | NEW-339 fixed with 7 tests; related files 39/39, 255/255; NEW-345 recorded | task complete | yes |
 | 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-345 staff-role rows, NEW-344 refund decision ids | both fixed with tests that fail on the old code; related files green | task complete | yes |
+| 177 | 2026-12-02 | Claude Code (Sonnet 5.5) | Cancel clarity in the app | NEW-340 `59ee931`, NEW-341 and NEW-343 `41325cf`, NEW-342 `a4870d2`, NEW-344 found (fixed by session 176); app suite 750/750, analyze 144 | task complete | yes |
