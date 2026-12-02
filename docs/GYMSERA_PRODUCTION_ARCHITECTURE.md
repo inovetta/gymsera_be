@@ -4854,6 +4854,11 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 - **Regression / result:** `tests/regression/new-365-cross-branch-actions.test.js` (15).
 - **Not changed:** a plan of another branch can still be named when enrolling at one's own (the membership is at the caller's branch, priced by that plan); `/payments/collection-action` skips the branch check for a payment with no branch (it only marks it collected).
 
+**NEW-366, FIXED (security): `POST /subscriptions/staff` enrolled a member with no permission check.**
+- **Root cause:** the route had only `authorize(...)`, which every team role passes; the controller called `enrollMember` for any branch.
+- **Fix:** `members.create` at the body's branch, else 403 `permission_denied`. A holder at the "needs approval" tier still gets the pending membership as before.
+- **Regression / result:** `tests/regression/new-366-staff-subscription-permission.test.js` (5): 3 red before, 5 / 5 after.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

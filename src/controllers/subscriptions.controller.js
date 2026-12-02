@@ -259,6 +259,10 @@ const createStaffSubscription = async (req, res, next) => {
     const gymService = require('../services/gym.service');
     const { createError } = require('../utils/response.utils');
 
+    // NEW-366: this enrols a member, so it takes what the other enrolment routes take.
+    if (!(await hasBranchAccess(req, branchId, 'members.create'))) {
+      throw createError('You do not have permission to add members at this branch', 403, 'permission_denied');
+    }
     const user = await User.findByPk(userId);
     if (!user) return next(createError('User not found', 404));
     if (waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
