@@ -4906,6 +4906,22 @@ App branch `feat/host-ops-round2` (gyms_era) `c557d13`, against contract A10 P6.
 - **Regression / result:** `new_385_amount_below_expected_test.dart` (4): the 3 screen tests red on `d88c986`; 199 related tests pass. No test for the Payments tab form. Not run against a server or device.
 - **Not changed:** the amount Change Plan and Renew send is still `plan.price`.
 
+### NEW-450 to NEW-452: My Committee, CMS (Agent C, 2026-12-02)
+
+CMS branch `feat/my-committee` (gymsera_cms) from `origin/main` `09c42b0`. A new feature (owner), not a defect: a personal tracker of the person's own money in a savings committee (BC / kisht). **Built before the server contract existed; nothing here has run against a server.**
+
+- **NEW-450** `966eefa`: menu entry "My Committee" (`/gym/committee`) only with `committee.manage` held organization-wide (owner by default; hidden from platform admins); list with progress, next due, net position, overdue; add form; "Show archived". Without the permission the page makes no committee call.
+- **NEW-451** `f73f9a6`: `/gym/committee/[id]`: summary cards, round schedule, record payment (partial), record or change payout, edit (only changed fields are sent), archive (no delete); reminder deep links.
+- **NEW-452** `c0ca16c`: a source scan fails if any file outside the feature mentions committees (dashboard, reports, ledger, payments, invoices, payouts, admin); the Team & access editor shows the permission from the server catalogue (no CMS list to change).
+- **Tests:** `new-450`, `new-451`, `new-452` (CMS `tests/components`). The `new-450` and `new-451` files cannot pass on the old code (the modules do not exist). `new-452` passes on the old code: it is a guard; a planted mention in the dashboard turns it red. `sidebar-permissions` owner menu now includes the entry. `tsc` clean. Full suite not run (CI).
+
+**What the CMS assumes of the server (the server contract wins; change `src/lib/api/committees.ts`):**
+- Routes under `/api/v1`: `GET /committees` (`?includeArchived=true`) → `data.committees`; `POST /committees`, `GET|PATCH /committees/:id` → `data.committee`; `DELETE /committees/:id` archives; `POST /committees/:id/rounds/:roundNumber/payments {amount, paidDate, note?}` with `Idempotency-Key`, **adds** a payment; `PUT /committees/:id/payout {amount, receivedDate}` records or replaces.
+- Fields: `id, name, amountPerRound, participants, frequency (WEEKLY|MONTHLY), startDate, dueDay (monthly 1-31; weekly 1 = Monday … 7 = Sunday), payoutTurn, expectedPayoutAmount, payoutReceivedDate, payoutReceivedAmount, notes, status (ACTIVE|COMPLETED|ARCHIVED), currency?, timezone?`, `summary {totalPaid, totalToPay, payoutReceived, netPosition, nextDueDate, nextDueAmount, overdueRounds, paidRounds, totalRounds}` on list and detail, `rounds[] {roundNumber, dueDate, amountDue, amountPaid, paidDate, note}` on detail. Dates `YYYY-MM-DD`, amounts major units.
+- `committee.manage` appears in `GET /me/context` `orgPermissions` and in `GET /team/meta/permissions`.
+- Reminder `deepLink`: `/host/committees` or `/host/committees/:id`.
+- Round status is derived in the CMS: paid; else overdue (due before today in `timezone`, the browser's if absent); else partly paid; else due soon (3 days or less); else not due yet.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
