@@ -24,6 +24,8 @@ next agent won't know it.
 | Issue in progress | (none) |
 | Step within issue | (none) |
 
+**Agent B, app (2026-12-02), `DONE`.** NEW-384 (spec §13): Activate (No Payment) needs `payments.verify`; app `d88c986`, pushed, no PR. **Next for app:** Change Plan and Renew wait for Agent A's final amount rule.
+
 **Agent B host ops round 2b, app (2026-12-02), `DONE`.** NEW-380 to NEW-383 (spec §13), app `feat/host-ops-round2` `4b4758e`, pushed, no PR. No contract amendment. **Owner next:** merge and deploy the server first, then the app; try on a device. **Next for app (when asked):** round 2c rule "a lower amount on a pending membership is refused unless waived" is **not** coded; check `change_plan_screen.dart` and `renew_subscription_screen.dart`, which record `plan.price`.
 
 **Agent A host ops round 2b (2026-12-02), DONE.** NEW-360 `e4c1fed` (waiver bypass), NEW-361 `45e6bc6` (round 2 had left the SEC-06 guard red), NEW-362 `0b70a1c` (NOT REPRODUCED), NEW-363 (attendance fields); NEW-364 (payment amount) and NEW-365 (cross-branch actions) are OPEN, spec §13. Contract A10 (§19). No migration, no new env variable. Full suite not run (CI). **Next action:** **Owner:** decide NEW-364 and NEW-365 and the two points under NEW-363; open the PR. **Agent C:** read contract A10; the CMS needs no new call.
@@ -1061,3 +1063,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | C2 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 2 | NEW-405 to NEW-409 | task complete | yes |
 | 181 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2b: staff-request waiver, payment amount, contract, attendance fields | NEW-360, NEW-361, NEW-363 fixed; NEW-362 not reproduced; NEW-364, NEW-365 open; branch pushed, no PR | task complete | yes |
 | 182 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2b, app: waiver on payments and requests, attendance endpoints, photo route | NEW-380 to NEW-383; app branch and docs pushed | task complete | yes |
+| 183 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | App: Activate (No Payment) gated by payments.verify | NEW-384; app branch and docs pushed | task complete | yes |

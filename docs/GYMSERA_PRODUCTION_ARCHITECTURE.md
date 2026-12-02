@@ -4860,6 +4860,14 @@ App branch `feat/host-ops-round2` (gyms_era) `4b4758e`, against contract A10 (§
 
 **Result:** 9 related test files 64 / 64; analyzer as on `origin/master` (0 errors). Full suite not run (CI). Not tried on a device or against a running server.
 
+### NEW-384: Activate (No Payment) needs payments.verify, app (Agent B, 2026-12-02)
+
+App branch `feat/host-ops-round2` (gyms_era) `d88c986`.
+- **Issue / root cause:** `host_subscription_detail_dialog.dart` showed Activate (No Payment) to everyone on a pending subscription, and a refusal printed the raw exception.
+- **Fix:** the button needs `payments.verify` at the membership's branch (`branchGrantProvider`); a 403 `permission_denied` (or `forbidden`) shows "You do not have permission to activate a membership without payment here." Another 403 code keeps the usual text. It is the app's only Activate button.
+- **Regression / result:** `new_384_activate_permission_test.dart` (5): 3 red on `4b4758e`, 2 guards green; 68 related tests pass. Coded from the owner prompt: the server change was not yet on the branch when this was written. Not run against a server or device.
+- **Not coded:** Change Plan and Renew payment amounts (waiting for Agent A's rule).
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
