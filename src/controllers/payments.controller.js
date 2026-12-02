@@ -135,6 +135,9 @@ const verifyOrReject = async (req, res, next) => {
 
     const permissionKey = ACTION_PERMISSION[req.body.action];
     if (!permissionKey) throw createError('Unknown action', 400);
+    if (req.body.startDate && req.body.action !== 'verify') {
+      throw createError('startDate is only accepted for the verify action', 422, 'start_date_not_allowed');
+    }
 
     // 'reject' is allowed by whoever could have recorded OR verified the payment.
     const allowed = req.body.action === 'reject'
@@ -148,6 +151,10 @@ const verifyOrReject = async (req, res, next) => {
     if (req.body.action === 'verify' && req.body.waiveJoiningFee === true
       && !(await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+    }
+    if (req.body.action === 'verify' && req.body.startDate
+      && !(await hasBranchAccess(req, existing.branchId, 'subscriptions.set_start_date'))) {
+      throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
     }
 
     const payment = await paymentService.verifyOrRejectPayment(

@@ -17,16 +17,16 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-02 (Agent A host ops round 2: NEW-355 joining fee complete) |
+| Last updated | 2026-12-02 (Agent A host ops round 2: NEW-356 start date complete) |
 | Updated by | Codex (GPT-5), session 179 (Agent A) |
 | Current prompt | **Agent A, host ops round 2 (owner, 2026-12-02):** joining fee, traveller approval start date, member photos, recurring expenses, NEW-354 notification roles, read-only plan audit. Server branch `feat/host-ops-round2` from `origin/main` `4b8375d`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-356: permissioned traveller approval start date |
-| Step within issue | NEW-355 code/test/docs complete; next write NEW-356 red tests. |
+| Issue in progress | NEW-357: member photo payloads and staff replacement route |
+| Step within issue | NEW-355 and NEW-356 committed/code complete respectively; next verify and test missing photo surfaces. |
 
 **CMS round 1, Agent C (owner, 2026-12-02), `DONE`.** NEW-400 to NEW-404 (spec §13; NEW-404 is the old finding NEW-247). CMS `fix/host-ops-round1`; server `fix/new-247-member-list-verified` (worktree `../gymsera_be_verified`), which also holds these docs. **Owner next:** open both PRs, merge and deploy the server first (no migration, no setting), then the CMS. Agent A's A6 M3 (`error.details` becomes the list) was uncommitted when the CMS was written; the CMS reads both shapes. **Stopped after round 1.**
 
-**Agent A host ops round 2 (2026-12-02), IN PROGRESS.** NEW-355 complete on `feat/host-ops-round2`: manual enrollment and preview reuse the traveller one-time joining-fee rule; `payments.waive_joining_fee` (R-125), reduced payment/invoice/revenue, invoice waiver line and audit; contract A9 N1. New test 6 / 6 (5 red old); focused 9 files 113 / 113. **Next:** NEW-356 red tests for the permissioned traveller approval `startDate`.
+**Agent A host ops round 2 (2026-12-02), IN PROGRESS.** NEW-355 committed as `64b9aac`: manual enrollment and preview reuse the traveller one-time joining-fee rule; `payments.waive_joining_fee` (R-125), reduced payment/invoice/revenue, invoice waiver line and audit; contract A9 N1. New test 6 / 6 (5 red old); focused 9 files 113 / 113. NEW-356 code/test/docs complete: permissioned branch-local traveller approval `startDate` (R-126, A9 N2), new 5 / 5 (all fail old), focused 8 files 94 / 94. **Next:** NEW-357 photo surfaces and staff replacement route.
 
 **Agent A round 1 (2026-12-02).** NEW-350 `8c133f0`, NEW-351 `01c375e`, NEW-352 `947b25e`, NEW-353 `582465b`; spec §13 "NEW-350 to NEW-354", §14 R-124, contract §15 amendment A6. No migration, no new env variable. Tests: 4 new files 10 / 10 (9 red on the old code); 66 related files 849 / 850, the one failure (`new-303-m2-business-kyc`, §1.4 discovery) passes alone on old and new code (5 / 5). Full suite not run (CI). NEW-354 is OPEN.
 

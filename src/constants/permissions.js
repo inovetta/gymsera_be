@@ -262,6 +262,13 @@ const CATALOGUE = [
         note: 'Free days are a fraud vector — keep this gated.',
       },
       { key: 'subscriptions.pause', label: 'Pause a subscription', approvable: true, tiers: ['D', 'D', 'D', 'D', 'R', 'x', 'x'] },
+      {
+        key: 'subscriptions.set_start_date',
+        label: 'Set membership start date on approval',
+        dangerous: true,
+        tiers: ['D', 'D', 'x', 'x', 'x', 'x', 'x'],
+        note: 'May delay access for a paid membership. Every use is audited.',
+      },
       { key: 'subscriptions.cancel', label: 'Cancel a subscription', approvable: true, tiers: ['D', 'D', 'D', 'R', 'R', 'x', 'x'] },
       {
         key: 'subscriptions.discount.apply',

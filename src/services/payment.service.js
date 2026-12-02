@@ -62,13 +62,15 @@ const _createInvoice = async (
  * Transactional: updates MemberSubscription inside transaction, and syncs platform
  * UserGymMembership after transaction commit.
  */
-const _activateSubscription = async (tenantDb, subscriptionId, transaction = null) => {
+const _activateSubscription = async (tenantDb, subscriptionId, transaction = null, requestedStartDate = null) => {
   const { MemberSubscription } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId, transaction ? { transaction } : {});
   if (sub && sub.status === 'PENDING') {
     const qrCode = sub.qrCode || `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
     // BUG-31: a traveller's request starts on the day it is approved.
-    const dates = await require('./subscription.service').datesOnApproval(tenantDb.models, sub, transaction);
+    const dates = await require('./subscription.service').datesOnApproval(
+      tenantDb.models, sub, transaction, requestedStartDate
+    );
     const activated = { status: 'ACTIVE', ...(dates || {}) };
     await sub.update({ ...activated, qrCode }, transaction ? { transaction } : {});
     if (transaction) {
@@ -428,6 +430,10 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
 
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
+  const requestedStartDate = auditContext.startDate || null;
+  if (requestedStartDate && payment.paymentFor !== 'MEMBERSHIP') {
+    throw createError('A start date can only be set when approving a membership payment', 422, 'start_date_not_allowed');
+  }
 
   const branch = await _paymentBranch(tenantDb, payment);
   _assertBranchTakesPayments(branch);
@@ -463,6 +469,16 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         { waiveJoiningFee: waiveJoiningFee === true || waiveJoiningFee === 'true' }
       );
     }
+  }
+  // Validate the override before completing the payment or invoice. Activation
+  // calls the same authority again when it writes the final dates.
+  if (requestedStartDate) {
+    if (!membershipSubscription) {
+      throw createError('The membership for this payment was not found', 422, 'start_date_not_allowed');
+    }
+    await require('./subscription.service').datesOnApproval(
+      tenantDb.models, membershipSubscription, null, requestedStartDate
+    );
   }
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP' && (waiveJoiningFee === true || waiveJoiningFee === 'true')) {
     if (membershipSubscription) {
@@ -568,7 +584,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     }
 
     if (payment.paymentFor === 'MEMBERSHIP') {
-      await _activateSubscription(tenantDb, payment.referenceEntityId);
+      await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate);
 
       // FLOW-08: the change this payment paid for applies only now.
       const subscriptionService = require('./subscription.service');
@@ -595,6 +611,24 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         targetType: 'Payment',
         targetId: payment.id,
         after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: finalAmount },
+      }
+    );
+  }
+
+  if (requestedStartDate) {
+    await require('./audit.service').record(
+      {
+        tenantDb,
+        userId: verifiedByUserId,
+        roleKey: auditContext.roleKey || auditContext.actorRole || null,
+        branchId: payment.branchId,
+        req: auditContext.req,
+      },
+      {
+        action: 'subscriptions.set_start_date',
+        targetType: 'MemberSubscription',
+        targetId: payment.referenceEntityId,
+        after: { startDate: requestedStartDate },
       }
     );
   }
@@ -709,7 +743,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
  *  verify   → (PENDING | STAFF_COLLECTED) → COMPLETED (step 2)
  *  reject   → (PENDING | STAFF_COLLECTED) → FAILED
  */
-const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, shift }) => {
+const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, startDate, shift }) => {
   const { Payment, Invoice } = tenantDb.models;
 
   const payment = await Payment.findByPk(paymentId);
@@ -740,7 +774,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     // Permission already checked by the controller (payments.verify on this
     // payment's own branch) — it needs the branch to resolve that, which is why
     // the check lives there instead of here.
-    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole });
+    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate });
 
   } else if (action === 'reject') {
     const rejectableStatuses = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];

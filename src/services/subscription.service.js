@@ -206,13 +206,34 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId }) => {
  * it, in the branch's timezone; the dates written when it was sent were only an estimate.
  * A membership staff entered keeps the start date they chose (null = keep the dates).
  */
-const datesOnApproval = async (models, sub, transaction = null) => {
-  if (sub.createdByRole !== 'MEMBER') return null;
+const datesOnApproval = async (models, sub, transaction = null, requestedStartDate = null) => {
+  if (requestedStartDate && sub.status !== 'PENDING') {
+    throw createError('A start date can only be set for a pending membership', 422, 'start_date_not_allowed');
+  }
+  if (sub.createdByRole !== 'MEMBER') {
+    if (requestedStartDate) throw createError('A start date can only be set for a traveller pending membership', 422, 'start_date_not_allowed');
+    return null;
+  }
   const opts = transaction ? { transaction } : {};
   const plan = await models.MembershipPlan.findByPk(sub.membershipPlanId, opts);
   if (!plan) return null;
   const branch = sub.branchId ? await models.Branch.findByPk(sub.branchId, { ...opts, attributes: ['id', 'timezone'] }) : null;
-  const startDate = require('./ledger.service').computeBusinessDate(new Date(), branch ? branch.timezone : undefined);
+  const today = require('./ledger.service').computeBusinessDate(new Date(), branch ? branch.timezone : undefined);
+  let startDate = today;
+  if (requestedStartDate) {
+    const [year, month, day] = String(requestedStartDate).split('-').map(Number);
+    const canonical = Number.isInteger(year) && Number.isInteger(month) && Number.isInteger(day)
+      ? new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10)
+      : null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(requestedStartDate) || canonical !== requestedStartDate) {
+      throw createError('startDate must be an ISO date (YYYY-MM-DD)', 422, 'validation_failed');
+    }
+    const { addDays } = require('../utils/business-date.utils');
+    if (requestedStartDate < today || requestedStartDate > addDays(today, 30)) {
+      throw createError('startDate must be from today through 30 days ahead in the branch timezone', 422, 'start_date_out_of_range');
+    }
+    startDate = requestedStartDate;
+  }
   return { startDate, endDate: _calcEndDate(startDate, plan.durationType, plan.durationValue) };
 };
 

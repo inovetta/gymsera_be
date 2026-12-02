@@ -75,9 +75,17 @@ const verifyPayment = [
     .isString().isLength({ max: 500 }),
 ];
 
+const paymentAction = [
+  body('startDate')
+    .optional({ nullable: true })
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .isISO8601({ strict: true, strictSeparator: true })
+    .withMessage('startDate must be an ISO date (YYYY-MM-DD)'),
+];
+
 // ── GET /invoices/:id ──────────────────────────────────────────────────────────
 const getInvoice = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
 ];
 
-module.exports = { recordPayment, listPayments, verifyPayment, getInvoice };
+module.exports = { recordPayment, listPayments, verifyPayment, paymentAction, getInvoice };

@@ -227,7 +227,12 @@ router.post('/:id/verify', validate.strict(validators.verifyPayment, { stage: 2 
  *       403:
  *         description: Only gym host can verify payments
  */
-router.post('/:id/action', validate.allowBody(['action', 'notes', 'rejectedReason', 'waiveJoiningFee', 'shift']), controller.verifyOrReject);
+router.post(
+  '/:id/action',
+  validate.allowBody(['action', 'notes', 'rejectedReason', 'waiveJoiningFee', 'startDate', 'shift']),
+  validate(validators.paymentAction),
+  controller.verifyOrReject
+);
 
 /**
  * @swagger

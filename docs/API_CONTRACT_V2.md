@@ -1697,6 +1697,10 @@ Preview and manual/payment results add these server-computed fields (existing fi
 
 `joiningFeeWaived` is true only when an explicit permitted waiver removed a positive amount; it is false when a returning member owes no joining fee by rule. The stored payment amount, invoice total and revenue all use `total`. An explicit waiver is stored as the invoice `discountAmount`; invoice `lineItems` includes `{ type: "DISCOUNT", label: "Joining fee waived", amount }`. Audit action `payments.waive_joining_fee` records the actor, waived amount and final payment amount.
 
+### N2. Traveller membership start date on payment approval (NEW-356, R-126)
+
+`POST /payments/:paymentId/action` accepts optional `startDate` in `YYYY-MM-DD` form only with `action: "verify"` for a traveller-created pending `MEMBERSHIP`. It must be from today through 30 calendar days ahead, inclusive, measured in the membership branch timezone. The server recomputes `endDate` from the plan. Supplying it requires grantable `subscriptions.set_start_date`, on by default only for OWNER and ORG_ADMIN; otherwise 403 `permission_denied`. The normal subscription activation writes the dates and QR, synchronizes `UserGymMembership`, triggers device reconciliation, and records audit action `subscriptions.set_start_date`.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1728,3 +1732,4 @@ Preview and manual/payment results add these server-computed fields (existing fi
 | 2026-12-02 | A8 (§16): `isVerified` on `GET /organizations/me/members` (NEW-404). | Claude Code (Sonnet 5.5), Agent C |
 | 2026-12-02 | A7 (§17): every `packages[]` plan field reaches the plan built (NEW-370). | Claude Code (Sonnet 5.5), Agent B |
 | 2026-12-02 | A9 N1 (§18): one-time joining fee on manual enrollment; permissioned waiver, reduced payment/invoice/revenue and audit (NEW-355, R-125). | Codex (GPT-5), Agent A |
+| 2026-12-02 | A9 N2 (§18): permissioned branch-local traveller start date on payment approval (NEW-356, R-126). | Codex (GPT-5), Agent A |
