@@ -4821,6 +4821,12 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 - **Test added:** `tests/regression/new-362-member-photo-staff-roles.test.js` (6): Branch Admin, Front Desk, Trainer and Support with the permission upload (200); a Trainer without it and a Branch Admin of another branch get 403 and nothing is stored. No production change.
 - **Open (owner):** Front Desk holds `members.update` at the "needs approval" tier, and the photo is replaced at once: this route has no approval step.
 
+**NEW-363, FIXED: the staff attendance lists had no branch name, and the host list no times.**
+- **Issue / root cause:** `attendance.service.js` rows carried `user` (NEW-357) and both times but no branch object; `host.controller.js#getBranchCheckins` sent neither a branch nor `checkInAt` / `checkOutAt`.
+- **Fix:** additive only: `branch { id, branchName }` on `GET /attendance`, `/today`, `/range`, `/customer/:userId`; `branch`, `checkInAt`, `checkOutAt` on `GET /host/branches/:branchId/checkins`.
+- **Regression / result:** `tests/regression/new-363-attendance-list-fields.test.js` (5): 5 red before, 5 green after.
+- **Open (not changed):** (1) `getBranchCheckins` lists only `attendanceType = 'CHECK_IN'` and a check-out changes the type to `CHECK_OUT`, so a checked-out visit leaves that list and its `checkOutAt` is always null there; use `GET /attendance` where both times matter. (2) Since NEW-357 the `/attendance` rows send `user.email` and `user.phone` to anyone with `checkins.view`, which includes Trainer, who does not hold `members.pii.view`.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

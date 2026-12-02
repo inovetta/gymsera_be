@@ -1288,9 +1288,14 @@ const getBranchCheckins = async (req, res, next) => {
 
     const logsList = [];
     const planNames = await _checkinPlanNames(req.tenantDb.models, logs);
+    // NEW-363: additive fields; `createdAt` stays the check-in time older app builds read.
+    const branches = await require('../services/attendance.service').branchesById(req.tenantDb, logs);
     for (const log of logs) {
       const u = userMap.get(log.userId);
       logsList.push({
+        checkInAt: log.checkInAt,
+        checkOutAt: log.checkOutAt,
+        branch: branches.get(log.branchId) || null,
         id: log.id,
         createdAt: log.checkInAt,
         userName: u ? u.fullName : null, // NEW-188

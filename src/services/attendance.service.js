@@ -2,17 +2,36 @@ const { Op } = require('sequelize');
 const { createError, buildPagination } = require('../utils/response.utils');
 const { SubscriptionStatus } = require('../constants/subscription-status');
 
-const _withUsers = async (rows) => {
-  const userIds = [...new Set(rows.map((row) => row.userId).filter(Boolean))];
-  if (!userIds.length) return rows.map((row) => ({ ...row.toJSON(), user: null }));
-  const { User } = require('../models/platform');
-  const users = await User.findAll({
-    where: { id: { [Op.in]: userIds } },
-    attributes: ['id', 'fullName', 'email', 'phone', 'profileImageUrl'],
-    raw: true,
+// NEW-363: branch name per row, one read for the whole page. A closed branch keeps its name.
+const branchesById = async (tenantDb, rows) => {
+  const ids = [...new Set(rows.map((row) => row.branchId).filter(Boolean))];
+  if (!ids.length) return new Map();
+  const branches = await tenantDb.models.Branch.findAll({
+    where: { id: { [Op.in]: ids } },
+    attributes: ['id', 'branchName'],
   });
+  return new Map(branches.map((b) => [b.id, { id: b.id, branchName: b.branchName }]));
+};
+
+const _withDetails = async (tenantDb, rows) => {
+  const userIds = [...new Set(rows.map((row) => row.userId).filter(Boolean))];
+  const { User } = require('../models/platform');
+  const [users, branches] = await Promise.all([
+    userIds.length
+      ? User.findAll({
+        where: { id: { [Op.in]: userIds } },
+        attributes: ['id', 'fullName', 'email', 'phone', 'profileImageUrl'],
+        raw: true,
+      })
+      : [],
+    branchesById(tenantDb, rows),
+  ]);
   const byId = new Map(users.map((user) => [user.id, user]));
-  return rows.map((row) => ({ ...row.toJSON(), user: byId.get(row.userId) || null }));
+  return rows.map((row) => ({
+    ...row.toJSON(),
+    user: byId.get(row.userId) || null,
+    branch: branches.get(row.branchId) || null,
+  }));
 };
 
 // ── Shared: validate subscription + decrement visit count ────────────────────
@@ -238,7 +257,7 @@ const list = async (tenantDb, { branchId, branchIds, date, userId, page, limit, 
     offset,
   });
 
-  return { logs: await _withUsers(rows), pagination: buildPagination(count, page, limit) };
+  return { logs: await _withDetails(tenantDb, rows), pagination: buildPagination(count, page, limit) };
 };
 
 // ── POST /attendance/device-notify — biometric device push ────────────────────
@@ -363,7 +382,7 @@ const today = async (tenantDb, { branchId, branchIds, page, limit, offset }) => 
     offset,
   });
 
-  return { logs: await _withUsers(rows), pagination: buildPagination(count, page, limit) };
+  return { logs: await _withDetails(tenantDb, rows), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /attendance/range ─────────────────────────────────────────────────────
@@ -388,7 +407,7 @@ const range = async (tenantDb, { from, to, branchId, branchIds, userId, page, li
     offset,
   });
 
-  return { logs: await _withUsers(rows), pagination: buildPagination(count, page, limit) };
+  return { logs: await _withDetails(tenantDb, rows), pagination: buildPagination(count, page, limit) };
 };
 
 const memberHistory = async (tenantDb, userId, { branchId, branchIds, page, limit, offset }) => {
@@ -404,7 +423,7 @@ const memberHistory = async (tenantDb, userId, { branchId, branchIds, page, limi
     offset,
   });
 
-  return { logs: await _withUsers(rows), pagination: buildPagination(count, page, limit) };
+  return { logs: await _withDetails(tenantDb, rows), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /attendance/report/:period ─────────────────────────────────────────────
@@ -479,5 +498,5 @@ const checkOut = async (tenantDb, logId) => {
   return log;
 };
 
-module.exports = { isCheckinValid, subscriptionCoversBranch, qrScan, manual, list, deviceNotify, deviceScan, today, range, memberHistory, aggregateReport, checkOut };
+module.exports = { isCheckinValid, subscriptionCoversBranch, qrScan, manual, list, deviceNotify, deviceScan, today, range, memberHistory, aggregateReport, checkOut, branchesById };
 
