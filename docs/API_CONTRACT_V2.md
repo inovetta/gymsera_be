@@ -1367,9 +1367,11 @@ The same codes apply to every other upload route (logo, cover, documents: `docum
 cover. Refusal 422 `validation_error` with an `errors[]` item that has its own code:
 
 ```json
-{ "code": "validation_error", "error": { "details": { "errors": [
-  { "field": "firstBranch", "message": "At most 5 branch images are allowed", "code": "photos_too_many" } ] } } }
+{ "code": "validation_error", "error": { "details": [
+  { "field": "firstBranch", "message": "At most 5 branch images are allowed", "code": "photos_too_many" } ] } }
 ```
+
+(Shape of `error.details` as amended by A6 M3.)
 
 `photos_too_few` (fewer than 3) / `photos_too_many` (more than 5). On the PATCH route, `field` is `""` when the
 body alone is refused and `firstBranch` when the merged draft is. `errors[].code` is optional in general; clients
@@ -1603,6 +1605,57 @@ staff stop reading them. Request and response shapes are unchanged.
 `metadataJson: { refundRequestId, subscriptionId }`, on the row, the socket events and push `data`. `event` is the
 `type`; there is no deep link.
 
+## 15. Amendment A6 (2026-12-02: verified badge notifications, notification metadata, field names on 422)
+
+Where this section and earlier sections differ, this section wins. Server: `feat/verify-notify-validation-details`;
+spec §13 NEW-350 to NEW-353, decision R-124.
+
+### M1. Host notifications `business_verified` and `business_unverified` (add two rows to K6)
+
+Sent to the business's host (else the organization's owner) when `POST` / `DELETE
+/admin/businesses/:businessId/verify` **changes** the badge. A repeated verify, or a revoke of a business with no badge,
+sends nothing. Delivered as K6 describes (row, `new_notification` / `notification`, push), `role: "host"`, priority
+`high`. A notification that fails never undoes the decision.
+
+| `type` | When | `deepLink` | `metadataJson` / push `data` |
+|---|---|---|---|
+| `business_verified` | admin gives the verified badge | `/host/businesses/<businessId>` | `{ event: "business_updated", organizationId, businessId, status }` |
+| `business_unverified` | admin removes the verified badge | `/host/businesses/<businessId>` | `{ event: "business_updated", organizationId, businessId, status }` |
+
+`status` is the business's own `status` (e.g. `ACTIVE`, `PENDING`), not a verification state; the `type` says which way
+the badge went. A badge set or removed by a **document** decision still sends only `business_document_approved` /
+`business_document_rejected` (K3).
+
+### M2. Metadata of `team_invite` and the payout alert (rows that arrived with none)
+
+| `type` | `event` | `metadataJson` / push `data` |
+|---|---|---|
+| `team_invite` | `team_invite` (none of its own) | `{ assignmentId, organizationId, roleKey }` |
+| `SECURITY_ALERT` (payout bank details changed) | `payout_details_changed` | `{ event: "payout_details_changed", organizationId }` |
+
+The payout alert is pushed once (it also sent a second push with no title or body). Neither has a deep link.
+
+### M3. 422 from request validation: `error.details` is the list of failed fields
+
+Every 422 `validation_error` produced by the server's request validation (every route that validates its body, query
+or path, including the unknown-field refusal, and the held first branch check of K2):
+
+```json
+{ "success": false, "message": "Validation failed", "code": "validation_error",
+  "error": { "code": "validation_error", "message": "Validation failed",
+             "details": [ { "field": "name", "message": "Name is required" },
+                          { "field": "surprise", "message": "Unknown field", "code": "unknown_field" } ] },
+  "errors": [ ...the same list ], "data": { "errors": [ ...the same list ] } }
+```
+
+- `field` is the request's own path (`name`, `items[0].id`, a query or path parameter name). It is `""` when a check
+  refuses the body as a whole (K2), and `firstBranch` for any refusal inside that object (the `message` names the key).
+- `code` is optional (`unknown_field`, `photos_too_few`, `photos_too_many`).
+- **Changed:** `error.details` was `{ "errors": [...] }`; it is now the array itself. Status, `code`, `message`,
+  top-level `errors` and `data.errors` are unchanged. Read `errors` or `error.details`, not `error.details.errors`.
+- Not covered: a 422 raised by business rules keeps its own `details` object (e.g. `business_requirements_missing`:
+  `{ missing }`), and so does a model-level validation error (`{ errors }`).
+
 ## 17. Amendment A7 (2026-12-02: every plan field of `packages[]`)
 
 Server: `fix/new-370-branch-plan-fields`; spec §13 NEW-370.
@@ -1640,4 +1693,7 @@ On `POST /host/businesses`, `POST /host/branches`, `PATCH /organizations/:organi
 | 2026-12-02 | A5 L4 (§14, owner): the notification list, unread count and mark-read routes include `role: "host"` rows for active staff (NEW-339). | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L4 (§14, owner): active staff also read `role: "staff"` rows (NEW-345). | Claude Code (Sonnet 5.5), session 176 |
 | 2026-12-02 | A5 L5 (§14, owner): `refund_approved` / `refund_rejected` carry `refundRequestId` and `subscriptionId` (NEW-344). | Claude Code (Sonnet 5.5), session 176 |
+| 2026-12-02 | A6 M1 (§15): host notifications `business_verified` / `business_unverified` (event `business_updated`) (NEW-350). | Claude Code (Sonnet 5.5), Agent A |
+| 2026-12-02 | A6 M2 (§15): `team_invite` and the payout `SECURITY_ALERT` carry their metadata (NEW-351, NEW-352). | Claude Code (Sonnet 5.5), Agent A |
+| 2026-12-02 | A6 M3 (§15, R-124): `error.details` of a request-validation 422 is `[{ field, message, code? }]` (was `{ errors }`) (NEW-353). | Claude Code (Sonnet 5.5), Agent A |
 | 2026-12-02 | A7 (§17): every `packages[]` plan field reaches the plan built (NEW-370). | Claude Code (Sonnet 5.5), Agent B |

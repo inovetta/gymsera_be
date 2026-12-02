@@ -751,7 +751,7 @@ const notifyInvitee = async (ctx, user, assignment, branchIds) => {
     type: 'team_invite',
     title: `You're now ${meta.name || assignment.roleKey} at ${organizationName}`,
     message: `You have been given ${meta.name || assignment.roleKey} access to ${scopeText}.`,
-    data: { assignmentId: assignment.id, organizationId: ctx.organizationId, roleKey: assignment.roleKey },
+    metadataJson: { assignmentId: assignment.id, organizationId: ctx.organizationId, roleKey: assignment.roleKey },
   });
 
   return { organizationName, roleName: meta.name || assignment.roleKey, scopeText };

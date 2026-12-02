@@ -124,7 +124,7 @@ test('a draft save keeps what it does not send, and the submit rules still apply
 
   const tooMany = await phone().patch(`/organizations/${organizationId}/first-business`).send({ firstBranch: { imagesJson: [...PHOTOS, 'https://x.test/5.jpg', 'https://x.test/6.jpg'] } });
   expect(tooMany.status).toBe(422);
-  expect(tooMany.body.error.details.errors[0]).toMatchObject({ field: 'firstBranch', code: 'photos_too_many' });
+  expect(tooMany.body.error.details[0]).toMatchObject({ field: 'firstBranch', code: 'photos_too_many' });
   const unknown = await phone().patch(`/organizations/${organizationId}/first-business`).send({ firstBranch: { gymName: 'x' } });
   expect(unknown.status).toBe(422);
   const unknownTop = await phone().patch(`/organizations/${organizationId}/first-business`).send({ kycDocumentsJson: [] });
