@@ -4890,6 +4890,10 @@ App branch `feat/host-ops-round2` (gyms_era) `d88c986`.
 - **Not coded:** Change Plan and Renew payment amounts (waiting for Agent A's rule).
 
 
+**NEW-369, OPEN (security, owner to decide): renewing a pending membership activates it with no payment.**
+- **Read in code, not run:** `subscription.service.js#renew` with `approvedByHost` calls `applyRenewal` before its "still waiting for its first payment" check, and `applyRenewal` skips only `CANCELLED`, so `subscriptions.create` (and an approved staff `renew` request) sets a `PENDING` membership `ACTIVE`. A Branch Admin holds `subscriptions.create` directly. This gets around NEW-364 and NEW-368.
+- **Proposed:** refuse a `PENDING` membership (409) on the host path as the member path does.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

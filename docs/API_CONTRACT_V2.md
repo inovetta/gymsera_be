@@ -1773,12 +1773,12 @@ Applies when `referenceEntityId` is a membership with status `PENDING` and `paym
 |---|---|---|
 | Add Member (app, CMS; direct or by approval or staff request) | The server, at the preview total | Not applicable (server amount) |
 | Traveller subscribes, renews or upgrades (app, web) | The server (`POST /subscriptions`, `/subscriptions/:id/renew`, `/member/subscriptions/:id/upgrade`), `PENDING` | Not applicable; verifying it later is not re-priced |
-| Host Renew (app) | `subscriptions.create` makes the membership `ACTIVE`, then `POST /payments` with the plan price | **Not hit** |
+| Host Renew (app) | `subscriptions.create` makes the membership `ACTIVE` (also a `PENDING` one, spec §13 NEW-369), then `POST /payments` with the plan price | **Not hit** |
 | Choose Plan for a lapsed member (app, owner) | `POST /subscriptions/staff` creates an `ACTIVE` membership and its payment, then `POST /payments` with the plan price (a second payment, as before) | **Not hit** |
 | Choose Plan by a team member whose app does not send a request instead (not verified on a device) | Same calls, but the membership is `PENDING` | **Hit**: refused when a security or joining fee is due |
 | Record Cash Payment (app, pending membership) | `POST /payments` | **Hit** |
-| App store build (`master`), waiver box off | sends price + joining + security | Accepted |
-| App store build (`master`), waiver box on | sends the reduced total without `waiveJoiningFee` | **Refused (422)** for a new member |
+| App `master` (1.1.0+31, and builds back to 1.0.0+18), waiver box "Waive Admission Fee" off | sends price + joining + security | Accepted |
+| The same builds, waiver box on | sends the reduced total without `waiveJoiningFee` | **Refused (422)** for a new member |
 | App `feat/host-ops-round2` (`4b4758e`, NEW-380) | sends the preview total, with `waiveJoiningFee: true` when the waiver is on | Accepted |
 | CMS Record Payment (member page, Subscriptions page) | `POST /payments`, preview total (`main`: price + joining + security); no waiver offered | **Hit**, accepted |
 | CMS Payments page, app Payments tab | `POST /payments` without `referenceEntityId`; activates nothing | Not hit |
