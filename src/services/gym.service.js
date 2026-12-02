@@ -266,6 +266,9 @@ const _countActiveBranchesForTenant = async (tenantDb) => {
   return tenantDb.models.Branch.count({ where: { status: 'ACTIVE' } });
 };
 
+/** A plan number of the branch body, or undefined (the default) when blank, not a number or below `min`. */
+const _atLeast = (value, min) => (value === null || value === undefined || value === '' || !(Number(value) >= min) ? undefined : Number(value));
+
 /**
  * Creates the Branch row and its mandatory membership plan(s). No quota
  * check, no transaction/lock management — callers that already hold the
@@ -356,6 +359,13 @@ const _createBranchRecord = async (tenantDb, gym, targetListingId, data, { trans
         durationType: pkg.durationType || 'MONTHLY',
         durationValue: pkg.durationValue || 1,
         description: pkg.description || null,
+        // NEW-370: every plan field the client sends. `packages.*` has no route rule for these, so the
+        // bounds of the plan routes apply here; a value outside them takes createPlan's default.
+        joiningFee: _atLeast(pkg.joiningFee, 0),
+        securityFee: _atLeast(pkg.securityFee, 0),
+        visitLimit: _atLeast(pkg.visitLimit, 1),
+        freezeLimitDays: _atLeast(pkg.freezeLimitDays, 0),
+        isTrial: pkg.isTrial === true || pkg.isTrial === 'true',
         isPublic: pkg.isPublic !== false,
       }, { transaction });
       createdPlansCount++;
