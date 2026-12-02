@@ -33,6 +33,8 @@ register({
   validate: async (ctx, payload) => {
     const sub = await requireSubscription(ctx, payload);
     assertAtBranch(ctx.branchId, sub.branchId, 'That subscription');
+    // NEW-369: refused when asked, not only when it would run.
+    require('../subscription.service').assertNotAwaitingFirstPayment(sub);
   },
   execute: async (_ctx, payload) => {
     const subscriptionService = require('../subscription.service');

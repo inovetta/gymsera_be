@@ -1767,13 +1767,15 @@ Applies when `referenceEntityId` is a membership with status `PENDING` and `paym
 - Refusal: **403** `permission_denied`, "You do not have permission to waive the joining fee here".
 - Every other membership status (renewals) and payments without `referenceEntityId` are not checked.
 
+**Renewing a pending membership (NEW-369, R-131):** `subscriptions.create` (`POST /actions/subscriptions.create`, its approval) and approving a staff `renew` request answer **409** "This membership is still waiting for its first payment" for a `PENDING` membership, as the member's own renew does; it stays `PENDING`.
+
 ### P7. Every flow that creates a payment
 
 | Flow | How the payment is created | Pending rule |
 |---|---|---|
 | Add Member (app, CMS; direct or by approval or staff request) | The server, at the preview total | Not applicable (server amount) |
 | Traveller subscribes, renews or upgrades (app, web) | The server (`POST /subscriptions`, `/subscriptions/:id/renew`, `/member/subscriptions/:id/upgrade`), `PENDING` | Not applicable; verifying it later is not re-priced |
-| Host Renew (app) | `subscriptions.create` makes the membership `ACTIVE` (also a `PENDING` one, spec §13 NEW-369), then `POST /payments` with the plan price | **Not hit** |
+| Host Renew (app) | `subscriptions.create` makes the membership `ACTIVE` (a `PENDING` one is refused with 409, NEW-369), then `POST /payments` with the plan price | **Not hit** |
 | Choose Plan for a lapsed member (app, owner) | `POST /subscriptions/staff` creates an `ACTIVE` membership and its payment, then `POST /payments` with the plan price (a second payment, as before) | **Not hit** |
 | Choose Plan by a team member whose app does not send a request instead (not verified on a device) | Same calls, but the membership is `PENDING` | **Hit**: refused when a security or joining fee is due |
 | Record Cash Payment (app, pending membership) | `POST /payments` | **Hit** |

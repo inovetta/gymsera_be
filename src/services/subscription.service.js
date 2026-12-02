@@ -645,6 +645,13 @@ const applyRenewal = async (models, subscriptionId, planId, customStartDate = nu
   return { subscription: await sub.reload(), qrCode: newQr };
 };
 
+/** A membership that never had its first payment cannot be renewed, by the member or by staff. */
+const assertNotAwaitingFirstPayment = (subscription) => {
+  if (subscription.status === SubscriptionStatus.PENDING) {
+    throw createError('This membership is still waiting for its first payment', 409);
+  }
+};
+
 // ── POST /subscriptions/:id/renew ─────────────────────────────────────────────
 // Member path (NEW-40): records a PENDING renewal payment at the server price;
 // the extension applies only when that payment is verified. `approvedByHost`
@@ -684,13 +691,13 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
     throw createError('The associated membership plan is no longer available', 409);
   }
 
+  // NEW-369: before the host path too, or a renewal would activate a membership nobody has paid for.
+  assertNotAwaitingFirstPayment(sub);
+
   if (approvedByHost) {
     return applyRenewal(models, sub.id, plan.id, customStartDate);
   }
 
-  if (sub.status === SubscriptionStatus.PENDING) {
-    throw createError('This membership is still waiting for its first payment', 409);
-  }
   const openPayment = await Payment.findOne({
     where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES },
   });
@@ -1288,6 +1295,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
 };
 
 module.exports = {
+  assertNotAwaitingFirstPayment,
   subscribe, listMySubscriptions, freeze, unfreeze, cancel, previewCancel, renew, changePlan,
   listForStaff, getForStaff, previewSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
