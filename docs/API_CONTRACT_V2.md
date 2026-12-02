@@ -1701,6 +1701,10 @@ Preview and manual/payment results add these server-computed fields (existing fi
 
 `POST /payments/:paymentId/action` accepts optional `startDate` in `YYYY-MM-DD` form only with `action: "verify"` for a traveller-created pending `MEMBERSHIP`. It must be from today through 30 calendar days ahead, inclusive, measured in the membership branch timezone. The server recomputes `endDate` from the plan. Supplying it requires grantable `subscriptions.set_start_date`, on by default only for OWNER and ORG_ADMIN; otherwise 403 `permission_denied`. The normal subscription activation writes the dates and QR, synchronizes `UserGymMembership`, triggers device reconciliation, and records audit action `subscriptions.set_start_date`.
 
+### N3. Staff member photo (NEW-357)
+
+`POST /host/branches/:branchId/members/:memberUserId/photo` accepts one sanitized JPEG, PNG or WebP in multipart field `image`, with the shared 10 MB image limit. The target must have a subscription at that branch and the caller needs branch permission `members.update`. It replaces `User.profileImageUrl`, removes the prior managed object when possible, and audits `members.photo.update` without storing image bytes or URLs in the audit. Staff member lists/details, subscription list/detail rows, member lookup, dashboard/check-in rows and attendance list rows expose `profileImageUrl` in their existing user/member object.
+
 ## 9. Change log
 
 | Date | Change | By |
@@ -1733,3 +1737,4 @@ Preview and manual/payment results add these server-computed fields (existing fi
 | 2026-12-02 | A7 (§17): every `packages[]` plan field reaches the plan built (NEW-370). | Claude Code (Sonnet 5.5), Agent B |
 | 2026-12-02 | A9 N1 (§18): one-time joining fee on manual enrollment; permissioned waiver, reduced payment/invoice/revenue and audit (NEW-355, R-125). | Codex (GPT-5), Agent A |
 | 2026-12-02 | A9 N2 (§18): permissioned branch-local traveller start date on payment approval (NEW-356, R-126). | Codex (GPT-5), Agent A |
+| 2026-12-02 | A9 N3 (§18): branch-scoped, sanitized and audited staff member-photo replacement plus photo response surfaces (NEW-357). | Codex (GPT-5), Agent A |

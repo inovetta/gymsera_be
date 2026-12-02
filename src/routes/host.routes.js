@@ -254,6 +254,17 @@ router.get('/branches/:branchId/dashboard', authenticate, tenantContext, authori
 router.get('/branches/:branchId/members/lookup', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.view'), hostController.lookupBranchMember);
 router.post('/branches/:branchId/members', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.create'), validate.strict(subscriptionsValidators.manualJoiningFeeFields, { allow: ['email', 'fullName', 'phone', 'planId', 'startDate', 'notes', 'paymentMethod', 'waiveJoiningFee'] }), hostController.createBranchMember);
 router.get('/branches/:branchId/members', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.view'), hostController.getBranchMembers);
+router.post(
+  '/branches/:branchId/members/:memberUserId/photo',
+  authenticate,
+  tenantContext,
+  authorize('GYM_HOST', 'BRANCH_MANAGER'),
+  can('members.update'),
+  upload.image('image'),
+  upload.handleMulterError,
+  validate.allowBody([]),
+  hostController.updateBranchMemberPhoto
+);
 router.get('/branches/:branchId/checkins', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('checkins.view'), hostController.getBranchCheckins);
 router.get('/branches/:branchId/announcements', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('announcements.view'), hostController.getBranchAnnouncements);
 router.post('/branches/:branchId/announcements', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('announcements.create'), validate.allowBody(['message', 'status', 'tag', 'title']), hostController.createBranchAnnouncement);

@@ -4726,6 +4726,12 @@ Branch `feat/host-ops-round2` from `origin/main` `4b8375d`. Contract amendment A
 - **Fix:** payment action verify accepts an ISO calendar date only for a traveller-created pending membership, inclusive branch-local range today through day 30. It validates before any payment mutation, recomputes end date, and requires new grantable `subscriptions.set_start_date` (DIRECT OWNER/ORG_ADMIN, off for all others). Missing grant is 403 `permission_denied`; audit records actor and chosen date.
 - **Regression / result:** `tests/regression/new-356-approval-start-date.test.js` (5): future full sync/audit, today, yesterday rejected atomically, day 31 rejected atomically, manager without grant rejected atomically. Old code rejects the unknown body field, so 5 / 5 fail; new 5 / 5. Focused activation/date/RBAC compatibility: 8 files, 94 / 94.
 
+**NEW-357, FIXED: member photos were absent from subscription/attendance responses and there was no branch-scoped audited replacement route.**
+- **Issue / root cause:** member list and member detail already selected `User.profileImageUrl`, as did the QR scan and host branch check-in list. `subscription.service.js#listForStaff/getForStaff`, the generic attendance list/today/range/history functions, dashboard `recentCheckins`, and host member lookup omitted it. The existing `/users/:id/profile-image` route used literal roles and had no `members.update` gate or domain audit.
+- **Pattern reused:** the platform `User.profileImageUrl`, shared `upload.image('image')` sanitizer/10 MB limit, `storage.service`, branch permission middleware and `audit.service`.
+- **Fix:** the missing list/detail payloads batch-enrich their existing user object. New `POST /host/branches/:branchId/members/:memberUserId/photo` requires a membership at that branch plus `members.update`, sanitizes and stores one image, replaces the URL, removes the prior managed object where possible, and audits boolean before/after photo presence (never image bytes or URL).
+- **Regression / result:** `tests/regression/new-357-member-photo.test.js` (2): all named surfaces and replacement/storage/audit. Old code: 2 / 2 red; new 2 / 2. Focused subscription/attendance/upload/branch compatibility: 7 files, 97 / 97.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

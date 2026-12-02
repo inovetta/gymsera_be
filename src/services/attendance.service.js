@@ -2,6 +2,19 @@ const { Op } = require('sequelize');
 const { createError, buildPagination } = require('../utils/response.utils');
 const { SubscriptionStatus } = require('../constants/subscription-status');
 
+const _withUsers = async (rows) => {
+  const userIds = [...new Set(rows.map((row) => row.userId).filter(Boolean))];
+  if (!userIds.length) return rows.map((row) => ({ ...row.toJSON(), user: null }));
+  const { User } = require('../models/platform');
+  const users = await User.findAll({
+    where: { id: { [Op.in]: userIds } },
+    attributes: ['id', 'fullName', 'email', 'phone', 'profileImageUrl'],
+    raw: true,
+  });
+  const byId = new Map(users.map((user) => [user.id, user]));
+  return rows.map((row) => ({ ...row.toJSON(), user: byId.get(row.userId) || null }));
+};
+
 // ── Shared: validate subscription + decrement visit count ────────────────────
 const _validateSubscription = async (models, subscription) => {
   if (!subscription) throw createError('Subscription not found', 404);
@@ -225,7 +238,7 @@ const list = async (tenantDb, { branchId, branchIds, date, userId, page, limit, 
     offset,
   });
 
-  return { logs: rows, pagination: buildPagination(count, page, limit) };
+  return { logs: await _withUsers(rows), pagination: buildPagination(count, page, limit) };
 };
 
 // ── POST /attendance/device-notify — biometric device push ────────────────────
@@ -350,7 +363,7 @@ const today = async (tenantDb, { branchId, branchIds, page, limit, offset }) => 
     offset,
   });
 
-  return { logs: rows, pagination: buildPagination(count, page, limit) };
+  return { logs: await _withUsers(rows), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /attendance/range ─────────────────────────────────────────────────────
@@ -375,7 +388,7 @@ const range = async (tenantDb, { from, to, branchId, branchIds, userId, page, li
     offset,
   });
 
-  return { logs: rows, pagination: buildPagination(count, page, limit) };
+  return { logs: await _withUsers(rows), pagination: buildPagination(count, page, limit) };
 };
 
 const memberHistory = async (tenantDb, userId, { branchId, branchIds, page, limit, offset }) => {
@@ -391,7 +404,7 @@ const memberHistory = async (tenantDb, userId, { branchId, branchIds, page, limi
     offset,
   });
 
-  return { logs: rows, pagination: buildPagination(count, page, limit) };
+  return { logs: await _withUsers(rows), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /attendance/report/:period ─────────────────────────────────────────────

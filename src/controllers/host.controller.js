@@ -1125,6 +1125,7 @@ const getBranchDashboard = async (req, res, next) => {
         recentCheckins.push({
           id: log.id,
           name: u ? u.fullName : null, // NEW-188: the app shows a dash, never an invented name
+          profileImageUrl: u ? u.profileImageUrl : null,
           time: log.checkInAt,
           passType: planNames.get(log.id),
           status: 'ACTIVE'
@@ -1302,6 +1303,46 @@ const getBranchCheckins = async (req, res, next) => {
       logs: logsList,
       pagination: buildPagination(count, page, limit)
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const updateBranchMemberPhoto = async (req, res, next) => {
+  try {
+    const { branchId, memberUserId } = req.params;
+    if (!req.file) throw createError('Image file is required', 422, 'image_required');
+
+    const { Branch, MemberSubscription } = req.tenantDb.models;
+    const [branch, membership, user] = await Promise.all([
+      Branch.findOne({ where: { id: branchId, status: 'ACTIVE' }, attributes: ['id'] }),
+      MemberSubscription.findOne({ where: { branchId, userId: memberUserId }, attributes: ['id'] }),
+      User.findByPk(memberUserId, { attributes: ['id', 'profileImageUrl'] }),
+    ]);
+    if (!branch || !membership || !user) throw createError('Member not found', 404);
+
+    const previousUrl = user.profileImageUrl || null;
+    const profileImageUrl = await storageService.uploadImage(
+      req.file.buffer,
+      req.file.mimetype,
+      'profiles',
+      memberUserId
+    );
+    await user.update({ profileImageUrl });
+    if (previousUrl && previousUrl !== profileImageUrl) {
+      await storageService.deleteImage(previousUrl).catch(() => {});
+    }
+    await require('../services/audit.service').record(
+      { tenantDb: req.tenantDb, userId: req.user.id || req.user.sub, roleKey: req.user.role, branchId, req },
+      {
+        action: 'members.photo.update',
+        targetType: 'User',
+        targetId: memberUserId,
+        before: { hadPhoto: Boolean(previousUrl) },
+        after: { hadPhoto: true },
+      }
+    );
+    return sendSuccess(res, { profileImageUrl }, 'Member photo updated');
   } catch (err) {
     next(err);
   }
@@ -1485,6 +1526,7 @@ const lookupBranchMember = async (req, res, next) => {
           fullName: user.fullName,
           email: user.email,
           phone: user.phone || null,
+          profileImageUrl: user.profileImageUrl || null,
           status: subscription.status,
         },
         subscriptions,
@@ -1499,6 +1541,7 @@ const lookupBranchMember = async (req, res, next) => {
         fullName: user.fullName,
         email: user.email,
         phone: user.phone || null,
+        profileImageUrl: user.profileImageUrl || null,
       },
       subscriptions,
     });
@@ -1657,6 +1700,7 @@ module.exports = {
   getBranchDashboard,
   getBranchMembers,
   getBranchCheckins,
+  updateBranchMemberPhoto,
   getBranchAnnouncements,
   createBranchAnnouncement,
   deleteBranchAnnouncement,

@@ -812,7 +812,8 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   // API-08: the row enrichment and the latest-payment lookup do not depend on
   // each other (reads only), so they run together.
   const subIds = rows.map((r) => r.id);
-  const [enrichedSubs, payments] = await Promise.all([
+  const userIds = [...new Set(rows.map((r) => r.userId).filter(Boolean))];
+  const [enrichedSubs, payments, users] = await Promise.all([
     enrichAuditDetails(tenantDb, rows),
     subIds.length
       ? Payment.findAll({
@@ -825,6 +826,13 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
         raw: true,
       })
       : [],
+    userIds.length
+      ? require('../models/platform').User.findAll({
+        where: { id: { [Op.in]: userIds } },
+        attributes: ['id', 'fullName', 'email', 'phone', 'profileImageUrl'],
+        raw: true,
+      })
+      : [],
   ]);
 
   // Keep only the latest payment per subscription
@@ -833,8 +841,10 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     if (!paymentMap[p.referenceEntityId]) paymentMap[p.referenceEntityId] = p;
   }
 
+  const userMap = new Map(users.map((u) => [u.id, u]));
   const subscriptions = enrichedSubs.map((s) => ({
     ...s,
+    user: userMap.get(s.userId) || null,
     latestPayment: paymentMap[s.id] || null,
   }));
 
@@ -859,6 +869,10 @@ const getForStaff = async (tenantDb, subscriptionId) => {
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enrichedSub] = await enrichAuditDetails(tenantDb, [sub]);
+  const user = await require('../models/platform').User.findByPk(sub.userId, {
+    attributes: ['id', 'fullName', 'email', 'phone', 'profileImageUrl'],
+    raw: true,
+  });
 
   const payments = await Payment.findAll({
     where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP' },
@@ -872,7 +886,11 @@ const getForStaff = async (tenantDb, subscriptionId) => {
   });
   const [enrichedInvoice] = invoice ? await enrichAuditDetails(tenantDb, [invoice]) : [null];
 
-  return { subscription: enrichedSub, payments: enrichedPayments, invoice: enrichedInvoice };
+  return {
+    subscription: { ...enrichedSub, user: user || null },
+    payments: enrichedPayments,
+    invoice: enrichedInvoice,
+  };
 };
 
 // ── Preview: dry-run date + price calculation without DB commit ───────────────
