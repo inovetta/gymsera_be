@@ -4584,14 +4584,19 @@ for this work: refund rules and money logic unchanged.
 - **Fix:** `GET /subscriptions/:id/cancel-preview` (`subscription.service#previewCancel`), read-only. Swagger entry.
 - **Regression test:** `tests/regression/new-338-cancel-preview.test.js` (7). On the old code 6 red; the "someone else's is 404" case passes on both because the route did not exist.
 
-**NEW-339, FOUND, NOT FIXED (owner 2026-12-02: fix only if the list filter is enough; it is not): staff do not see host notifications in their in-app list.**
-- **Issue:** a really invited manager or front desk (`POST /team/invites`) has account role `MEMBER`, the same as a traveller, so `GET /notifications` lists only their `role: 'traveler'` rows. `role: 'host'` rows written for them (`approval_request`, NEW-336) are stored and pushed but not listed. Proven with a temporary test 2026-12-02: stored `host` + `traveler:team_invite`, listed `traveler:team_invite` only, for MANAGER and DESK.
-- **Correction:** the first note here said `BRANCH_MANAGER` accounts. The test personas carry that account role; the invite path does not (`team.service.js:263-270` creates `MEMBER`).
-- **Root cause:** `notifications.service.js` `mapRole(account role)` (`:8-15`); staff membership lives in the tenant `role_assignments`, not in the account role.
-- **Why the list filter alone is not enough:** (1) the account role cannot tell staff from a traveller, so the filter must also look up staff membership (platform `UserOrgIndex`, kept by `membershipService.syncUserOrgIndex`); (2) the same role filter is applied by `getUnreadCount`, `markAsRead` and `markAllAsRead`, and `context.controller.js` uses `getUnreadCount`: changing the list only would show rows that are not counted and answer 404 when marked read.
-- **Proposed (not built):** one helper in `notifications.service.js` returning the roles a user may read (the mapped account role, plus `host` when `UserOrgIndex` has an active row for the user), used by those four functions. No change to how notifications are saved, no migration.
+**NEW-339, FIXED (owner 2026-12-02): staff did not see host notifications in their in-app list.**
+- **Issue:** a really invited manager or front desk (`POST /team/invites`) has account role `MEMBER`, the same as a traveller, so `GET /notifications`, the unread count and both mark-read routes covered only their `role: 'traveler'` rows. `role: 'host'` rows written for them (`approval_request`, NEW-336) were stored and pushed but not listed.
+- **Root cause:** `notifications.service.js` filtered on `mapRole(account role)` in `listNotifications`, `getUnreadCount`, `markAsRead` and `markAllAsRead`; staff membership lives in `role_assignments`, not in the account role (`team.service.js:263-270` creates `MEMBER`).
+- **Pattern reused:** `membershipService.listUserTenants(userId, { activeOnly: true })` (platform `UserOrgIndex`), as `hasPortalAccess` does (NEW-43).
+- **Fix:** one helper `readableRoles(userId, accountRole)`: the mapped account role, plus `host` for active staff; used by the four functions (and so by `/me` bootstrap's unread count). How notifications are saved is unchanged; no migration; the routes take no role query parameter, before or after.
+- **Limits:** `UserOrgIndex` follows assignment writes, not `validUntil` passing, so a time-limited assignment that has run out still reads its own old `host` rows (no new ones: recipients are resolved with the dates). Removed and suspended staff do not.
+- **Regression test:** `tests/regression/new-339-staff-host-notifications.test.js` (7: owner, invited manager, invited front desk, traveller, removed staff, traveller who becomes staff, NEW-336 end to end). On the old code 5 red; the owner and traveller cases are guards and pass on both.
+
+**NEW-340, FOUND, NOT FIXED (owner's call): the same invited staff do not see `role: 'staff'` rows.** `payment.service.js` writes `staff_action_approved` / `staff_action_rejected` with `role: 'staff'` (`:626`, `:748` on `c72c81b`); only a `BRANCH_MANAGER` account maps to `staff`. The NEW-339 helper adds `host` only. Found by reading the code, not run.
 
 **Test runs for NEW-336 to NEW-338 (2026-12-02, local Docker MySQL 5.7 on 3308).** Related suites on the final code: 60 files; 56 passed in the first run, the other 4 failed only because `TENANT_DB_ADMIN_USER` / `TENANT_DB_ADMIN_PASS` were not set and passed 27 / 27 once set. **Full suite on `57bf8b6`: NOT DONE.** The run is void: the disk filled up (`ENOSPC`, 189 MB left), 317 of 413 files failed and Docker Desktop could not start afterwards. Those results say nothing about the code.
+
+**Test run for NEW-339 (2026-12-02).** Related files only, on `gymsera-test-mysql57` (3308): notifications, subscriptions, refunds, NEW-336 to NEW-339, realtime, approvals and the source guards: 39 / 39 files, 255 / 255 tests. The full suite was not run (owner: CI runs it on the PR). Test database repair (owner GO): the disk-full run left `gymsera_test_tenant_2/invoices.ibd` without a table; `DROP DATABASE` failed on it (errno 39), so that one file was removed in the container and the database dropped.
 
 ## 14. Remaining risks and open decisions
 
