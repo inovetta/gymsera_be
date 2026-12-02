@@ -24,6 +24,8 @@ next agent won't know it.
 | Issue in progress | (none) |
 | Step within issue | (none) |
 
+**CMS rounds 2 and 2b, Agent C (owner, 2026-12-02), `DONE`, pushed, no PR.** CMS `feat/host-ops-round2` `ee3c5c4` (NEW-405 to NEW-409, aligned with contract A9, spec §13). No contract amendment and no R number from Agent C. No expense screen (owner: skip). **Next:** Agent C checks Agent A's round 2b for changes to the CMS calls (403 on a waiver without permission, payment amount checks) and adds the error messages, when the owner says Agent A has reported. **Owner:** deploy the server before the CMS.
+
 **CMS round 1, Agent C (owner, 2026-12-02), `DONE`.** NEW-400 to NEW-404 (spec §13; NEW-404 is the old finding NEW-247). CMS `fix/host-ops-round1`; server `fix/new-247-member-list-verified` (worktree `../gymsera_be_verified`), which also holds these docs. **Owner next:** open both PRs, merge and deploy the server first (no migration, no setting), then the CMS. Agent A's A6 M3 (`error.details` becomes the list) was uncommitted when the CMS was written; the CMS reads both shapes. **Stopped after round 1.**
 
 **Agent B host ops round 2, app (2026-12-02), `DONE`.** NEW-375 to NEW-379 (spec §13), app branch `feat/host-ops-round2` (`24621fc`), pushed, no PR. No contract amendment (uses A9). **Owner next:** merge and deploy the server branch first, then the app; try on a device; decide the two open server points under spec §13 NEW-375 to 379. **Stopped after round 2.**
@@ -1052,3 +1054,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 178 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 1: plan fields, verified badge banner, field names on 422 | NEW-370 to NEW-374; app and server branches pushed | task complete | yes |
 | 179 (Agent A) | 2026-12-02 | Codex (GPT-5) | Host ops round 2: joining fee, traveller start date, member photo, recurring expenses, NEW-354, read-only plan audit | NEW-354 to NEW-359 complete; branch pushed, no PR | task complete | yes |
 | 180 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2, app: joining fee, start date, member photo, expense edit, draft review | NEW-375 to NEW-379; app branch and docs pushed | task complete | yes |
+| C2 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 2 | NEW-405 to NEW-409 | task complete | yes |
