@@ -18,19 +18,18 @@ next agent won't know it.
 | Field | Value |
 |---|---|
 | Last updated | 2026-12-02 (Agent A host ops round 2c complete) |
-| Updated by | Claude Code (Sonnet 5.5), session 182 (Agent A) |
+| Updated by | Claude Code (Sonnet 5.5), session 184 (Agent A) |
 | Current prompt | **Agent A, host ops round 2c (owner, 2026-12-02):** amount rule on pending memberships, cross-branch access, attendance contact details, contract. Server branch `feat/host-ops-round2`. |
 | Prompt status | `DONE` (round 2c; push branch, no PR) |
 | Issue in progress | (none) |
 | Step within issue | (none) |
 
-<<<<<<< HEAD
-**Agent A host ops round 2c (2026-12-02), DONE.** NEW-364 (amount on pending memberships), NEW-365 (cross-branch), NEW-366 (`POST /subscriptions/staff` had no permission check), NEW-367 (attendance email / phone), NEW-368 (activate needs `payments.verify`); R-127 to R-130; contract A10 P6-P10. No migration, no new env variable. Full suite not run (CI). **Next action:** **Agent B (app)** (`4b4758e` already sends the waiver, NEW-380): hide Activate without `payments.verify`; show the 403 message and `amount_below_expected`; `change_plan_screen.dart` still records `plan.price` (contract A10 P7). **Agent C (CMS):** hide Activate without `payments.verify`; show the 403 message. **Owner:** ship the app `feat/host-ops-round2` build with the server deploy (the store build's waiver on Record Cash Payment is refused by the new server); open the PR.
-=======
+**Agent A host ops round 2c (2026-12-02), DONE.** NEW-364 (amount on pending memberships), NEW-365 (cross-branch), NEW-366 (`POST /subscriptions/staff` had no permission check), NEW-367 (attendance email / phone), NEW-368 (activate needs `payments.verify`); R-127 to R-130; contract A10 P6-P10. No migration, no new env variable. Full suite not run (CI). **Next action:** **Agent B (app)** (`4b4758e` sends the waiver, NEW-380; `d88c986` gates Activate, NEW-384): show `amount_below_expected`; `change_plan_screen.dart` still records `plan.price` (contract A10 P7). **Agent C (CMS):** hide Activate without `payments.verify`; show the 403 message. **Owner:** ship the app `feat/host-ops-round2` build with the server deploy (the store build's waiver on Record Cash Payment is refused by the new server); open the PR.
+
 **Agent B, app (2026-12-02), `DONE`.** NEW-384 (spec §13): Activate (No Payment) needs `payments.verify`; app `d88c986`, pushed, no PR. **Next for app:** Change Plan and Renew wait for Agent A's final amount rule.
 
 **Agent B host ops round 2b, app (2026-12-02), `DONE`.** NEW-380 to NEW-383 (spec §13), app `feat/host-ops-round2` `4b4758e`, pushed, no PR. No contract amendment. **Owner next:** merge and deploy the server first, then the app; try on a device. **Next for app (when asked):** round 2c rule "a lower amount on a pending membership is refused unless waived" is **not** coded; check `change_plan_screen.dart` and `renew_subscription_screen.dart`, which record `plan.price`.
->>>>>>> origin/feat/host-ops-round2
+
 
 **Agent A host ops round 2b (2026-12-02), DONE.** NEW-360 `e4c1fed` (waiver bypass), NEW-361 `45e6bc6` (round 2 had left the SEC-06 guard red), NEW-362 `0b70a1c` (NOT REPRODUCED), NEW-363 (attendance fields); NEW-364 (payment amount) and NEW-365 (cross-branch actions) are OPEN, spec §13. Contract A10 (§19). No migration, no new env variable. Full suite not run (CI). **Next action:** **Owner:** decide NEW-364 and NEW-365 and the two points under NEW-363; open the PR. **Agent C:** read contract A10; the CMS needs no new call.
 
@@ -1066,9 +1065,6 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 180 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2, app: joining fee, start date, member photo, expense edit, draft review | NEW-375 to NEW-379; app branch and docs pushed | task complete | yes |
 | C2 | 2026-12-02 | Claude Code (Sonnet 5.5), Agent C | CMS round 2 | NEW-405 to NEW-409 | task complete | yes |
 | 181 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2b: staff-request waiver, payment amount, contract, attendance fields | NEW-360, NEW-361, NEW-363 fixed; NEW-362 not reproduced; NEW-364, NEW-365 open; branch pushed, no PR | task complete | yes |
-<<<<<<< HEAD
-| 182 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2c: pending-payment amount, cross-branch access, attendance contact details, activate permission | NEW-364 to NEW-368 fixed; branch pushed, no PR | task complete | yes |
-=======
 | 182 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2b, app: waiver on payments and requests, attendance endpoints, photo route | NEW-380 to NEW-383; app branch and docs pushed | task complete | yes |
 | 183 (Agent B) | 2026-12-02 | Claude Code (Sonnet 5.5) | App: Activate (No Payment) gated by payments.verify | NEW-384; app branch and docs pushed | task complete | yes |
->>>>>>> origin/feat/host-ops-round2
+| 184 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Host ops round 2c: pending-payment amount, cross-branch access, attendance contact details, activate permission | NEW-364 to NEW-368 fixed; branch pushed, no PR | task complete | yes |

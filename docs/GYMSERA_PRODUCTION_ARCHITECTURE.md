@@ -4829,7 +4829,6 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 
 **Round 2b related tests (local MySQL 5.7):** 94 files, 1292 / 1296; the 4 are `new-336` (`JWT_SECRET is not set` in this shell, the same on `origin/main`), 4 / 4 with a throwaway secret. Full suite not run (CI).
 
-<<<<<<< HEAD
 **NEW-364, FIXED (round 2c, R-127): `POST /payments` could activate a pending membership for any amount.**
 - **Root cause:** `payment.service.js#recordPayment` stored `data.amount` unchecked.
 - **Pattern reused:** `subscription.service.js#priceFirstPayment` (the preview's function), the NEW-355 waiver permission, invoice discount and audit.
@@ -4860,7 +4859,7 @@ Branch `feat/host-ops-round2`. Contract amendment A10. No migration and no new s
 - **Root cause:** `subscriptions.controller.js#activateSubscription` asked for `subscriptions.activate` (not in the catalogue) or `subscriptions.view`.
 - **Fix:** `payments.verify` at the membership's branch; with view only, 403 `permission_denied`; neither, 404. Audited as `subscriptions.activate_without_payment`.
 - **Regression / result:** `tests/regression/new-368-activate-without-payment.test.js` (6): 5 red before, 6 / 6 after.
-=======
+
 ### NEW-380 to NEW-383: host operations round 2b, app (Agent B, 2026-12-02)
 
 App branch `feat/host-ops-round2` (gyms_era) `4b4758e`, against contract A10 (§19). No contract change.
@@ -4889,7 +4888,7 @@ App branch `feat/host-ops-round2` (gyms_era) `d88c986`.
 - **Fix:** the button needs `payments.verify` at the membership's branch (`branchGrantProvider`); a 403 `permission_denied` (or `forbidden`) shows "You do not have permission to activate a membership without payment here." Another 403 code keeps the usual text. It is the app's only Activate button.
 - **Regression / result:** `new_384_activate_permission_test.dart` (5): 3 red on `4b4758e`, 2 guards green; 68 related tests pass. Coded from the owner prompt: the server change was not yet on the branch when this was written. Not run against a server or device.
 - **Not coded:** Change Plan and Renew payment amounts (waiting for Agent A's rule).
->>>>>>> origin/feat/host-ops-round2
+
 
 ## 14. Remaining risks and open decisions
 
