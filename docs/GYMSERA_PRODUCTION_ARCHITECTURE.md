@@ -4970,6 +4970,18 @@ CMS branch `feat/my-committee` (gymsera_cms) from `origin/main` `09c42b0`. A new
  - **Open for the server (Agent A), seen while reading `committee.service.js`, not tested:** (1) `POST .../payments` has no idempotency protection, so a retry after a lost response can record a partial payment twice; (2) future `paidDate` / `receivedDate` and `participants: 1` are accepted.
  - **Not done in the CMS:** the `committee_updated` socket event is not listened to (the page reloads after its own changes only).
 
+### NEW-430 to NEW-436: My Committee, app (Agent B, 2026-12-03; contract A11)
+
+App branch `feat/my-committee` (gyms_era) from `origin/master` `3d27a75`. A new feature (owner), so there is no old defect to root-cause. Server and CMS are live (owner). **Checked against A11, the server code on `origin/main` `88a8e8a` and the CMS `0df2ea5`; never run against a running server or on a device.**
+
+- **Pattern reused:** `dioClientProvider` and `ErrorInterceptor`, `myContextProvider` (`/me/context` `orgPermissions`), `formatMoney`, `ErrorStateView` / `EmptyStateView`, `HostAppDrawer`, the host banner and `NotificationRouteResolver`.
+- **NEW-431 to NEW-434** `2cd38d1` (`lib/features/committee/`): list (progress, next due, net position, status, empty state, "Show archived"); add / edit form (A11 body, expected payout follows amount x participants, edit sends only changes, schedule closed once a payment exists, 409 names the fields); detail (six summary cards, paid / partly paid / due soon = today or tomorrow / overdue); record, edit, remove payment; record or change payout (`POST .../payout`); archive. One request per submit and the sheet cannot be dismissed while it is in flight; every `error.details` item shows under its input; with no answer the sheet says it may still have been saved. Amounts in minor units; "today" in the committee's IANA zone (`timezone` is now a direct dependency).
+- **NEW-430** `97e63e3`: "My Committee" in the host drawer and routes `/host/committees[/:committeeId]`, only with `committee.manage` organization-wide; otherwise "no access" and no committee call. Every committee call sends `X-Organization-Id`.
+- **NEW-435** `fbb95ce`: `committee_due_soon` / `committee_due_today` show the in-app banner and open `/host/committees/<id>`; screens re-read on socket `committee_updated`, on reconnect and on those notifications.
+- **NEW-436** `1e440cd`: a source scan fails if any file outside the feature and its wiring mentions committees.
+- **Tests:** `test/regression/new_430` to `new_436`; related existing suites with them 271 / 271 (before the last three committee tests; those files then 18 / 18). On `origin/master`: `new_431`, `432`, `433`, `434` and the `435` refresh file do not compile (no feature); `new_430` 3 fail / 3 pass (the "hidden" cases); `new_435` notifications fail; `new_436` passes (a guard). Full suite not run (CI).
+- **Open:** a non-owner granted `committee.manage` who works only in the Team Workspace has no entry (the entry is in the host drawer; reminders go to the owner only). `POST .../payments` still has no idempotency protection (server).
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
