@@ -1695,6 +1695,41 @@ const MIGRATIONS = [
       return null;
     },
   },
+  {
+    version: 34,
+    name: '034_membership_ledger_rules',
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const qi = sequelize.getQueryInterface();
+      const ensureCol = async (table, name, ddl) => {
+        const cols = await qi.describeTable(table).catch(() => ({}));
+        if (cols && !cols[name]) await sequelize.query(`ALTER TABLE \`${table}\` ADD COLUMN ${ddl}`);
+      };
+      await ensureCol('member_subscriptions', 'activated_at', '`activated_at` DATETIME NULL');
+      await ensureCol('member_subscriptions', 'new_member_request', '`new_member_request` TINYINT(1) NOT NULL DEFAULT 0');
+      await sequelize.query('ALTER TABLE `member_subscriptions` ADD INDEX `member_subscriptions_activated_branch_user` (`branch_id`, `user_id`, `activated_at`)').catch(() => {});
+      await ensureCol('payments', 'collected_by', '`collected_by` CHAR(36) NULL');
+      await ensureCol('payments', 'source', "`source` ENUM('STAFF','PROVIDER') NOT NULL DEFAULT 'STAFF'");
+      await ensureCol('payments', 'provider', '`provider` VARCHAR(50) NULL');
+      await ensureCol('payments', 'provider_reference', '`provider_reference` VARCHAR(200) NULL');
+      await ensureCol('payments', 'provider_status', '`provider_status` VARCHAR(40) NULL');
+      await sequelize.query('ALTER TABLE `payments` ADD UNIQUE INDEX `payments_provider_reference_unique` (`provider`, `provider_reference`)').catch(() => {});
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS \`payment_provider_events\` (
+        \`id\` CHAR(36) NOT NULL, \`provider\` VARCHAR(50) NOT NULL, \`provider_event_id\` VARCHAR(200) NOT NULL,
+        \`payment_id\` CHAR(36) NULL, \`status\` VARCHAR(40) NOT NULL, \`payload_hash\` VARCHAR(128) NULL,
+        \`received_at\` DATETIME NOT NULL, \`outcome\` VARCHAR(40) NOT NULL DEFAULT 'RECORDED',
+        \`created_at\` DATETIME NOT NULL, \`updated_at\` DATETIME NOT NULL, PRIMARY KEY (\`id\`),
+        UNIQUE KEY \`payment_provider_events_provider_event_unique\` (\`provider\`, \`provider_event_id\`),
+        KEY \`payment_provider_events_payment_idx\` (\`payment_id\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      // Conservative historical activation: only ACTIVE/EXPIRED, or a completed payment.
+      await sequelize.query(`UPDATE member_subscriptions ms
+        LEFT JOIN payments p ON p.reference_entity_id = ms.id AND p.payment_for = 'MEMBERSHIP' AND p.status = 'COMPLETED'
+        SET ms.activated_at = COALESCE(ms.activated_at, p.verified_at, p.paid_at, ms.updated_at, ms.created_at)
+        WHERE ms.activated_at IS NULL AND (ms.status IN ('ACTIVE','EXPIRED') OR p.id IS NOT NULL)`);
+      return null;
+    },
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

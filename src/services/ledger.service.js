@@ -25,7 +25,7 @@ const auditService = require('./audit.service');
 // Statuses that represent money genuinely in play for the day — everything a
 // reconciler needs to see. FAILED/REFUNDED payments are excluded from every
 // ledger total; they never represented a real collection.
-const LIVE_STATUSES = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED, PaymentStatus.COMPLETED];
+const LIVE_STATUSES = [PaymentStatus.STAFF_COLLECTED, PaymentStatus.COMPLETED];
 // Physically collected — cash in hand or a transfer confirmed, whether or not the
 // tenant has given it final sign-off yet.
 const COLLECTED_STATUSES = [PaymentStatus.STAFF_COLLECTED, PaymentStatus.COMPLETED];
@@ -166,15 +166,14 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate) => {
 
   const rows = await Payment.findAll({
     where,
-    attributes: ['id', 'userId', 'amount', 'method', 'status', 'businessDate', 'staffCollectedBy', 'createdBy', 'paidAt', 'referenceEntityId', 'shift'],
+    attributes: ['id', 'userId', 'amount', 'method', 'status', 'businessDate', 'staffCollectedBy', 'collectedBy', 'createdBy', 'paidAt', 'collectedAt', 'verifiedAt', 'verifiedBy', 'source', 'provider', 'providerReference', 'providerStatus', 'referenceEntityId', 'shift'],
     order: [['createdAt', 'DESC']],
   });
 
   const expectedMinor = sumMinor(rows.map((p) => p.amount));
-  const collectedMinor = sumMinor(rows.filter((p) => COLLECTED_STATUSES.includes(p.status)).map((p) => p.amount));
+  const collectedMinor = expectedMinor;
   const verifiedMinor = sumMinor(rows.filter((p) => p.status === PaymentStatus.COMPLETED).map((p) => p.amount));
-  const pendingMinor = expectedMinor - collectedMinor;
-  const varianceMinor = collectedMinor - verifiedMinor;
+  const awaitingMinor = sumMinor(rows.filter((p) => p.status === PaymentStatus.STAFF_COLLECTED).map((p) => p.amount));
 
   const byMethodMinor = {};
   for (const p of rows) {
@@ -186,7 +185,7 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate) => {
   for (const p of rows) {
     const isCollected = COLLECTED_STATUSES.includes(p.status);
     const isCash = p.method === 'CASH';
-    const collectorId = p.staffCollectedBy || p.createdBy || 'unknown';
+    const collectorId = p.collectedBy || p.staffCollectedBy || p.createdBy || 'unknown';
 
     if (!byCollectorMinor[collectorId]) {
       byCollectorMinor[collectorId] = {
@@ -235,24 +234,31 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate) => {
   // Names for the collector-wise breakdown — platform users, cross-DB, so a
   // second cheap lookup rather than a join.
   const collectorIds = Object.keys(byCollectorMinor).filter((id) => id !== 'unknown');
-  if (collectorIds.length > 0) {
+  const verifierIds = rows.map((p) => p.verifiedBy).filter(Boolean);
+  const userIds = [...new Set([...collectorIds, ...verifierIds])];
+  const userNames = new Map();
+  if (userIds.length > 0) {
     try {
       const { User } = require('../models/platform');
-      const users = await User.findAll({ where: { id: collectorIds }, attributes: ['id', 'fullName'] });
+      const users = await User.findAll({ where: { id: userIds }, attributes: ['id', 'fullName'] });
       for (const u of users) {
         if (byCollectorMinor[u.id]) byCollectorMinor[u.id].collectorName = u.fullName;
+        userNames.set(u.id, u.fullName);
       }
     } catch (_) { /* names are a display nicety, never worth failing the ledger over */ }
   }
 
   return {
-    payments: rows,
+    payments: rows.map((p) => ({ ...(typeof p.toJSON === 'function' ? p.toJSON() : p), status: p.status === PaymentStatus.COMPLETED ? 'VERIFIED' : 'COLLECTED_AWAITING_VERIFICATION', collectedBy: p.collectedBy || p.staffCollectedBy || p.createdBy || null, collectedByName: userNames.get(p.collectedBy || p.staffCollectedBy || p.createdBy) || null, verifiedByName: userNames.get(p.verifiedBy) || null })),
     totals: {
       expected: toMajorUnitsNumber(expectedMinor),
       collected: toMajorUnitsNumber(collectedMinor),
       verified: toMajorUnitsNumber(verifiedMinor),
-      pending: toMajorUnitsNumber(pendingMinor),
-      variance: toMajorUnitsNumber(varianceMinor),
+      pending: toMajorUnitsNumber(awaitingMinor),
+      variance: toMajorUnitsNumber(awaitingMinor),
+      awaitingVerification: { count: rows.filter((p) => p.status === PaymentStatus.STAFF_COLLECTED).length, amount: toMajorUnitsNumber(awaitingMinor) },
+      verifiedBucket: { count: rows.filter((p) => p.status === PaymentStatus.COMPLETED).length, amount: toMajorUnitsNumber(verifiedMinor) },
+      total: toMajorUnitsNumber(expectedMinor),
     },
     byMethod: Object.fromEntries(Object.entries(byMethodMinor).map(([k, v]) => [k, toMajorUnitsNumber(v)])),
     byCollector: Object.values(byCollectorMinor).map((c) => ({
@@ -465,12 +471,27 @@ const addAdjustment = async (ctx, { ledgerDayId, type, relatedPaymentId, amount,
  * Immutable afterward: nothing in this codebase updates a CLOSED LedgerDay.
  */
 const closeDay = async (ctx, { ledgerDayId }) => {
-  const { LedgerDay } = ctx.tenantDb.models;
+  const { LedgerDay, Payment } = ctx.tenantDb.models;
   const ledgerDay = await LedgerDay.findByPk(ledgerDayId);
   if (!ledgerDay) throw createError('Ledger day not found', 404);
   if (ledgerDay.status === 'CLOSED') {
     const err = createError('This day is already closed', 409);
     err.code = 'ledger_day_closed';
+    throw err;
+  }
+
+  const awaiting = await Payment.findAll({
+    where: { branchId: ledgerDay.branchId, businessDate: ledgerDay.businessDate, status: PaymentStatus.STAFF_COLLECTED },
+    attributes: ['id', 'amount'], raw: true,
+  });
+  if (awaiting.length) {
+    const err = createError('Unverified payments block closing this day', 409, 'unverified_payments_block_close');
+    err.code = 'unverified_payments_block_close';
+    err.details = {
+      count: awaiting.length,
+      totalAmount: toMajorUnitsNumber(sumMinor(awaiting.map((p) => p.amount))),
+      paymentIds: awaiting.map((p) => p.id),
+    };
     throw err;
   }
 

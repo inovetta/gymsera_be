@@ -109,6 +109,13 @@ const ADDS = {
   33: {
     tables: ['committees', 'committee_rounds', 'committee_payments'],
   },
+  34: {
+    tables: ['payment_provider_events'],
+    columns: {
+      member_subscriptions: ['activated_at', 'new_member_request'],
+      payments: ['collected_by', 'source', 'provider', 'provider_reference', 'provider_status'],
+    },
+  },
 };
 
 // R-120: a table renamed by a later migration, looked up under its old name on a database before that
@@ -378,6 +385,15 @@ const PROBES = {
     ]) {
       const r = tableWithColumn(s, table, column);
       if (r.state !== 'present') return r;
+    }
+    return present();
+  },
+  34: async (s) => {
+    const eventTable = tableWithColumn(s, 'payment_provider_events', 'provider_event_id');
+    if (eventTable.state !== 'present') return eventTable;
+    for (const [table, column] of [['member_subscriptions', 'activated_at'], ['member_subscriptions', 'new_member_request'], ['payments', 'collected_by'], ['payments', 'source'], ['payments', 'provider'], ['payments', 'provider_reference'], ['payments', 'provider_status']]) {
+      const result = columnOfType(s, table, column, () => true);
+      if (result.state !== 'present') return result;
     }
     return present();
   },

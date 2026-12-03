@@ -105,10 +105,10 @@ describe('NEW-127: the production check after a deploy (docs/sql/new-127-fresh-a
     return { status: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
   };
 
-  test('on the gym just approved: PASS, 55 tables (022 added 2 ZKTeco device tables, 023 added 12, 024 added 3, 025 added 4, 027 added 1, 028 added 1, 033 added 3 committee tables), and every migration recorded from 1 to the target', async () => {
+  test('on the gym just approved: PASS, 56 tables (034 adds the provider-event table), and every migration recorded from 1 to the target', async () => {
     const { TARGET_SCHEMA_VERSION } = require('../../src/database/tenant-migration-runner');
     const actualTables = await tables();
-    expect(actualTables.length).toBeGreaterThanOrEqual(55);
+    expect(actualTables.length).toBeGreaterThanOrEqual(56);
     const { status, out } = cli();
     const grid1 = out.slice(out.indexOf('Grid 1'), out.indexOf('Grid 2'));
     expect(grid1).toMatch(new RegExp(`\\|\\s*${tenant.organizationCode}\\s*\\|`));

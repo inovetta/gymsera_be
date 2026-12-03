@@ -1941,6 +1941,17 @@ Record or edit payout received for the committee. **A payout can be edited at an
 - Payload includes `deepLink: "/host/committees/" + committee.id` and `metadataJson: { event: "committee_updated", organizationId, committeeId, roundId, roundNumber, dueDate, amountDue, amountRemaining, currency }`.
 - Idempotent across restarts: atomically claims `due_soon_notified_at` / `due_today_notified_at` in `committee_rounds` before dispatching (releasing the claim only if delivery throws).
 
+## 21. Amendment A12 — membership ledger (NEW-420, 2026-12-03)
+
+- **Membership rule:** within one branch, a user is a member iff `member_subscriptions.activatedAt` is non-null. It is set once on first activation and is never cleared; expiry, cancellation, and pending renewals do not remove membership. All member lists, counts, reports, search, attendance, exports, and notifications must use this server rule.
+- **Subscriptions:** `GET /subscriptions` keeps its existing default view. `view=new_member_requests` returns rows with `newMemberRequest: true`; `view=regular` excludes them. The response `meta.pendingNewMemberRequests` is the pending badge count. `newMemberRequest` is set only on a direct member-created request before first activation and becomes false on activation. Staff-created rows are never flagged.
+- **Ledger:** only collected or verified payments are entries. Entry `status` is `COLLECTED_AWAITING_VERIFICATION` or `VERIFIED`; fields include `collectedBy`, `verifiedBy`, `amount`, `method`, `collectedAt`, `verifiedAt`, `source`, `provider`, `providerReference`, and `providerStatus`. `totals.awaitingVerification` and `totals.verifiedBucket` are `{ count, amount }`; `totals.total` is their sum. Backward-compatible mapping: `expected = total`, `collected = total`, `verified = verifiedBucket.amount`, `pending = awaitingVerification.amount`, and `variance = awaitingVerification.amount`.
+- **Collection:** the existing payment action with `action=collect` is the record-collection action and uses `payments.record`; verification continues to use `payments.verify`. A payment submission alone is not a ledger entry.
+- **Close Day:** `409 unverified_payments_block_close` includes `{ count, totalAmount, paymentIds }` when collected-but-unverified payments remain for that day. Provider-verified payments do not block close.
+- **Rejected collection:** rejecting a pending or collected payment requires a reason (`422 payment_rejection_reason_required`) and cancels its still-issued invoice; the payment remains in history and is excluded from ledger totals.
+- **Provider structure:** tenant table `payment_provider_events` deduplicates `(provider, providerEventId)`. `(provider, providerReference)` is unique on payments. Internal `recordProviderConfirmation` has no webhook or SDK; only `succeeded` creates/updates a `source=PROVIDER`, `VERIFIED` entry. Replays are no-ops; pending/failed/cancelled are not ledger entries.
+- **Joining fee:** the existing fee code uses “any non-pending subscription” as its prior-membership test. NEW-420 membership eligibility is stricter and based on first activation. This is a known difference retained pending an owner decision; fee behavior was not silently changed.
+
 ## 9. Change log
 
 | Date | Change | By |

@@ -71,7 +71,7 @@ const _activateSubscription = async (tenantDb, subscriptionId, transaction = nul
     const dates = await require('./subscription.service').datesOnApproval(
       tenantDb.models, sub, transaction, requestedStartDate
     );
-    const activated = { status: 'ACTIVE', ...(dates || {}) };
+    const activated = { status: 'ACTIVE', activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) };
     await sub.update({ ...activated, qrCode }, transaction ? { transaction } : {});
     if (transaction) {
       transaction.afterCommit(async () => {
@@ -297,6 +297,8 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         paidAt,
         collectedAt,
         staffCollectedBy: data.staffCollectedBy || (data.method === 'CASH' ? staffUserId : null),
+        collectedBy: data.staffCollectedBy || (data.method === 'CASH' || autoComplete ? staffUserId : null),
+        source: 'STAFF',
         shift: data.shift || 'DEFAULT',
         notes: data.notes || null,
         createdBy: staffUserId || null,
@@ -815,6 +817,8 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     await payment.update({
       status: PaymentStatus.STAFF_COLLECTED,
       staffCollectedBy: actorUserId,
+      collectedBy: actorUserId,
+      source: payment.source || 'STAFF',
       shift: shift || payment.shift || 'DEFAULT',
       collectedAt: new Date(),
       notes: notes || payment.notes,
@@ -834,6 +838,9 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     if (!rejectableStatuses.includes(payment.status)) {
       throw createError(`Payment is already ${payment.status.toLowerCase()}`, 409);
     }
+    if (!rejectedReason || !String(rejectedReason).trim()) {
+      throw createError('A reason is required when rejecting a payment', 422, 'payment_rejection_reason_required');
+    }
     await payment.update({
       status: PaymentStatus.FAILED,
       verifiedAt: new Date(),
@@ -841,6 +848,12 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       rejectedReason: rejectedReason || null,
       notes: notes || payment.notes,
     });
+    if (payment.referenceEntityId && Invoice) {
+      await Invoice.update(
+        { status: InvoiceStatus.CANCELLED },
+        { where: { referenceEntityId: payment.referenceEntityId, status: 'ISSUED' } }
+      );
+    }
 
     try {
       const { Tenant, User, MemberSubscription, MembershipPlan } = require('../models/platform');
@@ -953,6 +966,8 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId) => {
     {
       status: PaymentStatus.STAFF_COLLECTED,
       staffCollectedBy: staffUserId,
+      collectedBy: staffUserId,
+      source: 'STAFF',
       collectedAt: new Date(),
     },
     {

@@ -55,6 +55,7 @@ const registerTenantModels = (sequelize) => {
   const Committee = require('./Committee.model')(sequelize);
   const CommitteeRound = require('./CommitteeRound.model')(sequelize);
   const CommitteePayment = require('./CommitteePayment.model')(sequelize);
+  const PaymentProviderEvent = require('./PaymentProviderEvent.model')(sequelize);
 
   // ── Associations ─────────────────────────────────────────────────────────────
 
@@ -199,6 +200,7 @@ const registerTenantModels = (sequelize) => {
     Committee,
     CommitteeRound,
     CommitteePayment,
+    PaymentProviderEvent,
   };
 };
 

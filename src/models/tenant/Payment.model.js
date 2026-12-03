@@ -79,6 +79,8 @@ module.exports = (sequelize) => {
         type: DataTypes.UUID,
         allowNull: true,
       },
+      // NEW-420 canonical collector fields; staffCollectedBy remains for old clients.
+      collectedBy: { type: DataTypes.UUID, allowNull: true },
       collectedAt: {
         type: DataTypes.DATE,
         allowNull: true,
@@ -94,6 +96,10 @@ module.exports = (sequelize) => {
         type: DataTypes.UUID,
         allowNull: true,
       },
+      source: { type: DataTypes.ENUM('STAFF', 'PROVIDER'), allowNull: false, defaultValue: 'STAFF' },
+      provider: { type: DataTypes.STRING(50), allowNull: true },
+      providerReference: { type: DataTypes.STRING(200), allowNull: true },
+      providerStatus: { type: DataTypes.STRING(40), allowNull: true },
       notes: {
         type: DataTypes.TEXT,
         allowNull: true,

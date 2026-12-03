@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-03 (Agent A joining fee correction, NEW-415) |
-| Updated by | Claude Code (Sonnet 5.5), Agent A |
-| Current prompt | **Agent A, joining fee correction refused on production (owner, 2026-12-03):** `NEW-415`, server branch `fix/correct-joining-fee-org-code` (worktree `../gymsera_be_joinfee`). |
-| Prompt status | `DONE` (pushed, no PR; not run on any live database) |
-| Issue in progress | (none) |
-| Step within issue | (none) |
+| Last updated | 2026-12-03 (NEW-420 implementation started) |
+| Updated by | Codex (GPT-5), session NEW-420 |
+| Current prompt | **NEW-420 membership ledger:** server-side activated membership, new-member requests, collected/verified ledger buckets, close-day guard, provider-confirmation helper, migration 034, tests, and docs. Backend branch `feat/new-420-membership-ledger` from `origin/main`. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-420 |
+| Step within issue | WIP commit `d73205a` passes focused tests and migration-runner verification. Next: complete the 17-scenario same-test integration matrix and audit remaining admin/platform export/search/notification surfaces before folding WIP into the final NEW-420 commit. |
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 
@@ -1092,3 +1092,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 189 (Agent A) | 2026-12-03 | Gemini | Server: My Committee Round 3b (min 2 participants, non-future dates, payout re-record, weekly/monthly dueDay precision, Windows PowerShell migration 033 runbook) | NEW-412, R-143, A11 updated, `docs/runbooks/committee-migration-033.md`; branch `feat/my-committee` pushed (`5cd4e9f`), no PR | task complete | yes |
 | 190 (Agent A) | 2026-12-03 | Gemini | Server: CI shard 1 & 3 fixes (`new-207` future dates in `new-364/365/368/369/410`, `new-206` `.env.example`, `new-303-m1a` deepLink, `new-303-m3` m32 check, `new-127-fresh-approval` 55 tables) | NEW-413; branch `feat/my-committee` pushed, no PR | task complete | yes |
 | 191 (Agent B) | 2026-12-03 | Claude Code (Sonnet 5.5) | App: My Committee (menu, list, form, detail, payments, payout, reminders, separation test) | NEW-430 to NEW-436; app `feat/my-committee` and docs `docs/my-committee-app` pushed, no PR | task complete | yes |
+| 192 | 2026-12-03 | Codex (Codex API + GPT-5) | NEW-420 membership ledger | Read-only audit completed; implementation in progress | work in progress | no |

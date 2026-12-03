@@ -94,6 +94,8 @@ module.exports = (sequelize) => {
         type: DataTypes.STRING(30),
         allowNull: true,
       },
+      activatedAt: { type: DataTypes.DATE, allowNull: true },
+      newMemberRequest: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     },
     {
       tableName: 'member_subscriptions',
