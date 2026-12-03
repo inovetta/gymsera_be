@@ -17,7 +17,7 @@ const {
   createUser,
   createTenant,
 } = require('../harness/factories');
-const { TARGET_SCHEMA_VERSION } = require('../../src/database/tenant-migration-runner');
+const { TARGET_SCHEMA_VERSION, runTenantMigrations } = require('../../src/database/tenant-migration-runner');
 const adminService = require('../../src/services/admin.service');
 const TenantDbManager = require('../../src/database/TenantDbManager');
 
@@ -26,6 +26,7 @@ describe('reactivateTenant Migration Enforcement (Step 2.10)', () => {
   let adminUser;
   let hostUser;
   let fixture;
+  const extraFixtures = [];
   const testDbName = 'gymsera_test_reactivate_mig';
 
   beforeAll(async () => {
@@ -48,6 +49,7 @@ describe('reactivateTenant Migration Enforcement (Step 2.10)', () => {
     if (fixture) {
       await fixture.cleanup();
     }
+    for (const extra of extraFixtures) await extra.cleanup();
     await teardownTestDatabases();
   });
 
@@ -111,5 +113,24 @@ describe('reactivateTenant Migration Enforcement (Step 2.10)', () => {
         AND COLLATION_NAME != 'utf8mb4_unicode_ci'
     `, { type: QueryTypes.SELECT });
     expect(differingCols.length).toBe(0);
+  });
+
+  test('reactivating a tenant recorded at schema 020 completes the remaining migrations first', async () => {
+    const oldFixture = await createMixedCollationTenantDb('gymsera_test_reactivate_v020');
+    extraFixtures.push(oldFixture);
+    await runTenantMigrations(oldFixture.sequelize, { organizationId: 'REACTIVATE_V020', targetVersion: 20 });
+    const tenant = await createTenant({
+      id: '55555555-5555-4555-8555-555555555555',
+      organizationCode: 'REACTIVATE_V020',
+      gymName: 'Reactivation v020 Gym',
+      ownerUserId: hostUser.id,
+      status: 'SUSPENDED',
+      dbName: 'gymsera_test_reactivate_v020',
+      connectionStringEncrypted: oldFixture.encryptedConnStr,
+    });
+
+    await adminService.reactivateTenant(tenant.id, adminUser.id);
+    const [row] = await oldFixture.sequelize.query('SELECT MAX(version) AS max_version FROM schema_migrations', { type: QueryTypes.SELECT });
+    expect(Number(row.max_version)).toBe(TARGET_SCHEMA_VERSION);
   });
 });

@@ -126,6 +126,16 @@ describe('NEW-40: member self-renew waits for a verified payment', () => {
     expect(sub.endDate).toBe(m.subscription.endDate);
   });
 
+  test('legacy reject without a reason succeeds and is flagged in the audit log', async () => {
+    const m = await activeMember();
+    await renewAs(m.token, m.subscription.id);
+    const payment = await ctx.tenant1Db.models.Payment.findOne({ where: { referenceEntityId: m.subscription.id, status: 'PENDING' } });
+    await paymentService.verifyOrRejectPayment(ctx.tenant1Db, payment.id, personas.owner.user.id, 'GYM_HOST', { action: 'reject' });
+    expect((await payment.reload()).rejectedReason).toBe('No reason given (legacy app)');
+    const audit = await ctx.tenant1Db.models.AuditLog.findOne({ where: { action: 'payments.reject', targetId: payment.id } });
+    expect(audit.afterState).toEqual(expect.objectContaining({ legacyReason: true }));
+  });
+
   test('8. an approved staff renewal through the approval engine applies at once', async () => {
     const m = await activeMember();
     const commands = require('../../src/services/commands');

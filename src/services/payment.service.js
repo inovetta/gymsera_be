@@ -838,16 +838,29 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     if (!rejectableStatuses.includes(payment.status)) {
       throw createError(`Payment is already ${payment.status.toLowerCase()}`, 409);
     }
-    if (!rejectedReason || !String(rejectedReason).trim()) {
-      throw createError('A reason is required when rejecting a payment', 422, 'payment_rejection_reason_required');
-    }
+    // Older store builds did not send a rejection reason. Keep that wire
+    // contract working, but make the compatibility path explicit in the
+    // domain audit trail so it can be found and retired later.
+    const legacyRejectReason = !rejectedReason || !String(rejectedReason).trim();
+    const effectiveRejectedReason = legacyRejectReason
+      ? 'No reason given (legacy app)'
+      : String(rejectedReason).trim();
     await payment.update({
       status: PaymentStatus.FAILED,
       verifiedAt: new Date(),
       verifiedBy: actorUserId,
-      rejectedReason: rejectedReason || null,
+      rejectedReason: effectiveRejectedReason,
       notes: notes || payment.notes,
     });
+    await require('./audit.service').record(
+      { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: payment.branchId },
+      {
+        action: 'payments.reject',
+        targetType: 'Payment',
+        targetId: payment.id,
+        after: { rejectedReason: effectiveRejectedReason, legacyReason: legacyRejectReason },
+      }
+    );
     if (payment.referenceEntityId && Invoice) {
       await Invoice.update(
         { status: InvoiceStatus.CANCELLED },
@@ -892,7 +905,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
           role: 'host',
           type: 'payment_update',
           title: 'Payment Verification Rejected',
-          message: `Payment of PKR ${payment.amount} was rejected. Reason: ${rejectedReason || 'None'}`,
+          message: `Payment of PKR ${payment.amount} was rejected. Reason: ${effectiveRejectedReason}`,
           deepLink: '/host/subscriptions',
           metadataJson: { subscriptionId: payment.referenceEntityId },
         });
