@@ -4982,6 +4982,17 @@ App branch `feat/my-committee` (gyms_era) from `origin/master` `3d27a75`. A new 
 - **Tests:** `test/regression/new_430` to `new_436`; related existing suites with them 271 / 271 (before the last three committee tests; those files then 18 / 18). On `origin/master`: `new_431`, `432`, `433`, `434` and the `435` refresh file do not compile (no feature); `new_430` 3 fail / 3 pass (the "hidden" cases); `new_435` notifications fail; `new_436` passes (a guard). Full suite not run (CI).
 - **Open:** a non-owner granted `committee.manage` who works only in the Team Workspace has no entry (the entry is in the host drawer; reminders go to the owner only). `POST .../payments` still has no idempotency protection (server).
 
+### NEW-414: one-time correction of a joining fee charged by mistake, Agent A (2026-12-03)
+
+- **Issue (owner):** two manual enrolments at "Inovetta fitness" / "Inovetta fitness 1.0" (ESSENTIAL MONTHLY) recorded Rs 4,000; the host collected the plan price, Rs 2,500.
+- **Root cause:** before NEW-355 (`64b9aac`) `gym.service.js#enrollMember` added `plan.joiningFee` to every manual enrolment and the host could not waive it. The code is already fixed; the two rows are not. The production rows were not read by the agent: the script checks them and refuses if they differ.
+- **Pattern reused:** `src/scripts/repair-payment-business-dates.js` (preview by default, one transaction, `audit_logs` rows, idempotent), `revenue.service.js` statuses, `money.utils`, `pii-mask`.
+- **Fix:** `scripts/correct-wrong-joining-fee.js` (dry run unless `--apply`; members given as `--member` arguments, so no address is in the repo). Sets `payments.amount` and `invoices.total_amount` to price + security fee (2,500), appends "Joining fee corrected" to `payments.notes`, and writes audit rows (`payments.` / `invoices.` / `ledger.correct_joining_fee`, role `system correction`). No `src` change, no migration.
+- **Deliberate exceptions, this script only:** (1) the Payment model refuses to change a COMPLETED amount through an instance; the guard is unchanged, and the script uses a bulk update conditional on the exact old value. (2) A CLOSED ledger day that counted the payment has its stored expected / verified / collector totals lowered, although closed days are otherwise never updated. A REVERSAL adjustment was not used: revenue would record it as a refund.
+- **Not possible without a schema change:** the invoice has no note column and its only line is "Joining fee waived" (from `discount_amount`), which would read as a discount. The note is on the payment and in the invoice's audit row.
+- **Refuses (writes nothing):** not exactly one organization, user, subscription, payment or invoice; amounts, invoice fields or plan price different from the case; a status other than COMPLETED / PAID; a ledger adjustment or refund request on the payment.
+- **Regression / result:** `tests/regression/new-414-joining-fee-correction.test.js` 8 / 8 on an own `mysql:5.7` container. Not run on any shared or live database. Runbook: `docs/runbooks/joining-fee-correction.md`.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
