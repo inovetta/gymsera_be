@@ -14,9 +14,11 @@
  * stays as it is; this owner-ordered correction writes with a conditional bulk update that only
  * matches the exact wrong values, and audits the old and new ones.
  *
- * The members are given on the command line (no personal data in the repo):
- *   node scripts/correct-wrong-joining-fee.js --member <email> --member <email>
- *   node scripts/correct-wrong-joining-fee.js --member <email> --member <email> --apply
+ * NEW-415: the organization is found by its code, never by name; the business and branch names are
+ * checked inside its database. The code and the members are given on the command line (no personal
+ * data in the repo):
+ *   node scripts/correct-wrong-joining-fee.js --organization-code <code> --member <email> --member <email>
+ *   ... and the same with --apply to write
  *
  * Exit code: 0 done (or nothing to do), 2 refused (nothing written), 1 error (nothing written).
  */
@@ -29,8 +31,8 @@ const { toMinorUnits, fromMinorUnits } = require('../src/utils/money.utils');
 const { COLLECTED_REVENUE_STATUSES } = require('../src/services/revenue.service');
 
 const CASE = Object.freeze({
-  organization: 'Inovetta fitness',
-  location: 'Inovetta fitness 1.0', // the branch, or the business it belongs to
+  business: 'Inovetta fitness',
+  branch: 'Inovetta fitness 1.0',
   planName: 'essential',
   price: '2500.00',
   wrongFee: '1500.00',
@@ -53,14 +55,13 @@ const less = (v, minor) => fromMinorUnits(toMinorUnits(v || 0) - minor);
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 
 /** The organization and the two platform users. Platform database, read only. */
-const findOrganizationAndUsers = async (emails) => {
+const findOrganizationAndUsers = async (organizationCode, emails) => {
   const { Tenant, User } = require('../src/models/platform');
-  const candidates = await Tenant.findAll({
-    where: { status: 'ACTIVE' },
-    attributes: ['id', 'organizationName', 'connectionStringEncrypted'],
+  const matches = await Tenant.findAll({
+    where: { organizationCode, status: 'ACTIVE' },
+    attributes: ['id', 'organizationCode', 'organizationName', 'connectionStringEncrypted'],
   });
-  const matches = candidates.filter((t) => norm(t.organizationName) === norm(CASE.organization));
-  if (matches.length !== 1) refuse(`Expected exactly one ACTIVE organization named "${CASE.organization}", found ${matches.length}.`);
+  if (matches.length !== 1) refuse(`Expected exactly one ACTIVE organization with code "${organizationCode}", found ${matches.length}.`);
 
   const members = [];
   for (const [i, email] of emails.entries()) {
@@ -72,32 +73,36 @@ const findOrganizationAndUsers = async (emails) => {
   return { organization: matches[0], members };
 };
 
-/** The one ESSENTIAL MONTHLY subscription of this user at the location, with its plan and branch. */
+/** The one ESSENTIAL MONTHLY subscription of this user at the business and branch, with its plan and branch. */
 const findSubscription = async (models, member, query) => {
   const { MemberSubscription, MembershipPlan, Branch, Gym } = models;
   const subscriptions = await MemberSubscription.findAll({ where: { userId: member.userId }, ...query });
   const found = [];
+  const seen = []; // business / branch / plan names only, for the refusal
   for (const subscription of subscriptions) {
     const plan = await MembershipPlan.findByPk(subscription.membershipPlanId, query);
     const branch = await Branch.findByPk(subscription.branchId, query);
     if (!plan || !branch) continue;
     const business = await Gym.findByPk(branch.businessId, query);
-    const atLocation = [branch.branchName, business?.name].some((n) => norm(n) === norm(CASE.location));
+    seen.push(`business "${business?.name || ''}", branch "${branch.branchName}", plan "${plan.name}"`);
+    const atLocation = norm(business?.name) === norm(CASE.business) && norm(branch.branchName) === norm(CASE.branch);
     const essentialMonthly = norm(plan.name).includes(CASE.planName)
       && plan.durationType === 'MONTHLY' && Number(plan.durationValue) === 1;
     if (atLocation && essentialMonthly) found.push({ subscription, plan, branch });
   }
   if (found.length !== 1) {
-    refuse(`${member.label}: expected exactly one ESSENTIAL MONTHLY subscription at "${CASE.location}", found ${found.length}.`);
+    refuse(`${member.label}: expected exactly one ESSENTIAL MONTHLY subscription at business "${CASE.business}", `
+      + `branch "${CASE.branch}", found ${found.length}. This member's subscriptions: ${[...new Set(seen)].join('; ') || 'none'}.`);
   }
-  return found[0];
+  const business = await Gym.findByPk(found[0].branch.businessId, query);
+  return { ...found[0], business };
 };
 
 /** Reads one member's rows and decides: already corrected, to be corrected, or refuse. */
 const inspectMember = async (models, member, transaction) => {
   const { Payment, Invoice, LedgerDay, LedgerAdjustment, RefundRequest, AuditLog } = models;
   const query = transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {};
-  const { subscription, plan, branch } = await findSubscription(models, member, query);
+  const { subscription, plan, branch, business } = await findSubscription(models, member, query);
 
   const payments = await Payment.findAll({ where: { referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP' }, ...query });
   if (payments.length !== 1) refuse(`${member.label}: expected exactly one membership payment, found ${payments.length}.`);
@@ -117,7 +122,7 @@ const inspectMember = async (models, member, transaction) => {
   const securityMinor = toMinorUnits(plan.securityFee || 0);
   const correctMinor = toMinorUnits(plan.price) + securityMinor;
   const joiningFeeMinor = toMinorUnits(payment.amount) - correctMinor;
-  const found = { member, subscription, plan, branch, payment, invoice, ledgerDay, adjustments, refundRequests, feeMinor, joiningFeeMinor };
+  const found = { member, subscription, plan, branch, business, payment, invoice, ledgerDay, adjustments, refundRequests, feeMinor, joiningFeeMinor };
 
   // The collected money was the plan price alone; anything else means this is not the case we know.
   if (!same(plan.price, CASE.price) || correctMinor !== toMinorUnits(CASE.price)) {
@@ -227,10 +232,11 @@ const branchRevenueMinor = async (Payment, branchId, transaction) => toMinorUnit
 }) || 0);
 
 const describe = (item, out) => {
-  const { member, subscription, plan, branch, payment, invoice, ledgerDay } = item;
+  const { member, subscription, plan, branch, business, payment, invoice, ledgerDay } = item;
   const line = (label, value) => out(`  ${label}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
   out(`\n${member.label}`);
   line('ids', { userId: member.userId, subscriptionId: subscription.id, paymentId: payment.id, invoiceId: invoice.id, branchId: branch.id });
+  line('found at', `business "${business.name}", branch "${branch.branchName}"`);
   line('plan', { price: money(plan.price), joiningFee: money(plan.joiningFee), securityFee: money(plan.securityFee), changes: 'none' });
   line('joining fee charged (payment - price - security)', fromMinorUnits(item.joiningFeeMinor));
   line('payment', { amount: money(payment.amount), status: payment.status, method: payment.method, paidAt: iso(payment.paidAt), businessDate: payment.businessDate, hasNotes: !!payment.notes });
@@ -315,11 +321,13 @@ const revenueByBranch = async (Payment, items, transaction) => {
 };
 
 /** @returns {{ applied: boolean, corrected: number, alreadyCorrected: number }} */
-const run = async ({ emails, apply = false, out = console.log }) => {
+const run = async ({ organizationCode, emails, apply = false, out = console.log }) => {
+  const code = String(organizationCode || '').trim();
+  if (!code) refuse('Give the organization: --organization-code <code>.');
   const wanted = (emails || []).map((e) => String(e).trim().toLowerCase()).filter(Boolean);
   if (wanted.length !== 2 || wanted[0] === wanted[1]) refuse('Give exactly two different members: --member <email> --member <email>.');
 
-  const { organization, members } = await findOrganizationAndUsers(wanted);
+  const { organization, members } = await findOrganizationAndUsers(code, wanted);
   const tenant = new Sequelize(decrypt(organization.connectionStringEncrypted), {
     dialect: 'mysql',
     logging: false,
@@ -329,7 +337,7 @@ const run = async ({ emails, apply = false, out = console.log }) => {
   try {
     const models = registerTenantModels(tenant);
     out(`NEW-414 joining fee correction: ${apply ? 'APPLY' : 'DRY RUN (nothing is written)'}`);
-    out(`organizationId: ${organization.id}`);
+    out(`organization: "${organization.organizationName}" (${organization.organizationCode}), id ${organization.id}`);
 
     const transaction = apply ? await tenant.transaction() : null;
     let items;
@@ -381,12 +389,14 @@ const run = async ({ emails, apply = false, out = console.log }) => {
 const parseArgs = (argv) => {
   const emails = [];
   let apply = false;
+  let organizationCode = null;
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--apply') apply = true;
+    else if (argv[i] === '--organization-code' && argv[i + 1]) { organizationCode = argv[i + 1]; i += 1; }
     else if (argv[i] === '--member' && argv[i + 1]) { emails.push(argv[i + 1]); i += 1; }
     else refuse(`Unknown argument: ${argv[i]}`);
   }
-  return { emails, apply };
+  return { organizationCode, emails, apply };
 };
 
 const main = async () => {
