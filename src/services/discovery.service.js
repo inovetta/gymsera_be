@@ -6,6 +6,7 @@ const { ENTITLING_STATUSES } = require('./subscription-quota.service');
 const { DEFAULT_CURRENCY } = require('../utils/currency.utils');
 const { createError, parsePagination, buildPagination } = require('../utils/response.utils');
 const branchHours = require('./branch-hours.service');
+const { activatedWhere } = require('./membership-eligibility.service');
 
 /**
  * The one rule for "travellers can see this branch": open (ACTIVE), approved for
@@ -948,18 +949,12 @@ const submitReview = async (userId, businessId, branchId, { rating, title, body 
   const { MemberSubscription } = tenantDb.models;
   const { SubscriptionStatus } = require('../constants/subscription-status');
 
-  // Verify that the user has an active or past subscription to this specific branch
+  // Reviews are restricted to a person who was activated at this specific branch.
   const subscription = await MemberSubscription.findOne({
     where: {
       userId,
       branchId,
-      status: {
-        [Op.in]: [
-          SubscriptionStatus.ACTIVE,
-          SubscriptionStatus.EXPIRED,
-          SubscriptionStatus.FROZEN,
-        ],
-      },
+      ...activatedWhere(),
     },
   });
   if (!subscription) {

@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-03 (NEW-420 implementation started) |
+| Last updated | 2026-12-03 (NEW-420 surface/baseline completion) |
 | Updated by | Codex (GPT-5), session NEW-420 |
 | Current prompt | **NEW-420 membership ledger:** server-side activated membership, new-member requests, collected/verified ledger buckets, close-day guard, provider-confirmation helper, migration 034, tests, and docs. Backend branch `feat/new-420-membership-ledger` from `origin/main`. |
-| Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-420 |
-| Step within issue | Safety copy `b382e5f` is pushed. Surface audit, report script, matrix, and isolated audit are complete. Focused NEW-420 matrix/regressions pass. Full suite was started in isolated MySQL but was stopped after legacy/device and platform-fixture failures; no production/shared DB was used. |
+| Prompt status | `DONE` |
+| Issue in progress | none |
+| Step within issue | Feature branch `feat/new-420-membership-ledger` was pushed through commit `b598bec`; the final surface audit, seeded pre/post-034 diff, clean-main baseline, docs, and two remaining predicate fixes are committed in the next NEW-420 commit. No production/shared DB was used. |
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 

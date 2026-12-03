@@ -1100,6 +1100,7 @@ const getBranchDashboard = async (req, res, next) => {
       where: {
         branchId,
         status: 'ACTIVE',
+        ...activatedWhere(),
         subscribedAt: { [Op.gte]: sevenDaysAgo }
       }
     });
