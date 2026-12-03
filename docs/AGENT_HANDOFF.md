@@ -17,12 +17,14 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-03 (Agent A joining fee correction script, NEW-414) |
+| Last updated | 2026-12-03 (Agent A joining fee correction, NEW-415) |
 | Updated by | Claude Code (Sonnet 5.5), Agent A |
-| Current prompt | **Agent A, one-time joining fee correction (owner, 2026-12-03):** `NEW-414`, server branch `fix/correct-joining-fee` (worktree `../gymsera_be_joinfee`). |
+| Current prompt | **Agent A, joining fee correction refused on production (owner, 2026-12-03):** `NEW-415`, server branch `fix/correct-joining-fee-org-code` (worktree `../gymsera_be_joinfee`). |
 | Prompt status | `DONE` (pushed, no PR; not run on any live database) |
 | Issue in progress | (none) |
 | Step within issue | (none) |
+
+**Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 
 **Joining fee correction (Agent A, 2026-12-03), DONE.** NEW-414 (spec §13): `scripts/correct-wrong-joining-fee.js`, dry run by default. Tests 8 / 8 on an own container; full suite not run (CI). **Next action (owner):** review, open the PR, merge, then on production follow `docs/runbooks/joining-fee-correction.md` (back up the organization database, dry run, `--apply`). The exact lines are there; the two member addresses are `<EMAIL-1>` / `<EMAIL-2>` and are not stored in the repo.
 
@@ -1069,7 +1071,8 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 173 | 2026-11-30 | Claude Code (Opus 5.5) | Sign-up Verify banner, intro artwork, intro once | NEW-313 `62020ae` (reproduced on local API, root cause `otp_provider.dart:18`), NEW-314 `4c58b6d`, NEW-316 `6c0b35d`, NEW-315 recorded; app suite 669/669 | task complete | yes |
 | 174 | 2026-11-30 | Claude Code (Opus 5.5) | Host journey fixes (photos, notifications, admin realtime, resume) | NEW-317 `d6eb94d`, NEW-322 `c352b93`, NEW-318 `4b1528a`, NEW-319 `20ab545`, NEW-320 `b7e79a1`, NEW-323 `c68f640`, NEW-321 `0666619` (R-122), contract A4 `3a6e8f9`; full suite 393/409 (16 env/known, re-run green) | task complete | yes |
 | 176 | 2026-12-02 | Claude Code (Sonnet 5.5) | Member cancel: host notification, public refund policy, cancel preview | NEW-336 `0ee19ea`, NEW-337 `e36120e`, NEW-338 `57bf8b6`, NEW-339 recorded; related suites green; full suite void (disk full) | blocked (disk space) | yes |
-| 191 | 2026-12-03 | Claude Code (Sonnet 5.5) | Agent A, joining fee correction | NEW-414 | task complete | yes |
+| 192 (Agent A) | 2026-12-03 | Claude Code (Sonnet 5.5) | Agent A, joining fee correction | NEW-414 | task complete | yes |
+| 193 (Agent A) | 2026-12-03 | Claude Code (Sonnet 5.5) | Joining fee correction: organization by code | NEW-415 | task complete | yes |
 | 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-339 staff read host notifications; test database repair | NEW-339 fixed with 7 tests; related files 39/39, 255/255; NEW-345 recorded | task complete | yes |
 | 176 (cont.) | 2026-12-02 | Claude Code (Sonnet 5.5) | NEW-345 staff-role rows, NEW-344 refund decision ids | both fixed with tests that fail on the old code; related files green | task complete | yes |
 | 177 (Agent A) | 2026-12-02 | Claude Code (Sonnet 5.5) | Verified badge notifications, team invite / payout alert metadata, 422 field list | NEW-350 to NEW-353 fixed and tested; NEW-354 recorded; branch pushed | task complete |

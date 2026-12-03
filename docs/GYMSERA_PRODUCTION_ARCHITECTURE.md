@@ -4993,6 +4993,13 @@ App branch `feat/my-committee` (gyms_era) from `origin/master` `3d27a75`. A new 
 - **Refuses (writes nothing):** not exactly one organization, user, subscription, payment or invoice; amounts, invoice fields or plan price different from the case; a status other than COMPLETED / PAID; a ledger adjustment or refund request on the payment.
 - **Regression / result:** `tests/regression/new-414-joining-fee-correction.test.js` 8 / 8 on an own `mysql:5.7` container. Not run on any shared or live database. Runbook: `docs/runbooks/joining-fee-correction.md`.
 
+### NEW-415: the joining fee correction refused on production, Agent A (2026-12-03)
+
+- **Issue (owner):** the merged NEW-414 script refused on production.
+- **Root cause:** `scripts/correct-wrong-joining-fee.js#findOrganizationAndUsers` looked for an ACTIVE organization *named* "Inovetta fitness". That is the business; the organization is "Inovetta" (`ORG-377A4AE0`). The name came from the NEW-414 prompt and was not checked against production, and the test fixture copied the same shape.
+- **Fix:** required `--organization-code`, exactly one ACTIVE organization with it. Inside its database the business must be "Inovetta fitness" **and** the branch "Inovetta fitness 1.0" (case-insensitive; before, either one matching was enough). A mismatch refuses and lists business, branch and plan names. All other checks, the dry-run default and `--apply` are unchanged. Runbook: the option; one options file `C:\gymsera-secure\dump.cnf`; backups under `C:\gymsera-backups\`; tenant database `gymsera_org_377a4ae0`.
+- **Regression / result:** `tests/regression/new-414-joining-fee-correction.test.js`, production-shaped fixture. Old code: 11 red, 3 green (three refusal cases, green only because it refused everything). Those three now also assert the reason. New code: 14 / 14; with the related suites 76 / 76. Not run on any shared or live database.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
