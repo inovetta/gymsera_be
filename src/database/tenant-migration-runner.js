@@ -1709,7 +1709,7 @@ const MIGRATIONS = [
       await ensureCol('member_subscriptions', 'new_member_request', '`new_member_request` TINYINT(1) NOT NULL DEFAULT 0');
       await sequelize.query('ALTER TABLE `member_subscriptions` ADD INDEX `member_subscriptions_activated_branch_user` (`branch_id`, `user_id`, `activated_at`)').catch(() => {});
       await ensureCol('payments', 'collected_by', '`collected_by` CHAR(36) NULL');
-      await ensureCol('payments', 'source', "`source` ENUM('STAFF','PROVIDER') NOT NULL DEFAULT 'STAFF'");
+      await ensureCol('payments', 'source', '`source` ENUM(\'STAFF\',\'PROVIDER\') NOT NULL DEFAULT \'STAFF\'');
       await ensureCol('payments', 'provider', '`provider` VARCHAR(50) NULL');
       await ensureCol('payments', 'provider_reference', '`provider_reference` VARCHAR(200) NULL');
       await ensureCol('payments', 'provider_status', '`provider_status` VARCHAR(40) NULL');

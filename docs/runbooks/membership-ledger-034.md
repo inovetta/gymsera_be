@@ -19,9 +19,9 @@ foreach ($db in $tenantDbs) {
   mysqldump --defaults-extra-file=C:\gymsera-secure\dump.cnf --single-transaction --quick --routines --triggers --events $db > "$backup\$db.sql"
 }
 
-# 2. Pull the approved feature branch; do not use a force operation.
+# 2. Pull the already-merged release from main; production never pulls a feature branch.
 git fetch origin
-git pull --ff-only origin feat/new-420-membership-ledger
+git pull --ff-only origin main
 
 # 3. Read-only report before migration, once per organization code.
 $orgCodes = mysql --defaults-extra-file=C:\gymsera-secure\dump.cnf gymsera -N -B -e "SELECT organization_code FROM organizations WHERE status IN ('ACTIVE','SUSPENDED','PENDING_DELETION')"
