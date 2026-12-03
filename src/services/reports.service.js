@@ -4,6 +4,7 @@ const { SubscriptionStatus } = require('../constants/subscription-status');
 const { PaymentStatus } = require('../constants/payment-status');
 const revenueService = require('./revenue.service');
 const { toMinorUnits, fromMinorUnits, toMajorUnitsNumber } = require('../utils/money.utils');
+const { countActivatedMembersAcrossTenants, activatedMemberGrowthAcrossTenants } = require('./membership-eligibility.service');
 
 // ── Host dashboard KPIs ────────────────────────────────────────────────────────
 /**
@@ -149,13 +150,8 @@ const platformSummary = async () => {
         createdAt: { [Op.gte]: new Date(monthStart) },
       },
     }),
-    UserGymMembership.count({ where: { status: SubscriptionStatus.ACTIVE } }),
-    UserGymMembership.count({
-      where: {
-        status: SubscriptionStatus.ACTIVE,
-        createdAt: { [Op.gte]: new Date(monthStart) },
-      },
-    }),
+    countActivatedMembersAcrossTenants(),
+    activatedMemberGrowthAcrossTenants(new Date().getFullYear()).then((months) => months[new Date().getMonth()]),
   ]);
 
   return {

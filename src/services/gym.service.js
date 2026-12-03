@@ -906,6 +906,7 @@ const _branchDeleteBlockers = async (tenantDb, branch, transaction = null) => {
     where: {
       branchId: branch.id,
       status: { [Op.in]: paid },
+      activatedAt: { [Op.ne]: null },
       [Op.and]: [
         { [Op.or]: [{ startDate: null }, { startDate: { [Op.lte]: today } }] },
         { [Op.or]: [{ endDate: null }, { endDate: { [Op.gte]: today } }] },

@@ -108,6 +108,17 @@ module.exports = (sequelize) => {
         { fields: ['end_date'] },
         { fields: ['status'] },
       ],
+      hooks: {
+        // The column is immutable once written. Any path that changes a
+        // subscription to ACTIVE is an activation, including legacy callers
+        // that do not go through payment.service.
+        beforeCreate: (subscription) => {
+          if ([SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.EXPIRED].includes(subscription.status) && !subscription.activatedAt) subscription.activatedAt = new Date();
+        },
+        beforeUpdate: (subscription) => {
+          if ([SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.EXPIRED].includes(subscription.status) && !subscription.activatedAt) subscription.activatedAt = new Date();
+        },
+      },
     }
   );
 };

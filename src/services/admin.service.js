@@ -25,6 +25,7 @@ const TenantDbManager = require('../database/TenantDbManager');
 const { safeRedisDel } = require('../config/redis.config');
 const notificationsService = require('./notifications.service');
 const reviewQueueEvents = () => require('./review-queue-events.service'); // NEW-320
+const { activatedWhere, countActivatedMembersAcrossTenants, activatedMemberGrowthAcrossTenants } = require('./membership-eligibility.service');
 
 // ── createTenant (admin invitation flow - AUTH-09) ───────────────────────────
 const createTenant = async ({ ownerEmail, ownerFullName, ownerPhone, organizationName, email, phone, cityId, packageId }, adminActorId = null) => {
@@ -936,6 +937,7 @@ const getTenantMembers = async (organizationId, { page = 1, limit = 20 } = {}) =
   const { models } = await _getTenantDb(organizationId);
 
   const { count, rows: subscriptions } = await models.MemberSubscription.findAndCountAll({
+    where: activatedWhere(),
     include: [
       { model: models.MembershipPlan, as: 'plan', attributes: ['id', 'name', 'durationType', 'durationValue'] },
       { model: models.Branch, as: 'branch', attributes: ['id', 'branchName'] },
@@ -980,7 +982,7 @@ const revealTenantMemberContact = async (organizationId, memberUserId, { adminUs
   const { models } = await _getTenantDb(organizationId);
 
   // Only people who belong to this tenant: the route is not a way to look up any user.
-  const membership = await models.MemberSubscription.findOne({ where: { userId: memberUserId }, attributes: ['id'] });
+  const membership = await models.MemberSubscription.findOne({ where: activatedWhere({ userId: memberUserId }), attributes: ['id'] });
   const user = membership
     ? await User.findByPk(memberUserId, { attributes: ['id', 'email', 'phone'] })
     : null;
@@ -1296,7 +1298,7 @@ const getPlatformStats = async () => {
     Tenant.count({ where: { status: 'ACTIVE' } }),
     Tenant.count({ where: { status: { [Op.in]: ['PENDING_REVIEW', 'UNDER_REVIEW'] } } }),
     Tenant.count({ where: { status: 'SUSPENDED' } }),
-    UserGymMembership.count({ where: { status: 'ACTIVE' } }),
+    countActivatedMembersAcrossTenants(),
     TenantSubscription.count({ where: { status: 'ACTIVE' } }),
     TenantSubscription.count({ where: { status: 'EXPIRED' } }),
     TenantSubscription.count({
@@ -1343,20 +1345,9 @@ const getPlatformAnalytics = async (period = 'year') => {
   });
 
   // Monthly member registrations for current year
-  const memberGrowthRaw = await UserGymMembership.findAll({
-    attributes: [
-      [fn('MONTH', col('created_at')), 'month'],
-      [fn('COUNT', col('id')), 'count'],
-    ],
-    where: {
-      createdAt: {
-        [Op.between]: [new Date(`${year}-01-01`), new Date(`${year}-12-31 23:59:59`)],
-      },
-    },
-    group: [fn('MONTH', col('created_at'))],
-    order: [[fn('MONTH', col('created_at')), 'ASC']],
-    raw: true,
-  });
+  const memberGrowthRaw = (await activatedMemberGrowthAcrossTenants(year))
+    .map((count, index) => ({ month: index + 1, count }))
+    .filter((row) => row.count > 0);
 
   // City distribution — tenants per city
   const cityDistRaw = await Tenant.findAll({

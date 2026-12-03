@@ -25,6 +25,7 @@ const subscriptionQuotaService = require('../services/subscription-quota.service
 const { PAY_LATER_ID_PREFIX, expirePayLaterGrace } = require('../services/subscription-migration.service');
 const { safeRedisDel } = require('../config/redis.config');
 const { withDistributedLock } = require('../utils/distributed-lock');
+const { activatedWhere } = require('../services/membership-eligibility.service');
 
 const EXPIRY_CRON = '0 1 * * *'; // 01:00 every day
 const { EXPIRING_SOON_DAYS } = require('../utils/membership-status.utils');
@@ -74,6 +75,7 @@ const _processTenant = async (organizationId, tenantDb) => {
     const overdueSubs = await MemberSubscription.findAll({
       where: {
         status: SubscriptionStatus.ACTIVE,
+        activatedAt: { [Op.ne]: null },
         endDate: { [Op.lt]: todayInTz },
         ...branchCondition,
       },
@@ -97,6 +99,7 @@ const _processTenant = async (organizationId, tenantDb) => {
     const elapsedFrozen = await MemberSubscription.findAll({
       where: {
         status: SubscriptionStatus.FROZEN,
+        ...activatedWhere(),
         freezeTo: { [Op.lt]: todayInTz },
         ...branchCondition,
       },
@@ -123,6 +126,7 @@ const _processTenant = async (organizationId, tenantDb) => {
     const expiringSoon = await MemberSubscription.findAll({
       where: {
         status: SubscriptionStatus.ACTIVE,
+        ...activatedWhere(),
         endDate: { [Op.between]: [todayInTz, warningDateStr] },
         ...branchCondition,
       },

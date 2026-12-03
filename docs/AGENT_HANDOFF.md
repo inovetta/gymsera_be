@@ -22,7 +22,7 @@ next agent won't know it.
 | Current prompt | **NEW-420 membership ledger:** server-side activated membership, new-member requests, collected/verified ledger buckets, close-day guard, provider-confirmation helper, migration 034, tests, and docs. Backend branch `feat/new-420-membership-ledger` from `origin/main`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | NEW-420 |
-| Step within issue | WIP commit `d73205a` passes focused tests and migration-runner verification. Next: complete the 17-scenario same-test integration matrix and audit remaining admin/platform export/search/notification surfaces before folding WIP into the final NEW-420 commit. |
+| Step within issue | Safety copy `b382e5f` is pushed. Surface audit, report script, matrix, and isolated audit are complete. Focused NEW-420 matrix/regressions pass. Full suite was started in isolated MySQL but was stopped after legacy/device and platform-fixture failures; no production/shared DB was used. |
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 

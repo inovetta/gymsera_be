@@ -6,6 +6,7 @@ const { User, RefreshToken } = require('../models/platform');
 const { createError, buildPagination } = require('../utils/response.utils');
 const { generateOtpCode } = require('../utils/otp.utils');
 const { UserRole } = require('../constants/roles');
+const { activatedWhere } = require('./membership-eligibility.service');
 
 const BCRYPT_ROUNDS = 12;
 
@@ -51,15 +52,10 @@ const searchUsers = async ({ q, role, status, page, limit, offset }, tenantDb = 
   const where = {};
 
   if (tenantDb) {
-    const { MemberProfile, MemberSubscription, Payment, RoleAssignment } = tenantDb.models;
-    const [profiles, subs, payments, staff] = await Promise.all([
-      MemberProfile ? MemberProfile.findAll({ attributes: ['userId'] }) : [],
-      MemberSubscription ? MemberSubscription.findAll({ attributes: ['userId'] }) : [],
-      Payment ? Payment.findAll({ attributes: ['userId'] }) : [],
-      RoleAssignment ? RoleAssignment.findAll({ attributes: ['userId'] }) : [],
-    ]);
+    const { MemberSubscription } = tenantDb.models;
+    const subs = MemberSubscription ? await MemberSubscription.findAll({ where: activatedWhere(), attributes: ['userId'] }) : [];
     const idSet = new Set();
-    for (const r of [...profiles, ...subs, ...payments, ...staff]) {
+    for (const r of subs) {
       if (r.userId) idSet.add(r.userId);
     }
     where.id = { [Op.in]: Array.from(idSet) };

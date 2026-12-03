@@ -18,6 +18,7 @@ const authService = require('../services/auth.service');
 const { SubscriptionStatus } = require('../constants/subscription-status');
 const { hasBranchAccess } = require('../utils/branchAccess.utils');
 const { computeBusinessDate } = require('../services/ledger.service');
+const { activatedWhere } = require('../services/membership-eligibility.service');
 const { businessDayRange, startOfBusinessDay, monthStartOf, addDays } = require('../utils/business-date.utils');
 
 /**
@@ -218,7 +219,8 @@ const getTodaySummary = async (req, res, next) => {
     const activeMembers = await MemberSubscription.count({
       where: {
         ...branchFilter,
-        status: 'ACTIVE'
+        status: 'ACTIVE',
+        ...activatedWhere()
       },
       distinct: true,
       col: 'userId'
@@ -230,6 +232,7 @@ const getTodaySummary = async (req, res, next) => {
       where: {
         ...branchFilter,
         status: 'ACTIVE',
+        ...activatedWhere(),
         subscribedAt: { [Op.gte]: sevenDaysAgo }
       }
     });
@@ -1087,7 +1090,7 @@ const getBranchDashboard = async (req, res, next) => {
     const netProfit = grossRevenue - totalExpenses;
 
     const activeMembers = await MemberSubscription.count({
-      where: { branchId, status: 'ACTIVE' },
+      where: { branchId, status: 'ACTIVE', ...activatedWhere() },
       distinct: true,
       col: 'userId'
     });
@@ -1177,7 +1180,7 @@ const getBranchMembers = async (req, res, next) => {
       throw createError('Branch not found or has been deleted', 404);
     }
 
-    const subWhere = { branchId };
+    const subWhere = { branchId, ...activatedWhere() };
     if (status) {
       subWhere.status = status;
     }
@@ -1321,7 +1324,7 @@ const updateBranchMemberPhoto = async (req, res, next) => {
     const { Branch, MemberSubscription } = req.tenantDb.models;
     const [branch, membership, user] = await Promise.all([
       Branch.findOne({ where: { id: branchId, status: 'ACTIVE' }, attributes: ['id'] }),
-      MemberSubscription.findOne({ where: { branchId, userId: memberUserId }, attributes: ['id'] }),
+      MemberSubscription.findOne({ where: activatedWhere({ branchId, userId: memberUserId }), attributes: ['id'] }),
       User.findByPk(memberUserId, { attributes: ['id', 'profileImageUrl'] }),
     ]);
     if (!branch || !membership || !user) throw createError('Member not found', 404);
@@ -1501,6 +1504,7 @@ const lookupBranchMember = async (req, res, next) => {
         userId: user.id,
         branchId,
         status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.PENDING, SubscriptionStatus.FROZEN],
+        activatedAt: { [Op.ne]: null },
       },
     });
 
@@ -1508,7 +1512,7 @@ const lookupBranchMember = async (req, res, next) => {
     // but not subscriptions.view need not call GET /subscriptions/staff. Same validity as
     // POST /attendance/manual; id, plan name, end date and visits left only, nothing financial.
     const activeSubs = await MemberSubscription.findAll({
-      where: { userId: user.id, branchId, status: SubscriptionStatus.ACTIVE },
+      where: { userId: user.id, branchId, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
       include: [{ model: MembershipPlan, as: 'plan', attributes: ['name'] }],
       order: [['endDate', 'ASC']],
     });

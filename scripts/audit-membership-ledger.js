@@ -15,8 +15,8 @@ async function main() {
   const q = (sql) => db.sequelize.query(sql, { type: QueryTypes.SELECT });
   const [badMembers, missingMembers, badLedger, mismatches, badRequests] = await Promise.all([
     q('SELECT DISTINCT user_id AS id FROM member_subscriptions WHERE activated_at IS NULL AND status IN (\'ACTIVE\',\'EXPIRED\')'),
-    q('SELECT DISTINCT user_id AS id FROM member_subscriptions WHERE activated_at IS NOT NULL AND status IS NOT NULL'),
-    q('SELECT id FROM payments WHERE status NOT IN (\'STAFF_COLLECTED\',\'COMPLETED\') AND status NOT IN (\'FAILED\',\'REFUNDED\',\'EXPIRED\')'),
+    q("SELECT DISTINCT user_id AS id FROM member_subscriptions WHERE activated_at IS NOT NULL AND status IS NULL"),
+    q("SELECT id FROM payments WHERE status NOT IN ('STAFF_COLLECTED','COMPLETED','PENDING','FAILED','REFUNDED','EXPIRED','CANCELLED')"),
     q(`SELECT ld.id FROM ledger_days ld LEFT JOIN payments p ON p.branch_id = ld.branch_id AND p.business_date = ld.business_date
        WHERE ld.status = 'CLOSED' GROUP BY ld.id, ld.closed_expected_total, ld.closed_verified_total
        HAVING COALESCE(SUM(CASE WHEN p.status IN ('STAFF_COLLECTED','COMPLETED') THEN p.amount ELSE 0 END), 0) <> COALESCE(ld.closed_expected_total, 0)
