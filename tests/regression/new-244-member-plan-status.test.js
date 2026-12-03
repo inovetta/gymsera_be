@@ -23,12 +23,14 @@ const { setupTestDatabases, teardownTestDatabases, setupPersonas, factories } = 
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { GymListing } = require('../../src/models/platform');
 const { daysFromToday } = require('../harness/dates');
+const userService = require('../../src/services/user.service');
 
 let app;
 let personas;
 let organizationId;
 let branch;
 let plan;
+let tenantDb;
 const m = {};
 
 const sub = (tenantDb, userId, status, startOffset, endOffset, extra = {}) =>
@@ -47,7 +49,7 @@ beforeAll(async () => {
   personas = await setupPersonas(dbHarness);
   app = await startTestServer();
 
-  const tenantDb = dbHarness.tenant1;
+  tenantDb = dbHarness.tenant1;
   organizationId = personas.owner.organizationId;
   const listing = await GymListing.findOne({ where: { organizationId } });
   branch = await factories.createBranch(tenantDb, listing.id, { name: 'Savvvv Test' });
@@ -114,8 +116,10 @@ describe('NEW-244: GET /organizations/me/members reports the plan status like th
     expect(statusOf(m.lapsed)).toBe('EXPIRED');
     expect(statusOf(m.expired)).toBe('EXPIRED');
     expect(statusOf(m.frozen)).toBe('FROZEN');
-    expect(statusOf(m.pending)).toBe('PENDING');
-    expect(statusOf(m.cancelled)).toBe('EXPIRED');
+    // Host Members uses activated membership only. These requests remain
+    // visible in the member's own account statement (covered below).
+    expect(statusOf(m.pending)).toBeUndefined();
+    expect(statusOf(m.cancelled)).toBeUndefined();
     expect(statusOf(m.renewed)).toBe('ACTIVE');
     expect(statusOf(m.suspended)).toBe('ACTIVE');
   });
@@ -127,7 +131,7 @@ describe('NEW-244: GET /organizations/me/members reports the plan status like th
     expect(String(lapsed.endDate).slice(0, 10)).toBe(daysFromToday(-31));
     expect(lapsed.branchName).toBe(branch.branchName);
     expect(lapsed.subscriptionStatus).toBe('ACTIVE');
-    expect(byId(res).get(m.cancelled.id).subscriptionStatus).toBe('CANCELLED');
+    expect(byId(res).has(m.cancelled.id)).toBe(false);
   });
 
   test('status stays the account status', async () => {
@@ -140,9 +144,9 @@ describe('NEW-244: GET /organizations/me/members reports the plan status like th
   test.each([
     ['ACTIVE', ['active', 'renewed', 'suspended']],
     ['EXPIRING', ['expiring']],
-    ['EXPIRED', ['lapsed', 'expired', 'cancelled']],
+    ['EXPIRED', ['lapsed', 'expired']],
     ['FROZEN', ['frozen']],
-    ['PENDING', ['pending']],
+    ['PENDING', []],
   ])('?membershipStatus=%s lists exactly those members', async (value, keys) => {
     const res = await getMembers(`?branchId=${branch.id}&membershipStatus=${value}&limit=100`);
     expect(res.status).toBe(200);
@@ -155,8 +159,8 @@ describe('NEW-244: GET /organizations/me/members reports the plan status like th
   test('the filter pages on the filtered set', async () => {
     const res = await getMembers(`?branchId=${branch.id}&membershipStatus=EXPIRED&limit=2&page=2`);
     expect(res.status).toBe(200);
-    expect(res.body.pagination.total).toBe(3);
-    expect(res.body.data.members).toHaveLength(1);
+    expect(res.body.pagination.total).toBe(2);
+    expect(res.body.data.members).toHaveLength(0);
   });
 
   test('an unknown plan status is refused', async () => {
@@ -174,6 +178,12 @@ describe('NEW-244: GET /organizations/me/members reports the plan status like th
     const res = await getMembers(`?branchId=${branch.id}&membershipStatus=EXPIRED&q=lapsed`);
     expect(res.status).toBe(200);
     expect(res.body.data.members.map((row) => row.id)).toEqual([m.lapsed.id]);
+  });
+
+  test('a member can still see their own pending request in the account statement', async () => {
+    const result = await userService.getAccountStatement(m.pending.id, tenantDb, { page: 1, limit: 100, offset: 0 });
+    expect(result.subscriptions.length).toBeGreaterThan(0);
+    expect(result.subscriptions.some((row) => row.userId === m.pending.id && row.status === 'PENDING')).toBe(true);
   });
 
   test('no member data leaks beyond the fields the list already had', async () => {

@@ -236,7 +236,9 @@ describe('getDayLedger — expected / collected / verified / variance', () => {
       { id: 'p2', amount: '2000.00', method: 'CASH', status: 'STAFF_COLLECTED', staffCollectedBy: 'staff-2', createdBy: 'staff-2' },
       { id: 'p3', amount: '500.00', method: 'BANK_TRANSFER', status: 'PENDING', staffCollectedBy: null, createdBy: 'staff-1' },
     ];
-    const Payment = { findAll: jest.fn().mockResolvedValue(payments) };
+    const Payment = { findAll: jest.fn().mockImplementation(({ where }) => Promise.resolve(
+      payments.filter((p) => !where?.status?.[require('sequelize').Op.in] || where.status[require('sequelize').Op.in].includes(p.status))
+    )) };
     const LedgerDay = {
       findOne: jest.fn().mockResolvedValue({ id: 'day-1', branchId: 'branch-1', businessDate: '2026-09-15', status: 'OPEN' }),
     };
@@ -246,12 +248,12 @@ describe('getDayLedger — expected / collected / verified / variance', () => {
 
     const result = await ledgerService.getDayLedger(tenantDb, 'branch-1', '2026-09-15');
 
-    expect(result.totals.expected).toBe(3500);
-    expect(result.totals.collected).toBe(3000); // COMPLETED + STAFF_COLLECTED, not PENDING
+    expect(result.totals.expected).toBe(3000); // uncollected PENDING is absent from the ledger
+    expect(result.totals.collected).toBe(3000); // COMPLETED + STAFF_COLLECTED
     expect(result.totals.verified).toBe(1000); // COMPLETED only
-    expect(result.totals.pending).toBe(500); // expected - collected
-    expect(result.totals.variance).toBe(2000); // collected - verified
-    expect(result.byMethod).toEqual({ CASH: 3000, BANK_TRANSFER: 500 });
+    expect(result.totals.pending).toBe(2000); // awaiting verification
+    expect(result.totals.variance).toBe(2000); // awaiting verification
+    expect(result.byMethod).toEqual({ CASH: 3000 });
     expect(result.byCollector).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ collectorId: 'staff-1', total: 1000, count: 1 }),

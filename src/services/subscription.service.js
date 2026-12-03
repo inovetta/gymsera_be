@@ -293,6 +293,7 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
     sourceChannel: sourceChannel ?? 'ONLINE',
     createdBy: userId,
     createdByRole: 'MEMBER',
+    newMemberRequest: !(await require('./membership-eligibility.service').hasActivatedSubscription({ models }, userId, branchIdToUse)),
   });
 
   // Write cross-tenant index (PENDING until payment verified)
@@ -775,17 +776,19 @@ const changePlan = async (userId, subscriptionId, newPlanId) => {
 };
 
 // ── Staff: list all subscriptions in tenant DB ────────────────────────────────
-const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, page, limit, offset }) => {
+const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, page, limit, offset, view = null }) => {
   const { MemberSubscription, MembershipPlan, Branch, Payment } = tenantDb.models;
 
   const activeBranches = await Branch.findAll({ where: { status: 'ACTIVE' }, attributes: ['id'] });
   const activeBranchIds = activeBranches.map((b) => b.id);
-  const empty = () => ({ subscriptions: [], pagination: buildPagination(0, page, limit) });
+  const empty = () => ({ subscriptions: [], pagination: buildPagination(0, page, limit), meta: { pendingNewMemberRequests: 0 } });
   if (activeBranchIds.length === 0) {
     return empty();
   }
 
   const where = {};
+  if (view === 'regular') where.newMemberRequest = false;
+  if (view === 'new_member_requests') where.newMemberRequest = true;
   if (status) where.status = status;
   if (branchId) {
     if (!activeBranchIds.includes(branchId)) {
@@ -855,9 +858,11 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     latestPayment: paymentMap[s.id] || null,
   }));
 
+  const pendingNewMemberRequests = await MemberSubscription.count({ where: { ...where, newMemberRequest: true, status: 'PENDING' } });
   return {
     subscriptions,
     pagination: buildPagination(count, page, limit),
+    meta: { pendingNewMemberRequests },
   };
 };
 
@@ -1079,7 +1084,7 @@ const activateSubscription = async (tenantDb, subscriptionId) => {
 
   const qrCode = sub.qrCode || `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
   const dates = sub.status === SubscriptionStatus.PENDING ? await datesOnApproval(tenantDb.models, sub) : null;
-  await sub.update({ status: SubscriptionStatus.ACTIVE, qrCode, ...(dates || {}) });
+  await sub.update({ status: SubscriptionStatus.ACTIVE, qrCode, activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) });
   await UserGymMembership.update({ status: SubscriptionStatus.ACTIVE, ...(dates || {}) }, { where: { subscriptionId } });
 
   return sub.reload();

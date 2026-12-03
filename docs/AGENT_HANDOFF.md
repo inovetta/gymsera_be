@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-03 (Agent A joining fee correction, NEW-415) |
-| Updated by | Claude Code (Sonnet 5.5), Agent A |
-| Current prompt | **Agent A, joining fee correction refused on production (owner, 2026-12-03):** `NEW-415`, server branch `fix/correct-joining-fee-org-code` (worktree `../gymsera_be_joinfee`). |
-| Prompt status | `DONE` (pushed, no PR; not run on any live database) |
-| Issue in progress | (none) |
-| Step within issue | (none) |
+| Last updated | 2026-12-04 (NEW-420 CI-failure fixes) |
+| Updated by | Codex (GPT-5), session NEW-420 |
+| Current prompt | **NEW-420 membership ledger:** server-side activated membership, new-member requests, collected/verified ledger buckets, close-day guard, provider-confirmation helper, migration 034, tests, and docs. Backend branch `feat/new-420-membership-ledger` from `origin/main`. |
+| Prompt status | `DONE` |
+| Issue in progress | none |
+| Step within issue | Fixed legacy payment rejection compatibility, preserved member-owned request history, and made migration 034 safe when older schemas lack subscription tables. Focused tests: 35/35. Shard 1: 148/148 suites, 1378/1378 tests. Shard 2 rerun with JWT test env: 148/148, 1237/1237. Shard 3: 146/147 suites, 1579/1580; one ZKTeco timing threshold exceeded under local Docker. Pending: commit and push the feature branch. No production/shared DB used. |
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 
@@ -1092,3 +1092,5 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 189 (Agent A) | 2026-12-03 | Gemini | Server: My Committee Round 3b (min 2 participants, non-future dates, payout re-record, weekly/monthly dueDay precision, Windows PowerShell migration 033 runbook) | NEW-412, R-143, A11 updated, `docs/runbooks/committee-migration-033.md`; branch `feat/my-committee` pushed (`5cd4e9f`), no PR | task complete | yes |
 | 190 (Agent A) | 2026-12-03 | Gemini | Server: CI shard 1 & 3 fixes (`new-207` future dates in `new-364/365/368/369/410`, `new-206` `.env.example`, `new-303-m1a` deepLink, `new-303-m3` m32 check, `new-127-fresh-approval` 55 tables) | NEW-413; branch `feat/my-committee` pushed, no PR | task complete | yes |
 | 191 (Agent B) | 2026-12-03 | Claude Code (Sonnet 5.5) | App: My Committee (menu, list, form, detail, payments, payout, reminders, separation test) | NEW-430 to NEW-436; app `feat/my-committee` and docs `docs/my-committee-app` pushed, no PR | task complete | yes |
+| 192 | 2026-12-03 | Codex (Codex API + GPT-5) | NEW-420 membership ledger | Read-only audit completed; implementation in progress | work in progress | no |
+| 193 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-420 CI failures: legacy reject compatibility, own request visibility, reactivation migration safety | Code fixes and regression tests complete; focused 35/35; shard 1 green, shard 2 green with CI env, shard 3 one local ZKTeco timing failure; lint 0 errors | task complete | yes |

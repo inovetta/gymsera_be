@@ -906,6 +906,7 @@ const _branchDeleteBlockers = async (tenantDb, branch, transaction = null) => {
     where: {
       branchId: branch.id,
       status: { [Op.in]: paid },
+      activatedAt: { [Op.ne]: null },
       [Op.and]: [
         { [Op.or]: [{ startDate: null }, { startDate: { [Op.lte]: today } }] },
         { [Op.or]: [{ endDate: null }, { endDate: { [Op.gte]: today } }] },
@@ -1740,7 +1741,8 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     return { members: [], pagination: buildPagination(0, page, limit) };
   }
 
-  const subWhere = {};
+  const { activatedWhere } = require('./membership-eligibility.service');
+  const subWhere = activatedWhere();
   if (branchId) {
     if (!activeBranchIds.includes(branchId)) {
       return { members: [], pagination: buildPagination(0, page, limit) };
@@ -1758,7 +1760,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
 
   const subscriptions = await MemberSubscription.findAll({
     where: subWhere,
-    attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate'],
+    attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt'],
     raw: true,
   });
 
@@ -1939,6 +1941,8 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     notes: notes || null,
     createdBy: recordCreatedBy,
     createdByRole: recordCreatedByRole,
+    newMemberRequest: false,
+    activatedAt: autoComplete ? new Date() : null,
   });
 
   // Create unified Host notification for staff action pending approval
@@ -2016,6 +2020,8 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     createdBy: recordCreatedBy,
     createdByRole: recordCreatedByRole,
     staffCollectedBy: preCollected ? collection.collectedBy : null,
+    collectedBy: preCollected ? collection.collectedBy : (autoComplete ? enrollerId : null),
+    source: 'STAFF',
     collectedAt: preCollected ? collection.collectedAt : null,
     notes: preCollected ? 'Collected prior to member approval' : null,
     businessDate,

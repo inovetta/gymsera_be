@@ -118,7 +118,7 @@ async function desiredFor(db, device, memberIds, { now = new Date(), noPins = fa
   const subs = await select(
     db,
     `SELECT user_id, branch_id, start_date, end_date, status, remaining_visits, freeze_from, freeze_to FROM member_subscriptions
-      WHERE status = 'ACTIVE' AND branch_id IN (?)${only ? ' AND user_id IN (?)' : ''}`,
+      WHERE status = 'ACTIVE' AND activated_at IS NOT NULL AND branch_id IN (?)${only ? ' AND user_id IN (?)' : ''}`,
     only ? [sameOrg, only] : [sameOrg]
   );
   const best = new Map();

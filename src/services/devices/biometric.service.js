@@ -289,7 +289,7 @@ async function retentionSweep(db, now = new Date()) {
   if (holders.length) {
     const subs = await select(
       db,
-      'SELECT user_id, MAX(end_date) AS last_end, MAX(status IN (\'ACTIVE\', \'FROZEN\', \'PENDING\')) AS running FROM member_subscriptions WHERE user_id IN (?) GROUP BY user_id',
+      'SELECT user_id, MAX(end_date) AS last_end, MAX(activated_at IS NOT NULL AND status IN (\'ACTIVE\', \'FROZEN\', \'PENDING\')) AS running FROM member_subscriptions WHERE user_id IN (?) GROUP BY user_id',
       [holders]
     );
     const byMember = new Map(subs.map((s) => [s.user_id, s]));

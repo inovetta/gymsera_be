@@ -2,7 +2,7 @@ const { DataTypes } = require('sequelize');
 const { SubscriptionStatus } = require('../../constants/subscription-status');
 
 module.exports = (sequelize) => {
-  return sequelize.define(
+  const MemberSubscription = sequelize.define(
     'MemberSubscription',
     {
       id: {
@@ -94,6 +94,8 @@ module.exports = (sequelize) => {
         type: DataTypes.STRING(30),
         allowNull: true,
       },
+      activatedAt: { type: DataTypes.DATE, allowNull: true },
+      newMemberRequest: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     },
     {
       tableName: 'member_subscriptions',
@@ -106,6 +108,34 @@ module.exports = (sequelize) => {
         { fields: ['end_date'] },
         { fields: ['status'] },
       ],
+      hooks: {
+        // The column is immutable once written. Any path that changes a
+        // subscription to ACTIVE is an activation, including legacy callers
+        // that do not go through payment.service.
+        beforeCreate: (subscription) => {
+          if ([SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.EXPIRED].includes(subscription.status) && !subscription.activatedAt) subscription.activatedAt = new Date();
+        },
+        beforeUpdate: (subscription) => {
+          if ([SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.EXPIRED].includes(subscription.status) && !subscription.activatedAt) subscription.activatedAt = new Date();
+        },
+      },
     }
   );
+
+  // Bulk status transitions do not invoke beforeUpdate. Preserve the same
+  // first-activation invariant for legacy callers that use Model.update().
+  MemberSubscription.addHook('beforeBulkUpdate', async (options) => {
+    const nextStatus = options.attributes?.status;
+    if (![SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.EXPIRED].includes(nextStatus)) return;
+    await MemberSubscription.update(
+      { activatedAt: new Date() },
+      {
+        where: { ...(options.where || {}), activatedAt: null },
+        transaction: options.transaction,
+        hooks: false,
+      }
+    );
+  });
+
+  return MemberSubscription;
 };

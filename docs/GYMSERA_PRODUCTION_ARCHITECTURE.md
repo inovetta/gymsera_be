@@ -5000,6 +5000,15 @@ App branch `feat/my-committee` (gyms_era) from `origin/master` `3d27a75`. A new 
 - **Fix:** required `--organization-code`, exactly one ACTIVE organization with it. Inside its database the business must be "Inovetta fitness" **and** the branch "Inovetta fitness 1.0" (case-insensitive; before, either one matching was enough). A mismatch refuses and lists business, branch and plan names. All other checks, the dry-run default and `--apply` are unchanged. Runbook: the option; one options file `C:\gymsera-secure\dump.cnf`; backups under `C:\gymsera-backups\`; tenant database `gymsera_org_377a4ae0`.
 - **Regression / result:** `tests/regression/new-414-joining-fee-correction.test.js`, production-shaped fixture. Old code: 11 red, 3 green (three refusal cases, green only because it refused everything). Those three now also assert the reason. New code: 14 / 14; with the related suites 76 / 76. Not run on any shared or live database.
 
+### NEW-420: membership and collection ledger rules (IN PROGRESS, 2026-12-03)
+
+Issue → Root cause → Pattern reused → Fix → Regression test → Result:
+
+- Membership: `src/services/gym.service.js:listMembers` selected any subscription row; `subscription.service.js:listForStaff` returned every row; dashboard/reports and attendance used current `ACTIVE` status. Reused the existing tenant subscription model and branch scoping. Added `membership-eligibility.service.js` as the single branch-local first-activation helper, `activated_at` backfill, and `new_member_request`; wired member list, subscription views, reports, attendance, and activation paths. Regression: `tests/regression/new-420-membership-ledger.test.js` plus existing member/attendance suites. Result: implementation in progress; focused tests pass in a Node 20 container, full suite and all surfaces remain open.
+- Ledger: `src/services/ledger.service.js:_paymentTotals` included `PENDING` and close-day had no unverified guard. Reused the payment status state machine and immutable `LedgerDay`. Ledger now reads only `STAFF_COLLECTED` / `COMPLETED`, emits awaiting/verified buckets, and close-day returns `409 unverified_payments_block_close`. Regression: `tests/regression/ledger.test.js`. Result: implementation in progress.
+- Provider structure: no tenant provider-event inbox existed. Reused payment idempotency/deduplication patterns. Added migration 034, `PaymentProviderEvent`, provider uniqueness, and the internal provider confirmation service with replay no-ops. Regression: `tests/regression/new-420-membership-ledger.test.js`. Result: implementation in progress.
+- Read-only audit/runbook: added `scripts/audit-membership-ledger.js` and `docs/runbooks/membership-ledger-034.md`; no production or shared database was accessed.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

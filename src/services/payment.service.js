@@ -71,7 +71,7 @@ const _activateSubscription = async (tenantDb, subscriptionId, transaction = nul
     const dates = await require('./subscription.service').datesOnApproval(
       tenantDb.models, sub, transaction, requestedStartDate
     );
-    const activated = { status: 'ACTIVE', ...(dates || {}) };
+    const activated = { status: 'ACTIVE', activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) };
     await sub.update({ ...activated, qrCode }, transaction ? { transaction } : {});
     if (transaction) {
       transaction.afterCommit(async () => {
@@ -297,6 +297,8 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         paidAt,
         collectedAt,
         staffCollectedBy: data.staffCollectedBy || (data.method === 'CASH' ? staffUserId : null),
+        collectedBy: data.staffCollectedBy || (data.method === 'CASH' || autoComplete ? staffUserId : null),
+        source: 'STAFF',
         shift: data.shift || 'DEFAULT',
         notes: data.notes || null,
         createdBy: staffUserId || null,
@@ -815,6 +817,8 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     await payment.update({
       status: PaymentStatus.STAFF_COLLECTED,
       staffCollectedBy: actorUserId,
+      collectedBy: actorUserId,
+      source: payment.source || 'STAFF',
       shift: shift || payment.shift || 'DEFAULT',
       collectedAt: new Date(),
       notes: notes || payment.notes,
@@ -834,13 +838,35 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     if (!rejectableStatuses.includes(payment.status)) {
       throw createError(`Payment is already ${payment.status.toLowerCase()}`, 409);
     }
+    // Older store builds did not send a rejection reason. Keep that wire
+    // contract working, but make the compatibility path explicit in the
+    // domain audit trail so it can be found and retired later.
+    const legacyRejectReason = !rejectedReason || !String(rejectedReason).trim();
+    const effectiveRejectedReason = legacyRejectReason
+      ? 'No reason given (legacy app)'
+      : String(rejectedReason).trim();
     await payment.update({
       status: PaymentStatus.FAILED,
       verifiedAt: new Date(),
       verifiedBy: actorUserId,
-      rejectedReason: rejectedReason || null,
+      rejectedReason: effectiveRejectedReason,
       notes: notes || payment.notes,
     });
+    await require('./audit.service').record(
+      { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: payment.branchId },
+      {
+        action: 'payments.reject',
+        targetType: 'Payment',
+        targetId: payment.id,
+        after: { rejectedReason: effectiveRejectedReason, legacyReason: legacyRejectReason },
+      }
+    );
+    if (payment.referenceEntityId && Invoice) {
+      await Invoice.update(
+        { status: InvoiceStatus.CANCELLED },
+        { where: { referenceEntityId: payment.referenceEntityId, status: 'ISSUED' } }
+      );
+    }
 
     try {
       const { Tenant, User, MemberSubscription, MembershipPlan } = require('../models/platform');
@@ -879,7 +905,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
           role: 'host',
           type: 'payment_update',
           title: 'Payment Verification Rejected',
-          message: `Payment of PKR ${payment.amount} was rejected. Reason: ${rejectedReason || 'None'}`,
+          message: `Payment of PKR ${payment.amount} was rejected. Reason: ${effectiveRejectedReason}`,
           deepLink: '/host/subscriptions',
           metadataJson: { subscriptionId: payment.referenceEntityId },
         });
@@ -953,6 +979,8 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId) => {
     {
       status: PaymentStatus.STAFF_COLLECTED,
       staffCollectedBy: staffUserId,
+      collectedBy: staffUserId,
+      source: 'STAFF',
       collectedAt: new Date(),
     },
     {

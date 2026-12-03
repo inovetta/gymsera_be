@@ -34,6 +34,7 @@ missing **What it means**, **First checks** or **Rollback**.
 | Production and staging on one server: separate databases, no copied `.env`, checks after every deploy (NEW-127, NEW-131, NEW-134) | [production-environments.md](production-environments.md) |
 | ZKTeco access devices: the sync engine, the four device jobs and their Task Scheduler entries, where to look (Phase 2) | [devices.md](devices.md) |
 | ZKTeco Push devices, Phase 0 spike: capture server on a Mac, device tests (a) to (g), restoring the device (spec `ZKTECO_PUSH_DEVICE_SYNC.md` §15) | [zkteco-phase0-checklist.md](zkteco-phase0-checklist.md) |
+| Membership activation and collection-ledger migration 034 (NEW-420) | [membership-ledger-034.md](membership-ledger-034.md) |
 
 ## How alerts arrive
 

@@ -112,7 +112,8 @@ const changePlan = async (req, res, next) => {
 const listForStaff = async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
-    const { status, branchId, userId } = req.query;
+    const { status, branchId, userId, view } = req.query;
+    if (view && !['new_member_requests', 'regular'].includes(view)) throw createError('view must be new_member_requests or regular', 422, 'validation_failed');
     const scope = await resolveBranchScope(req, branchId, 'subscriptions.view', 'subscriptions');
 
     const result = await subscriptionService.listForStaff(req.tenantDb, {
@@ -120,6 +121,7 @@ const listForStaff = async (req, res, next) => {
       branchId: scope.branchId,
       branchIds: scope.branchIds,
       userId: userId || null,
+      view: view || null,
       page,
       limit,
       offset,
@@ -130,7 +132,8 @@ const listForStaff = async (req, res, next) => {
       { subscriptions: result.subscriptions },
       'OK',
       200,
-      result.pagination
+      result.pagination,
+      result.meta
     );
   } catch (err) {
     next(err);

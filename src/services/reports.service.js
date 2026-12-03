@@ -4,6 +4,7 @@ const { SubscriptionStatus } = require('../constants/subscription-status');
 const { PaymentStatus } = require('../constants/payment-status');
 const revenueService = require('./revenue.service');
 const { toMinorUnits, fromMinorUnits, toMajorUnitsNumber } = require('../utils/money.utils');
+const { countActivatedMembersAcrossTenants, activatedMemberGrowthAcrossTenants } = require('./membership-eligibility.service');
 
 // ── Host dashboard KPIs ────────────────────────────────────────────────────────
 /**
@@ -42,19 +43,20 @@ const hostDashboard = async (tenantDb, { branchIds = null } = {}) => {
   ] = await Promise.all([
     // Active subscriptions (distinct members)
     MemberSubscription.count({
-      where: { ...branchFilter, status: SubscriptionStatus.ACTIVE },
+      where: { ...branchFilter, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
       distinct: true,
       col: 'userId',
     }),
 
     // Frozen subscriptions
-    MemberSubscription.count({ where: { ...branchFilter, status: SubscriptionStatus.FROZEN } }),
+    MemberSubscription.count({ where: { ...branchFilter, status: SubscriptionStatus.FROZEN, activatedAt: { [Op.ne]: null } } }),
 
     // Expired this calendar month
     MemberSubscription.count({
       where: {
         ...branchFilter,
         status: SubscriptionStatus.EXPIRED,
+        activatedAt: { [Op.ne]: null },
         endDate: {
           [Op.gte]: new Date(new Date().getFullYear(), new Date().getMonth(), 1)
             .toISOString().split('T')[0],
@@ -148,13 +150,8 @@ const platformSummary = async () => {
         createdAt: { [Op.gte]: new Date(monthStart) },
       },
     }),
-    UserGymMembership.count({ where: { status: SubscriptionStatus.ACTIVE } }),
-    UserGymMembership.count({
-      where: {
-        status: SubscriptionStatus.ACTIVE,
-        createdAt: { [Op.gte]: new Date(monthStart) },
-      },
-    }),
+    countActivatedMembersAcrossTenants(),
+    activatedMemberGrowthAcrossTenants(new Date().getFullYear()).then((months) => months[new Date().getMonth()]),
   ]);
 
   return {
@@ -199,7 +196,7 @@ const hostDashboardFiltered = async (tenantDb, { year, month, packageId, payment
   const [newSubscriptions, periodRevenue, activeMembers, checkIns] = await Promise.all([
     MemberSubscription.count({ where: subWhere }),
     Payment.sum('amount', { where: payWhere }),
-    MemberSubscription.count({ where: { ...scope, status: SubscriptionStatus.ACTIVE } }),
+    MemberSubscription.count({ where: { ...scope, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } } }),
     AttendanceLog.count({
       where: {
         ...scope,
@@ -414,13 +411,14 @@ const branchReport = async (tenantDb, branchId) => {
     planDistribution,
     revenueByDay,
   ] = await Promise.all([
-    MemberSubscription.count({ where: { branchId, status: SubscriptionStatus.ACTIVE }, distinct: true, col: 'userId' }),
-    MemberSubscription.count({ where: { branchId, status: SubscriptionStatus.FROZEN } }),
+    MemberSubscription.count({ where: { branchId, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } }, distinct: true, col: 'userId' }),
+    MemberSubscription.count({ where: { branchId, status: SubscriptionStatus.FROZEN, activatedAt: { [Op.ne]: null } } }),
     MemberSubscription.count({ where: { branchId, status: SubscriptionStatus.PENDING } }),
     MemberSubscription.count({
       where: {
         branchId,
         status: SubscriptionStatus.EXPIRED,
+        activatedAt: { [Op.ne]: null },
         endDate: { [Op.gte]: monthStart.toISOString().split('T')[0] },
       },
     }),
@@ -445,7 +443,7 @@ const branchReport = async (tenantDb, branchId) => {
     GymStaff.count({ where: { branchId, employmentStatus: 'ACTIVE' } }),
     MemberSubscription.findAll({
       attributes: ['membershipPlanId', [seq.fn('COUNT', seq.col('id')), 'count']],
-      where: { branchId, status: SubscriptionStatus.ACTIVE },
+      where: { branchId, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
       group: ['membershipPlanId'],
       raw: true,
     }),

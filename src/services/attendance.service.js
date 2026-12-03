@@ -121,7 +121,7 @@ const qrScan = async (tenantDb, { qrCode, branchId, deviceId }) => {
     }
     if (!subscription) {
       subscription = await MemberSubscription.findOne({
-        where: { userId: qrCode, status: SubscriptionStatus.ACTIVE },
+        where: { userId: qrCode, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
         order: [['subscribedAt', 'DESC']]
       });
     }
@@ -285,7 +285,7 @@ const deviceNotify = async (tenantDb, { deviceId, userId, eventTime, branchId })
 
   // Find the user's active subscription for this branch
   const subscription = await MemberSubscription.findOne({
-    where: { userId, branchId, status: SubscriptionStatus.ACTIVE },
+    where: { userId, branchId, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
     order: [['subscribedAt', 'DESC']],
   });
   // Device events are best-effort — don't throw if no active subscription found
@@ -347,7 +347,7 @@ const deviceScan = async (tenantDb, { deviceId, userId, branchId, eventTime, dir
   if (recent) return { log: recent, duplicate: true };
 
   const candidates = await MemberSubscription.findAll({
-    where: { userId, status: SubscriptionStatus.ACTIVE },
+    where: { userId, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
     order: [['endDate', 'DESC']],
   });
   let subscription = null;
