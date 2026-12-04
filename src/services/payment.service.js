@@ -869,7 +869,11 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     }
 
     try {
-      const { Tenant, User, MemberSubscription, MembershipPlan } = require('../models/platform');
+      // Tenant users live in the platform DB; subscriptions and plans live in
+      // this organization's tenant DB. Mixing the registries here made the
+      // rejection business action succeed but then throw while notifying.
+      const { Tenant, User } = require('../models/platform');
+      const { MemberSubscription, MembershipPlan } = tenantDb.models;
       const notificationsService = require('./notifications.service');
       const tenant = await Tenant.findByPk(tenantDb.organizationId);
 

@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (NEW-420 CI-failure fixes) |
-| Updated by | Codex (GPT-5), session NEW-420 |
-| Current prompt | **NEW-420 membership ledger:** server-side activated membership, new-member requests, collected/verified ledger buckets, close-day guard, provider-confirmation helper, migration 034, tests, and docs. Backend branch `feat/new-420-membership-ledger` from `origin/main`. |
-| Prompt status | `DONE` |
-| Issue in progress | none |
-| Step within issue | Fixed legacy payment rejection compatibility, preserved member-owned request history, and made migration 034 safe when older schemas lack subscription tables. Focused tests: 35/35. Shard 1: 148/148 suites, 1378/1378 tests. Shard 2 rerun with JWT test env: 148/148, 1237/1237. Shard 3: 146/147 suites, 1579/1580; one ZKTeco timing threshold exceeded under local Docker. Pending: commit and push the feature branch. No production/shared DB used. |
+| Last updated | 2026-12-04 (NEW-423.1 notification fix) |
+| Updated by | Codex (GPT-5), session NEW-423 |
+| Current prompt | **NEW-423 ledger follow-ups:** notification reliability, collection rules, ledger/member response parity, lifecycle guards, migration 035 if required, contract A12.1, and runbook updates. Backend branch `feat/new-423-ledger-followups` from `origin/main`. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-423.2 collection day/time/method |
+| Step within issue | NEW-423.1 is fixed: rejection imported tenant subscription models from the platform registry, causing `findByPk` on undefined. Focused regression test passes (2/2). Root cause is older than NEW-420, not a NEW-420 regression. Next: verify collection method/day/closed-day behavior, then add its regression test. No production/shared DB used. |
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 
@@ -1094,3 +1094,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 191 (Agent B) | 2026-12-03 | Claude Code (Sonnet 5.5) | App: My Committee (menu, list, form, detail, payments, payout, reminders, separation test) | NEW-430 to NEW-436; app `feat/my-committee` and docs `docs/my-committee-app` pushed, no PR | task complete | yes |
 | 192 | 2026-12-03 | Codex (Codex API + GPT-5) | NEW-420 membership ledger | Read-only audit completed; implementation in progress | work in progress | no |
 | 193 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-420 CI failures: legacy reject compatibility, own request visibility, reactivation migration safety | Code fixes and regression tests complete; focused 35/35; shard 1 green, shard 2 green with CI env, shard 3 one local ZKTeco timing failure; lint 0 errors | task complete | yes |
+| 194 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.1 payment notification crash | Rejection now uses tenant subscription models; focused regression 2/2; commit pending | in progress | no |

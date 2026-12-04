@@ -1,0 +1,89 @@
+jest.mock('../../src/models/platform', () => ({
+  Tenant: { findByPk: jest.fn() },
+  User: { findByPk: jest.fn() },
+  UserGymMembership: { update: jest.fn() },
+}));
+jest.mock('../../src/services/notifications.service', () => ({
+  createNotification: jest.fn(),
+}));
+jest.mock('../../src/services/audit.service', () => ({
+  record: jest.fn().mockResolvedValue(null),
+}));
+
+const { Tenant, User } = require('../../src/models/platform');
+const notifications = require('../../src/services/notifications.service');
+const paymentService = require('../../src/services/payment.service');
+
+const build = ({ notificationFailure = false } = {}) => {
+  const payment = {
+    id: 'payment-1',
+    status: 'PENDING',
+    userId: 'member-1',
+    referenceEntityId: 'subscription-1',
+    branchId: 'branch-1',
+    createdBy: 'staff-1',
+    amount: '100.00',
+    notes: null,
+    update: jest.fn(async (values) => Object.assign(payment, values)),
+    reload: jest.fn(async () => payment),
+  };
+  const MemberSubscription = { findByPk: jest.fn().mockResolvedValue({ membershipPlanId: 'plan-1' }) };
+  const MembershipPlan = { findByPk: jest.fn().mockResolvedValue({ name: 'Standard' }) };
+
+  Tenant.findByPk.mockResolvedValue({ id: 'tenant-1', ownerUserId: 'owner-1' });
+  User.findByPk.mockImplementation(async (id) => ({ id, fullName: id === 'member-1' ? 'Member' : 'Staff' }));
+  notifications.createNotification.mockImplementation(
+    notificationFailure ? jest.fn().mockRejectedValue(new Error('notification store unavailable')) : jest.fn().mockResolvedValue({ id: 'notification-1' })
+  );
+
+  return {
+    tenantDb: {
+      organizationId: 'tenant-1',
+      models: {
+        Payment: { findByPk: jest.fn().mockResolvedValue(payment) },
+        Invoice: { update: jest.fn().mockResolvedValue([1]) },
+        MemberSubscription,
+        MembershipPlan,
+      },
+    },
+    payment,
+    MemberSubscription,
+    MembershipPlan,
+  };
+};
+
+describe('NEW-423 payment action notifications', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  test('rejection uses tenant subscription models and creates notifications', async () => {
+    const { tenantDb, payment, MemberSubscription, MembershipPlan } = build();
+
+    await expect(paymentService.verifyOrRejectPayment(
+      tenantDb,
+      payment.id,
+      'owner-1',
+      'GYM_HOST',
+      { action: 'reject', rejectedReason: 'Proof is not readable' },
+    )).resolves.toBe(payment);
+
+    expect(MemberSubscription.findByPk).toHaveBeenCalledWith('subscription-1');
+    expect(MembershipPlan.findByPk).toHaveBeenCalledWith('plan-1');
+    expect(notifications.createNotification).toHaveBeenCalled();
+    expect(payment.status).toBe('FAILED');
+  });
+
+  test('notification failure never fails or rolls back rejection', async () => {
+    const { tenantDb, payment } = build({ notificationFailure: true });
+
+    await expect(paymentService.verifyOrRejectPayment(
+      tenantDb,
+      payment.id,
+      'owner-1',
+      'GYM_HOST',
+      { action: 'reject', rejectedReason: 'Not paid' },
+    )).resolves.toBe(payment);
+
+    expect(payment.status).toBe('FAILED');
+    expect(payment.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'FAILED' }));
+  });
+});
