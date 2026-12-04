@@ -5217,6 +5217,27 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `tests/components/new-423-ledger-followups.test.tsx`, `approvals-page.test.tsx`, `payments-money.test.tsx`.
 - **Result:** vitest 941 / 941, tsc, lint (2 earlier warnings), build; Playwright 55 / 56, the one device test green on rerun. **Do not deploy with server `5ff1dbc` / `485b65b`:** the two blockers the app found (see its NEW-423b note) reproduce in the CMS. Also open: `canRecordCollection` is false for a staff-recorded pending payment although `collect` succeeds; flags ignore a cancelled membership with an old uncollected payment (all three true); nested `user` / `creator` in `/ledger/entries` carry contacts without `members.pii.view`. The browser scenario table passed only with a throwaway local patch for the two blockers, except the old cancelled-uncollected row.
 
+### NEW-423 hotfix retest, CMS (2026-12-04)
+
+Server `fix/new-423-hotfix` `7a282f5`, then `ca51270`, unpatched, local MySQL, fake data. The two
+`5ff1dbc` defects are fixed.
+
+| Issue | Root cause | Pattern reused | Fix | Regression test | Result |
+|---|---|---|---|---|---|
+| CMS offered Verify and Reject on an uncollected request (`7a282f5`) | `gymsera_cms` `src/lib/payments/status.ts` `paymentActions`: `??` read a `null` flag as absent; the server sent `null` from `getForStaff` | `paymentActions` | A flag that is present and not `true` is "no" | `tests/components/new-423-null-flags.test.tsx` | DONE, `9b37c1d`; `ca51270` also sends `false` |
+
+Open on the server at `ca51270` (not changed here):
+
+1. Desk-recorded cash is `PENDING` with `collectedBy`: absent from ledger rows and totals
+   (`ledger.service.js` `LIVE_STATUSES`), does not block a close, and after the close verify answers
+   `409 ledger_day_closed`.
+2. A second payment is accepted (201) while that one is pending: the duplicate check
+   (`payment.service.js` `recordPayment`) only looks for rows without `collectedBy`.
+3. Without `members.pii.view`, nested `user`, `creator`, `collector` and `verifier` objects still carry
+   email and phone on `/ledger/entries`, subscription and payment responses.
+4. Flags and routes disagree: reject needs `payments.record` on the route and `payments.verify` for the
+   flag; the route also rejects uncollected payments, which the flag denies.
+
 ### Infrastructure
 - [ ] Separate staging and production: databases, buckets, keys, store apps (Apple/Google test tracks), Stripe accounts.
 - [ ] MySQL: automated backups for the platform DB **and every tenant DB**, with point-in-time recovery; a **restore drill** performed and timed.
