@@ -5238,6 +5238,29 @@ Open on the server at `ca51270` (not changed here):
 4. Flags and routes disagree: reject needs `payments.record` on the route and `payments.verify` for the
    flag; the route also rejects uncollected payments, which the flag denies.
 
+### NEW-423 hotfix round 2 retest, CMS (2026-12-05)
+
+Server `fix/new-423-hotfix` `c0f5b82`, unpatched, local MySQL 5.7, fake data, default settings.
+Desk cash in ledger and blocking close, status agreement across endpoints, desk 403 on
+`/payments/:id/action`, sequential duplicate refusal and owner legacy verify: PASS.
+
+| Issue | Root cause | Pattern reused | Fix | Regression test | Result |
+|---|---|---|---|---|---|
+| CMS showed collected money as "Not collected"; Awaiting verification tab empty | `gymsera_cms` `src/lib/payments/status.ts` read `paymentStatus` only for `FAILED`; `c0f5b82` sends collected money as `status PENDING` | `exactStatus` / `paymentState` | Read the exact status for `PENDING` too | `tests/components/new-423-collected-reads-pending.test.tsx` | DONE, `f7b21a1` |
+| CMS offered Reject by `payments.record`; member detail offered Verify/Reject on any `PENDING` payment | Server rule changed; member detail ignored the flags | `paymentActions` | `payments.verify`; member detail follows flags | same file | DONE, `f7b21a1` |
+
+Open on the server at `c0f5b82` (not changed here):
+
+1. Three simultaneous `POST /payments` (same or different members) all answer `408` after 15 s with the
+   default tenant pool of 3; one payment may still be created. Queries inside the transaction need a
+   second connection: `payment.service.js:331` (`branchCurrency`), `invoice-sequence.service.js:78`.
+   Same code on `main` and `044f6fc`. Pool 20: one 201, five 409.
+2. Without `members.pii.view`: email and phone still in `/organizations/me/members` (no branch),
+   `/organizations/me/members/search`, `/users`, `/users/:id`, `/invoices?branchId=`.
+3. `POST /payments` omitting `paymentFor`, or omitting `branchId` (owner), records an unlinked
+   MEMBERSHIP payment beside an open one (`201`).
+4. `POST /payments/:id/verify` as front desk: `404`, not 403.
+
 ### Infrastructure
 - [ ] Separate staging and production: databases, buckets, keys, store apps (Apple/Google test tracks), Stripe accounts.
 - [ ] MySQL: automated backups for the platform DB **and every tenant DB**, with point-in-time recovery; a **restore drill** performed and timed.
