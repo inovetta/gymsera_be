@@ -1,0 +1,70 @@
+diff --git a/src/controllers/payments.controller.js b/src/controllers/payments.controller.js
+index d60f6a6..3488ecf 100644
+--- a/src/controllers/payments.controller.js
++++ b/src/controllers/payments.controller.js
+@@ -58,8 +58,8 @@ const getPaymentById = async (req, res, next) => {
+     if (!(await hasBranchAccess(req, payment.branchId, 'payments.view'))) {
+       throw createError('Payment not found', 404);
+     }
+-    const canRecord = !!req.grants?.has?.('payments.record');
+-    const canVerify = !!req.grants?.has?.('payments.verify');
++    const canRecord = req.grants ? req.grants.has('payments.record') : true;
++    const canVerify = req.grants ? req.grants.has('payments.verify') : true;
+     return sendSuccess(res, { payment: { ...payment, canRecordCollection: payment.canRecordCollection && canRecord, canVerify: payment.canVerify && canVerify, canReject: payment.canReject && canRecord } }, 'Payment retrieved');
+   } catch (err) {
+     next(err);
+@@ -91,7 +91,7 @@ const listPayments = async (req, res, next) => {
+       page,
+       limit,
+       offset,
+-      permissions: {
++      permissions: !req.grants ? {} : {
+         record: !!req.grants?.has?.('payments.record'),
+         verify: !!req.grants?.has?.('payments.verify'),
+         reject: !!req.grants?.has?.('payments.record'),
+diff --git a/src/controllers/subscriptions.controller.js b/src/controllers/subscriptions.controller.js
+index 0c06977..828b186 100644
+--- a/src/controllers/subscriptions.controller.js
++++ b/src/controllers/subscriptions.controller.js
+@@ -125,7 +125,7 @@ const listForStaff = async (req, res, next) => {
+       page,
+       limit,
+       offset,
+-      permissions: {
++      permissions: !req.grants ? {} : {
+         record: !!req.grants?.has?.('payments.record'),
+         verify: !!req.grants?.has?.('payments.verify'),
+         reject: !!req.grants?.has?.('payments.record'),
+@@ -152,8 +152,8 @@ const getForStaff = async (req, res, next) => {
+     if (result.subscription?.branchId && !(await hasBranchAccess(req, result.subscription.branchId, 'subscriptions.view'))) {
+       throw createError('Subscription not found', 404);
+     }
+-    const canRecord = !!req.grants?.has?.('payments.record');
+-    const canVerify = !!req.grants?.has?.('payments.verify');
++    const canRecord = req.grants ? req.grants.has('payments.record') : true;
++    const canVerify = req.grants ? req.grants.has('payments.verify') : true;
+     const applyFlags = (p) => p ? { ...p, canRecordCollection: p.canRecordCollection && canRecord, canVerify: p.canVerify && canVerify, canReject: p.canReject && canRecord } : p;
+     result.payments = (result.payments || []).map(applyFlags);
+     result.subscription = result.subscription ? applyFlags(result.subscription) : result.subscription;
+diff --git a/src/services/subscription.service.js b/src/services/subscription.service.js
+index 3617fcc..f5c4565 100644
+--- a/src/services/subscription.service.js
++++ b/src/services/subscription.service.js
+@@ -908,7 +908,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
+     ...s,
+     user: userMap.get(s.userId) || null,
+     latestPayment: withFlags(paymentMap[s.id], s.status),
+-    ...paymentFlags(paymentMap[s.id], s.status),
++    ...(({ status, paymentStatus, ...flags }) => flags)(paymentFlags(paymentMap[s.id], s.status)),
+   }));
+ 
+   const pendingNewMemberRequests = await MemberSubscription.count({ where: { ...where, newMemberRequest: true, status: 'PENDING' } });
+@@ -969,7 +969,7 @@ const getForStaff = async (tenantDb, subscriptionId) => {
+     ? { ...enrichedInvoice, paymentStatus: paymentsWithFlags[0]?.paymentStatus || paymentsWithFlags[0]?.status || null }
+     : null;
+   return {
+-    subscription: { ...enrichedSub, user: user || null, ...paymentFlags(paymentsWithFlags[0] || { status: null }) },
++    subscription: { ...enrichedSub, user: user || null, ...(({ status, paymentStatus, ...flags }) => flags)(paymentFlags(paymentsWithFlags[0] || { status: null })) },
+     payments: paymentsWithFlags,
+     invoice: invoiceWithPaymentStatus,
+   };

@@ -5018,6 +5018,15 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-423b app: amended A12.1 against server `5ff1dbc` (2026-12-04)
+
+- **Issue:** the server changed after the app was built: `totals.total` is a number again (`totalBucket` holds the bucket), a cancelled payment sends `status: FAILED` with `paymentStatus: CANCELLED`, flags are on every payment payload, collected money of a cancelled membership can be decided.
+- **Root cause (app):** `workspace_models.dart` read the bucket from `total`; payment states were read from `status`; payment lists and ledger entries decided by status or by an extra detail read.
+- **Pattern reused:** `PaymentCapabilities`, `paymentStateLabel`, `HostSubscriptionDetailDialog`, `hostSubscriptionsProvider(new_member_requests)`.
+- **Fix:** gyms_era `feat/new-423b-app` `02553b0`.
+- **Regression test:** `test/regression/new_423_scenarios_test.dart` (50 tests) on `fixtures/new_423/server_5ff1dbc_*.json`.
+- **Result:** 949 tests pass with a test-only server patch; analyzer 143. **Server `5ff1dbc` as pushed fails 21 of the 50:** subscription `status` is overwritten with the payment's, and every flag is `false` on the subscription and payment routes. Details: `docs/changes/NEW-423b-app.md`.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
