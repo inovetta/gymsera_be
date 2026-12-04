@@ -25,10 +25,19 @@ const auditService = require('./audit.service');
 // Statuses that represent money genuinely in play for the day — everything a
 // reconciler needs to see. FAILED/REFUNDED payments are excluded from every
 // ledger total; they never represented a real collection.
-const LIVE_STATUSES = [PaymentStatus.STAFF_COLLECTED, PaymentStatus.COMPLETED];
+const TERMINAL_PAYMENT_STATUSES = [PaymentStatus.COMPLETED, PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.REFUNDED, PaymentStatus.EXPIRED];
+const collectedLedgerWhere = {
+  [Op.or]: [
+    { status: PaymentStatus.COMPLETED },
+    { status: { [Op.notIn]: TERMINAL_PAYMENT_STATUSES }, collectedAt: { [Op.ne]: null } },
+  ],
+};
 // Physically collected — cash in hand or a transfer confirmed, whether or not the
 // tenant has given it final sign-off yet.
-const COLLECTED_STATUSES = [PaymentStatus.STAFF_COLLECTED, PaymentStatus.COMPLETED];
+const isCollectedPayment = (payment) => Boolean(
+  payment.collectedAt || payment.collectedBy || payment.staffCollectedBy
+  || payment.status === PaymentStatus.STAFF_COLLECTED || payment.status === PaymentStatus.COMPLETED
+);
 
 /**
  * The branch-local calendar date for `date`, as 'YYYY-MM-DD'. Zero-dependency —
@@ -173,7 +182,7 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
   const where = {
     branchId,
     businessDate: { [Op.between]: [fromDate, toDate] },
-    status: { [Op.in]: LIVE_STATUSES },
+    ...collectedLedgerWhere,
   };
 
   const rows = await Payment.findAll({
@@ -185,7 +194,7 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
   const expectedMinor = sumMinor(rows.map((p) => p.amount));
   const collectedMinor = expectedMinor;
   const verifiedMinor = sumMinor(rows.filter((p) => p.status === PaymentStatus.COMPLETED).map((p) => p.amount));
-  const awaitingMinor = sumMinor(rows.filter((p) => p.status === PaymentStatus.STAFF_COLLECTED).map((p) => p.amount));
+  const awaitingMinor = sumMinor(rows.filter((p) => p.status !== PaymentStatus.COMPLETED).map((p) => p.amount));
 
   const byMethodMinor = {};
   for (const p of rows) {
@@ -195,7 +204,7 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
 
   const byCollectorMinor = {};
   for (const p of rows) {
-    const isCollected = COLLECTED_STATUSES.includes(p.status);
+    const isCollected = isCollectedPayment(p);
     const isCash = p.method === 'CASH';
     const collectorId = p.collectedBy || p.staffCollectedBy || p.createdBy || 'unknown';
 
@@ -281,7 +290,7 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
       verified: toMajorUnitsNumber(verifiedMinor),
       pending: toMajorUnitsNumber(awaitingMinor),
       variance: toMajorUnitsNumber(awaitingMinor),
-      awaitingVerification: { count: rows.filter((p) => p.status === PaymentStatus.STAFF_COLLECTED).length, amount: toMajorUnitsNumber(awaitingMinor) },
+      awaitingVerification: { count: rows.filter((p) => p.status !== PaymentStatus.COMPLETED).length, amount: toMajorUnitsNumber(awaitingMinor) },
       verifiedBucket: { count: rows.filter((p) => p.status === PaymentStatus.COMPLETED).length, amount: toMajorUnitsNumber(verifiedMinor) },
       totalBucket: { count: rows.length, amount: toMajorUnitsNumber(expectedMinor) },
       total: toMajorUnitsNumber(expectedMinor),
@@ -381,11 +390,11 @@ const getRangeLedger = async (tenantDb, branchId, fromDate, toDate, options = {}
     where: {
       branchId,
       businessDate: { [Op.between]: [fromDate, toDate] },
-      status: { [Op.in]: LIVE_STATUSES },
+      ...collectedLedgerWhere,
     },
     attributes: [
       'businessDate',
-      [fn('SUM', literal(`CASE WHEN status IN ('${COLLECTED_STATUSES.join('\',\'')}') THEN amount ELSE 0 END`)), 'collected'],
+      [fn('SUM', literal('CASE WHEN collected_at IS NOT NULL THEN amount ELSE 0 END')), 'collected'],
       [fn('SUM', literal(`CASE WHEN status = '${PaymentStatus.COMPLETED}' THEN amount ELSE 0 END`)), 'verified'],
       [fn('SUM', col('amount')), 'expected'],
     ],
@@ -422,7 +431,7 @@ const getRangeLedger = async (tenantDb, branchId, fromDate, toDate, options = {}
 const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1, limit = 50, offset = 0, includePii = false, permissions = {} } = {}) => {
   const { Payment } = tenantDb.models;
   const { count, rows } = await Payment.findAndCountAll({
-    where: { branchId, businessDate: { [Op.between]: [fromDate, toDate] }, status: { [Op.in]: LIVE_STATUSES } },
+    where: { branchId, businessDate: { [Op.between]: [fromDate, toDate] }, ...collectedLedgerWhere },
     order: [['businessDate', 'DESC'], ['createdAt', 'DESC']],
     limit,
     offset,
@@ -603,7 +612,7 @@ const unverifiedPaymentBlock = async (tenantDb, branchId, businessDate) => {
   const { Payment } = tenantDb.models;
   if (!Payment) return [];
   return Payment.findAll({
-    where: { branchId, businessDate, status: PaymentStatus.STAFF_COLLECTED },
+    where: { branchId, businessDate, status: { [Op.notIn]: TERMINAL_PAYMENT_STATUSES }, collectedAt: { [Op.ne]: null } },
     attributes: ['id', 'amount'], raw: true,
   });
 };

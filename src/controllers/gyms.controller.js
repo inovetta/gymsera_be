@@ -3,6 +3,7 @@ const areaRequests = require('../services/area-requests.service');
 const { sendSuccess, createError, parsePagination } = require('../utils/response.utils');
 const storageService = require('../services/storage.service');
 const { hasBranchAccess, branchIdsWithAnyGrant, branchIdsWithPermission, hasAllBranches } = require('../utils/branchAccess.utils');
+const { stripPrivateContactFields } = require('../utils/pii.utils');
 
 // NEW-45 / NEW-231: bank details are shown to, and changed by, only someone who may manage them
 // (payouts.bank.manage: the owner). One rule for the GET answer, the PATCH answer and the PATCH write.
@@ -337,7 +338,8 @@ const listMembers = async (req, res, next) => {
       limit,
       offset,
     });
-    return sendSuccess(res, { members: result.members }, 'OK', 200, result.pagination);
+    const pii = branchId ? await hasBranchAccess(req, branchId, 'members.pii.view') : true;
+    return sendSuccess(res, { members: pii ? result.members : stripPrivateContactFields(result.members) }, 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }

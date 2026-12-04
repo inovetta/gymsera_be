@@ -1,6 +1,7 @@
 const subscriptionService = require('../services/subscription.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const { hasBranchAccess, resolveBranchScope } = require('../utils/branchAccess.utils');
+const { stripPrivateContactFields } = require('../utils/pii.utils');
 const refundService = require('../services/subscription-refund.service');
 const { refundPaymentInTransaction } = require('../services/commands/payment.commands');
 
@@ -136,9 +137,12 @@ const listForStaff = async (req, res, next) => {
       permissions: ownerOrOrg ? { record: true, verify: true, pii: true } : { permissionsByBranch },
     });
 
+    const response = ownerOrOrg
+      ? result
+      : { ...result, subscriptions: result.subscriptions.map((subscription) => permissionsByBranch[subscription.branchId]?.pii ? subscription : stripPrivateContactFields(subscription)) };
     return sendSuccess(
       res,
-      { subscriptions: result.subscriptions },
+      { subscriptions: response.subscriptions },
       'OK',
       200,
       result.pagination,
@@ -163,7 +167,7 @@ const getForStaff = async (req, res, next) => {
       pii: await hasBranchAccess(req, target.branchId, 'members.pii.view'),
     };
     const result = await subscriptionService.getForStaff(req.tenantDb, req.params.id, permissions);
-    return sendSuccess(res, result, 'Subscription retrieved');
+    return sendSuccess(res, permissions.pii ? result : stripPrivateContactFields(result), 'Subscription retrieved');
   } catch (err) {
     next(err);
   }

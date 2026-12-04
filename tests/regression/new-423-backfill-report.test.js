@@ -19,10 +19,12 @@ describe('NEW-423 verifier backfill report', () => {
     const { main } = require('../../scripts/report-verified-by-backfill');
     await main();
 
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(4);
     expect(query.mock.calls[0][0]).toMatch(/information_schema\.COLUMNS/);
     expect(query.mock.calls[0][0]).not.toMatch(/UPDATE|INSERT|DELETE|ALTER|DROP/i);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"changes": 0'));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('pendingCollected'));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('closedDaysExcludingPendingCollected'));
     expect(close).toHaveBeenCalledTimes(1);
   });
 

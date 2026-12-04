@@ -78,6 +78,21 @@ const requirePaymentBranchAccess = async (req, _res, next) => {
       });
       assertAtBranch(branchId, subscription?.branchId, 'That membership');
       branchId = subscription?.branchId || branchId;
+    } else if (MemberSubscription && req.body?.paymentFor === 'MEMBERSHIP' && req.body?.userId && branchId) {
+      const { Op } = require('sequelize');
+      const subscription = await MemberSubscription.findOne({
+        where: {
+          userId: req.body.userId,
+          branchId,
+          [Op.or]: [
+            { status: ['PENDING', 'ACTIVE', 'FROZEN'] },
+            { endDate: { [Op.gte]: new Date() } },
+          ],
+        },
+        attributes: ['id', 'branchId'],
+        order: [['subscribedAt', 'DESC']],
+      });
+      if (subscription) req.resolvedMembershipId = subscription.id;
     }
     if (!(await hasBranchAccess(req, branchId, 'payments.record'))) {
       const err = new Error(

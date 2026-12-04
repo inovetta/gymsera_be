@@ -28,6 +28,11 @@ const { getNextInvoiceNumber } = require('./invoice-sequence.service');
 
 // Payments a member has started for a subscription that nobody has settled yet.
 const LIVE_PAYMENT_STATUSES = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];
+const legacyPaymentStatus = (status) => {
+  if (status === PaymentStatus.CANCELLED) return PaymentStatus.FAILED;
+  if (status === PaymentStatus.STAFF_COLLECTED) return PaymentStatus.PENDING;
+  return status;
+};
 
 /**
  * Generate a unique QR token for a new subscription.
@@ -895,6 +900,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     const uncollected = rawStatus === 'PENDING' && !collected;
     const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(subscriptionStatus || '').toUpperCase());
     return {
+      status: legacyPaymentStatus(rawStatus),
       paymentStatus: rawStatus,
       canRecordCollection: !!uncollected && !cancelled && effectivePermissions.record !== false,
       canVerify: !!unverified && effectivePermissions.verify !== false,
@@ -905,6 +911,11 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   const withFlags = (payment, subscriptionStatus, branchId) => payment
     ? { ...payment, ...paymentFlags(payment, subscriptionStatus, permissionsFor(branchId)) }
     : null;
+  const flagsOnly = (payment, subscriptionStatus, branchId) => {
+    const flags = paymentFlags(payment, subscriptionStatus, permissionsFor(branchId));
+    delete flags.status;
+    return flags;
+  };
   const subscriptions = enrichedSubs.map((s) => ({
     ...s,
     user: (() => {
@@ -915,7 +926,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     })(),
     latestPayment: withFlags(paymentMap[s.id], s.status, s.branchId),
     paymentStatus: paymentMap[s.id] ? (paymentMap[s.id].status || null) : null,
-    ...paymentFlags(paymentMap[s.id], s.status, permissionsFor(s.branchId)),
+    ...flagsOnly(paymentMap[s.id], s.status, s.branchId),
   }));
 
   const pendingNewMemberRequests = await MemberSubscription.count({ where: { ...where, newMemberRequest: true, status: 'PENDING' } });
@@ -965,6 +976,7 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     const uncollected = rawStatus === 'PENDING' && !collected;
     const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(sub.status || '').toUpperCase());
     return {
+      status: legacyPaymentStatus(rawStatus),
       paymentStatus: rawStatus,
       canRecordCollection: uncollected && !cancelled && permissions.record !== false,
       canVerify: unverified && permissions.verify !== false,
@@ -972,6 +984,11 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     };
   };
   const paymentsWithFlags = enrichedPayments.map((payment) => ({ ...payment, ...paymentFlags(payment) }));
+  const subscriptionFlags = (() => {
+    const flags = paymentFlags(paymentsWithFlags[0] || { status: null });
+    delete flags.status;
+    return flags;
+  })();
   const invoiceWithPaymentStatus = enrichedInvoice
     ? { ...enrichedInvoice, paymentStatus: paymentsWithFlags[0]?.paymentStatus || paymentsWithFlags[0]?.status || null }
     : null;
@@ -983,7 +1000,7 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
           ? user
           : { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl })
         : null,
-      ...paymentFlags(paymentsWithFlags[0] || { status: null }),
+      ...subscriptionFlags,
     },
     payments: paymentsWithFlags,
     invoice: invoiceWithPaymentStatus,

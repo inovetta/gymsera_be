@@ -1,9 +1,9 @@
-const { Op } = require('sequelize');
 const paymentService = require('../services/payment.service');
 const accessService = require('../services/access.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 
-const { hasBranchAccess, hasDirectBranchAccess } = require('../utils/branchAccess.utils');
+const { hasBranchAccess } = require('../utils/branchAccess.utils');
+const { stripPrivateContactFields } = require('../utils/pii.utils');
 
 // ── POST /payments ─────────────────────────────────────────────────────────────
 const recordPayment = async (req, res, next) => {
@@ -25,7 +25,7 @@ const recordPayment = async (req, res, next) => {
     if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
-    const isDirect = await hasDirectBranchAccess(req, branchId, 'payments.record');
+    const canVerify = await hasBranchAccess(req, branchId, 'payments.verify');
 
     // The resolved branchId (subscription fallback included) must actually reach
     // the service — req.body.branchId alone is what was missing before, which
@@ -42,8 +42,8 @@ const recordPayment = async (req, res, next) => {
       req.tenantDb,
       req.user.id,
       req.user.role,
-      { ...req.body, branchId, idempotencyKey },
-      isDirect
+      { ...req.body, branchId, idempotencyKey, canVerify, referenceEntityId: req.resolvedMembershipId || req.body.referenceEntityId },
+      canVerify
     );
     return sendSuccess(res, result, 'Payment recorded', 201);
   } catch (err) {
@@ -63,7 +63,8 @@ const getPaymentById = async (req, res, next) => {
       record: await hasBranchAccess(req, existing.branchId, 'payments.record'),
       verify: await hasBranchAccess(req, existing.branchId, 'payments.verify'),
     });
-    return sendSuccess(res, { payment }, 'Payment retrieved');
+    const pii = await hasBranchAccess(req, existing.branchId, 'members.pii.view');
+    return sendSuccess(res, { payment: pii ? payment : stripPrivateContactFields(payment) }, 'Payment retrieved');
   } catch (err) {
     next(err);
   }
@@ -100,7 +101,8 @@ const listPayments = async (req, res, next) => {
       },
     });
 
-    return sendSuccess(res, { payments: result.payments }, 'OK', 200, result.pagination);
+    const pii = branchId ? await hasBranchAccess(req, branchId, 'members.pii.view') : true;
+    return sendSuccess(res, { payments: pii ? result.payments : stripPrivateContactFields(result.payments) }, 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
@@ -145,7 +147,7 @@ const verifyPayment = async (req, res, next) => {
 };
 
 // action → the permission it needs, resolved on the payment's own branch.
-const ACTION_PERMISSION = { collect: 'payments.record', verify: 'payments.verify', reject: 'payments.record' };
+const ACTION_PERMISSION = { collect: 'payments.record', verify: 'payments.verify', reject: 'payments.verify' };
 
 // ── POST /payments/:id/action — collect / verify / reject ─────────────────────
 const verifyOrReject = async (req, res, next) => {
@@ -160,14 +162,10 @@ const verifyOrReject = async (req, res, next) => {
       throw createError('startDate is only accepted for the verify action', 422, 'start_date_not_allowed');
     }
 
-    // 'reject' is allowed by whoever could have recorded OR verified the payment.
-    const allowed = req.body.action === 'reject'
-      ? (await hasBranchAccess(req, existing.branchId, 'payments.record'))
-        || (await hasBranchAccess(req, existing.branchId, 'payments.verify'))
-      : await hasBranchAccess(req, existing.branchId, permissionKey);
+    const allowed = await hasBranchAccess(req, existing.branchId, permissionKey);
 
     if (!allowed) {
-      throw createError('Payment not found', 404);
+      throw createError('You do not have permission to perform this payment action', 403, 'permission_denied');
     }
     if (req.body.action === 'verify') await assertMayVerifyMembership(req, existing);
     if (req.body.action === 'verify' && req.body.waiveJoiningFee === true

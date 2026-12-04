@@ -21,6 +21,7 @@ const { computeBusinessDate } = require('../services/ledger.service');
 const { activatedWhere } = require('../services/membership-eligibility.service');
 const { businessDayRange, startOfBusinessDay, monthStartOf, addDays } = require('../utils/business-date.utils');
 const { membershipDisplayStatus } = require('../utils/membership-status.utils');
+const { stripPrivateContactFields } = require('../utils/pii.utils');
 
 /**
  * Check-ins per day for the 7 business days ending at `todayStr`, days cut at the branch's local midnight
@@ -1246,8 +1247,9 @@ const getBranchMembers = async (req, res, next) => {
       }
     }
 
+    const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
     return sendSuccess(res, {
-      users: usersList,
+      users: pii ? usersList : stripPrivateContactFields(usersList),
       pagination: buildPagination(count, page, limit)
     });
   } catch (err) {
@@ -1534,7 +1536,8 @@ const lookupBranchMember = async (req, res, next) => {
       }));
 
     if (subscription) {
-      return sendSuccess(res, {
+      const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
+      const response = {
         exists: true,
         user: {
           id: user.id,
@@ -1546,11 +1549,13 @@ const lookupBranchMember = async (req, res, next) => {
           membershipStatus: membershipDisplayStatus(subscription, today),
         },
         subscriptions,
-      });
+      };
+      return sendSuccess(res, pii ? response : stripPrivateContactFields(response), 'OK');
     }
 
     // Exist globally, but not subscribed in this branch
-    return sendSuccess(res, {
+    const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
+    return sendSuccess(res, pii ? {
       exists: false,
       user: {
         id: user.id,
@@ -1560,7 +1565,7 @@ const lookupBranchMember = async (req, res, next) => {
         profileImageUrl: user.profileImageUrl || null,
       },
       subscriptions,
-    });
+    } : stripPrivateContactFields({ exists: false, user: { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl }, subscriptions }));
   } catch (err) {
     next(err);
   }

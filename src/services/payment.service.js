@@ -245,21 +245,26 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
-  if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
-    const pending = await Payment.findOne({
-      where: {
-        referenceEntityId: data.referenceEntityId,
-        paymentFor: 'MEMBERSHIP',
-        status: PaymentStatus.PENDING,
-        collectedBy: null,
-        staffCollectedBy: null,
-        collectedAt: null,
-      },
+  const findExistingMembershipPayment = async (subscriptionId, transaction = undefined) => {
+    if (!subscriptionId) return null;
+    const subscription = await MemberSubscription.findByPk(subscriptionId, { attributes: ['id', 'status'], transaction });
+    if (!subscription) return null;
+    const statuses = subscription.status === 'ACTIVE'
+      ? [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED, PaymentStatus.COMPLETED]
+      : [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];
+    return Payment.findOne({
+      where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP', status: statuses },
       attributes: ['id'],
       order: [['createdAt', 'ASC']],
+      transaction,
+      ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}),
     });
+  };
+
+  if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
+    const pending = await findExistingMembershipPayment(data.referenceEntityId);
     if (pending) {
-      const err = createError('A pending payment already exists for this membership', 409, 'pending_payment_exists');
+      const err = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
       err.details = { paymentId: pending.id };
       throw err;
     }
@@ -269,9 +274,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 
   const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, targetBranchId);
   const isTest = data.method === 'TEST' && process.env.NODE_ENV !== 'production';
-  const autoComplete = isDirect || isTest;
+  const autoComplete = data.canVerify === true || isDirect === true || isTest;
   const paidAt = data.paidAt || (autoComplete ? new Date() : null);
-  const collectedAt = data.collectedAt || (data.method === 'CASH' ? (data.paidAt || new Date()) : (autoComplete ? paidAt : null));
+  const collectedAt = data.collectedAt || new Date();
   const collectionTime = ledgerService.getPaymentCollectionTime({
     method: data.method,
     collectedAt,
@@ -304,21 +309,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       // Serialize requests for one membership before checking its open payment.
       // This closes the race between two direct/staff submissions.
       await MemberSubscription.findByPk(data.referenceEntityId, { transaction: tx, lock: tx.LOCK.UPDATE });
-      const pending = await Payment.findOne({
-        where: {
-          referenceEntityId: data.referenceEntityId,
-          paymentFor: 'MEMBERSHIP',
-          status: PaymentStatus.PENDING,
-          collectedBy: null,
-          staffCollectedBy: null,
-          collectedAt: null,
-        },
-        attributes: ['id'],
-        transaction: tx,
-        lock: tx.LOCK.UPDATE,
-      });
+      const pending = await findExistingMembershipPayment(data.referenceEntityId, tx);
       if (pending) {
-        const err = createError('A pending payment already exists for this membership', 409, 'pending_payment_exists');
+        const err = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
         err.details = { paymentId: pending.id };
         throw err;
       }
@@ -336,13 +329,13 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
           : (data.gatewayTransactionId || null),
         amount: data.amount,
         currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, targetBranchId),
-        status: autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.PENDING,
+        status: autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.STAFF_COLLECTED,
         paidAt,
         verifiedAt: autoComplete ? new Date() : null,
         verifiedBy: autoComplete ? staffUserId : null,
         collectedAt,
-        staffCollectedBy: data.staffCollectedBy || (data.method === 'CASH' ? staffUserId : null),
-        collectedBy: data.staffCollectedBy || (data.method === 'CASH' || autoComplete ? staffUserId : null),
+        staffCollectedBy: data.staffCollectedBy || staffUserId,
+        collectedBy: data.staffCollectedBy || staffUserId,
         source: 'STAFF',
         shift: data.shift || 'DEFAULT',
         notes: data.notes || null,
@@ -443,7 +436,11 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 // print markers and the pending-change blob have no screen, updatedAt is unused.
 const LIST_EXCLUDED_PAYMENT_COLUMNS = ['idempotencyKey', 'printedAt', 'printedBy', 'pendingChangeJson', 'expiresAt', 'updatedAt'];
 
-const legacyPaymentStatus = (status) => status === PaymentStatus.CANCELLED ? PaymentStatus.FAILED : status;
+const legacyPaymentStatus = (status) => {
+  if (status === PaymentStatus.CANCELLED) return PaymentStatus.FAILED;
+  if (status === PaymentStatus.STAFF_COLLECTED) return PaymentStatus.PENDING;
+  return status;
+};
 const paymentCapabilities = (payment, permissions = {}) => {
   const raw = payment.paymentStatus || payment.status;
   const collected = !!(raw === PaymentStatus.STAFF_COLLECTED || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt);
@@ -636,10 +633,15 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   const finalAmount = fromMinorUnits(finalAmountMinor);
+  const collectedAt = payment.collectedAt || new Date();
+  const collectedBy = payment.collectedBy || payment.staffCollectedBy || verifiedByUserId;
   const updatePayload = {
     status: PaymentStatus.COMPLETED,
     amount: finalAmount,
     paidAt: new Date(),
+    collectedAt,
+    collectedBy,
+    staffCollectedBy: payment.staffCollectedBy || (!payment.collectedBy ? verifiedByUserId : null),
     verifiedAt: new Date(),
     verifiedBy: verifiedByUserId,
     notes: notes || payment.notes,

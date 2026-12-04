@@ -29,12 +29,19 @@ async function main() {
       WHERE p.payment_for = 'MEMBERSHIP' AND p.status = 'PENDING'
         AND p.collected_by IS NULL AND p.staff_collected_by IS NULL AND p.collected_at IS NULL
         AND s.status IN ('CANCELLED', 'REJECTED', 'FAILED')`, { type: QueryTypes.SELECT });
+    const pendingCollected = await db.sequelize.query(`SELECT id AS paymentId
+      FROM payments WHERE status = 'PENDING' AND collected_at IS NOT NULL`, { type: QueryTypes.SELECT });
+    const closedExcluded = await db.sequelize.query(`SELECT DISTINCT d.id AS ledgerDayId, d.branch_id AS branchId, d.business_date AS businessDate, p.id AS paymentId
+      FROM ledger_days d JOIN payments p ON p.branch_id = d.branch_id AND p.business_date = d.business_date
+      WHERE d.status = 'CLOSED' AND p.status = 'PENDING' AND p.collected_at IS NOT NULL`, { type: QueryTypes.SELECT });
     console.log(JSON.stringify({
       organizationCode,
       beforeMissingVerifiedBy: 0,
       eligibleForBackfill: 0,
       changes: 0,
       oldUncollectedCancelled: { count: oldUncollected.length, paymentIds: oldUncollected.map((row) => row.paymentId) },
+      pendingCollected: { count: pendingCollected.length, paymentIds: pendingCollected.map((row) => row.paymentId) },
+      closedDaysExcludingPendingCollected: { count: closedExcluded.length, rows: closedExcluded },
       columnsAvailable: [...available].sort(),
     }, null, 2));
     await db.sequelize.close().catch(() => {});
@@ -49,7 +56,12 @@ async function main() {
     WHERE p.payment_for = 'MEMBERSHIP' AND p.status = 'PENDING'
       AND p.collected_by IS NULL AND p.staff_collected_by IS NULL AND p.collected_at IS NULL
       AND s.status IN ('CANCELLED', 'REJECTED', 'FAILED')`, { type: QueryTypes.SELECT });
-  console.log(JSON.stringify({ organizationCode, beforeMissingVerifiedBy: Number(before.count || 0), eligibleForBackfill: Number(eligible.count || 0), changes: 0, oldUncollectedCancelled: { count: oldUncollected.length, paymentIds: oldUncollected.map((row) => row.paymentId) } }, null, 2));
+  const pendingCollected = await db.sequelize.query(`SELECT id AS paymentId
+    FROM payments WHERE status = 'PENDING' AND collected_at IS NOT NULL`, { type: QueryTypes.SELECT });
+  const closedExcluded = await db.sequelize.query(`SELECT DISTINCT d.id AS ledgerDayId, d.branch_id AS branchId, d.business_date AS businessDate, p.id AS paymentId
+    FROM ledger_days d JOIN payments p ON p.branch_id = d.branch_id AND p.business_date = d.business_date
+    WHERE d.status = 'CLOSED' AND p.status = 'PENDING' AND p.collected_at IS NOT NULL`, { type: QueryTypes.SELECT });
+  console.log(JSON.stringify({ organizationCode, beforeMissingVerifiedBy: Number(before.count || 0), eligibleForBackfill: Number(eligible.count || 0), changes: 0, oldUncollectedCancelled: { count: oldUncollected.length, paymentIds: oldUncollected.map((row) => row.paymentId) }, pendingCollected: { count: pendingCollected.length, paymentIds: pendingCollected.map((row) => row.paymentId) }, closedDaysExcludingPendingCollected: { count: closedExcluded.length, rows: closedExcluded } }, null, 2));
   await db.sequelize.close().catch(() => {});
 }
 

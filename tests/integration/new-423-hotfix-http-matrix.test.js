@@ -70,6 +70,24 @@ describe('NEW-423 hotfix HTTP compatibility and scenario matrix', () => {
     expect(label).toBeTruthy();
   };
 
+  const assertNoPrivateContacts = (value, path = '$') => {
+    if (Array.isArray(value)) return value.forEach((child, index) => assertNoPrivateContacts(child, `${path}[${index}]`));
+    if (!value || typeof value !== 'object') return;
+    for (const [key, child] of Object.entries(value)) {
+      expect(/email|phone|mobile/i.test(key)).toBe(false);
+      assertNoPrivateContacts(child, `${path}.${key}`);
+    }
+  };
+
+  const assertLegacyPaymentStatuses = (value) => {
+    if (Array.isArray(value)) return value.forEach(assertLegacyPaymentStatuses);
+    if (!value || typeof value !== 'object') return;
+    if (Object.prototype.hasOwnProperty.call(value, 'paymentStatus') && (Object.prototype.hasOwnProperty.call(value, 'amount') || Object.prototype.hasOwnProperty.call(value, 'paymentFor'))) {
+      expect(['PENDING', 'COMPLETED', 'FAILED', 'REFUNDED', 'EXPIRED', 'VERIFIED', 'COLLECTED_AWAITING_VERIFICATION']).toContain(value.status);
+    }
+    Object.values(value).forEach(assertLegacyPaymentStatuses);
+  };
+
   test('17 NEW-420 states plus amended lifecycle states are visible through real routes', async () => {
     const cases = [
       ['first-time pending', { paymentStatus: 'PENDING', newMemberRequest: true }],
@@ -116,7 +134,7 @@ describe('NEW-423 hotfix HTTP compatibility and scenario matrix', () => {
       expect(typeof ledgerDay.body.data.totals.total).toBe('number');
     }
     const sample = created.find((c) => c.payment);
-    for (const persona of ['owner', 'frontDesk']) {
+    for (const persona of ['owner', 'manager', 'frontDesk']) {
       const detail = await asPersona(persona).get(`/subscriptions/staff/${sample.subscription.id}`);
       expect(detail.status).toBe(200);
       expect(detail.body.data.subscription.status).toBe(sample.subscription.status);
@@ -202,6 +220,20 @@ describe('NEW-423 hotfix HTTP compatibility and scenario matrix', () => {
       assertShape(profile.body.data.user, { id: 'string', fullName: 'string', email: 'string', phone: 'string', status: 'string', membershipStatus: 'string' }, 'member profile');
       const dashboard = await asPersona(persona).get(`/host/branches/${branch.id}/dashboard`);
       assertShape(dashboard.body.data, shapes.dashboard, 'dashboard');
+      if (persona === 'manager') {
+        for (const response of [subList, subDetail, payList, payDetail, day, members, profile, dashboard]) {
+          assertNoPrivateContacts(response.body);
+        }
+        for (const period of ['weekly', 'monthly']) {
+          const response = await asPersona(persona).get(`/ledger/${period}?branchId=${branch.id}&businessDate=${today()}`);
+          assertNoPrivateContacts(response.body);
+        }
+      }
+      assertLegacyPaymentStatuses(subList.body);
+      assertLegacyPaymentStatuses(subDetail.body);
+      assertLegacyPaymentStatuses(payList.body);
+      assertLegacyPaymentStatuses(payDetail.body);
+      assertLegacyPaymentStatuses(day.body);
     }
   });
 

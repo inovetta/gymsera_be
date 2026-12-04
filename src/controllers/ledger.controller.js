@@ -1,6 +1,7 @@
 const ledgerService = require('../services/ledger.service');
 const approvalService = require('../services/approval.service');
 const { sendSuccess, createError } = require('../utils/response.utils');
+const { stripPrivateContactFields } = require('../utils/pii.utils');
 
 const paymentPermissions = (req) => ({
   record: !!req.grants?.has?.('payments.record'),
@@ -17,7 +18,7 @@ const getToday = async (req, res, next) => {
     const data = req.branchId
       ? await ledgerService.getTodayLedger(req.tenantDb, req.branchId, options)
       : await ledgerService.getTodayLedgerAllBranches(req.tenantDb, options);
-    return sendSuccess(res, data, 'Today\'s ledger retrieved');
+    return sendSuccess(res, req.grants?.has?.('members.pii.view') ? data : stripPrivateContactFields(data), 'Today\'s ledger retrieved');
   } catch (err) {
     next(err);
   }
@@ -35,7 +36,7 @@ const getDay = async (req, res, next) => {
     const data = req.branchId
       ? await ledgerService.getDayLedger(req.tenantDb, req.branchId, businessDate, options)
       : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, businessDate, businessDate, options);
-    return sendSuccess(res, data, 'Ledger day retrieved');
+    return sendSuccess(res, req.grants?.has?.('members.pii.view') ? data : stripPrivateContactFields(data), 'Ledger day retrieved');
   } catch (err) {
     next(err);
   }
@@ -64,7 +65,7 @@ const getWeekly = async (req, res, next) => {
     const data = req.branchId
       ? await ledgerService.getRangeLedger(req.tenantDb, req.branchId, from, to, options)
       : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, from, to, options);
-    return sendSuccess(res, data, 'Weekly ledger retrieved');
+    return sendSuccess(res, req.grants?.has?.('members.pii.view') ? data : stripPrivateContactFields(data), 'Weekly ledger retrieved');
   } catch (err) {
     next(err);
   }
@@ -80,7 +81,7 @@ const getMonthly = async (req, res, next) => {
     const data = req.branchId
       ? await ledgerService.getRangeLedger(req.tenantDb, req.branchId, from, to, options)
       : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, from, to, options);
-    return sendSuccess(res, data, 'Monthly ledger retrieved');
+    return sendSuccess(res, req.grants?.has?.('members.pii.view') ? data : stripPrivateContactFields(data), 'Monthly ledger retrieved');
   } catch (err) {
     next(err);
   }
@@ -96,7 +97,7 @@ const getEntries = async (req, res, next) => {
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
     const data = await ledgerService.getLedgerEntries(req.tenantDb, branchId, from, to, { page, limit, offset: (page - 1) * limit, includePii: !!req.grants?.has?.('members.pii.view'), permissions: paymentPermissions(req) });
-    return sendSuccess(res, data, 'Ledger entries retrieved');
+    return sendSuccess(res, req.grants?.has?.('members.pii.view') ? data : stripPrivateContactFields(data), 'Ledger entries retrieved');
   } catch (err) {
     next(err);
   }
