@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { createError, buildPagination } = require('../utils/response.utils');
-const { PaymentStatus, InvoiceStatus } = require('../constants/payment-status');
+const { PaymentStatus, PaymentMethod, InvoiceStatus } = require('../constants/payment-status');
 const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
 const notificationsService = require('./notifications.service');
 const emailService = require('./email.service');
@@ -1007,41 +1007,60 @@ const uploadPaymentProof = async (tenantDb, paymentId, file, organizationId = te
  * Staff marks multiple PENDING payments as STAFF_COLLECTED in one action.
  * The tenant (GYM_HOST) still needs to give final approval for each payment.
  */
-const collectionAction = async (tenantDb, paymentIds, staffUserId) => {
-  const { Payment, Branch } = tenantDb.models;
-
-  if (Branch && Array.isArray(paymentIds) && paymentIds.length > 0) {
-    const payments = await Payment.findAll({
-      where: { id: paymentIds, status: PaymentStatus.PENDING },
-    });
-    const branchIds = [...new Set(payments.map((p) => p.branchId).filter(Boolean))];
-    if (branchIds.length > 0) {
-      const branches = await Branch.findAll({ where: { id: branchIds } });
-      const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
-      for (const branch of branches) {
-        assertBranchNotBillingLocked(branch);
-      }
-    }
+const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMethod = null) => {
+  const { Payment, Branch, LedgerDay } = tenantDb.models;
+  const method = requestedMethod || PaymentMethod.CASH;
+  const allowedMethods = Object.values(PaymentMethod).filter((value) => value !== PaymentMethod.TEST);
+  if (!allowedMethods.includes(method)) {
+    throw createError(`Invalid collection method: ${method}`, 422, 'validation_error');
   }
 
-  const [updatedCount] = await Payment.update(
-    {
-      status: PaymentStatus.STAFF_COLLECTED,
-      staffCollectedBy: staffUserId,
-      collectedBy: staffUserId,
-      source: 'STAFF',
-      collectedAt: new Date(),
-    },
-    {
-      where: {
-        id: paymentIds,
-        status: PaymentStatus.PENDING,
-      },
-      individualHooks: true,
-    }
-  );
+  const collectionTime = new Date();
+  const transaction = await tenantDb.sequelize.transaction();
 
-  return { collected: updatedCount };
+  try {
+    const payments = await Payment.findAll({
+      where: { id: paymentIds, status: PaymentStatus.PENDING },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    const branchIds = [...new Set(payments.map((p) => p.branchId).filter(Boolean))];
+    const branches = Branch ? await Branch.findAll({ where: { id: branchIds }, transaction }) : [];
+    const branchById = new Map(branches.map((branch) => [branch.id, branch]));
+    const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
+    for (const branch of branches) assertBranchNotBillingLocked(branch);
+
+    for (const payment of payments) {
+      const branch = branchById.get(payment.branchId);
+      const businessDate = await require('./ledger.service').stampBusinessDate(
+        tenantDb,
+        payment.branchId,
+        collectionTime,
+        { transaction }
+      );
+      if (LedgerDay) {
+        const day = await LedgerDay.findOne({ where: { branchId: payment.branchId, businessDate }, transaction });
+        if (day?.status === 'CLOSED') {
+          throw createError(`Ledger day ${businessDate} for this branch is closed. Cannot record a new collection into a closed day.`, 409, 'ledger_day_closed');
+        }
+      }
+      await payment.update({
+        status: PaymentStatus.STAFF_COLLECTED,
+        method,
+        staffCollectedBy: staffUserId,
+        collectedBy: staffUserId,
+        source: 'STAFF',
+        collectedAt: collectionTime,
+        businessDate,
+      }, { transaction, fromCollectionTransition: true });
+      if (branch) payment.setDataValue('businessDate', businessDate);
+    }
+    await transaction.commit();
+    return { collected: payments.length };
+  } catch (err) {
+    await transaction.rollback().catch(() => {});
+    throw err;
+  }
 };
 
 // ── POST /payments/:id/fail (webhook / gateway callback) ──────────────────────

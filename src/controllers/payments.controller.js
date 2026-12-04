@@ -286,7 +286,8 @@ const collectionAction = async (req, res, next) => {
     const result = await paymentService.collectionAction(
       req.tenantDb,
       req.body.paymentIds,
-      req.user.id
+      req.user.id,
+      req.body.method
     );
     return sendSuccess(res, result, `${result.collected} payment(s) marked as collected`);
   } catch (err) {

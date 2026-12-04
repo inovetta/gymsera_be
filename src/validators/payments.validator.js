@@ -89,9 +89,15 @@ const paymentAction = [
     .withMessage('startDate must be an ISO date (YYYY-MM-DD)'),
 ];
 
+const collectionAction = [
+  body('paymentIds').isArray({ min: 1 }).withMessage('paymentIds must be a non-empty array'),
+  body('method').optional().isIn(PAYMENT_METHODS.filter((method) => method !== 'TEST'))
+    .withMessage(`method must be one of: ${PAYMENT_METHODS.filter((method) => method !== 'TEST').join(', ')}`),
+];
+
 // ── GET /invoices/:id ──────────────────────────────────────────────────────────
 const getInvoice = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
 ];
 
-module.exports = { recordPayment, listPayments, verifyPayment, paymentAction, getInvoice };
+module.exports = { recordPayment, listPayments, verifyPayment, paymentAction, collectionAction, getInvoice };

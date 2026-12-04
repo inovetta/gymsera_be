@@ -1742,7 +1742,7 @@ const MIGRATIONS = [
     up: async (sequelize, context) => {
       if (context?.dryRun === true) return null;
       const [table] = await sequelize.query(
-        "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments'",
+        'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'payments\'',
         { type: QueryTypes.SELECT }
       );
       if (!table) return null;
@@ -1751,17 +1751,17 @@ const MIGRATIONS = [
       if (!cols.verified_by) await sequelize.query('ALTER TABLE `payments` ADD COLUMN `verified_by` CHAR(36) NULL');
       if (!cols.verified_at) await sequelize.query('ALTER TABLE `payments` ADD COLUMN `verified_at` DATETIME NULL');
       const [column] = await sequelize.query(
-        "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments' AND COLUMN_NAME = 'status'",
+        'SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'payments\' AND COLUMN_NAME = \'status\'',
         { type: QueryTypes.SELECT }
       );
       if (!column || !column.COLUMN_TYPE) return null;
-      if (column.COLUMN_TYPE.includes("'CANCELLED'")) {
+      if (column.COLUMN_TYPE.includes('\'CANCELLED\'')) {
         await sequelize.query(`UPDATE payments SET verified_by = created_by, verified_at = COALESCE(verified_at, paid_at, updated_at)
           WHERE status = 'COMPLETED' AND verified_by IS NULL AND created_by IS NOT NULL`);
         return null;
       }
       const type = String(column.COLUMN_TYPE).replace(/\s+/g, ' ');
-      await sequelize.query(`ALTER TABLE \`payments\` MODIFY COLUMN \`status\` ${type.replace(/\)$/, ",'CANCELLED')")} NOT NULL DEFAULT 'PENDING'`);
+      await sequelize.query(`ALTER TABLE \`payments\` MODIFY COLUMN \`status\` ${type.replace(/\)$/, ',\'CANCELLED\')')} NOT NULL DEFAULT 'PENDING'`);
       await sequelize.query(`UPDATE payments SET verified_by = created_by, verified_at = COALESCE(verified_at, paid_at, updated_at)
         WHERE status = 'COMPLETED' AND verified_by IS NULL AND created_by IS NOT NULL`);
       return null;

@@ -295,7 +295,7 @@ router.post('/:id/printed', validate.allowBody([]), controller.markPrinted);
  *       200:
  *         description: Payments marked as collected
  */
-router.post('/collection-action', validate.allowBody(['paymentIds']), controller.collectionAction);
+router.post('/collection-action', validate.allowBody(['paymentIds', 'method']), validate(validators.collectionAction), controller.collectionAction);
 
 router.post(
   '/:id/refund',
