@@ -464,6 +464,7 @@
    "path": "/api/v1/payments/:p/action",
    "allowed": [
     "action",
+    "method",
     "notes",
     "rejectedReason",
     "shift",
@@ -472,6 +473,7 @@
    ],
    "clientKeys": [
     "action",
+    "method",
     "notes",
     "rejectedReason",
     "shift",
@@ -501,9 +503,11 @@
    "method": "POST",
    "path": "/api/v1/payments/collection-action",
    "allowed": [
+    "method",
     "paymentIds"
    ],
    "clientKeys": [
+    "method",
     "paymentIds"
    ]
   },

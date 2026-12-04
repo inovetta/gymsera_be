@@ -481,7 +481,15 @@ const _freezeRow = async (models, subscriptionId, freezeFrom, freezeTo, { index 
  * Cancel one tenant row under a row lock (see _freezeRow). `withinTransaction(transaction, row)` runs
  * after the cancel in the same transaction (NEW-253: the refund); if it throws, nothing is cancelled.
  */
-const _cancelRow = async (models, subscriptionId, { index = null, notFound = 'Subscription not found', withinTransaction = null, voidReason = null } = {}) => {
+const _cancelRow = async (models, subscriptionId, {
+  index = null,
+  notFound = 'Subscription not found',
+  withinTransaction = null,
+  voidReason = null,
+  requirePaymentVoidReason = false,
+  deferPaymentVoid = false,
+  voidPayment = false,
+} = {}) => {
   const { MemberSubscription, Payment, Invoice } = models;
   const sub = await MemberSubscription.sequelize.transaction(async (transaction) => {
     const row = await MemberSubscription.findByPk(subscriptionId, { transaction, lock: transaction.LOCK.UPDATE });
@@ -493,20 +501,26 @@ const _cancelRow = async (models, subscriptionId, { index = null, notFound = 'Su
       transaction,
       lock: transaction.LOCK.UPDATE,
     });
-    if (payment && ['STAFF_COLLECTED', 'COMPLETED'].includes(payment.status) && !String(voidReason || '').trim()) {
+    if (payment && requirePaymentVoidReason && ['STAFF_COLLECTED', 'COMPLETED'].includes(payment.status) && !String(voidReason || '').trim()) {
       throw createError('Cancel the collected payment with a void reason before cancelling this membership.', 409, 'payment_void_required');
-    }
-    if (payment) {
-      await payment.update({
-        status: 'CANCELLED',
-        notes: `${payment.notes ? `${payment.notes}\n` : ''}Voided on membership cancellation: ${String(voidReason || 'Uncollected payment voided').trim()}`,
-      }, { transaction });
-      if (Invoice) {
-        await Invoice.update({ status: 'CANCELLED' }, { where: { referenceEntityId: subscriptionId, status: InvoiceStatus.ISSUED }, transaction });
-      }
     }
     await row.update({ status: SubscriptionStatus.CANCELLED, cancelledAt: new Date() }, { transaction });
     if (withinTransaction) await withinTransaction(transaction, row);
+    // A combined cancel+refund has already handled the collected payment inside
+    // the same transaction; preserve its COMPLETED/REFUNDED state. Plain staff
+    // cancellation uses voidPayment=true and changes it to CANCELLED.
+    if (payment && voidPayment && !deferPaymentVoid && !withinTransaction) {
+      await payment.reload({ transaction });
+      if (!['REFUNDED', 'CANCELLED'].includes(payment.status)) {
+        await payment.update({
+          status: 'CANCELLED',
+          notes: `${payment.notes ? `${payment.notes}\n` : ''}Voided on membership cancellation: ${String(voidReason || 'Uncollected payment voided').trim()}`,
+        }, { transaction });
+      }
+      if (Invoice) {
+        await Invoice.update({ status: InvoiceStatus.CANCELLED }, { where: { referenceEntityId: subscriptionId, status: InvoiceStatus.ISSUED }, transaction });
+      }
+    }
     return row;
   });
 
@@ -522,8 +536,14 @@ const _cancelRow = async (models, subscriptionId, { index = null, notFound = 'Su
 const staffFreeze = (tenantDb, subscriptionId, { freezeFrom, freezeTo }) =>
   _freezeRow(tenantDb.models, subscriptionId, freezeFrom, freezeTo);
 
-const staffCancel = (tenantDb, subscriptionId, { withinTransaction = null, voidReason = null } = {}) =>
-  _cancelRow(tenantDb.models, subscriptionId, { withinTransaction, voidReason });
+const staffCancel = (tenantDb, subscriptionId, { withinTransaction = null, voidReason = null, deferPaymentVoid = false } = {}) =>
+  _cancelRow(tenantDb.models, subscriptionId, {
+    withinTransaction,
+    voidReason,
+    requirePaymentVoidReason: true,
+    deferPaymentVoid,
+    voidPayment: true,
+  });
 
 // ── POST /subscriptions/:id/unfreeze ──────────────────────────────────────────
 const unfreeze = async (userId, subscriptionId) => {

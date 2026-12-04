@@ -412,6 +412,7 @@ const staffCancelWithRefund = async (req, res, next) => {
     if (refundTier === 'DIRECT') {
       let refund = null;
       const subscription = await subscriptionService.staffCancel(req.tenantDb, sub.id, {
+        voidReason: reason,
         withinTransaction: async (tx) => {
           refund = await refundPaymentInTransaction({ ...ctx, requestedBy: ctx.userId }, refundPayload, tx);
         },
@@ -423,7 +424,12 @@ const staffCancelWithRefund = async (req, res, next) => {
 
     // REQUEST: cancel now (DIRECT, checked above), refund to the approval inbox.
     const key = req.headers['idempotency-key'] || null;
-    const cancelled = await approvalService.perform(ctx, 'subscriptions.cancel', { subscriptionId: sub.id, memberName: null }, { idempotencyKey: key });
+    const cancelled = await approvalService.perform(ctx, 'subscriptions.cancel', {
+      subscriptionId: sub.id,
+      memberName: null,
+      voidReason: reason,
+      deferPaymentVoid: true,
+    }, { idempotencyKey: key });
     const pending = await approvalService.perform(ctx, 'payments.refund', refundPayload, { idempotencyKey: key ? `${key}:refund` : null });
     return sendSuccess(
       res,
