@@ -78,9 +78,16 @@ const getMyProfile = async (userId, tenantDb = null) => {
   }
 
   let profile = null;
+  let membershipStatus = null;
   if (resolvedTenantDb) {
-    const { MemberProfile } = resolvedTenantDb.models;
+    const { MemberProfile, MemberSubscription, Branch } = resolvedTenantDb.models;
     profile = await MemberProfile.findOne({ where: { userId } });
+    const latest = await MemberSubscription.findOne({ where: { userId }, order: [['createdAt', 'DESC']] });
+    if (latest) {
+      const branch = latest.branchId && Branch ? await Branch.findByPk(latest.branchId, { attributes: ['timezone'] }) : null;
+      const { membershipDisplayStatus } = require('../utils/membership-status.utils');
+      membershipStatus = membershipDisplayStatus(latest, require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone));
+    }
   }
 
   return {
@@ -91,6 +98,7 @@ const getMyProfile = async (userId, tenantDb = null) => {
     role: user.role,
     isVerified: user.isVerified,
     status: user.status,
+    membershipStatus,
     profileImageUrl: user.profileImageUrl || null,
     provider: user.googleId ? 'GOOGLE' : (user.appleId ? 'APPLE' : 'LOCAL'),
     lastLoginAt: user.lastLoginAt || null,

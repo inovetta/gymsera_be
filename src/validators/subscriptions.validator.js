@@ -89,6 +89,7 @@ const staffCancel = [
   body('refund').optional().isBoolean({ strict: true }).withMessage('refund must be true or false'),
   body('refundAmount').optional({ values: 'null' }).isFloat({ gt: 0 }).withMessage('refundAmount must be greater than zero'),
   body('refundReason').optional({ values: 'null' }).isString().isLength({ max: 500 }).withMessage('refundReason is at most 500 characters'),
+  body('voidReason').optional({ values: 'null' }).isString().isLength({ min: 1, max: 500 }).withMessage('voidReason is at most 500 characters'),
 ];
 
 const refundRequest = [

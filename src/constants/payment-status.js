@@ -3,6 +3,7 @@ const PaymentStatus = {
   STAFF_COLLECTED: 'STAFF_COLLECTED', // staff confirmed cash received; awaiting tenant final approval
   COMPLETED: 'COMPLETED',
   FAILED: 'FAILED',
+  CANCELLED: 'CANCELLED',
   REFUNDED: 'REFUNDED',
   // PAY-08: a member's pending payment nobody verified before its deadline.
   // Nothing was activated; the payment can no longer be verified.

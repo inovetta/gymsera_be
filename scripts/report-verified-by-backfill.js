@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+/** Read-only NEW-423 report. Prints counts only; never updates data or secrets. */
+require('dotenv').config();
+const { Tenant } = require('../src/models/platform');
+const TenantDbManager = require('../src/database/TenantDbManager');
+const { QueryTypes } = require('sequelize');
+
+const organizationCode = process.argv[2];
+if (!organizationCode) throw new Error('usage: node scripts/report-verified-by-backfill.js ORGANIZATION_CODE');
+
+async function main() {
+  const tenant = await Tenant.findOne({ where: { organizationCode }, attributes: ['id', 'connectionStringEncrypted'] });
+  if (!tenant) throw new Error('organization not found');
+  const db = await TenantDbManager.getConnection(tenant.id, tenant.connectionStringEncrypted);
+  const columns = await db.sequelize.query(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments'
+       AND COLUMN_NAME IN ('verified_by', 'created_by')`,
+    { type: QueryTypes.SELECT }
+  );
+  const available = new Set(columns.map((column) => column.COLUMN_NAME));
+  // Migration 034 databases may not yet have the verifier/creator columns.
+  // A pre-migration report must remain read-only and useful in that state.
+  if (!available.has('verified_by') || !available.has('created_by')) {
+    console.log(JSON.stringify({
+      organizationCode,
+      beforeMissingVerifiedBy: 0,
+      eligibleForBackfill: 0,
+      changes: 0,
+      columnsAvailable: [...available].sort(),
+    }, null, 2));
+    await db.sequelize.close().catch(() => {});
+    return;
+  }
+  const [before] = await db.sequelize.query(`SELECT COUNT(*) AS count
+    FROM payments WHERE status = 'COMPLETED' AND verified_by IS NULL AND created_by IS NOT NULL`, { type: QueryTypes.SELECT });
+  const [eligible] = await db.sequelize.query(`SELECT COUNT(*) AS count
+    FROM payments WHERE status = 'COMPLETED' AND verified_by IS NULL AND created_by IS NOT NULL`, { type: QueryTypes.SELECT });
+  console.log(JSON.stringify({ organizationCode, beforeMissingVerifiedBy: Number(before.count || 0), eligibleForBackfill: Number(eligible.count || 0), changes: 0 }, null, 2));
+  await db.sequelize.close().catch(() => {});
+}
+
+if (require.main === module) main().catch((err) => { console.error(`Report failed: ${err.message}`); process.exitCode = 1; });
+module.exports = { main };

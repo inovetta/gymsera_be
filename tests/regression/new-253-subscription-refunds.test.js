@@ -230,7 +230,7 @@ describe('NEW-253 A: staff cancel with refund', () => {
     expect(res.status).toBe(422);
     expect(res.body.code).toBe('refunds_disabled');
     expect((await sub.reload()).status).toBe('ACTIVE');
-    const plain = await as(personas.owner, 'post', `staff/${sub.id}/cancel`, {});
+    const plain = await as(personas.owner, 'post', `staff/${sub.id}/cancel`, { voidReason: 'No refund requested' });
     expect(plain.status).toBe(200);
     expect(plain.body.data.refund).toBeUndefined();
     expect(await reversalsOf(payment)).toHaveLength(0);

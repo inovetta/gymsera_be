@@ -58,7 +58,9 @@ const getPaymentById = async (req, res, next) => {
     if (!(await hasBranchAccess(req, payment.branchId, 'payments.view'))) {
       throw createError('Payment not found', 404);
     }
-    return sendSuccess(res, { payment }, 'Payment retrieved');
+    const canRecord = !!req.grants?.has?.('payments.record');
+    const canVerify = !!req.grants?.has?.('payments.verify');
+    return sendSuccess(res, { payment: { ...payment, canRecordCollection: payment.canRecordCollection && canRecord, canVerify: payment.canVerify && canVerify, canReject: payment.canReject && canRecord } }, 'Payment retrieved');
   } catch (err) {
     next(err);
   }
@@ -89,6 +91,11 @@ const listPayments = async (req, res, next) => {
       page,
       limit,
       offset,
+      permissions: {
+        record: !!req.grants?.has?.('payments.record'),
+        verify: !!req.grants?.has?.('payments.verify'),
+        reject: !!req.grants?.has?.('payments.record'),
+      },
     });
 
     return sendSuccess(res, { payments: result.payments }, 'OK', 200, result.pagination);
@@ -286,7 +293,8 @@ const collectionAction = async (req, res, next) => {
     const result = await paymentService.collectionAction(
       req.tenantDb,
       req.body.paymentIds,
-      req.user.id
+      req.user.id,
+      req.body.method
     );
     return sendSuccess(res, result, `${result.collected} payment(s) marked as collected`);
   } catch (err) {

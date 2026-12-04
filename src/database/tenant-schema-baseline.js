@@ -116,6 +116,9 @@ const ADDS = {
       payments: ['collected_by', 'source', 'provider', 'provider_reference', 'provider_status'],
     },
   },
+  35: {
+    columns: { payments: ['verified_by', 'verified_at'] },
+  },
 };
 
 // R-120: a table renamed by a later migration, looked up under its old name on a database before that
@@ -395,6 +398,19 @@ const PROBES = {
       const result = columnOfType(s, table, column, () => true);
       if (result.state !== 'present') return result;
     }
+    return present();
+  },
+  35: async (s) => {
+    const columns = allAdded(s, ADDS[35]);
+    if (columns.state !== 'present') return columns;
+    const status = s.col('payments', 'status');
+    if (!status) return missing('payments.status not found');
+    // 035 preserves legacy VARCHAR status columns; only ENUM columns need the
+    // additive CANCELLED member checked here.
+    if (type(status) === 'enum' && !String(status.COLUMN_TYPE).includes('\'CANCELLED\'')) {
+      return missing('payments.status does not contain CANCELLED');
+    }
+    if (!['enum', 'varchar', 'char'].includes(type(status))) return conflict(`payments.status is ${status.COLUMN_TYPE}`);
     return present();
   },
 };

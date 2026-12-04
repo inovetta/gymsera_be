@@ -125,6 +125,11 @@ const listForStaff = async (req, res, next) => {
       page,
       limit,
       offset,
+      permissions: {
+        record: !!req.grants?.has?.('payments.record'),
+        verify: !!req.grants?.has?.('payments.verify'),
+        reject: !!req.grants?.has?.('payments.record'),
+      },
     });
 
     return sendSuccess(
@@ -147,6 +152,11 @@ const getForStaff = async (req, res, next) => {
     if (result.subscription?.branchId && !(await hasBranchAccess(req, result.subscription.branchId, 'subscriptions.view'))) {
       throw createError('Subscription not found', 404);
     }
+    const canRecord = !!req.grants?.has?.('payments.record');
+    const canVerify = !!req.grants?.has?.('payments.verify');
+    const applyFlags = (p) => p ? { ...p, canRecordCollection: p.canRecordCollection && canRecord, canVerify: p.canVerify && canVerify, canReject: p.canReject && canRecord } : p;
+    result.payments = (result.payments || []).map(applyFlags);
+    result.subscription = result.subscription ? applyFlags(result.subscription) : result.subscription;
     return sendSuccess(res, result, 'Subscription retrieved');
   } catch (err) {
     next(err);
@@ -281,6 +291,7 @@ const createStaffSubscription = async (req, res, next) => {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
 
+    const canVerify = await hasBranchAccess(req, branchId, 'payments.verify');
     const result = await gymService.enrollMember(
       req.tenantDb,
       req.organizationId || req.user.organizationId,
@@ -295,7 +306,7 @@ const createStaffSubscription = async (req, res, next) => {
         paymentMethod,
         waiveJoiningFee,
       },
-      req.user
+      { ...req.user, canVerify }
     );
     return sendSuccess(res, result, 'Subscription created for member', 201);
   } catch (err) {
@@ -349,7 +360,7 @@ const staffSubscriptionAction = (actionKey, doneMessage, bodyFields = []) => asy
 };
 
 const staffFreeze = staffSubscriptionAction('subscriptions.pause', 'Subscription frozen', ['freezeFrom', 'freezeTo']);
-const staffCancelPlain = staffSubscriptionAction('subscriptions.cancel', 'Subscription cancelled');
+const staffCancelPlain = staffSubscriptionAction('subscriptions.cancel', 'Subscription cancelled', ['voidReason']);
 
 // ── NEW-253 (R-103): refunds on cancellation ──────────────────────────────────
 
@@ -412,6 +423,7 @@ const staffCancelWithRefund = async (req, res, next) => {
     if (refundTier === 'DIRECT') {
       let refund = null;
       const subscription = await subscriptionService.staffCancel(req.tenantDb, sub.id, {
+        voidReason: reason,
         withinTransaction: async (tx) => {
           refund = await refundPaymentInTransaction({ ...ctx, requestedBy: ctx.userId }, refundPayload, tx);
         },
@@ -423,7 +435,12 @@ const staffCancelWithRefund = async (req, res, next) => {
 
     // REQUEST: cancel now (DIRECT, checked above), refund to the approval inbox.
     const key = req.headers['idempotency-key'] || null;
-    const cancelled = await approvalService.perform(ctx, 'subscriptions.cancel', { subscriptionId: sub.id, memberName: null }, { idempotencyKey: key });
+    const cancelled = await approvalService.perform(ctx, 'subscriptions.cancel', {
+      subscriptionId: sub.id,
+      memberName: null,
+      voidReason: reason,
+      deferPaymentVoid: true,
+    }, { idempotencyKey: key });
     const pending = await approvalService.perform(ctx, 'payments.refund', refundPayload, { idempotencyKey: key ? `${key}:refund` : null });
     return sendSuccess(
       res,

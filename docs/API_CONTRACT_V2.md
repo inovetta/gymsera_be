@@ -1952,6 +1952,15 @@ Record or edit payout received for the committee. **A payout can be edited at an
 - **Provider structure:** tenant table `payment_provider_events` deduplicates `(provider, providerEventId)`. `(provider, providerReference)` is unique on payments. Internal `recordProviderConfirmation` has no webhook or SDK; only `succeeded` creates/updates a `source=PROVIDER`, `VERIFIED` entry. Replays are no-ops; pending/failed/cancelled are not ledger entries.
 - **Joining fee:** the existing fee code uses “any non-pending subscription” as its prior-membership test. NEW-420 membership eligibility is stricter and based on first activation. This is a known difference retained pending an owner decision; fee behavior was not silently changed.
 
+## 21.1 Amendment A12.1 — ledger follow-ups (NEW-423, 2026-12-04)
+
+- Ledger entries always include `memberName`; `email` and `phone` are included only when the caller has `members.pii.view`. All-branch totals use the same `{ count, amount }` buckets as branch totals. The legacy numeric `totals.total` remains unchanged; additive buckets are `totals.awaitingVerification`, `totals.verifiedBucket`, and `totals.totalBucket`.
+- Collection records the supplied real method, preserves the requested method in the audit trail, stamps `collectedAt` and the current branch-local business date, and refuses a closed ledger day. It never backdates a collection.
+- An uncollected payment linked to a cancelled, rejected, or failed subscription is not verifiable; a collected payment remains verifiable or rejectable so close-day reconciliation cannot be blocked. Cancelling a subscription never blocks and never rewrites collected or verified money. Cancelling an uncollected request voids its payment and invoice. Payment and subscription responses expose `canRecordCollection`, `canVerify`, and `canReject`.
+- `GET /ledger/entries?branchId&from&to&page&limit` returns paged collected/verified entries in the existing entry shape and excludes uncollected payments. Close-day approval checks unverified payments both when requested and when approved.
+- Instant completed payments attribute `verifiedBy`/`verifiedAt` to the creator when permitted. The exact raw payment status is additive `paymentStatus`; legacy `status` maps `CANCELLED` to `FAILED` for old clients. Migration 035 adds the cancelled status and verifier backfill columns/data without changing ledger totals; the backfill is additive and idempotent.
+- Member lookup includes pending first requests from people who have not activated membership. Member responses expose derived `membershipStatus` beside account status. `VARIANCE_ADJUSTMENT` remains the enum while its display text is “Awaiting verification adjustment”.
+
 ## 9. Change log
 
 | Date | Change | By |

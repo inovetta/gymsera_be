@@ -17,6 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
+| Last updated | 2026-12-04 (NEW-423 CI verification) |
+| Updated by | Codex (GPT-5), session NEW-423 |
+| Current prompt | **NEW-423 follow-up:** additive cancellation, payment-status compatibility, capability flags, member lookup/profile, ledger entries, and CI verification. Backend branch `feat/new-423-ledger-followups`. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-423 follow-up contract and CI |
+| Step within issue | Latest commit `21ffd8f` preserves collected/verified money on cancellation, voids only uncollected requests, keeps legacy numeric `totals.total`, adds `totalBucket`/`paymentStatus`/capability fields, gates ledger PII, adds profile membershipStatus and compatibility regression. Focused tests pass; lint has 0 errors. Full shard 1 was run to completion but used a temporary container before the tenant test user was corrected and therefore had harness access failures plus one stale exact-key assertion. Shard 2 is in progress. No production/shared DB used. Next: complete clean shard runs, update contract/runbook/spec, push feature branch. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
@@ -1096,5 +1102,14 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 191 (Agent B) | 2026-12-03 | Claude Code (Sonnet 5.5) | App: My Committee (menu, list, form, detail, payments, payout, reminders, separation test) | NEW-430 to NEW-436; app `feat/my-committee` and docs `docs/my-committee-app` pushed, no PR | task complete | yes |
 | 192 | 2026-12-03 | Codex (Codex API + GPT-5) | NEW-420 membership ledger | Read-only audit completed; implementation in progress | work in progress | no |
 | 193 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-420 CI failures: legacy reject compatibility, own request visibility, reactivation migration safety | Code fixes and regression tests complete; focused 35/35; shard 1 green, shard 2 green with CI env, shard 3 one local ZKTeco timing failure; lint 0 errors | task complete | yes |
+| 194 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.1 payment notification crash | Rejection now uses tenant subscription models; focused regression 2/2; `8cd4147` | task complete | yes |
+| 195 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.2 collection method/day/closed-day | Single and batch collection fixed; focused regressions green; `a0269d5`, `9bd63a7` | task complete | yes |
+| 196 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.3 lifecycle guards and void status | Implemented and focused regression 5/5; `7e2ef64` | task complete | yes |
+| 197 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.8/9/11 close approval, entries, totals, wording | Implemented; focused ledger + notification tests 27/27; `32826f1` | task complete | yes |
+| 198 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.4/6/7 member identity, verifier attribution, lookup | Implemented; focused 39/39 and migration runner 1/1; `e40507a` | task complete | yes |
+| 199 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 batch collection, contract A12.1, migration 035 runbook, CI verification | Batch transition fixed and documented; lint:src 0 errors; shard run stopped after shard 1/2 exceeded local runtime budget | task complete; shard 3 not run | yes |
+| 200 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 pushed branch, CI shards, legacy migration/refund compatibility | Pushed through `bd3dd7d`; shard 1 failures fixed (legacy VARCHAR migration, stale contract fixtures, refund/void semantics); shard 2 148/148 and 1230/1230 green; shard 3 147/148 and 1591/1592 with only allowed ZKTeco timing failure; read-only backfill report now handles pre-035 schemas | task complete | yes |
+| 201 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 pre-035 report proof | Added `new-423-backfill-report.test.js`: simulated 034 schema with no verifier/creator columns, one SELECT-only query, zero changes; 1/1 passed | task complete | yes |
+| 202 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 migration-035 baseline probe | Added baseline probe for migration 035 (ENUM requires CANCELLED; VARCHAR legacy shape accepted); NEW-127 repair regression 13/13 passed | task complete | yes |
 | 194 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-420 app (members, requests tab, ledger, close day) | NEW-420 app; gyms_era `feat/new-420-app` and docs `docs/new-420-app` pushed, no PR | task complete | yes |
 | 197 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-423 app (flags, collection method, ledger entries, member status) | App and docs pushed, no PR; server merge blockers reported | task complete | yes |

@@ -8,9 +8,10 @@ const { sendSuccess, createError } = require('../utils/response.utils');
 // ledger.routes.js): a non-owner without a branchId resolves no grants at all.
 const getToday = async (req, res, next) => {
   try {
+    const options = { includePii: !!req.grants?.has?.('members.pii.view') };
     const data = req.branchId
-      ? await ledgerService.getTodayLedger(req.tenantDb, req.branchId)
-      : await ledgerService.getTodayLedgerAllBranches(req.tenantDb);
+      ? await ledgerService.getTodayLedger(req.tenantDb, req.branchId, options)
+      : await ledgerService.getTodayLedgerAllBranches(req.tenantDb, options);
     return sendSuccess(res, data, 'Today\'s ledger retrieved');
   } catch (err) {
     next(err);
@@ -21,13 +22,14 @@ const getToday = async (req, res, next) => {
 // Views any specific business date — how a missed/open day gets reconciled.
 const getDay = async (req, res, next) => {
   try {
+    const options = { includePii: !!req.grants?.has?.('members.pii.view') };
     const { businessDate } = req.params;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
       throw createError('businessDate must be YYYY-MM-DD', 400);
     }
     const data = req.branchId
-      ? await ledgerService.getDayLedger(req.tenantDb, req.branchId, businessDate)
-      : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, businessDate, businessDate);
+      ? await ledgerService.getDayLedger(req.tenantDb, req.branchId, businessDate, options)
+      : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, businessDate, businessDate, options);
     return sendSuccess(res, data, 'Ledger day retrieved');
   } catch (err) {
     next(err);
@@ -50,12 +52,13 @@ const getOpenDays = async (req, res, next) => {
 // ── GET /ledger/weekly ───────────────────────────────────────────────────────
 const getWeekly = async (req, res, next) => {
   try {
+    const options = { includePii: !!req.grants?.has?.('members.pii.view') };
     const anchor = req.query.businessDate
       || (req.branchId ? await ledgerService.todayBusinessDate(req.tenantDb, req.branchId) : ledgerService.computeBusinessDate(new Date()));
     const [from, to] = ledgerService.weekRange(anchor);
     const data = req.branchId
-      ? await ledgerService.getRangeLedger(req.tenantDb, req.branchId, from, to)
-      : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, from, to);
+      ? await ledgerService.getRangeLedger(req.tenantDb, req.branchId, from, to, options)
+      : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, from, to, options);
     return sendSuccess(res, data, 'Weekly ledger retrieved');
   } catch (err) {
     next(err);
@@ -65,13 +68,30 @@ const getWeekly = async (req, res, next) => {
 // ── GET /ledger/monthly ──────────────────────────────────────────────────────
 const getMonthly = async (req, res, next) => {
   try {
+    const options = { includePii: !!req.grants?.has?.('members.pii.view') };
     const anchor = req.query.businessDate
       || (req.branchId ? await ledgerService.todayBusinessDate(req.tenantDb, req.branchId) : ledgerService.computeBusinessDate(new Date()));
     const [from, to] = ledgerService.monthRange(anchor);
     const data = req.branchId
-      ? await ledgerService.getRangeLedger(req.tenantDb, req.branchId, from, to)
-      : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, from, to);
+      ? await ledgerService.getRangeLedger(req.tenantDb, req.branchId, from, to, options)
+      : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, from, to, options);
     return sendSuccess(res, data, 'Monthly ledger retrieved');
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getEntries = async (req, res, next) => {
+  try {
+    const { branchId, from, to } = req.query;
+    if (!branchId) throw createError('branchId is required', 400);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '')) {
+      throw createError('from and to must be YYYY-MM-DD', 400);
+    }
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
+    const data = await ledgerService.getLedgerEntries(req.tenantDb, branchId, from, to, { page, limit, offset: (page - 1) * limit, includePii: !!req.grants?.has?.('members.pii.view') });
+    return sendSuccess(res, data, 'Ledger entries retrieved');
   } catch (err) {
     next(err);
   }
@@ -128,5 +148,5 @@ const createAdjustment = async (req, res, next) => {
   }
 };
 
-module.exports = { getToday, getDay, getOpenDays, getWeekly, getMonthly, createAdjustment };
+module.exports = { getToday, getDay, getOpenDays, getWeekly, getMonthly, getEntries, createAdjustment };
 

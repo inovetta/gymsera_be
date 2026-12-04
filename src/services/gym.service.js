@@ -2015,6 +2015,8 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     amount: totalAmount,
     currency: branch.currency || 'PKR',
     status: paymentStatus,
+    verifiedBy: autoComplete && enroller.canVerify !== false ? enrollerId : null,
+    verifiedAt: autoComplete && enroller.canVerify !== false ? new Date() : null,
     paidAt: autoComplete ? new Date() : null,
     // Pre-collected: the real collector, not the approver. Otherwise unchanged.
     createdBy: recordCreatedBy,

@@ -1736,6 +1736,48 @@ const MIGRATIONS = [
       return null;
     },
   },
+  {
+    version: 35,
+    name: '035_payment_cancelled_status',
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const [table] = await sequelize.query(
+        'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'payments\'',
+        { type: QueryTypes.SELECT }
+      );
+      if (!table) return null;
+      const qi = sequelize.getQueryInterface();
+      const cols = await qi.describeTable('payments').catch(() => ({}));
+      if (!cols.verified_by) await sequelize.query('ALTER TABLE `payments` ADD COLUMN `verified_by` CHAR(36) NULL');
+      if (!cols.verified_at) await sequelize.query('ALTER TABLE `payments` ADD COLUMN `verified_at` DATETIME NULL');
+      const backfill = async () => {
+        // Some pre-NEW-420 legacy payment tables have no creator column. There
+        // is no safe actor to attribute in that shape, so leave those rows alone.
+        if (!cols.created_by) return;
+        await sequelize.query(`UPDATE payments SET verified_by = created_by, verified_at = COALESCE(verified_at, paid_at, updated_at)
+          WHERE status = 'COMPLETED' AND verified_by IS NULL AND created_by IS NOT NULL`);
+      };
+      const [column] = await sequelize.query(
+        'SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'payments\' AND COLUMN_NAME = \'status\'',
+        { type: QueryTypes.SELECT }
+      );
+      if (!column || !column.COLUMN_TYPE) return null;
+      if (column.COLUMN_TYPE.includes('\'CANCELLED\'')) {
+        await backfill();
+        return null;
+      }
+      const type = String(column.COLUMN_TYPE).replace(/\s+/g, ' ');
+      // Older tenants may still have a VARCHAR status column. Keep that schema
+      // compatible; the new enum value is enforced only where an ENUM exists.
+      if (!/^enum\(/i.test(type)) {
+        await backfill();
+        return null;
+      }
+      await sequelize.query(`ALTER TABLE \`payments\` MODIFY COLUMN \`status\` ${type.replace(/\)$/, ',\'CANCELLED\')')} NOT NULL DEFAULT 'PENDING'`);
+      await backfill();
+      return null;
+    },
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

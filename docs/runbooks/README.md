@@ -35,6 +35,7 @@ missing **What it means**, **First checks** or **Rollback**.
 | ZKTeco access devices: the sync engine, the four device jobs and their Task Scheduler entries, where to look (Phase 2) | [devices.md](devices.md) |
 | ZKTeco Push devices, Phase 0 spike: capture server on a Mac, device tests (a) to (g), restoring the device (spec `ZKTECO_PUSH_DEVICE_SYNC.md` §15) | [zkteco-phase0-checklist.md](zkteco-phase0-checklist.md) |
 | Membership activation and collection-ledger migration 034 (NEW-420) | [membership-ledger-034.md](membership-ledger-034.md) |
+| Ledger follow-ups migration 035 (NEW-423) | [membership-ledger-035.md](membership-ledger-035.md) |
 
 ## How alerts arrive
 

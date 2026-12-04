@@ -326,6 +326,7 @@ const decide = async (ctx, requestId, decision, reason = null) => {
  * inferred, so a future action doesn't silently become "collectible" by
  * accident. */
 const COLLECTIBLE_ACTION_KEYS = new Set(['members.create']);
+const { PaymentMethod } = require('../constants/payment-status');
 
 /**
  * Mark a still-PENDING request as collected — cash (or a transfer) is already
@@ -347,6 +348,12 @@ const markCollected = async (ctx, requestId, { method, notes } = {}) => {
   }
   if (!COLLECTIBLE_ACTION_KEYS.has(request.actionKey)) {
     throw createError(`"${request.actionKey}" has no payment to collect`, 400);
+  }
+  if (method && !Object.values(PaymentMethod).includes(method)) {
+    throw createError(`Invalid collection method: ${method}`, 422, 'validation_error');
+  }
+  if (method === PaymentMethod.TEST) {
+    throw createError('TEST is not a real collection method', 422, 'validation_error');
   }
 
   // Whoever collects must actually hold payments.record at this branch — the

@@ -17,7 +17,7 @@
  */
 const { DEFAULT_CURRENCY } = require('../utils/currency.utils');
 const { Op, fn, col, literal } = require('sequelize');
-const { createError } = require('../utils/response.utils');
+const { createError, buildPagination } = require('../utils/response.utils');
 const { PaymentStatus } = require('../constants/payment-status');
 const { toMinorUnits, fromMinorUnits, toMajorUnitsNumber, sumMinor } = require('../utils/money.utils');
 const auditService = require('./audit.service');
@@ -156,7 +156,7 @@ const getOrCreateLedgerDay = async (tenantDb, branchId, businessDate) => {
 };
 
 /** Sum + group payments for a branch over a business-date range in one query. */
-const _paymentTotals = async (tenantDb, branchId, fromDate, toDate) => {
+const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii = false } = {}) => {
   const { Payment } = tenantDb.models;
   const where = {
     branchId,
@@ -166,7 +166,7 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate) => {
 
   const rows = await Payment.findAll({
     where,
-    attributes: ['id', 'userId', 'amount', 'method', 'status', 'businessDate', 'staffCollectedBy', 'collectedBy', 'createdBy', 'paidAt', 'collectedAt', 'verifiedAt', 'verifiedBy', 'source', 'provider', 'providerReference', 'providerStatus', 'referenceEntityId', 'shift'],
+    attributes: ['id', 'userId', 'amount', 'method', 'status', 'businessDate', 'staffCollectedBy', 'collectedBy', 'createdBy', 'createdByRole', 'paidAt', 'collectedAt', 'verifiedAt', 'verifiedBy', 'source', 'provider', 'providerReference', 'providerStatus', 'referenceEntityId', 'shift'],
     order: [['createdAt', 'DESC']],
   });
 
@@ -236,20 +236,27 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate) => {
   const collectorIds = Object.keys(byCollectorMinor).filter((id) => id !== 'unknown');
   const verifierIds = rows.map((p) => p.verifiedBy).filter(Boolean);
   const userIds = [...new Set([...collectorIds, ...verifierIds])];
+  const memberIds = [...new Set(rows.map((p) => p.userId).filter(Boolean))];
   const userNames = new Map();
-  if (userIds.length > 0) {
+  if (userIds.length > 0 || memberIds.length > 0) {
     try {
-      const { User } = require('../models/platform');
-      const users = await User.findAll({ where: { id: userIds }, attributes: ['id', 'fullName'] });
+    const { User } = require('../models/platform');
+      const users = await User.findAll({ where: { id: [...new Set([...userIds, ...memberIds])] }, attributes: includePii ? ['id', 'fullName', 'email', 'phone'] : ['id', 'fullName'] });
       for (const u of users) {
         if (byCollectorMinor[u.id]) byCollectorMinor[u.id].collectorName = u.fullName;
-        userNames.set(u.id, u.fullName);
+        userNames.set(u.id, u);
       }
     } catch (_) { /* names are a display nicety, never worth failing the ledger over */ }
   }
 
   return {
-    payments: rows.map((p) => ({ ...(typeof p.toJSON === 'function' ? p.toJSON() : p), status: p.status === PaymentStatus.COMPLETED ? 'VERIFIED' : 'COLLECTED_AWAITING_VERIFICATION', collectedBy: p.collectedBy || p.staffCollectedBy || p.createdBy || null, collectedByName: userNames.get(p.collectedBy || p.staffCollectedBy || p.createdBy) || null, verifiedByName: userNames.get(p.verifiedBy) || null })),
+    payments: rows.map((p) => {
+      const member = userNames.get(p.userId) || {};
+      const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(p.createdByRole);
+      const entry = { ...(typeof p.toJSON === 'function' ? p.toJSON() : p), status: p.status === PaymentStatus.COMPLETED ? 'VERIFIED' : 'COLLECTED_AWAITING_VERIFICATION', paymentStatus: p.status, memberName: member.fullName || 'Member', collectedBy: p.collectedBy || p.staffCollectedBy || p.createdBy || null, collectedByName: userNames.get(p.collectedBy || p.staffCollectedBy || p.createdBy)?.fullName || null, verifiedByName: userNames.get(p.verifiedBy)?.fullName || null, canRecordCollection: p.status === PaymentStatus.PENDING && direct && !p.collectedBy && !p.staffCollectedBy && !p.collectedAt, canVerify: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(p.status), canReject: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(p.status) };
+      if (includePii) { entry.email = member.email || null; entry.phone = member.phone || null; }
+      return entry;
+    }),
     totals: {
       expected: toMajorUnitsNumber(expectedMinor),
       collected: toMajorUnitsNumber(collectedMinor),
@@ -258,6 +265,7 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate) => {
       variance: toMajorUnitsNumber(awaitingMinor),
       awaitingVerification: { count: rows.filter((p) => p.status === PaymentStatus.STAFF_COLLECTED).length, amount: toMajorUnitsNumber(awaitingMinor) },
       verifiedBucket: { count: rows.filter((p) => p.status === PaymentStatus.COMPLETED).length, amount: toMajorUnitsNumber(verifiedMinor) },
+      totalBucket: { count: rows.length, amount: toMajorUnitsNumber(expectedMinor) },
       total: toMajorUnitsNumber(expectedMinor),
     },
     byMethod: Object.fromEntries(Object.entries(byMethodMinor).map(([k, v]) => [k, toMajorUnitsNumber(v)])),
@@ -290,16 +298,16 @@ const round2 = (n) => toMajorUnitsNumber(toMinorUnits(n));
  * Today's Ledger for a branch: the day's collections, its OPEN/CLOSED state, and
  * any reconciliation adjustments already logged against it.
  */
-const getTodayLedger = async (tenantDb, branchId) => {
+const getTodayLedger = async (tenantDb, branchId, options = {}) => {
   const businessDate = await todayBusinessDate(tenantDb, branchId);
-  return getDayLedger(tenantDb, branchId, businessDate);
+  return getDayLedger(tenantDb, branchId, businessDate, options);
 };
 
 /** The full ledger view for one specific business date — today or a past/missed one. */
-const getDayLedger = async (tenantDb, branchId, businessDate) => {
+const getDayLedger = async (tenantDb, branchId, businessDate, options = {}) => {
   const { LedgerAdjustment } = tenantDb.models;
   const ledgerDay = await getOrCreateLedgerDay(tenantDb, branchId, businessDate);
-  const { payments, totals, byMethod, byCollector } = await _paymentTotals(tenantDb, branchId, businessDate, businessDate);
+  const { payments, totals, byMethod, byCollector } = await _paymentTotals(tenantDb, branchId, businessDate, businessDate, options);
   const adjustments = await LedgerAdjustment.findAll({
     where: { ledgerDayId: ledgerDay.id },
     order: [['createdAt', 'ASC']],
@@ -347,9 +355,9 @@ const listOpenDays = async (tenantDb, branchId) => {
  * wider range and broken down per business date. Nothing here is stored —
  * re-derived from `payments` on every call.
  */
-const getRangeLedger = async (tenantDb, branchId, fromDate, toDate) => {
+const getRangeLedger = async (tenantDb, branchId, fromDate, toDate, options = {}) => {
   const { Payment } = tenantDb.models;
-  const { totals, byMethod, byCollector } = await _paymentTotals(tenantDb, branchId, fromDate, toDate);
+  const { totals, byMethod, byCollector } = await _paymentTotals(tenantDb, branchId, fromDate, toDate, options);
 
   const perDay = await Payment.findAll({
     where: {
@@ -389,6 +397,41 @@ const getRangeLedger = async (tenantDb, branchId, fromDate, toDate) => {
       collected: round2(parseFloat(d.collected || 0)),
       verified: round2(parseFloat(d.verified || 0)),
     })),
+  };
+};
+
+/** Paged ledger entries for table views. Uncollected submissions never appear. */
+const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1, limit = 50, offset = 0, includePii = false } = {}) => {
+  const { Payment } = tenantDb.models;
+  const { count, rows } = await Payment.findAndCountAll({
+    where: { branchId, businessDate: { [Op.between]: [fromDate, toDate] }, status: { [Op.in]: LIVE_STATUSES } },
+    order: [['businessDate', 'DESC'], ['createdAt', 'DESC']],
+    limit,
+    offset,
+  });
+  const { enrichAuditDetails } = require('../utils/audit.utils');
+  const entries = await enrichAuditDetails(tenantDb, rows);
+  const { User } = require('../models/platform');
+  const ids = [...new Set(rows.flatMap((p) => [p.userId, p.collectedBy, p.staffCollectedBy, p.verifiedBy]).filter(Boolean))];
+  const people = ids.length ? await User.findAll({ where: { id: ids }, attributes: includePii ? ['id', 'fullName', 'email', 'phone'] : ['id', 'fullName'], raw: true }) : [];
+  const peopleById = new Map(people.map((p) => [p.id, p]));
+  return {
+    entries: entries.map((entry) => ({
+      ...(typeof entry.toJSON === 'function' ? entry.toJSON() : entry),
+      status: entry.status === PaymentStatus.COMPLETED ? 'VERIFIED' : 'COLLECTED_AWAITING_VERIFICATION',
+      paymentStatus: entry.status,
+      memberName: peopleById.get(entry.userId)?.fullName || 'Member',
+      collectedByName: peopleById.get(entry.collectedBy || entry.staffCollectedBy)?.fullName || null,
+      verifiedByName: peopleById.get(entry.verifiedBy)?.fullName || null,
+      canRecordCollection: false,
+      canVerify: entry.status === PaymentStatus.PENDING || entry.status === PaymentStatus.STAFF_COLLECTED,
+      canReject: entry.status === PaymentStatus.PENDING || entry.status === PaymentStatus.STAFF_COLLECTED,
+      ...(includePii ? { email: peopleById.get(entry.userId)?.email || null, phone: peopleById.get(entry.userId)?.phone || null } : {}),
+    })),
+    pagination: buildPagination(count, page, limit),
+    fromDate,
+    toDate,
+    branchId,
   };
 };
 
@@ -480,10 +523,7 @@ const closeDay = async (ctx, { ledgerDayId }) => {
     throw err;
   }
 
-  const awaiting = await Payment.findAll({
-    where: { branchId: ledgerDay.branchId, businessDate: ledgerDay.businessDate, status: PaymentStatus.STAFF_COLLECTED },
-    attributes: ['id', 'amount'], raw: true,
-  });
+  const awaiting = await unverifiedPaymentBlock(ctx.tenantDb, ledgerDay.branchId, ledgerDay.businessDate);
   if (awaiting.length) {
     const err = createError('Unverified payments block closing this day', 409, 'unverified_payments_block_close');
     err.code = 'unverified_payments_block_close';
@@ -536,6 +576,16 @@ const closeDay = async (ctx, { ledgerDayId }) => {
   return ledgerDay;
 };
 
+/** Same close guard used when a close request is submitted and when it executes. */
+const unverifiedPaymentBlock = async (tenantDb, branchId, businessDate) => {
+  const { Payment } = tenantDb.models;
+  if (!Payment) return [];
+  return Payment.findAll({
+    where: { branchId, businessDate, status: PaymentStatus.STAFF_COLLECTED },
+    attributes: ['id', 'amount'], raw: true,
+  });
+};
+
 /**
  * Combine several branches' ledger results (each already shaped by
  * getTodayLedger/getDayLedger/getRangeLedger) into one gym-wide view — the
@@ -549,6 +599,7 @@ const mergeBranchLedgers = (perBranch, extra = {}) => {
   const out = (minor) => toMajorUnitsNumber(minor);
 
   const totals = { expected: 0, collected: 0, verified: 0, pending: 0, variance: 0 };
+  const buckets = { awaitingVerification: { count: 0, amount: 0 }, verifiedBucket: { count: 0, amount: 0 }, totalBucket: { count: 0, amount: 0 } };
   const byMethod = {};
   const byCollector = {};
   const payments = [];
@@ -566,6 +617,12 @@ const mergeBranchLedgers = (perBranch, extra = {}) => {
       t.verified += m(d.verified);
     }
     for (const k of Object.keys(totals)) totals[k] += m(b.totals[k]);
+    for (const key of Object.keys(buckets)) {
+      const source = b.totals[key];
+      if (!source) continue;
+      buckets[key].count += Number(source.count || 0);
+      buckets[key].amount += m(source.amount);
+    }
     for (const [method, amount] of Object.entries(b.byMethod)) {
       byMethod[method] = (byMethod[method] || 0) + m(amount);
     }
@@ -616,7 +673,13 @@ const mergeBranchLedgers = (perBranch, extra = {}) => {
       isMissed: b.isMissed,
       totals: b.totals,
     })),
-    totals: Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, out(v)])),
+    totals: {
+      ...Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, out(v)])),
+      awaitingVerification: { count: buckets.awaitingVerification.count, amount: out(buckets.awaitingVerification.amount) },
+      verifiedBucket: { count: buckets.verifiedBucket.count, amount: out(buckets.verifiedBucket.amount) },
+      totalBucket: { count: buckets.totalBucket.count, amount: out(buckets.totalBucket.amount) },
+      total: out(totals.expected),
+    },
     byMethod: Object.fromEntries(Object.entries(byMethod).map(([k, v]) => [k, out(v)])),
     byCollector: Object.values(byCollector).map((c) => ({
       ...c,
@@ -654,19 +717,19 @@ const _activeBranches = async (tenantDb) => {
  * computeBusinessDate) before the merge, so a branch that rolled over to a new
  * business date already reflects that.
  */
-const getTodayLedgerAllBranches = async (tenantDb) => {
+const getTodayLedgerAllBranches = async (tenantDb, options = {}) => {
   const branches = await _activeBranches(tenantDb);
   const perBranch = await Promise.all(
-    branches.map(async (b) => ({ branchId: b.id, branchName: b.branchName, ...(await getTodayLedger(tenantDb, b.id)) }))
+    branches.map(async (b) => ({ branchId: b.id, branchName: b.branchName, ...(await getTodayLedger(tenantDb, b.id, options)) }))
   );
   return mergeBranchLedgers(perBranch);
 };
 
 /** Gym-wide weekly/monthly ledger — identical per-branch reads, merged. */
-const getRangeLedgerAllBranches = async (tenantDb, fromDate, toDate) => {
+const getRangeLedgerAllBranches = async (tenantDb, fromDate, toDate, options = {}) => {
   const branches = await _activeBranches(tenantDb);
   const perBranch = await Promise.all(
-    branches.map(async (b) => ({ branchId: b.id, branchName: b.branchName, ...(await getRangeLedger(tenantDb, b.id, fromDate, toDate)) }))
+    branches.map(async (b) => ({ branchId: b.id, branchName: b.branchName, ...(await getRangeLedger(tenantDb, b.id, fromDate, toDate, options)) }))
   );
   return mergeBranchLedgers(perBranch, { fromDate, toDate });
 };
@@ -701,6 +764,7 @@ module.exports = {
   getTodayLedger,
   getDayLedger,
   getRangeLedger,
+  getLedgerEntries,
   listOpenDays,
   getTodayLedgerAllBranches,
   getRangeLedgerAllBranches,
@@ -709,6 +773,7 @@ module.exports = {
   monthRange,
   addAdjustment,
   closeDay,
+  unverifiedPaymentBlock,
   notifyLedgerUpdated,
   mergeBranchLedgers,
 };

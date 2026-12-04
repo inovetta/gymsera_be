@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { createError, buildPagination } = require('../utils/response.utils');
-const { PaymentStatus, InvoiceStatus } = require('../constants/payment-status');
+const { PaymentStatus, PaymentMethod, InvoiceStatus } = require('../constants/payment-status');
 const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
 const notificationsService = require('./notifications.service');
 const emailService = require('./email.service');
@@ -247,7 +247,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 
   const waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data);
 
-  const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, data.branchId);
+  const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, targetBranchId);
   const isTest = data.method === 'TEST' && process.env.NODE_ENV !== 'production';
   const autoComplete = isDirect || isTest;
   const paidAt = data.paidAt || (autoComplete ? new Date() : null);
@@ -258,7 +258,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     paidAt,
     createdAt: new Date(),
   });
-  const businessDate = await ledgerService.stampBusinessDate(tenantDb, data.branchId, collectionTime);
+  const businessDate = await ledgerService.stampBusinessDate(tenantDb, targetBranchId, collectionTime);
 
   const effectiveBranchId = data.branchId || targetBranchId;
   if (effectiveBranchId && businessDate && tenantDb.models.LedgerDay) {
@@ -285,16 +285,18 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         userId: data.userId,
         paymentFor: data.paymentFor || 'MEMBERSHIP',
         referenceEntityId: data.referenceEntityId || null,
-        branchId: data.branchId || null,
+        branchId: targetBranchId || null,
         method: data.method,
         gatewayName: isTest ? 'TEST_GATEWAY' : (data.gatewayName || null),
         gatewayTransactionId: isTest
           ? `TEST-${Date.now()}`
           : (data.gatewayTransactionId || null),
         amount: data.amount,
-        currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, data.branchId),
+        currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, targetBranchId),
         status: autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.PENDING,
         paidAt,
+        verifiedAt: autoComplete ? new Date() : null,
+        verifiedBy: autoComplete ? staffUserId : null,
         collectedAt,
         staffCollectedBy: data.staffCollectedBy || (data.method === 'CASH' ? staffUserId : null),
         collectedBy: data.staffCollectedBy || (data.method === 'CASH' || autoComplete ? staffUserId : null),
@@ -398,7 +400,21 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 // print markers and the pending-change blob have no screen, updatedAt is unused.
 const LIST_EXCLUDED_PAYMENT_COLUMNS = ['idempotencyKey', 'printedAt', 'printedBy', 'pendingChangeJson', 'expiresAt', 'updatedAt'];
 
-const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset }) => {
+const legacyPaymentStatus = (status) => status === PaymentStatus.CANCELLED ? PaymentStatus.FAILED : status;
+const paymentCapabilities = (payment, permissions = {}) => {
+  const raw = payment.paymentStatus || payment.status;
+  const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment.createdByRole);
+  const pending = raw === PaymentStatus.PENDING && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
+  return {
+    status: legacyPaymentStatus(raw),
+    paymentStatus: raw,
+    canRecordCollection: pending && direct && permissions.record !== false,
+    canVerify: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(raw) && permissions.verify !== false,
+    canReject: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(raw) && permissions.reject !== false,
+  };
+};
+
+const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {} }) => {
   const { Payment, Branch } = tenantDb.models;
   const where = {};
 
@@ -438,7 +454,7 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const enrichedPayments = await enrichAuditDetails(tenantDb, rows);
 
-  return { payments: enrichedPayments, pagination: buildPagination(count, page, limit) };
+  return { payments: enrichedPayments.map((p) => ({ ...p, ...paymentCapabilities(p, permissions) })), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
@@ -449,7 +465,7 @@ const getPayment = async (tenantDb, paymentId) => {
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enriched] = await enrichAuditDetails(tenantDb, [payment]);
-  return enriched;
+  return { ...enriched, ...paymentCapabilities(enriched) };
 };
 
 // ── POST /payments/:id/verify ──────────────────────────────────────────────────
@@ -509,6 +525,17 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   let membershipPlan = null;
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
     membershipSubscription = await MemberSubscription.findByPk(payment.referenceEntityId);
+    const wasCollected = Boolean(
+      payment.collectedBy || payment.staffCollectedBy || payment.collectedAt
+      || payment.status === PaymentStatus.STAFF_COLLECTED
+    );
+    if (membershipSubscription && ['CANCELLED', 'REJECTED', 'FAILED'].includes(membershipSubscription.status) && !wasCollected) {
+      throw createError(
+        `Payment cannot be verified because the membership is ${String(membershipSubscription.status).toLowerCase()}.`,
+        409,
+        'payment_not_verifiable'
+      );
+    }
     membershipPlan = membershipSubscription
       ? await MembershipPlan.findByPk(membershipSubscription.membershipPlanId)
       : null;
@@ -798,7 +825,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
  *  verify   → (PENDING | STAFF_COLLECTED) → COMPLETED (step 2)
  *  reject   → (PENDING | STAFF_COLLECTED) → FAILED
  */
-const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, startDate, shift }) => {
+const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, startDate, shift, method }) => {
   const { Payment, Invoice } = tenantDb.models;
 
   const payment = await Payment.findByPk(paymentId);
@@ -814,17 +841,53 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     if (payment.status !== PaymentStatus.PENDING) {
       throw createError(`Cannot collect a payment that is already ${payment.status.toLowerCase()}`, 409);
     }
+    const collectionMethod = method || payment.method;
+    const allowedCollectionMethods = Object.values(require('../constants/payment-status').PaymentMethod)
+      .filter((method) => method !== 'TEST');
+    if (!allowedCollectionMethods.includes(collectionMethod)) {
+      throw createError(`Invalid collection method: ${collectionMethod}`, 422, 'validation_error');
+    }
+    const collectionTime = new Date();
+    const effectiveBranchId = branch?.id || payment.branchId;
+    const businessDate = effectiveBranchId
+      ? await require('./ledger.service').stampBusinessDate(tenantDb, effectiveBranchId, collectionTime)
+      : payment.businessDate;
+    if (effectiveBranchId && businessDate && tenantDb.models.LedgerDay) {
+      const closedDay = await tenantDb.models.LedgerDay.findOne({
+        where: { branchId: effectiveBranchId, businessDate, status: 'CLOSED' },
+      });
+      if (closedDay) {
+        const err = createError(
+          `Ledger day ${businessDate} for this branch is closed. Cannot record a new collection into a closed day.`,
+          409,
+          'ledger_day_closed'
+        );
+        throw err;
+      }
+    }
+    const requestedMethod = payment.method;
     await payment.update({
       status: PaymentStatus.STAFF_COLLECTED,
+      method: collectionMethod,
       staffCollectedBy: actorUserId,
       collectedBy: actorUserId,
       source: payment.source || 'STAFF',
       shift: shift || payment.shift || 'DEFAULT',
-      collectedAt: new Date(),
+      collectedAt: collectionTime,
+      businessDate,
       notes: notes || payment.notes,
-    });
-    if (payment.branchId && payment.businessDate) {
-      require('./ledger.service').notifyLedgerUpdated(tenantDb.organizationId, payment.branchId, payment.businessDate);
+    }, { fromCollectionTransition: true });
+    await require('./audit.service').record(
+      { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: effectiveBranchId },
+      {
+        action: 'payments.collect',
+        targetType: 'Payment',
+        targetId: payment.id,
+        after: { requestedMethod, collectionMethod, collectedAt: collectionTime, businessDate },
+      }
+    );
+    if (effectiveBranchId && businessDate) {
+      require('./ledger.service').notifyLedgerUpdated(tenantDb.organizationId, effectiveBranchId, businessDate);
     }
 
   } else if (action === 'verify') {
@@ -837,6 +900,13 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     const rejectableStatuses = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];
     if (!rejectableStatuses.includes(payment.status)) {
       throw createError(`Payment is already ${payment.status.toLowerCase()}`, 409);
+    }
+    if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+      const sub = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId, { attributes: ['status'] });
+      const wasCollected = Boolean(payment.collectedBy || payment.staffCollectedBy || payment.collectedAt || payment.status === PaymentStatus.STAFF_COLLECTED);
+      if (sub && ['CANCELLED', 'REJECTED', 'FAILED'].includes(sub.status) && !wasCollected) {
+        throw createError(`Payment cannot be rejected because the membership is ${String(sub.status).toLowerCase()}.`, 409, 'payment_not_verifiable');
+      }
     }
     // Older store builds did not send a rejection reason. Keep that wire
     // contract working, but make the compatibility path explicit in the
@@ -869,7 +939,11 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     }
 
     try {
-      const { Tenant, User, MemberSubscription, MembershipPlan } = require('../models/platform');
+      // Tenant users live in the platform DB; subscriptions and plans live in
+      // this organization's tenant DB. Mixing the registries here made the
+      // rejection business action succeed but then throw while notifying.
+      const { Tenant, User } = require('../models/platform');
+      const { MemberSubscription, MembershipPlan } = tenantDb.models;
       const notificationsService = require('./notifications.service');
       const tenant = await Tenant.findByPk(tenantDb.organizationId);
 
@@ -958,41 +1032,60 @@ const uploadPaymentProof = async (tenantDb, paymentId, file, organizationId = te
  * Staff marks multiple PENDING payments as STAFF_COLLECTED in one action.
  * The tenant (GYM_HOST) still needs to give final approval for each payment.
  */
-const collectionAction = async (tenantDb, paymentIds, staffUserId) => {
-  const { Payment, Branch } = tenantDb.models;
-
-  if (Branch && Array.isArray(paymentIds) && paymentIds.length > 0) {
-    const payments = await Payment.findAll({
-      where: { id: paymentIds, status: PaymentStatus.PENDING },
-    });
-    const branchIds = [...new Set(payments.map((p) => p.branchId).filter(Boolean))];
-    if (branchIds.length > 0) {
-      const branches = await Branch.findAll({ where: { id: branchIds } });
-      const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
-      for (const branch of branches) {
-        assertBranchNotBillingLocked(branch);
-      }
-    }
+const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMethod = null) => {
+  const { Payment, Branch, LedgerDay } = tenantDb.models;
+  const method = requestedMethod || PaymentMethod.CASH;
+  const allowedMethods = Object.values(PaymentMethod).filter((value) => value !== PaymentMethod.TEST);
+  if (!allowedMethods.includes(method)) {
+    throw createError(`Invalid collection method: ${method}`, 422, 'validation_error');
   }
 
-  const [updatedCount] = await Payment.update(
-    {
-      status: PaymentStatus.STAFF_COLLECTED,
-      staffCollectedBy: staffUserId,
-      collectedBy: staffUserId,
-      source: 'STAFF',
-      collectedAt: new Date(),
-    },
-    {
-      where: {
-        id: paymentIds,
-        status: PaymentStatus.PENDING,
-      },
-      individualHooks: true,
-    }
-  );
+  const collectionTime = new Date();
+  const transaction = await tenantDb.sequelize.transaction();
 
-  return { collected: updatedCount };
+  try {
+    const payments = await Payment.findAll({
+      where: { id: paymentIds, status: PaymentStatus.PENDING },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    const branchIds = [...new Set(payments.map((p) => p.branchId).filter(Boolean))];
+    const branches = Branch ? await Branch.findAll({ where: { id: branchIds }, transaction }) : [];
+    const branchById = new Map(branches.map((branch) => [branch.id, branch]));
+    const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
+    for (const branch of branches) assertBranchNotBillingLocked(branch);
+
+    for (const payment of payments) {
+      const branch = branchById.get(payment.branchId);
+      const businessDate = await require('./ledger.service').stampBusinessDate(
+        tenantDb,
+        payment.branchId,
+        collectionTime,
+        { transaction }
+      );
+      if (LedgerDay) {
+        const day = await LedgerDay.findOne({ where: { branchId: payment.branchId, businessDate }, transaction });
+        if (day?.status === 'CLOSED') {
+          throw createError(`Ledger day ${businessDate} for this branch is closed. Cannot record a new collection into a closed day.`, 409, 'ledger_day_closed');
+        }
+      }
+      await payment.update({
+        status: PaymentStatus.STAFF_COLLECTED,
+        method,
+        staffCollectedBy: staffUserId,
+        collectedBy: staffUserId,
+        source: 'STAFF',
+        collectedAt: collectionTime,
+        businessDate,
+      }, { transaction, fromCollectionTransition: true });
+      if (branch) payment.setDataValue('businessDate', businessDate);
+    }
+    await transaction.commit();
+    return { collected: payments.length };
+  } catch (err) {
+    await transaction.rollback().catch(() => {});
+    throw err;
+  }
 };
 
 // ── POST /payments/:id/fail (webhook / gateway callback) ──────────────────────
