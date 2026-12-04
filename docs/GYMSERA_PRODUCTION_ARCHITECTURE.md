@@ -5208,6 +5208,15 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_423_scenarios_test.dart`.
 - **Result:** 939 tests pass, analyzer 144 (same as master). Server findings that block merging `129aec7` are in `docs/changes/NEW-423-app.md`. "Pending" members filter: NOT REPRODUCED.
 
+### NEW-423 CMS: ledger follow-ups, then the amended A12.1 (2026-12-04)
+
+- **Issue:** the CMS chose Verify / Reject / Record collection from the status and without `payments.verify`; collection sent no method; ledger entries named no member and Week / Month had none. The server then amended A12.1: numeric `totals.total` with `totalBucket`, `paymentStatus` beside a legacy `status`, flags on every payment payload, cancellation never blocked.
+- **Root cause (CMS):** `gym/subscriptions/page.tsx`, `gym/payments/page.tsx`, `lib/api/ledger.ts#ledgerBuckets`, `refunds/cancel-subscription-dialog.tsx` (void reason).
+- **Pattern reused:** `paymentActions` / `paymentState` (`lib/payments/status.ts`), `UnverifiedBlockDialog` (now also on Approvals), `holdsAtBranch`.
+- **Fix:** gymsera_cms #74 (`feat/new-423-cms`), then `feat/new-423b-cms`. Record: gymsera_cms `docs/changes/NEW-423.md`, `NEW-423b.md`.
+- **Regression test:** `tests/components/new-423-ledger-followups.test.tsx`, `approvals-page.test.tsx`, `payments-money.test.tsx`.
+- **Result:** vitest 941 / 941, tsc, lint (2 earlier warnings), build; Playwright 55 / 56, the one device test green on rerun. **Do not deploy with server `5ff1dbc` / `485b65b`:** the two blockers the app found (see its NEW-423b note) reproduce in the CMS. Also open: `canRecordCollection` is false for a staff-recorded pending payment although `collect` succeeds; flags ignore a cancelled membership with an old uncollected payment (all three true); nested `user` / `creator` in `/ledger/entries` carry contacts without `members.pii.view`. The browser scenario table passed only with a throwaway local patch for the two blockers, except the old cancelled-uncollected row.
+
 ### Infrastructure
 - [ ] Separate staging and production: databases, buckets, keys, store apps (Apple/Google test tracks), Stripe accounts.
 - [ ] MySQL: automated backups for the platform DB **and every tenant DB**, with point-in-time recovery; a **restore drill** performed and timed.
