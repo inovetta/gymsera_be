@@ -22,7 +22,7 @@ next agent won't know it.
 | Current prompt | **NEW-423 hotfix:** server compatibility, caller-scoped payment/ledger flags, privacy, duplicate-payment guard, membership status, and report CLI. Backend branch `fix/new-423-hotfix` from `3c7f146`. |
 | Prompt status | `DONE` |
 | Issue in progress | none |
-| Step within issue | Implemented and documented. Focused suites: 47/47 on the existing harness; isolated MySQL 5.7 container on port 3314 was used and removed. The isolated run passed report, ledger, access, and payment regressions; the pre-existing NEW-244 integration fixture did not populate members in that environment and is reported as not clean. `lint:src` has 0 errors. Next action: owner reviews and pushes/opens the PR for `fix/new-423-hotfix`; do not deploy migration 035 until approved. |
+| Step within issue | Items 7/8 completed in `a6f7603`: real-route compatibility fixture and HTTP matrix pass 6/6 grouped tests; clean `origin/main` NEW-244 passes 14/14 in the same temporary MySQL container; old status-spread and unset-grants defects each produced a deliberate failing proof run and were restored. `lint:src` has 0 errors. Next action: owner reviews and pushes/opens the PR for `fix/new-423-hotfix`; do not deploy migration 035 until approved. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
@@ -1114,3 +1114,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 194 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-420 app (members, requests tab, ledger, close day) | NEW-420 app; gyms_era `feat/new-420-app` and docs `docs/new-420-app` pushed, no PR | task complete | yes |
 | 197 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-423 app (flags, collection method, ledger entries, member status) | App and docs pushed, no PR; server merge blockers reported | task complete | yes |
 | 203 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 hotfix from main `3c7f146` | Fixed status collision, caller-scoped capability semantics, ledger permissions/PII, duplicate pending payments, member status, and report CLI; updated A12.1/runbook/spec; focused 47/47; isolated MySQL run removed; branch not yet pushed | task complete; owner review/push remains | yes |
+| 204 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 items 7/8 completion | Added 044f6fc compatibility fixtures and real-route HTTP matrix (`a6f7603`); matrix 6/6, NEW-244 clean-main comparison 14/14, deliberate old-bug proof runs failed as expected; docs updated | task complete; push remains | yes |
