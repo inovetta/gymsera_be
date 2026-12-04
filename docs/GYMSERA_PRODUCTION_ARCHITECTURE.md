@@ -5018,6 +5018,14 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-423b app: round two against `c0f5b82` (2026-12-05)
+
+- **Issue:** front desk cash (`STAFF_COLLECTED`) missing from the app's Payments > Pending; refused payments read as waiting or as a raw error.
+- **Root cause:** `host_payments_tab.dart` asked only `status=PENDING`; `renew_subscription_screen.dart` wording assumed a waiting payment.
+- **Pattern reused:** existing list call, `appExceptionOf`, `PaymentCapabilities` file for wording.
+- **Fix:** app `4489e33`. **Regression test:** `test/regression/new_423_staff_cash_test.dart`.
+- **Result:** 956 pass, analyzer 143. **Server still fails:** timestamps `{}` without `members.pii.view`; renewal money refused; contact details on some routes; some second payments accepted; parallel payments time out. Details: `docs/changes/NEW-423b-app.md`.
+
 ### NEW-423b app: retest against hotfix `ca51270` (2026-12-04)
 
 - **Issue:** app against the unpatched hotfix. **Root cause (app):** `payment_capabilities.dart` read a `null` flag as "not sent"; `host_subscription_detail_dialog.dart` offered Record collection only on new-member requests; `change_plan_screen.dart` posted a payment after a create call that records one; `renew_subscription_screen.dart` swallowed `pending_payment_exists`.

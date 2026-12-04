@@ -3,6 +3,85 @@
 App branch `feat/new-423b-app` (`02553b0`, from `master` `7e0f73c`). Tested against `gymsera_be` `5ff1dbc`
 (`485b65b` adds documents only) on a local server with fake users.
 
+## Round two: retest against `c0f5b82` (2026-12-05)
+
+App `feat/new-423b-app` `4489e33`. Server `fix/new-423-hotfix` `c0f5b82`, **unpatched**, local server, own
+temporary MySQL, fake users. Sections below this one describe older server commits and are history.
+
+**Do not deploy `c0f5b82`:** failures 1 to 4 are new in this commit or block the rules asked for.
+
+### Failures, with the exact response
+
+1. **Timestamps become `{}` for a caller without `members.pii.view`.** `GET /payments/:id` sends
+   `"createdAt":{}, "paidAt":{}, "verifiedAt":{}, "collectedAt":{}`. Same on subscription list and detail
+   (`subscribedAt`, `createdAt`), `/payments`, `/ledger/today`, `/ledger/day`, `/ledger/entries` and both member
+   lists. `/ledger/today` also dumps the model itself:
+   `"ledgerDay":{"dataValues":{...},"_previousDataValues":{...},"_options":{...}}`.
+   The app's own parsing throws on the host Subscriptions row (`subscribedAt`), subscription detail payment,
+   team Payments, ledger today and ledger entries. Cause: `src/utils/pii.utils.js` walks `Date` and Sequelize
+   objects with `Object.entries`. Released apps are affected too, so the app was not changed to absorb it.
+2. **A renewal of a paid membership cannot be recorded.** After `POST /actions/subscriptions.create` (200),
+   `POST /payments` naming it, or naming nothing, answers
+   `409 pending_payment_exists "An open payment already exists for this membership"` for owner, manager and desk.
+   The ledger does not move. Cause: `payment.service.js` `findExistingMembershipPayment` counts a `COMPLETED`
+   payment on an `ACTIVE` membership as open. A released app shows "Renewal Completed!".
+3. **Contact details still sent without `members.pii.view`:** `GET /organizations/me/members` without `branchId`
+   (`members[].email`, `.phone`), `GET /organizations/me/members/search?email=` (`user.email`, `.phone`),
+   `GET /users` and `/users/:id`, and the responses of `POST /subscriptions/staff` and
+   `POST /host/branches/:id/members` (`user.email`, `.phone`).
+4. **A second payment is still accepted** while money is collected and not verified:
+   - no `referenceEntityId` and no `paymentFor`: `201 COMPLETED`, `referenceEntityId: null`;
+   - no `referenceEntityId` and no `branchId`: `201 COMPLETED`, `referenceEntityId: null, branchId: null`;
+   - member `POST /me/payment-request`: `201 PENDING` beside the `STAFF_COLLECTED` payment.
+5. **Three simultaneous `POST /payments` in one organisation all answer `408 request_timeout`** (same member or
+   different members); one payment is still saved, and other requests of that organisation can time out for about
+   25 s. Also on `ca51270`, so not new. Default tenant pool is 3 (`TENANT_POOL_MAX_CONNECTIONS`); invoice work
+   inside the transaction appears to need a further connection (not proven). With a pool of 20, 8 parallel
+   requests gave exactly one `201` and seven `409`.
+
+### Scenario table
+
+| Scenario | Server | App |
+|---|---|---|
+| Pending, submitted, waiting request | Pass | Pass |
+| Collected; collected on a new day | Pass | Pass |
+| Approved; Add Member "Verified by"; another branch | Pass | Pass |
+| Rejected; failed; expired; rejected then approved | Pass | Pass |
+| Cancelled request, no Verify | Pass (detail and lists send `FAILED` / `CANCELLED`) | Pass |
+| Member renewal, desk collects, owner verifies | Pass | Pass |
+| Host renews a paid membership and records the money | **Fail** (2) | Says nothing was recorded |
+| Cancel a paid membership, ledger unchanged | Pass | Pass |
+| Cancel collected money, then Verify | Pass | Pass |
+| Close Day: unverified blocks, verify, close; closed day refused | Pass | Pass |
+| Front desk cash by `POST /payments`: `STAFF_COLLECTED`, in ledger, blocks close | Pass | Pass after app fix |
+| Front desk Add Member / assign "cash" | Payment `PENDING`, not collected, not in ledger, Close Day `200` | Offers Record collection |
+| Second payment naming the membership, or no id with `paymentFor` and `branchId` | Pass (409) | Pass |
+| Second payment, other shapes | **Fail** (4) | App sends none of them |
+| Parallel payments | **Fail** (5) | n/a |
+| No contact details without `members.pii.view` | **Fail** (3); ledger, payment and subscription reads pass | n/a |
+| Same payloads still readable | **Fail** (1) | **Fail** |
+| Detail and lists agree on payment status | Pass | Pass |
+| Front desk 403 on verify and reject | Pass (action route; legacy `/payments/:id/verify` answers 404) | Not offered |
+| Old pending payment verified by owner (and legacy `/verify`) | Pass | Two steps: Record collection, then Verify |
+
+Flags are unchanged from the `ca51270` table below; an uncollected payment now also refuses front desk reject.
+
+### App changes (`4489e33`)
+
+- Payments > Pending also asks for `status=STAFF_COLLECTED` (accepted by `main` too); front desk cash was missing.
+- `STAFF_COLLECTED` reads "Collected" on the payments list and member payment history.
+- Renew and Record Payment say nothing was recorded on `pending_payment_exists`.
+- Fixture `server_c0f5b82.json` replaces `server_ca51270.json`. In the capture script the first payment of the
+  renewal scenario is backdated 40 days, because rows made in the same second have no stable order.
+- 956 tests pass; analyzer 143.
+
+### Not covered
+
+CMS not tested or changed (another session has uncommitted edits on `feat/new-423b-cms`). From its committed code,
+its "Awaiting verification" tab compares `status === 'STAFF_COLLECTED'`, and reads now send `status: PENDING`, so
+front desk cash would not appear there (not run). No phone or simulator run. A `STAFF_COLLECTED` row without
+`collected_at` (made with SQL) is left out of the ledger; whether real data has such rows was not checked.
+
 ## Retest against hotfix `ca51270` (2026-12-04)
 
 App `feat/new-423b-app` `a0caf09`. Server `fix/new-423-hotfix` `ca51270`, **unpatched**, local server, fake users.
