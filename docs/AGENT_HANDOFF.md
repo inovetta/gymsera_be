@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (NEW-423 hotfix) |
+| Last updated | 2026-12-04 (NEW-423 hotfix round 2) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-423 hotfix:** server compatibility, caller-scoped payment/ledger flags, privacy, duplicate-payment guard, membership status, and report CLI. Backend branch `fix/new-423-hotfix` from `3c7f146`. |
+| Current prompt | **NEW-423 hotfix round 2:** staff cash ledger visibility, duplicate-payment locking, contact privacy, legacy status mapping, action permissions, and read-only report. Backend branch `fix/new-423-hotfix` at `ca9a6d5`. |
 | Prompt status | `DONE` |
 | Issue in progress | none |
-| Step within issue | Items 7/8 completed in `a6f7603`: real-route compatibility fixture and HTTP matrix pass 6/6 grouped tests; clean `origin/main` NEW-244 passes 14/14 in the same temporary MySQL container; old status-spread and unset-grants defects each produced a deliberate failing proof run and were restored. `lint:src` has 0 errors. Next action: owner reviews and pushes/opens the PR for `fix/new-423-hotfix`; do not deploy migration 035 until approved. |
+| Step within issue | Round-two fixes committed in `ca9a6d5`. Real-route round-two tests pass 5/5; compatibility/scenario matrix 6/6; report 2/2; PAY-04 5/5; `lint:src` 0 errors. The same front-desk case fails on clean `044f6fc` with `PENDING`, proving item 1 predates this branch. Baseline ca51270 failures were recorded in the session log. Next action: owner reviews the pushed branch; do not apply any report repair or deploy migration 035 without approval. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
@@ -1115,3 +1115,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 197 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-423 app (flags, collection method, ledger entries, member status) | App and docs pushed, no PR; server merge blockers reported | task complete | yes |
 | 203 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 hotfix from main `3c7f146` | Fixed status collision, caller-scoped capability semantics, ledger permissions/PII, duplicate pending payments, member status, and report CLI; updated A12.1/runbook/spec; focused 47/47; isolated MySQL run removed; branch not yet pushed | task complete; owner review/push remains | yes |
 | 204 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 items 7/8 completion | Added 044f6fc compatibility fixtures and real-route HTTP matrix (`a6f7603`); matrix 6/6, NEW-244 clean-main comparison 14/14, deliberate old-bug proof runs failed as expected; docs updated | task complete; push remains | yes |
+| 205 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 hotfix round 2 | Staff cash collection/ledger visibility, duplicate-payment lock, action permissions, recursive PII removal, legacy status mapping, report extensions, and real-route regression coverage committed as `ca9a6d5`; round 2 5/5, compatibility matrix 6/6, report 2/2, PAY-04 5/5, lint 0 errors; clean `044f6fc` front-desk case fails with `PENDING` | task complete; branch push pending | yes |
