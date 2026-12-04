@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (NEW-423 implementation) |
+| Last updated | 2026-12-04 (NEW-423 CI verification) |
 | Updated by | Codex (GPT-5), session NEW-423 |
 | Current prompt | **NEW-423 ledger follow-ups:** notification reliability, collection rules, ledger/member response parity, lifecycle guards, migration 035 if required, contract A12.1, and runbook updates. Backend branch `feat/new-423-ledger-followups` from `origin/main`. |
-| Prompt status | `IN PROGRESS` |
+| Prompt status | `DONE` |
 | Issue in progress | None; NEW-423 implementation complete |
-| Step within issue | Commits: `8cd4147`, `a0269d5`, `7e2ef64`, `32826f1`, `e40507a`, `9bd63a7`. Focused regressions 39/39 and migration runner 1/1 pass; lint:src has 0 errors. The requested 3-shard CI command was started against the isolated MySQL container but was stopped after shard 1/2 exceeded the local runtime budget; no production/shared DB used. Next: review branch, push feature branch if desired; NEW-421 must use migration 036. |
+| Step within issue | Commits: `8cd4147`, `a0269d5`, `7e2ef64`, `32826f1`, `e40507a`, `9bd63a7`, `f59e9c8`, `129aec7`, `bd3dd7d` plus the final read-only report fix below. Focused regressions and migration checks pass; lint has 0 errors. CI-equivalent shards: shard 1 = 148 suites (142 passed, 6 failed), 1,378 tests (1,346 passed, 32 failed), fixed all NEW-423 failures; shard 2 = 148/148 suites and 1,230/1,230 tests; shard 3 = 147/148 suites and 1,591/1,592 tests, sole allowed ZKTeco timing failure. Branch pushed; no production/shared DB used. Next action: owner review/PR; NEW-421 must use migration 036. |
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 
@@ -1100,3 +1100,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 197 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.8/9/11 close approval, entries, totals, wording | Implemented; focused ledger + notification tests 27/27; `32826f1` | task complete | yes |
 | 198 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.4/6/7 member identity, verifier attribution, lookup | Implemented; focused 39/39 and migration runner 1/1; `e40507a` | task complete | yes |
 | 199 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 batch collection, contract A12.1, migration 035 runbook, CI verification | Batch transition fixed and documented; lint:src 0 errors; shard run stopped after shard 1/2 exceeded local runtime budget | task complete; shard 3 not run | yes |
+| 200 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 pushed branch, CI shards, legacy migration/refund compatibility | Pushed through `bd3dd7d`; shard 1 failures fixed (legacy VARCHAR migration, stale contract fixtures, refund/void semantics); shard 2 148/148 and 1230/1230 green; shard 3 147/148 and 1591/1592 with only allowed ZKTeco timing failure; read-only backfill report now handles pre-035 schemas | task complete | yes |
