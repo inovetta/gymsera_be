@@ -43,6 +43,17 @@ register({
     if (day.status === 'CLOSED') {
       throw createError('This day is already closed', 409);
     }
+    const awaiting = await require('../ledger.service').unverifiedPaymentBlock(ctx.tenantDb, day.branchId, day.businessDate);
+    if (awaiting.length) {
+      const err = createError('Unverified payments block closing this day', 409, 'unverified_payments_block_close');
+      err.code = 'unverified_payments_block_close';
+      err.details = {
+        count: awaiting.length,
+        totalAmount: require('../../utils/money.utils').toMajorUnitsNumber(require('../../utils/money.utils').sumMinor(awaiting.map((p) => p.amount))),
+        paymentIds: awaiting.map((p) => p.id),
+      };
+      throw err;
+    }
   },
 
   execute: async (ctx, payload) => {
@@ -58,7 +69,7 @@ register({
   targetType: 'ledger_day',
 
   summarize: (payload) =>
-    `Ledger adjustment — ${payload.type || 'ADJUSTMENT'}${payload.amount != null ? ` (${payload.amount})` : ''}: ${payload.reason || ''}`,
+    `Ledger adjustment — ${payload.type === 'VARIANCE_ADJUSTMENT' ? 'Awaiting verification adjustment' : (payload.type || 'ADJUSTMENT')}${payload.amount != null ? ` (${payload.amount})` : ''}: ${payload.reason || ''}`,
 
   validate: async (ctx, payload) => {
     if (!payload.reason || !payload.reason.trim()) {

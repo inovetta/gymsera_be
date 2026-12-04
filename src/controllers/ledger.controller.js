@@ -77,6 +77,22 @@ const getMonthly = async (req, res, next) => {
   }
 };
 
+const getEntries = async (req, res, next) => {
+  try {
+    const { branchId, from, to } = req.query;
+    if (!branchId) throw createError('branchId is required', 400);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '')) {
+      throw createError('from and to must be YYYY-MM-DD', 400);
+    }
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
+    const data = await ledgerService.getLedgerEntries(req.tenantDb, branchId, from, to, { page, limit, offset: (page - 1) * limit });
+    return sendSuccess(res, data, 'Ledger entries retrieved');
+  } catch (err) {
+    next(err);
+  }
+};
+
 // ── POST /ledger/:ledgerDayId/adjustments ───────────────────────────────────
 const createAdjustment = async (req, res, next) => {
   try {
@@ -128,5 +144,5 @@ const createAdjustment = async (req, res, next) => {
   }
 };
 
-module.exports = { getToday, getDay, getOpenDays, getWeekly, getMonthly, createAdjustment };
+module.exports = { getToday, getDay, getOpenDays, getWeekly, getMonthly, getEntries, createAdjustment };
 

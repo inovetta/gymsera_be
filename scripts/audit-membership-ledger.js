@@ -15,7 +15,10 @@ async function main() {
   const q = (sql) => db.sequelize.query(sql, { type: QueryTypes.SELECT });
   const [badMembers, missingMembers, badLedger, mismatches, badRequests] = await Promise.all([
     q('SELECT DISTINCT user_id AS id FROM member_subscriptions WHERE activated_at IS NULL AND status IN (\'ACTIVE\',\'EXPIRED\')'),
-    q("SELECT DISTINCT user_id AS id FROM member_subscriptions WHERE activated_at IS NOT NULL AND status IS NULL"),
+    q(`SELECT DISTINCT ms.user_id AS id
+       FROM member_subscriptions ms
+       LEFT JOIN member_profiles mp ON mp.user_id = ms.user_id
+       WHERE ms.activated_at IS NOT NULL AND mp.user_id IS NULL`),
     q("SELECT id FROM payments WHERE status NOT IN ('STAFF_COLLECTED','COMPLETED','PENDING','FAILED','REFUNDED','EXPIRED','CANCELLED')"),
     q(`SELECT ld.id FROM ledger_days ld LEFT JOIN payments p ON p.branch_id = ld.branch_id AND p.business_date = ld.business_date
        WHERE ld.status = 'CLOSED' GROUP BY ld.id, ld.closed_expected_total, ld.closed_verified_total

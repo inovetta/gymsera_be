@@ -94,6 +94,8 @@ router.get('/weekly', can('ledger.weekly.view', { branch: 'query.branchId' }), c
  */
 router.get('/monthly', can('ledger.monthly.view', { branch: 'query.branchId' }), controller.getMonthly);
 
+router.get('/entries', can('ledger.monthly.view', { branch: 'query.branchId' }), controller.getEntries);
+
 /**
  * @swagger
  * /ledger/{ledgerDayId}/adjustments:

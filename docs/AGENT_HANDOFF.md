@@ -21,8 +21,8 @@ next agent won't know it.
 | Updated by | Codex (GPT-5), session NEW-423 |
 | Current prompt | **NEW-423 ledger follow-ups:** notification reliability, collection rules, ledger/member response parity, lifecycle guards, migration 035 if required, contract A12.1, and runbook updates. Backend branch `feat/new-423-ledger-followups` from `origin/main`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-423.3 subscription/payment lifecycle guards |
-| Step within issue | NEW-423.1 (`8cd4147`) and NEW-423.2 (`a0269d5`) are committed. NEW-423.3 code is implemented: cancelled/rejected/failed memberships cannot verify; payment entries expose capability flags; migration 035 adds payment CANCELLED for safe voiding. Focused notification/lifecycle tests pass (5/5). Next: add migration/cancellation integration coverage and commit NEW-423.3. No production/shared DB used. |
+| Issue in progress | NEW-423.4 member identity and ledger privacy |
+| Step within issue | NEW-423.1 (`8cd4147`) and NEW-423.2 (`a0269d5`) are committed; NEW-423.3 (`7e2ef64`) adds lifecycle guards, capability flags, and migration 035. Ledger close now checks unverified payments at request/approval, ledger entries are paged, merged totals carry count+amount buckets, and approval wording is corrected; focused ledger + notification tests pass (27/27). Next: add memberName/PII-scoped ledger identity and receipt parity. No production/shared DB used. |
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 
@@ -1097,3 +1097,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 194 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.1 payment notification crash | Rejection now uses tenant subscription models; focused regression 2/2; commit pending | in progress | no |
 | 195 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.2 collection method/day/closed-day | Implemented and focused regression 4/4; commit pending | in progress | no |
 | 196 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.3 lifecycle guards and void status | Implemented; focused regression 5/5; migration/cancellation integration coverage pending | in progress | no |
+| 197 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.8/9/11 close approval, entries, totals, wording | Implemented; focused ledger + notification tests 27/27; commit pending | in progress | no |
