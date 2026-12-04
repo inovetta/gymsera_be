@@ -152,6 +152,11 @@ const getForStaff = async (req, res, next) => {
     if (result.subscription?.branchId && !(await hasBranchAccess(req, result.subscription.branchId, 'subscriptions.view'))) {
       throw createError('Subscription not found', 404);
     }
+    const canRecord = !!req.grants?.has?.('payments.record');
+    const canVerify = !!req.grants?.has?.('payments.verify');
+    const applyFlags = (p) => p ? { ...p, canRecordCollection: p.canRecordCollection && canRecord, canVerify: p.canVerify && canVerify, canReject: p.canReject && canRecord } : p;
+    result.payments = (result.payments || []).map(applyFlags);
+    result.subscription = result.subscription ? applyFlags(result.subscription) : result.subscription;
     return sendSuccess(res, result, 'Subscription retrieved');
   } catch (err) {
     next(err);

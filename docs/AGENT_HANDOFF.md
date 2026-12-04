@@ -19,10 +19,10 @@ next agent won't know it.
 |---|---|
 | Last updated | 2026-12-04 (NEW-423 CI verification) |
 | Updated by | Codex (GPT-5), session NEW-423 |
-| Current prompt | **NEW-423 ledger follow-ups:** notification reliability, collection rules, ledger/member response parity, lifecycle guards, migration 035 if required, contract A12.1, and runbook updates. Backend branch `feat/new-423-ledger-followups` from `origin/main`. |
-| Prompt status | `DONE` |
-| Issue in progress | None; NEW-423 implementation complete |
-| Step within issue | Commits: `8cd4147`, `a0269d5`, `7e2ef64`, `32826f1`, `e40507a`, `9bd63a7`, `f59e9c8`, `129aec7`, `bd3dd7d`, `c2c1ff9`, plus the final probe/test commit below. Focused regressions and migration checks pass; lint has 0 errors. CI-equivalent shards: shard 1 diagnostic = 148 suites (142 passed, 6 failed), 1,378 tests (1,346 passed, 32 failed); all six NEW-423-related issues were fixed and focused regressions passed, including NEW-127 repair 13/13. Shard 2 final = 148/148 suites and 1,230/1,230 tests; shard 3 final = 147/148 suites and 1,591/1,592 tests, sole allowed ZKTeco timing failure. Branch pushed; no production/shared DB used. Next action: owner review/PR; NEW-421 must use migration 036. |
+| Current prompt | **NEW-423 follow-up:** additive cancellation, payment-status compatibility, capability flags, member lookup/profile, ledger entries, and CI verification. Backend branch `feat/new-423-ledger-followups`. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-423 follow-up contract and CI |
+| Step within issue | Latest commit `21ffd8f` preserves collected/verified money on cancellation, voids only uncollected requests, keeps legacy numeric `totals.total`, adds `totalBucket`/`paymentStatus`/capability fields, gates ledger PII, adds profile membershipStatus and compatibility regression. Focused tests pass; lint has 0 errors. Full shard 1 was run to completion but used a temporary container before the tenant test user was corrected and therefore had harness access failures plus one stale exact-key assertion. Shard 2 is in progress. No production/shared DB used. Next: complete clean shard runs, update contract/runbook/spec, push feature branch. |
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 

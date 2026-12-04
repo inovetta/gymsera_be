@@ -58,7 +58,9 @@ const getPaymentById = async (req, res, next) => {
     if (!(await hasBranchAccess(req, payment.branchId, 'payments.view'))) {
       throw createError('Payment not found', 404);
     }
-    return sendSuccess(res, { payment }, 'Payment retrieved');
+    const canRecord = !!req.grants?.has?.('payments.record');
+    const canVerify = !!req.grants?.has?.('payments.verify');
+    return sendSuccess(res, { payment: { ...payment, canRecordCollection: payment.canRecordCollection && canRecord, canVerify: payment.canVerify && canVerify, canReject: payment.canReject && canRecord } }, 'Payment retrieved');
   } catch (err) {
     next(err);
   }
