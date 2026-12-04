@@ -5009,6 +5009,15 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - Provider structure: no tenant provider-event inbox existed. Reused payment idempotency/deduplication patterns. Added migration 034, `PaymentProviderEvent`, provider uniqueness, and the internal provider confirmation service with replay no-ops. Regression: `tests/regression/new-420-membership-ledger.test.js`. Result: implementation in progress.
 - Read-only audit/runbook: added `scripts/audit-membership-ledger.js` and `docs/runbooks/membership-ledger-034.md`; no production or shared database was accessed.
 
+### NEW-420 app: the screens show what the server returns (2026-12-04)
+
+- **Issue:** the app filtered members and subscriptions itself, had no view of new member requests, showed Expected / Collected / Verified / Variance with no entry list for one branch, and gave a close-day refusal as a plain message.
+- **Root cause:** `host_members_tab.dart#hostMembersProvider` and `host_subscriptions_provider.dart` (client branch filter, first page only); `members_list_screen.dart` header counted the loaded page; `team_ledger_workspace_screen.dart#_TotalsGrid`; `payment_model.dart` had no `EXPIRED`, so decoding threw.
+- **Pattern reused:** `payment_verification_sheet.dart` for Verify, the existing `/payments/:id/action` route, `AppException` per error code, `branchGrantProvider`.
+- **Fix:** app `feat/new-420-app`; screens, empty-field handling and scenario table in `docs/changes/NEW-420-app.md`.
+- **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
+- **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
