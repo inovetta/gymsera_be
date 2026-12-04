@@ -22,7 +22,7 @@ next agent won't know it.
 | Current prompt | **NEW-423 ledger follow-ups:** notification reliability, collection rules, ledger/member response parity, lifecycle guards, migration 035 if required, contract A12.1, and runbook updates. Backend branch `feat/new-423-ledger-followups` from `origin/main`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | NEW-423.2 collection day/time/method |
-| Step within issue | NEW-423.1 is fixed: rejection imported tenant subscription models from the platform registry, causing `findByPk` on undefined. Focused regression test passes (2/2). Root cause is older than NEW-420, not a NEW-420 regression. Next: verify collection method/day/closed-day behavior, then add its regression test. No production/shared DB used. |
+| Step within issue | NEW-423.1 is fixed: rejection imported tenant subscription models from the platform registry, causing `findByPk` on undefined. NEW-423.2 code is implemented and focused regression tests pass (4/4): collection accepts/records a real method, stamps the current branch day, and refuses a closed day. Next: commit NEW-423.2, then audit cancelled/rejected/failed subscription verification guards. No production/shared DB used. |
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 
@@ -1095,3 +1095,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 192 | 2026-12-03 | Codex (Codex API + GPT-5) | NEW-420 membership ledger | Read-only audit completed; implementation in progress | work in progress | no |
 | 193 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-420 CI failures: legacy reject compatibility, own request visibility, reactivation migration safety | Code fixes and regression tests complete; focused 35/35; shard 1 green, shard 2 green with CI env, shard 3 one local ZKTeco timing failure; lint 0 errors | task complete | yes |
 | 194 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.1 payment notification crash | Rejection now uses tenant subscription models; focused regression 2/2; commit pending | in progress | no |
+| 195 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.2 collection method/day/closed-day | Implemented and focused regression 4/4; commit pending | in progress | no |

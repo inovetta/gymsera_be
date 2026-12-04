@@ -78,6 +78,10 @@ const verifyPayment = [
 ];
 
 const paymentAction = [
+  body('method')
+    .optional()
+    .isIn(PAYMENT_METHODS.filter((method) => method !== 'TEST'))
+    .withMessage(`method must be one of: ${PAYMENT_METHODS.filter((method) => method !== 'TEST').join(', ')}`),
   body('startDate')
     .optional({ nullable: true })
     .matches(/^\d{4}-\d{2}-\d{2}$/)

@@ -262,6 +262,19 @@ module.exports = (sequelize) => {
     const prevStatus = instance.previous('status');
     const newStatus = (instance.getDataValue && instance.getDataValue('status')) || instance.status;
 
+    // A pending request becomes a physical collection only when staff records
+    // it. Move the provisional request-day stamp to the collection's current
+    // branch-local day exactly once; the collection service checks that day is
+    // open before reaching this hook.
+    if (
+      options &&
+      options.fromCollectionTransition === true &&
+      prevStatus === PaymentStatus.PENDING &&
+      newStatus === PaymentStatus.STAFF_COLLECTED
+    ) {
+      return;
+    }
+
     if (
       options &&
       options.fromPaymentServiceTransition === true &&

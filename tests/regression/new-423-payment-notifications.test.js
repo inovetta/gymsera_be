@@ -86,4 +86,57 @@ describe('NEW-423 payment action notifications', () => {
     expect(payment.status).toBe('FAILED');
     expect(payment.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'FAILED' }));
   });
+
+  test('collection records the real method and current branch business day', async () => {
+    const payment = {
+      id: 'payment-2',
+      status: 'PENDING',
+      method: 'ONLINE',
+      branchId: 'branch-1',
+      paymentFor: 'OTHER',
+      source: 'STAFF',
+      update: jest.fn(async (values) => Object.assign(payment, values)),
+      reload: jest.fn(async () => payment),
+    };
+    const tenantDb = {
+      organizationId: 'tenant-1',
+      models: {
+        Payment: { findByPk: jest.fn().mockResolvedValue(payment) },
+        Branch: { findByPk: jest.fn().mockResolvedValue({ id: 'branch-1', status: 'ACTIVE', timezone: 'Asia/Karachi' }) },
+        LedgerDay: { findOne: jest.fn().mockResolvedValue(null) },
+      },
+    };
+
+    await expect(paymentService.verifyOrRejectPayment(
+      tenantDb,
+      payment.id,
+      'collector-1',
+      'BRANCH_MANAGER',
+      { action: 'collect', method: 'BANK_TRANSFER' },
+    )).resolves.toBe(payment);
+
+    expect(payment.method).toBe('BANK_TRANSFER');
+    expect(payment.collectedAt).toBeInstanceOf(Date);
+    expect(payment.businessDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  test('collection refuses a closed current business day before changing the payment', async () => {
+    const payment = {
+      id: 'payment-3', status: 'PENDING', method: 'CASH', branchId: 'branch-1', paymentFor: 'OTHER',
+      update: jest.fn(), reload: jest.fn(),
+    };
+    const tenantDb = {
+      organizationId: 'tenant-1',
+      models: {
+        Payment: { findByPk: jest.fn().mockResolvedValue(payment) },
+        Branch: { findByPk: jest.fn().mockResolvedValue({ id: 'branch-1', status: 'ACTIVE', timezone: 'Asia/Karachi' }) },
+        LedgerDay: { findOne: jest.fn().mockResolvedValue({ id: 'closed-day', status: 'CLOSED' }) },
+      },
+    };
+
+    await expect(paymentService.verifyOrRejectPayment(
+      tenantDb, payment.id, 'collector-1', 'BRANCH_MANAGER', { action: 'collect', method: 'CASH' },
+    )).rejects.toMatchObject({ statusCode: 409, code: 'ledger_day_closed' });
+    expect(payment.update).not.toHaveBeenCalled();
+  });
 });

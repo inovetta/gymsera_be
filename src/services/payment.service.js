@@ -798,7 +798,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
  *  verify   → (PENDING | STAFF_COLLECTED) → COMPLETED (step 2)
  *  reject   → (PENDING | STAFF_COLLECTED) → FAILED
  */
-const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, startDate, shift }) => {
+const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, startDate, shift, method }) => {
   const { Payment, Invoice } = tenantDb.models;
 
   const payment = await Payment.findByPk(paymentId);
@@ -814,17 +814,53 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     if (payment.status !== PaymentStatus.PENDING) {
       throw createError(`Cannot collect a payment that is already ${payment.status.toLowerCase()}`, 409);
     }
+    const collectionMethod = method || payment.method;
+    const allowedCollectionMethods = Object.values(require('../constants/payment-status').PaymentMethod)
+      .filter((method) => method !== 'TEST');
+    if (!allowedCollectionMethods.includes(collectionMethod)) {
+      throw createError(`Invalid collection method: ${collectionMethod}`, 422, 'validation_error');
+    }
+    const collectionTime = new Date();
+    const effectiveBranchId = branch?.id || payment.branchId;
+    const businessDate = effectiveBranchId
+      ? await require('./ledger.service').stampBusinessDate(tenantDb, effectiveBranchId, collectionTime)
+      : payment.businessDate;
+    if (effectiveBranchId && businessDate && tenantDb.models.LedgerDay) {
+      const closedDay = await tenantDb.models.LedgerDay.findOne({
+        where: { branchId: effectiveBranchId, businessDate, status: 'CLOSED' },
+      });
+      if (closedDay) {
+        const err = createError(
+          `Ledger day ${businessDate} for this branch is closed. Cannot record a new collection into a closed day.`,
+          409,
+          'ledger_day_closed'
+        );
+        throw err;
+      }
+    }
+    const requestedMethod = payment.method;
     await payment.update({
       status: PaymentStatus.STAFF_COLLECTED,
+      method: collectionMethod,
       staffCollectedBy: actorUserId,
       collectedBy: actorUserId,
       source: payment.source || 'STAFF',
       shift: shift || payment.shift || 'DEFAULT',
-      collectedAt: new Date(),
+      collectedAt: collectionTime,
+      businessDate,
       notes: notes || payment.notes,
-    });
-    if (payment.branchId && payment.businessDate) {
-      require('./ledger.service').notifyLedgerUpdated(tenantDb.organizationId, payment.branchId, payment.businessDate);
+    }, { fromCollectionTransition: true });
+    await require('./audit.service').record(
+      { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: effectiveBranchId },
+      {
+        action: 'payments.collect',
+        targetType: 'Payment',
+        targetId: payment.id,
+        after: { requestedMethod, collectionMethod, collectedAt: collectionTime, businessDate },
+      }
+    );
+    if (effectiveBranchId && businessDate) {
+      require('./ledger.service').notifyLedgerUpdated(tenantDb.organizationId, effectiveBranchId, businessDate);
     }
 
   } else if (action === 'verify') {
