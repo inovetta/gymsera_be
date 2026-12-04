@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (NEW-423 CI verification) |
-| Updated by | Codex (GPT-5), session NEW-423 |
-| Current prompt | **NEW-423 follow-up:** additive cancellation, payment-status compatibility, capability flags, member lookup/profile, ledger entries, and CI verification. Backend branch `feat/new-423-ledger-followups`. |
-| Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-423 follow-up contract and CI |
-| Step within issue | Latest commit `21ffd8f` preserves collected/verified money on cancellation, voids only uncollected requests, keeps legacy numeric `totals.total`, adds `totalBucket`/`paymentStatus`/capability fields, gates ledger PII, adds profile membershipStatus and compatibility regression. Focused tests pass; lint has 0 errors. Full shard 1 was run to completion but used a temporary container before the tenant test user was corrected and therefore had harness access failures plus one stale exact-key assertion. Shard 2 is in progress. No production/shared DB used. Next: complete clean shard runs, update contract/runbook/spec, push feature branch. |
+| Last updated | 2026-12-04 (NEW-423 hotfix) |
+| Updated by | Codex (GPT-5) |
+| Current prompt | **NEW-423 hotfix:** server compatibility, caller-scoped payment/ledger flags, privacy, duplicate-payment guard, membership status, and report CLI. Backend branch `fix/new-423-hotfix` from `3c7f146`. |
+| Prompt status | `DONE` |
+| Issue in progress | none |
+| Step within issue | Implemented and documented. Focused suites: 47/47 on the existing harness; isolated MySQL 5.7 container on port 3314 was used and removed. The isolated run passed report, ledger, access, and payment regressions; the pre-existing NEW-244 integration fixture did not populate members in that environment and is reported as not clean. `lint:src` has 0 errors. Next action: owner reviews and pushes/opens the PR for `fix/new-423-hotfix`; do not deploy migration 035 until approved. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
@@ -1113,3 +1113,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 202 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 migration-035 baseline probe | Added baseline probe for migration 035 (ENUM requires CANCELLED; VARCHAR legacy shape accepted); NEW-127 repair regression 13/13 passed | task complete | yes |
 | 194 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-420 app (members, requests tab, ledger, close day) | NEW-420 app; gyms_era `feat/new-420-app` and docs `docs/new-420-app` pushed, no PR | task complete | yes |
 | 197 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-423 app (flags, collection method, ledger entries, member status) | App and docs pushed, no PR; server merge blockers reported | task complete | yes |
+| 203 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 hotfix from main `3c7f146` | Fixed status collision, caller-scoped capability semantics, ledger permissions/PII, duplicate pending payments, member status, and report CLI; updated A12.1/runbook/spec; focused 47/47; isolated MySQL run removed; branch not yet pushed | task complete; owner review/push remains | yes |

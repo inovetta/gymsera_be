@@ -245,6 +245,26 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
+  if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
+    const pending = await Payment.findOne({
+      where: {
+        referenceEntityId: data.referenceEntityId,
+        paymentFor: 'MEMBERSHIP',
+        status: PaymentStatus.PENDING,
+        collectedBy: null,
+        staffCollectedBy: null,
+        collectedAt: null,
+      },
+      attributes: ['id'],
+      order: [['createdAt', 'ASC']],
+    });
+    if (pending) {
+      const err = createError('A pending payment already exists for this membership', 409, 'pending_payment_exists');
+      err.details = { paymentId: pending.id };
+      throw err;
+    }
+  }
+
   const waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data);
 
   const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, targetBranchId);
@@ -280,6 +300,29 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   }
 
   const { payment, invoice } = await tenantDb.sequelize.transaction(async (tx) => {
+    if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
+      // Serialize requests for one membership before checking its open payment.
+      // This closes the race between two direct/staff submissions.
+      await MemberSubscription.findByPk(data.referenceEntityId, { transaction: tx, lock: tx.LOCK.UPDATE });
+      const pending = await Payment.findOne({
+        where: {
+          referenceEntityId: data.referenceEntityId,
+          paymentFor: 'MEMBERSHIP',
+          status: PaymentStatus.PENDING,
+          collectedBy: null,
+          staffCollectedBy: null,
+          collectedAt: null,
+        },
+        attributes: ['id'],
+        transaction: tx,
+        lock: tx.LOCK.UPDATE,
+      });
+      if (pending) {
+        const err = createError('A pending payment already exists for this membership', 409, 'pending_payment_exists');
+        err.details = { paymentId: pending.id };
+        throw err;
+      }
+    }
     const createdPayment = await Payment.create(
       {
         userId: data.userId,
@@ -404,13 +447,16 @@ const legacyPaymentStatus = (status) => status === PaymentStatus.CANCELLED ? Pay
 const paymentCapabilities = (payment, permissions = {}) => {
   const raw = payment.paymentStatus || payment.status;
   const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment.createdByRole);
-  const pending = raw === PaymentStatus.PENDING && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
+  const collected = raw === PaymentStatus.STAFF_COLLECTED || !!payment.collectedBy || !!payment.staffCollectedBy || !!payment.collectedAt;
+  const pending = raw === PaymentStatus.PENDING && !collected;
+  const terminal = [PaymentStatus.COMPLETED, PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.REFUNDED, PaymentStatus.EXPIRED].includes(raw);
+  const subscriptionCancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(permissions.subscriptionStatus || '').toUpperCase());
   return {
     status: legacyPaymentStatus(raw),
     paymentStatus: raw,
-    canRecordCollection: pending && direct && permissions.record !== false,
-    canVerify: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(raw) && permissions.verify !== false,
-    canReject: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(raw) && permissions.reject !== false,
+    canRecordCollection: pending && !subscriptionCancelled && direct && permissions.record !== false,
+    canVerify: collected && !terminal && permissions.verify !== false,
+    canReject: collected && !terminal && permissions.verify !== false,
   };
 };
 
@@ -454,18 +500,29 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const enrichedPayments = await enrichAuditDetails(tenantDb, rows);
 
-  return { payments: enrichedPayments.map((p) => ({ ...p, ...paymentCapabilities(p, permissions) })), pagination: buildPagination(count, page, limit) };
+  const subscriptions = tenantDb.models.MemberSubscription?.findAll ? await tenantDb.models.MemberSubscription.findAll({
+    where: { id: [...new Set(enrichedPayments.map((p) => p.referenceEntityId).filter(Boolean))] },
+    attributes: ['id', 'status'],
+    raw: true,
+  }) : [];
+  const subscriptionStatus = new Map(subscriptions.map((s) => [s.id, s.status]));
+  return { payments: enrichedPayments.map((p) => ({ ...p, ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) })), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
-const getPayment = async (tenantDb, paymentId) => {
+const getPayment = async (tenantDb, paymentId, permissions = {}) => {
   const { Payment } = tenantDb.models;
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enriched] = await enrichAuditDetails(tenantDb, [payment]);
-  return { ...enriched, ...paymentCapabilities(enriched) };
+  let subscriptionStatus;
+  if (enriched.referenceEntityId && tenantDb.models.MemberSubscription) {
+    const subscription = await tenantDb.models.MemberSubscription.findByPk(enriched.referenceEntityId, { attributes: ['status'] });
+    subscriptionStatus = subscription?.status;
+  }
+  return { ...enriched, ...paymentCapabilities(enriched, { ...permissions, subscriptionStatus }) };
 };
 
 // ── POST /payments/:id/verify ──────────────────────────────────────────────────
@@ -1203,7 +1260,7 @@ const getInvoice = async (tenantDb, invoiceId, requestingUserId, isHost) => {
 };
 
 module.exports = {
-  recordPayment, listPayments, getPayment, verifyPayment, verifyOrRejectPayment,
+  recordPayment, listPayments, getPayment, paymentCapabilities, verifyPayment, verifyOrRejectPayment,
   uploadPaymentProof, collectionAction, markPaymentFailed,
   listInvoices, getInvoice,
   memberPaymentExpiresAt, isMemberPaymentExpiryEnabled, expireStalePendingPayments,

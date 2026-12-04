@@ -54,13 +54,16 @@ const recordPayment = async (req, res, next) => {
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
 const getPaymentById = async (req, res, next) => {
   try {
-    const payment = await paymentService.getPayment(req.tenantDb, req.params.id);
-    if (!(await hasBranchAccess(req, payment.branchId, 'payments.view'))) {
+    const existing = await req.tenantDb.models.Payment.findByPk(req.params.id, { attributes: ['branchId'] });
+    if (!existing) throw createError('Payment not found', 404);
+    if (!(await hasBranchAccess(req, existing.branchId, 'payments.view'))) {
       throw createError('Payment not found', 404);
     }
-    const canRecord = !!req.grants?.has?.('payments.record');
-    const canVerify = !!req.grants?.has?.('payments.verify');
-    return sendSuccess(res, { payment: { ...payment, canRecordCollection: payment.canRecordCollection && canRecord, canVerify: payment.canVerify && canVerify, canReject: payment.canReject && canRecord } }, 'Payment retrieved');
+    const payment = await paymentService.getPayment(req.tenantDb, req.params.id, {
+      record: await hasBranchAccess(req, existing.branchId, 'payments.record'),
+      verify: await hasBranchAccess(req, existing.branchId, 'payments.verify'),
+    });
+    return sendSuccess(res, { payment }, 'Payment retrieved');
   } catch (err) {
     next(err);
   }
@@ -92,9 +95,8 @@ const listPayments = async (req, res, next) => {
       limit,
       offset,
       permissions: {
-        record: !!req.grants?.has?.('payments.record'),
-        verify: !!req.grants?.has?.('payments.verify'),
-        reject: !!req.grants?.has?.('payments.record'),
+        record: branchId ? await hasBranchAccess(req, branchId, 'payments.record') : true,
+        verify: branchId ? await hasBranchAccess(req, branchId, 'payments.verify') : true,
       },
     });
 

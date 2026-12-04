@@ -156,7 +156,19 @@ const getOrCreateLedgerDay = async (tenantDb, branchId, businessDate) => {
 };
 
 /** Sum + group payments for a branch over a business-date range in one query. */
-const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii = false } = {}) => {
+const paymentEntryCapabilities = (payment, subscriptionStatus, permissions = {}) => {
+  const collected = payment.status === PaymentStatus.STAFF_COLLECTED || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt;
+  const uncollected = payment.status === PaymentStatus.PENDING && !collected;
+  const terminal = [PaymentStatus.COMPLETED, PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.REFUNDED, PaymentStatus.EXPIRED].includes(payment.status);
+  const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(subscriptionStatus || '').toUpperCase());
+  return {
+    canRecordCollection: uncollected && !cancelled && permissions.record !== false,
+    canVerify: collected && !terminal && permissions.verify !== false,
+    canReject: collected && !terminal && permissions.verify !== false,
+  };
+};
+
+const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii = false, permissions = {} } = {}) => {
   const { Payment } = tenantDb.models;
   const where = {
     branchId,
@@ -249,11 +261,17 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
     } catch (_) { /* names are a display nicety, never worth failing the ledger over */ }
   }
 
+  const subscriptions = tenantDb.models.MemberSubscription?.findAll ? await tenantDb.models.MemberSubscription.findAll({
+    where: { id: [...new Set(rows.map((p) => p.referenceEntityId).filter(Boolean))] },
+    attributes: ['id', 'status'],
+    raw: true,
+  }) : [];
+  const subscriptionStatus = new Map(subscriptions.map((s) => [s.id, s.status]));
+
   return {
     payments: rows.map((p) => {
       const member = userNames.get(p.userId) || {};
-      const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(p.createdByRole);
-      const entry = { ...(typeof p.toJSON === 'function' ? p.toJSON() : p), status: p.status === PaymentStatus.COMPLETED ? 'VERIFIED' : 'COLLECTED_AWAITING_VERIFICATION', paymentStatus: p.status, memberName: member.fullName || 'Member', collectedBy: p.collectedBy || p.staffCollectedBy || p.createdBy || null, collectedByName: userNames.get(p.collectedBy || p.staffCollectedBy || p.createdBy)?.fullName || null, verifiedByName: userNames.get(p.verifiedBy)?.fullName || null, canRecordCollection: p.status === PaymentStatus.PENDING && direct && !p.collectedBy && !p.staffCollectedBy && !p.collectedAt, canVerify: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(p.status), canReject: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(p.status) };
+      const entry = { ...(typeof p.toJSON === 'function' ? p.toJSON() : p), status: p.status === PaymentStatus.COMPLETED ? 'VERIFIED' : 'COLLECTED_AWAITING_VERIFICATION', paymentStatus: p.status, memberName: member.fullName || 'Member', collectedBy: p.collectedBy || p.staffCollectedBy || p.createdBy || null, collectedByName: userNames.get(p.collectedBy || p.staffCollectedBy || p.createdBy)?.fullName || null, verifiedByName: userNames.get(p.verifiedBy)?.fullName || null, ...paymentEntryCapabilities(p, subscriptionStatus.get(p.referenceEntityId), permissions) };
       if (includePii) { entry.email = member.email || null; entry.phone = member.phone || null; }
       return entry;
     }),
@@ -401,7 +419,7 @@ const getRangeLedger = async (tenantDb, branchId, fromDate, toDate, options = {}
 };
 
 /** Paged ledger entries for table views. Uncollected submissions never appear. */
-const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1, limit = 50, offset = 0, includePii = false } = {}) => {
+const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1, limit = 50, offset = 0, includePii = false, permissions = {} } = {}) => {
   const { Payment } = tenantDb.models;
   const { count, rows } = await Payment.findAndCountAll({
     where: { branchId, businessDate: { [Op.between]: [fromDate, toDate] }, status: { [Op.in]: LIVE_STATUSES } },
@@ -411,6 +429,12 @@ const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1
   });
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const entries = await enrichAuditDetails(tenantDb, rows);
+  const subscriptions = tenantDb.models.MemberSubscription?.findAll ? await tenantDb.models.MemberSubscription.findAll({
+    where: { id: [...new Set(rows.map((p) => p.referenceEntityId).filter(Boolean))] },
+    attributes: ['id', 'status'],
+    raw: true,
+  }) : [];
+  const subscriptionStatus = new Map(subscriptions.map((s) => [s.id, s.status]));
   const { User } = require('../models/platform');
   const ids = [...new Set(rows.flatMap((p) => [p.userId, p.collectedBy, p.staffCollectedBy, p.verifiedBy]).filter(Boolean))];
   const people = ids.length ? await User.findAll({ where: { id: ids }, attributes: includePii ? ['id', 'fullName', 'email', 'phone'] : ['id', 'fullName'], raw: true }) : [];
@@ -423,9 +447,7 @@ const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1
       memberName: peopleById.get(entry.userId)?.fullName || 'Member',
       collectedByName: peopleById.get(entry.collectedBy || entry.staffCollectedBy)?.fullName || null,
       verifiedByName: peopleById.get(entry.verifiedBy)?.fullName || null,
-      canRecordCollection: false,
-      canVerify: entry.status === PaymentStatus.PENDING || entry.status === PaymentStatus.STAFF_COLLECTED,
-      canReject: entry.status === PaymentStatus.PENDING || entry.status === PaymentStatus.STAFF_COLLECTED,
+      ...paymentEntryCapabilities(entry, subscriptionStatus.get(entry.referenceEntityId), permissions),
       ...(includePii ? { email: peopleById.get(entry.userId)?.email || null, phone: peopleById.get(entry.userId)?.phone || null } : {}),
     })),
     pagination: buildPagination(count, page, limit),

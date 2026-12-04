@@ -21,8 +21,8 @@ foreach ($db in $dbs) {
 git fetch origin
 git pull --ff-only origin main
 
-# 3. Read-only report, using the plain positional organization code.
-node scripts\report-verified-by-backfill.js ORGANIZATION_CODE
+# 3. Read-only report. Both forms are supported; use the explicit form in automation.
+node scripts\report-verified-by-backfill.js --organization-code ORGANIZATION_CODE
 
 # 4. Preview and apply tenant migration 035.
 node src\scripts\run-tenant-migrations.js --dry-run
@@ -34,14 +34,14 @@ node src\scripts\run-tenant-migrations.js
 # 6. Health check.
 Invoke-RestMethod -Uri "https://api.gymsera.com/api/v1/health/tenant-schema" | ConvertTo-Json -Depth 4
 
-# 7. Read-only audit, again using the plain positional organization code.
+# 7. Read-only audit (this script intentionally keeps the plain positional form).
 node scripts\audit-membership-ledger.js ORGANIZATION_CODE
 ```
 
 Before applying it, take the normal platform and tenant backups and run the read-only report for every organization:
 
 ```powershell
-node scripts/report-verified-by-backfill.js ORGANIZATION_CODE
+node scripts/report-verified-by-backfill.js --organization-code ORGANIZATION_CODE
 node src\scripts\run-tenant-migrations.js --dry-run
 ```
 
@@ -50,7 +50,7 @@ Review the reported eligible counts. Apply only after the owner approves the bac
 ```powershell
 node src\scripts\run-tenant-migrations.js
 node src\scripts\run-tenant-migrations.js --check
-node scripts/report-verified-by-backfill.js ORGANIZATION_CODE
+node scripts/report-verified-by-backfill.js --organization-code ORGANIZATION_CODE
 ```
 
 The report is read-only; it does not apply the backfill. Do not run it against production or a shared database without the approved release procedure. NEW-421 waiver work must use migration 036.

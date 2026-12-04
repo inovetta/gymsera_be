@@ -115,6 +115,14 @@ const listForStaff = async (req, res, next) => {
     const { status, branchId, userId, view } = req.query;
     if (view && !['new_member_requests', 'regular'].includes(view)) throw createError('view must be new_member_requests or regular', 422, 'validation_failed');
     const scope = await resolveBranchScope(req, branchId, 'subscriptions.view', 'subscriptions');
+    const ownerOrOrg = scope.branchIds === null && !scope.branchId;
+    const branchIdsForPermissions = scope.branchId ? [scope.branchId] : (scope.branchIds || []);
+    const permissionRows = await Promise.all(branchIdsForPermissions.map(async (id) => [id, {
+      record: await hasBranchAccess(req, id, 'payments.record'),
+      verify: await hasBranchAccess(req, id, 'payments.verify'),
+      pii: await hasBranchAccess(req, id, 'members.pii.view'),
+    }]));
+    const permissionsByBranch = Object.fromEntries(permissionRows);
 
     const result = await subscriptionService.listForStaff(req.tenantDb, {
       status: status || null,
@@ -125,11 +133,7 @@ const listForStaff = async (req, res, next) => {
       page,
       limit,
       offset,
-      permissions: {
-        record: !!req.grants?.has?.('payments.record'),
-        verify: !!req.grants?.has?.('payments.verify'),
-        reject: !!req.grants?.has?.('payments.record'),
-      },
+      permissions: ownerOrOrg ? { record: true, verify: true, pii: true } : { permissionsByBranch },
     });
 
     return sendSuccess(
@@ -148,15 +152,17 @@ const listForStaff = async (req, res, next) => {
 // ── GET /subscriptions/:id — staff detail ─────────────────────────────────────
 const getForStaff = async (req, res, next) => {
   try {
-    const result = await subscriptionService.getForStaff(req.tenantDb, req.params.id);
-    if (result.subscription?.branchId && !(await hasBranchAccess(req, result.subscription.branchId, 'subscriptions.view'))) {
+    const target = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
+    if (!target) throw createError('Subscription not found', 404);
+    if (!(await hasBranchAccess(req, target.branchId, 'subscriptions.view'))) {
       throw createError('Subscription not found', 404);
     }
-    const canRecord = !!req.grants?.has?.('payments.record');
-    const canVerify = !!req.grants?.has?.('payments.verify');
-    const applyFlags = (p) => p ? { ...p, canRecordCollection: p.canRecordCollection && canRecord, canVerify: p.canVerify && canVerify, canReject: p.canReject && canRecord } : p;
-    result.payments = (result.payments || []).map(applyFlags);
-    result.subscription = result.subscription ? applyFlags(result.subscription) : result.subscription;
+    const permissions = {
+      record: await hasBranchAccess(req, target.branchId, 'payments.record'),
+      verify: await hasBranchAccess(req, target.branchId, 'payments.verify'),
+      pii: await hasBranchAccess(req, target.branchId, 'members.pii.view'),
+    };
+    const result = await subscriptionService.getForStaff(req.tenantDb, req.params.id, permissions);
     return sendSuccess(res, result, 'Subscription retrieved');
   } catch (err) {
     next(err);

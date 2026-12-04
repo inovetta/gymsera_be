@@ -888,27 +888,35 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   }
 
   const userMap = new Map(users.map((u) => [u.id, u]));
-  const paymentFlags = (payment, subscriptionStatus) => {
+  const paymentFlags = (payment, subscriptionStatus, effectivePermissions = permissions) => {
     const rawStatus = payment?.paymentStatus || payment?.status;
-    const unverified = payment && ['PENDING', 'STAFF_COLLECTED'].includes(rawStatus);
-    const uncollected = rawStatus === 'PENDING' && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
+    const collected = payment && (rawStatus === 'STAFF_COLLECTED' || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt);
+    const unverified = payment && collected && !['COMPLETED', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'].includes(rawStatus);
+    const uncollected = rawStatus === 'PENDING' && !collected;
     const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment?.createdByRole);
+    const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(subscriptionStatus || '').toUpperCase());
     return {
-      status: rawStatus === 'CANCELLED' ? 'FAILED' : rawStatus,
       paymentStatus: rawStatus,
-      canRecordCollection: !!uncollected && direct && permissions.record !== false,
-      canVerify: !!unverified && permissions.verify !== false,
-      canReject: !!unverified && permissions.reject !== false,
+      canRecordCollection: !!uncollected && !cancelled && direct && effectivePermissions.record !== false,
+      canVerify: !!unverified && effectivePermissions.verify !== false,
+      canReject: !!unverified && effectivePermissions.verify !== false,
     };
   };
-  const withFlags = (payment, subscriptionStatus) => payment
-    ? { ...payment, ...paymentFlags(payment, subscriptionStatus) }
+  const permissionsFor = (branchId) => permissions.permissionsByBranch?.[branchId] || permissions;
+  const withFlags = (payment, subscriptionStatus, branchId) => payment
+    ? { ...payment, ...paymentFlags(payment, subscriptionStatus, permissionsFor(branchId)) }
     : null;
   const subscriptions = enrichedSubs.map((s) => ({
     ...s,
-    user: userMap.get(s.userId) || null,
-    latestPayment: withFlags(paymentMap[s.id], s.status),
-    ...paymentFlags(paymentMap[s.id], s.status),
+    user: (() => {
+      const user = userMap.get(s.userId);
+      if (!user) return null;
+      const visible = permissionsFor(s.branchId)?.pii === true;
+      return visible ? user : { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl };
+    })(),
+    latestPayment: withFlags(paymentMap[s.id], s.status, s.branchId),
+    paymentStatus: paymentMap[s.id] ? (paymentMap[s.id].status || null) : null,
+    ...paymentFlags(paymentMap[s.id], s.status, permissionsFor(s.branchId)),
   }));
 
   const pendingNewMemberRequests = await MemberSubscription.count({ where: { ...where, newMemberRequest: true, status: 'PENDING' } });
@@ -920,7 +928,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
 };
 
 // ── Staff: get single subscription ───────────────────────────────────────────
-const getForStaff = async (tenantDb, subscriptionId) => {
+const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
   const { MemberSubscription, MembershipPlan, Branch, Payment, Invoice } = tenantDb.models;
 
   const sub = await MemberSubscription.findOne({
@@ -953,15 +961,16 @@ const getForStaff = async (tenantDb, subscriptionId) => {
 
   const paymentFlags = (payment) => {
     const rawStatus = payment.paymentStatus || payment.status;
-    const unverified = ['PENDING', 'STAFF_COLLECTED'].includes(rawStatus);
-    const uncollected = rawStatus === 'PENDING' && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
+    const collected = rawStatus === 'STAFF_COLLECTED' || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt;
+    const unverified = collected && !['COMPLETED', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'].includes(rawStatus);
+    const uncollected = rawStatus === 'PENDING' && !collected;
     const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment.createdByRole);
+    const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(sub.status || '').toUpperCase());
     return {
-      status: rawStatus === 'CANCELLED' ? 'FAILED' : rawStatus,
       paymentStatus: rawStatus,
-      canRecordCollection: uncollected && direct,
-      canVerify: unverified,
-      canReject: unverified,
+      canRecordCollection: uncollected && !cancelled && direct && permissions.record !== false,
+      canVerify: unverified && permissions.verify !== false,
+      canReject: unverified && permissions.verify !== false,
     };
   };
   const paymentsWithFlags = enrichedPayments.map((payment) => ({ ...payment, ...paymentFlags(payment) }));
@@ -969,7 +978,15 @@ const getForStaff = async (tenantDb, subscriptionId) => {
     ? { ...enrichedInvoice, paymentStatus: paymentsWithFlags[0]?.paymentStatus || paymentsWithFlags[0]?.status || null }
     : null;
   return {
-    subscription: { ...enrichedSub, user: user || null, ...paymentFlags(paymentsWithFlags[0] || { status: null }) },
+    subscription: {
+      ...enrichedSub,
+      user: user
+        ? (permissions.pii === true
+          ? user
+          : { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl })
+        : null,
+      ...paymentFlags(paymentsWithFlags[0] || { status: null }),
+    },
     payments: paymentsWithFlags,
     invoice: invoiceWithPaymentStatus,
   };

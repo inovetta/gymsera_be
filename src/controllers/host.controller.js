@@ -20,6 +20,7 @@ const { hasBranchAccess } = require('../utils/branchAccess.utils');
 const { computeBusinessDate } = require('../services/ledger.service');
 const { activatedWhere } = require('../services/membership-eligibility.service');
 const { businessDayRange, startOfBusinessDay, monthStartOf, addDays } = require('../utils/business-date.utils');
+const { membershipDisplayStatus } = require('../utils/membership-status.utils');
 
 /**
  * Check-ins per day for the 7 business days ending at `todayStr`, days cut at the branch's local midnight
@@ -1054,7 +1055,6 @@ const getBranchDashboard = async (req, res, next) => {
     if (!branch) {
       throw createError('Branch not found or has been deleted', 404);
     }
-
     // GLB-01: the branch's own day and month.
     const todayStr = computeBusinessDate(new Date(), branch.timezone);
     const { start: startOfDay, end: endOfDay } = businessDayRange(todayStr, branch.timezone);
@@ -1181,6 +1181,7 @@ const getBranchMembers = async (req, res, next) => {
       throw createError('Branch not found or has been deleted', 404);
     }
 
+    const membershipToday = computeBusinessDate(new Date(), branch.timezone);
     const subWhere = { branchId, ...activatedWhere() };
     if (status) {
       subWhere.status = status;
@@ -1239,7 +1240,8 @@ const getBranchMembers = async (req, res, next) => {
           status: sub.status === 'ACTIVE' ? 'ACTIVE' : (sub.status || u.status),
           planName: sub.plan ? sub.plan.name : null, // NEW-187: never an invented plan
           endDate: sub.endDate,
-          subscriptionStatus: sub.status
+          subscriptionStatus: sub.status,
+          membershipStatus: membershipDisplayStatus(sub, membershipToday),
         });
       }
     }
@@ -1541,6 +1543,7 @@ const lookupBranchMember = async (req, res, next) => {
           phone: user.phone || null,
           profileImageUrl: user.profileImageUrl || null,
           status: subscription.status,
+          membershipStatus: membershipDisplayStatus(subscription, today),
         },
         subscriptions,
       });
