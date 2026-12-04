@@ -2,6 +2,42 @@
 
 Migration 035 is additive and idempotent. It adds the `CANCELLED` payment status where needed, ensures `verified_by` and `verified_at` exist, and attributes existing `COMPLETED` payments to a known creator only when verifier data is missing. It never rewrites a closed ledger day and does not alter ledger totals.
 
+Production order (PowerShell, from the deployed API directory; use only the C: drive and `C:\gymsera-secure\dump.cnf`):
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backup = "C:\gymsera-secure\membership-ledger-035-$stamp"
+New-Item -ItemType Directory -Force $backup | Out-Null
+
+# 1. Back up the platform and every organization database.
+mysqldump --defaults-extra-file=C:\gymsera-secure\dump.cnf --single-transaction --quick --routines --triggers --events gymsera > "$backup\platform.sql"
+$dbs = mysql --defaults-extra-file=C:\gymsera-secure\dump.cnf gymsera -N -B -e "SELECT db_name FROM organizations WHERE db_name IS NOT NULL AND db_name <> ''"
+foreach ($db in $dbs) {
+  mysqldump --defaults-extra-file=C:\gymsera-secure\dump.cnf --single-transaction --quick --routines --triggers --events $db > "$backup\$db.sql"
+}
+
+# 2. Merge the reviewed feature branch through the normal release process, then pull main.
+git fetch origin
+git pull --ff-only origin main
+
+# 3. Read-only report, using the plain positional organization code.
+node scripts\report-verified-by-backfill.js ORGANIZATION_CODE
+
+# 4. Preview and apply tenant migration 035.
+node src\scripts\run-tenant-migrations.js --dry-run
+node src\scripts\run-tenant-migrations.js
+
+# 5. Restart the already-running worker after migration succeeds.
+(Get-Item .\web.config).LastWriteTime = Get-Date
+
+# 6. Health check.
+Invoke-RestMethod -Uri "https://api.gymsera.com/api/v1/health/tenant-schema" | ConvertTo-Json -Depth 4
+
+# 7. Read-only audit, again using the plain positional organization code.
+node scripts\audit-membership-ledger.js ORGANIZATION_CODE
+```
+
 Before applying it, take the normal platform and tenant backups and run the read-only report for every organization:
 
 ```powershell
