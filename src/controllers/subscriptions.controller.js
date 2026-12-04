@@ -349,7 +349,7 @@ const staffSubscriptionAction = (actionKey, doneMessage, bodyFields = []) => asy
 };
 
 const staffFreeze = staffSubscriptionAction('subscriptions.pause', 'Subscription frozen', ['freezeFrom', 'freezeTo']);
-const staffCancelPlain = staffSubscriptionAction('subscriptions.cancel', 'Subscription cancelled');
+const staffCancelPlain = staffSubscriptionAction('subscriptions.cancel', 'Subscription cancelled', ['voidReason']);
 
 // ── NEW-253 (R-103): refunds on cancellation ──────────────────────────────────
 

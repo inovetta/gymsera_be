@@ -247,7 +247,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 
   const waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data);
 
-  const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, data.branchId);
+  const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, targetBranchId);
   const isTest = data.method === 'TEST' && process.env.NODE_ENV !== 'production';
   const autoComplete = isDirect || isTest;
   const paidAt = data.paidAt || (autoComplete ? new Date() : null);
@@ -258,7 +258,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     paidAt,
     createdAt: new Date(),
   });
-  const businessDate = await ledgerService.stampBusinessDate(tenantDb, data.branchId, collectionTime);
+  const businessDate = await ledgerService.stampBusinessDate(tenantDb, targetBranchId, collectionTime);
 
   const effectiveBranchId = data.branchId || targetBranchId;
   if (effectiveBranchId && businessDate && tenantDb.models.LedgerDay) {
@@ -285,14 +285,14 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         userId: data.userId,
         paymentFor: data.paymentFor || 'MEMBERSHIP',
         referenceEntityId: data.referenceEntityId || null,
-        branchId: data.branchId || null,
+        branchId: targetBranchId || null,
         method: data.method,
         gatewayName: isTest ? 'TEST_GATEWAY' : (data.gatewayName || null),
         gatewayTransactionId: isTest
           ? `TEST-${Date.now()}`
           : (data.gatewayTransactionId || null),
         amount: data.amount,
-        currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, data.branchId),
+        currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, targetBranchId),
         status: autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.PENDING,
         paidAt,
         collectedAt,
@@ -509,6 +509,13 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   let membershipPlan = null;
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
     membershipSubscription = await MemberSubscription.findByPk(payment.referenceEntityId);
+    if (membershipSubscription && ['CANCELLED', 'REJECTED', 'FAILED'].includes(membershipSubscription.status)) {
+      throw createError(
+        `Payment cannot be verified because the membership is ${String(membershipSubscription.status).toLowerCase()}.`,
+        409,
+        'payment_not_verifiable'
+      );
+    }
     membershipPlan = membershipSubscription
       ? await MembershipPlan.findByPk(membershipSubscription.membershipPlanId)
       : null;

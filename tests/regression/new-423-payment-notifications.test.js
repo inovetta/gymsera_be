@@ -139,4 +139,27 @@ describe('NEW-423 payment action notifications', () => {
     )).rejects.toMatchObject({ statusCode: 409, code: 'ledger_day_closed' });
     expect(payment.update).not.toHaveBeenCalled();
   });
+
+  test('verification refuses payments whose membership is cancelled, rejected, or failed', async () => {
+    for (const status of ['CANCELLED', 'REJECTED', 'FAILED']) {
+      const payment = {
+        id: `payment-${status}`,
+        status: 'PENDING',
+        paymentFor: 'MEMBERSHIP',
+        referenceEntityId: 'subscription-1',
+        branchId: null,
+        update: jest.fn(),
+      };
+      const tenantDb = {
+        models: {
+          Payment: { findByPk: jest.fn().mockResolvedValue(payment) },
+          MemberSubscription: { findByPk: jest.fn().mockResolvedValue({ status, membershipPlanId: 'plan-1' }) },
+        },
+      };
+
+      await expect(paymentService.verifyPayment(tenantDb, payment.id, 'owner-1'))
+        .rejects.toMatchObject({ statusCode: 409, code: 'payment_not_verifiable' });
+      expect(payment.update).not.toHaveBeenCalled();
+    }
+  });
 });

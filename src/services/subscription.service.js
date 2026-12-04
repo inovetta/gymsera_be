@@ -481,12 +481,30 @@ const _freezeRow = async (models, subscriptionId, freezeFrom, freezeTo, { index 
  * Cancel one tenant row under a row lock (see _freezeRow). `withinTransaction(transaction, row)` runs
  * after the cancel in the same transaction (NEW-253: the refund); if it throws, nothing is cancelled.
  */
-const _cancelRow = async (models, subscriptionId, { index = null, notFound = 'Subscription not found', withinTransaction = null } = {}) => {
-  const { MemberSubscription } = models;
+const _cancelRow = async (models, subscriptionId, { index = null, notFound = 'Subscription not found', withinTransaction = null, voidReason = null } = {}) => {
+  const { MemberSubscription, Payment, Invoice } = models;
   const sub = await MemberSubscription.sequelize.transaction(async (transaction) => {
     const row = await MemberSubscription.findByPk(subscriptionId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!row) throw createError(notFound, 404);
     assertCancellable(row);
+    const payment = Payment && await Payment.findOne({
+      where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP', status: { [Op.in]: ['PENDING', 'STAFF_COLLECTED', 'COMPLETED'] } },
+      order: [['createdAt', 'DESC']],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (payment && ['STAFF_COLLECTED', 'COMPLETED'].includes(payment.status) && !String(voidReason || '').trim()) {
+      throw createError('Cancel the collected payment with a void reason before cancelling this membership.', 409, 'payment_void_required');
+    }
+    if (payment) {
+      await payment.update({
+        status: 'CANCELLED',
+        notes: `${payment.notes ? `${payment.notes}\n` : ''}Voided on membership cancellation: ${String(voidReason || 'Uncollected payment voided').trim()}`,
+      }, { transaction });
+      if (Invoice) {
+        await Invoice.update({ status: 'CANCELLED' }, { where: { referenceEntityId: subscriptionId, status: InvoiceStatus.ISSUED }, transaction });
+      }
+    }
     await row.update({ status: SubscriptionStatus.CANCELLED, cancelledAt: new Date() }, { transaction });
     if (withinTransaction) await withinTransaction(transaction, row);
     return row;
@@ -504,8 +522,8 @@ const _cancelRow = async (models, subscriptionId, { index = null, notFound = 'Su
 const staffFreeze = (tenantDb, subscriptionId, { freezeFrom, freezeTo }) =>
   _freezeRow(tenantDb.models, subscriptionId, freezeFrom, freezeTo);
 
-const staffCancel = (tenantDb, subscriptionId, { withinTransaction = null } = {}) =>
-  _cancelRow(tenantDb.models, subscriptionId, { withinTransaction });
+const staffCancel = (tenantDb, subscriptionId, { withinTransaction = null, voidReason = null } = {}) =>
+  _cancelRow(tenantDb.models, subscriptionId, { withinTransaction, voidReason });
 
 // ── POST /subscriptions/:id/unfreeze ──────────────────────────────────────────
 const unfreeze = async (userId, subscriptionId) => {
@@ -852,10 +870,23 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   }
 
   const userMap = new Map(users.map((u) => [u.id, u]));
+  const paymentFlags = (payment, subscriptionStatus) => {
+    const unverified = payment && ['PENDING', 'STAFF_COLLECTED'].includes(payment.status);
+    const blocked = ['CANCELLED', 'REJECTED', 'FAILED'].includes(subscriptionStatus);
+    return {
+      canRecordCollection: !!unverified && !blocked,
+      canVerify: !!unverified && !blocked,
+      canReject: !!unverified,
+    };
+  };
+  const withFlags = (payment, subscriptionStatus) => payment
+    ? { ...payment, ...paymentFlags(payment, subscriptionStatus) }
+    : null;
   const subscriptions = enrichedSubs.map((s) => ({
     ...s,
     user: userMap.get(s.userId) || null,
-    latestPayment: paymentMap[s.id] || null,
+    latestPayment: withFlags(paymentMap[s.id], s.status),
+    ...paymentFlags(paymentMap[s.id], s.status),
   }));
 
   const pendingNewMemberRequests = await MemberSubscription.count({ where: { ...where, newMemberRequest: true, status: 'PENDING' } });
@@ -898,9 +929,19 @@ const getForStaff = async (tenantDb, subscriptionId) => {
   });
   const [enrichedInvoice] = invoice ? await enrichAuditDetails(tenantDb, [invoice]) : [null];
 
+  const paymentFlags = (payment) => {
+    const unverified = ['PENDING', 'STAFF_COLLECTED'].includes(payment.status);
+    const blocked = ['CANCELLED', 'REJECTED', 'FAILED'].includes(sub.status);
+    return {
+      canRecordCollection: unverified && !blocked,
+      canVerify: unverified && !blocked,
+      canReject: unverified,
+    };
+  };
+  const paymentsWithFlags = enrichedPayments.map((payment) => ({ ...payment, ...paymentFlags(payment) }));
   return {
-    subscription: { ...enrichedSub, user: user || null },
-    payments: enrichedPayments,
+    subscription: { ...enrichedSub, user: user || null, ...paymentFlags(paymentsWithFlags[0] || { status: null }) },
+    payments: paymentsWithFlags,
     invoice: enrichedInvoice,
   };
 };

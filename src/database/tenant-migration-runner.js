@@ -1736,6 +1736,26 @@ const MIGRATIONS = [
       return null;
     },
   },
+  {
+    version: 35,
+    name: '035_payment_cancelled_status',
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const [table] = await sequelize.query(
+        "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments'",
+        { type: QueryTypes.SELECT }
+      );
+      if (!table) return null;
+      const [column] = await sequelize.query(
+        "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments' AND COLUMN_NAME = 'status'",
+        { type: QueryTypes.SELECT }
+      );
+      if (!column || !column.COLUMN_TYPE || column.COLUMN_TYPE.includes("'CANCELLED'")) return null;
+      const type = String(column.COLUMN_TYPE).replace(/\s+/g, ' ');
+      await sequelize.query(`ALTER TABLE \`payments\` MODIFY COLUMN \`status\` ${type.replace(/\)$/, ",'CANCELLED')")} NOT NULL DEFAULT 'PENDING'`);
+      return null;
+    },
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

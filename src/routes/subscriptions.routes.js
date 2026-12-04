@@ -404,6 +404,7 @@ router.post('/staff', tenantContext, authorize(...staffRoles), validate.strict(v
  *               refund: { type: boolean, description: "NEW-253: also return the payment (needs payments.refund and the gym's refund policy on)" }
  *               refundAmount: { type: number, description: "Default: the suggested prorated amount; at most the refundable balance" }
  *               refundReason: { type: string, maxLength: 500 }
+ *               voidReason: { type: string, maxLength: 500, description: "Required when cancelling after collection" }
  *     responses:
  *       200: { description: "Cancelled: { status: EXECUTED, subscription, refund?: { status: EXECUTED | PENDING } }" }
  *       202: { description: "Sent for approval: { status: PENDING, requestId }" }

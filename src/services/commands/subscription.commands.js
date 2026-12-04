@@ -104,6 +104,6 @@ register({
   },
   execute: async (ctx, payload) => {
     const subscriptionService = require('../subscription.service');
-    return subscriptionService.staffCancel(ctx.tenantDb, payload.subscriptionId);
+    return subscriptionService.staffCancel(ctx.tenantDb, payload.subscriptionId, { voidReason: payload.voidReason });
   },
 });
