@@ -3,6 +3,88 @@
 App branch `feat/new-423b-app` (`02553b0`, from `master` `7e0f73c`). Tested against `gymsera_be` `5ff1dbc`
 (`485b65b` adds documents only) on a local server with fake users.
 
+## Retest against hotfix `7a282f5` (2026-12-04)
+
+App `feat/new-423b-app` `2106737`. Server `fix/new-423-hotfix` `7a282f5`, **unpatched**, local server, fake users.
+The sections below this one describe `5ff1dbc` and are history; the test patch is no longer used.
+
+**Do not deploy `7a282f5` yet:** items 1 to 4 below.
+
+### Fixed in the server
+
+Subscription `status` keeps its own value. Owner, branch manager and front desk get the right flags on a
+collected payment. The branch member list has `membershipStatus`. A second `POST /payments` naming a membership
+with an uncollected pending payment answers 409 `pending_payment_exists`. Weekly and monthly summaries carry no
+contact details.
+
+| Flags (record / verify / reject) | Owner | Manager | Front desk | Manager without `members.pii.view` |
+|---|---|---|---|---|
+| Uncollected request | yes / null / null | yes / null / null | yes / null / null | yes / null / null |
+| Collected (cancelled too) | no / yes / yes | no / yes / yes | no / no / no | no / yes / yes |
+| Verified | no / no / no | no / no / no | no / no / no | no / no / no |
+
+Same values on subscriptions list and detail, payments list and detail, and ledger entries. Front desk gets 403
+on weekly, monthly and `/ledger/entries`.
+
+### Still wrong
+
+1. **A second payment is still accepted.** (a) The membership's money is collected, not verified, and
+   `POST /payments` names it: `201`, `COMPLETED`, membership `ACTIVE`, payments `['COMPLETED','STAFF_COLLECTED']`,
+   both in the ledger. (b) No `referenceEntityId`: `201`, `referenceEntityId: null`, the request stays pending.
+2. **Contact details still reach a caller without `members.pii.view`.** `/ledger/entries`:
+   `entries[].user.email`, `.user.phone`, `.creator.email`, `.creator.phone`, `.createdByEmail` (the member's own).
+   `/subscriptions/staff` rows: `creator.email`, `creator.phone`, `createdByEmail`. Subscription and payment
+   detail: `user.email`, `user.phone`, `creator.*` on the payment and invoice. `/host/branches/:id/members`:
+   `users[].email`, `users[].phone`.
+3. **Money taken by front desk or a manager can be offered no action at all.** Add Member or assign with cash by
+   staff gives `PENDING`, `createdByRole: STAFF`, nothing collected, `canRecordCollection: false`,
+   `canVerify: null`, `canReject: null`, for the owner too. The ledger total stays 0. The action route still
+   accepts `collect` then `verify`.
+4. **`canVerify` / `canReject` are `null`, not `false`,** on every payment with nothing collected.
+5. A voided payment on `GET /subscriptions/staff/:id` reads `status: "CANCELLED"`; the lists send the legacy
+   `FAILED`.
+6. The action route still accepts `verify` and `reject` on an uncollected payment (`200`) although the flags do
+   not offer them. **Owner decision:** a first request can no longer be rejected from the app without recording a
+   collection first.
+
+### App changes in this round
+
+- A flag sent as `null` is a no. Only a missing flag keeps the older rule.
+- Record collection follows `canRecordCollection`, so a member's renewal can be collected.
+- An uncollected payment says it can be verified after collection.
+- Change Plan (member with no running membership) no longer posts a second payment. For the owner this recorded
+  one membership twice (ledger +6000 for a 3000 plan); this predates the hotfix.
+- Renew says when a payment is already waiting, instead of "Renewal Completed!".
+- NEW-385's Change Plan test now asserts that no second payment is sent; that screen no longer records one.
+
+### Scenarios
+
+| Scenario | Server | App | Wrong response |
+|---|---|---|---|
+| First-time request pending; submitted; waiting request | Fail | Pass (Record collection only) | `canVerify: null, canReject: null` |
+| Collected, not verified; collection on a new day | Pass | Pass | |
+| Approved; Add Member by owner with "Verified by"; another branch | Pass | Pass | |
+| Rejected; failed; expired | Fail | Pass | `canVerify: null` (nothing collected) |
+| Cancelled request, no Verify | Fail | Pass | `null` flags; detail `status: "CANCELLED"` |
+| Rejected, then approved | Pass | Pass | |
+| Member renewal, not collected | Fail | Pass after fix | `canVerify: null` |
+| Staff-created pending | Fail | No action offered | `false / null / null` |
+| Mixed-day close, direct and requested | Pass | Pass | |
+| Collection into a closed day | Pass | Pass | `409 ledger_day_closed` |
+| Cancel a paid membership, ledger unchanged | Pass | Pass | |
+| Cancel collected, then Verify | Pass | Pass | |
+| Close Day after a cancelled collected request | Pass | Pass | |
+| Second payment, pending, with membership id | Pass | Pass | `409` |
+| Second payment, without id, or money collected | Fail | Not guarded | `201` |
+| Members badge, filter, branch `membershipStatus` | Pass | Pass | |
+| Contact details without permission | Fail | n/a | item 2 |
+
+953 tests pass; analyzer 143. Collected-money states for rejected and failed requests were not produced.
+
+### CMS
+
+Not tested or changed: `gymsera_cms` `feat/new-423b-cms` had another session's uncommitted work.
+
 ## Do not deploy server `feat/new-423-ledger-followups` yet
 
 Two defects, both seen on the local server. This app does not work around them.

@@ -5018,6 +5018,12 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-423b app: retest against hotfix `7a282f5` (2026-12-04)
+
+- **Issue:** app against the unpatched hotfix. **Root cause (app):** `payment_capabilities.dart` read a `null` flag as "not sent"; `host_subscription_detail_dialog.dart` offered Record collection only on new-member requests; `change_plan_screen.dart` posted a payment after a create call that records one; `renew_subscription_screen.dart` swallowed `pending_payment_exists`.
+- **Pattern reused:** server capability flags; NEW-385's inline refusal on Renew. **Fix:** app `2106737`. **Regression test:** `new_423_scenarios_test.dart`, `new_385_amount_below_expected_test.dart`.
+- **Result:** 953 pass, analyzer 143. **Server still fails:** second payment accepted (collected money, or no membership id); contact details without `members.pii.view`; staff-recorded cash offered no action; `null` flags; raw `CANCELLED` on detail. Details: `docs/changes/NEW-423b-app.md`.
+
 ### NEW-423b app: amended A12.1 against server `5ff1dbc` (2026-12-04)
 
 - **Issue:** the server changed after the app was built: `totals.total` is a number again (`totalBucket` holds the bucket), a cancelled payment sends `status: FAILED` with `paymentStatus: CANCELLED`, flags are on every payment payload, collected money of a cancelled membership can be decided.
