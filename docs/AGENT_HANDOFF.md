@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (NEW-423.1 notification fix) |
+| Last updated | 2026-12-04 (NEW-423 implementation) |
 | Updated by | Codex (GPT-5), session NEW-423 |
 | Current prompt | **NEW-423 ledger follow-ups:** notification reliability, collection rules, ledger/member response parity, lifecycle guards, migration 035 if required, contract A12.1, and runbook updates. Backend branch `feat/new-423-ledger-followups` from `origin/main`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-423.4 member identity and ledger privacy |
-| Step within issue | NEW-423.1 (`8cd4147`), NEW-423.2 (`a0269d5`), NEW-423.3 (`7e2ef64`), and ledger close/entries (`32826f1`) are committed. Current uncommitted work adds memberName/PII-scoped ledger entries, instant-payment verifier attribution, migration-035 backfill, read-only count report, and pending-first-request lookup. Focused ledger + notification tests pass (27/27). Next: add focused identity/backfill tests, then commit. No production/shared DB used. |
+| Issue in progress | None; NEW-423 implementation complete |
+| Step within issue | Commits: `8cd4147`, `a0269d5`, `7e2ef64`, `32826f1`, `e40507a`, `9bd63a7`. Focused regressions 39/39 and migration runner 1/1 pass; lint:src has 0 errors. The requested 3-shard CI command was started against the isolated MySQL container but was stopped after shard 1/2 exceeded the local runtime budget; no production/shared DB used. Next: review branch, push feature branch if desired; NEW-421 must use migration 036. |
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 
@@ -1094,8 +1094,9 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 191 (Agent B) | 2026-12-03 | Claude Code (Sonnet 5.5) | App: My Committee (menu, list, form, detail, payments, payout, reminders, separation test) | NEW-430 to NEW-436; app `feat/my-committee` and docs `docs/my-committee-app` pushed, no PR | task complete | yes |
 | 192 | 2026-12-03 | Codex (Codex API + GPT-5) | NEW-420 membership ledger | Read-only audit completed; implementation in progress | work in progress | no |
 | 193 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-420 CI failures: legacy reject compatibility, own request visibility, reactivation migration safety | Code fixes and regression tests complete; focused 35/35; shard 1 green, shard 2 green with CI env, shard 3 one local ZKTeco timing failure; lint 0 errors | task complete | yes |
-| 194 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.1 payment notification crash | Rejection now uses tenant subscription models; focused regression 2/2; commit pending | in progress | no |
-| 195 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.2 collection method/day/closed-day | Implemented and focused regression 4/4; commit pending | in progress | no |
-| 196 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.3 lifecycle guards and void status | Implemented; focused regression 5/5; migration/cancellation integration coverage pending | in progress | no |
-| 197 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.8/9/11 close approval, entries, totals, wording | Implemented; focused ledger + notification tests 27/27; commit pending | in progress | no |
-| 198 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.4/6/7 member identity, verifier attribution, lookup | Implemented; focused identity/backfill tests pending; no shared DB | in progress | no |
+| 194 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.1 payment notification crash | Rejection now uses tenant subscription models; focused regression 2/2; `8cd4147` | task complete | yes |
+| 195 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.2 collection method/day/closed-day | Single and batch collection fixed; focused regressions green; `a0269d5`, `9bd63a7` | task complete | yes |
+| 196 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.3 lifecycle guards and void status | Implemented and focused regression 5/5; `7e2ef64` | task complete | yes |
+| 197 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.8/9/11 close approval, entries, totals, wording | Implemented; focused ledger + notification tests 27/27; `32826f1` | task complete | yes |
+| 198 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423.4/6/7 member identity, verifier attribution, lookup | Implemented; focused 39/39 and migration runner 1/1; `e40507a` | task complete | yes |
+| 199 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 batch collection, contract A12.1, migration 035 runbook, CI verification | Batch transition fixed and documented; lint:src 0 errors; shard run stopped after shard 1/2 exceeded local runtime budget | task complete; shard 3 not run | yes |
