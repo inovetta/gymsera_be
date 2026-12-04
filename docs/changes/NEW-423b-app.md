@@ -3,12 +3,13 @@
 App branch `feat/new-423b-app` (`02553b0`, from `master` `7e0f73c`). Tested against `gymsera_be` `5ff1dbc`
 (`485b65b` adds documents only) on a local server with fake users.
 
-## Retest against hotfix `7a282f5` (2026-12-04)
+## Retest against hotfix `ca51270` (2026-12-04)
 
-App `feat/new-423b-app` `2106737`. Server `fix/new-423-hotfix` `7a282f5`, **unpatched**, local server, fake users.
+App `feat/new-423b-app` `a0caf09`. Server `fix/new-423-hotfix` `ca51270`, **unpatched**, local server, fake users.
+Tested first at `7a282f5`; `ca51270` arrived during the run and every check was repeated on it.
 The sections below this one describe `5ff1dbc` and are history; the test patch is no longer used.
 
-**Do not deploy `7a282f5` yet:** items 1 to 4 below.
+**Do not deploy `ca51270` yet:** items 1 to 3 below.
 
 ### Fixed in the server
 
@@ -19,7 +20,7 @@ contact details.
 
 | Flags (record / verify / reject) | Owner | Manager | Front desk | Manager without `members.pii.view` |
 |---|---|---|---|---|
-| Uncollected request | yes / null / null | yes / null / null | yes / null / null | yes / null / null |
+| Uncollected payment | yes / no / no | yes / no / no | yes / no / no | yes / no / no |
 | Collected (cancelled too) | no / yes / yes | no / yes / yes | no / no / no | no / yes / yes |
 | Verified | no / no / no | no / no / no | no / no / no | no / no / no |
 
@@ -36,14 +37,16 @@ on weekly, monthly and `/ledger/entries`.
    `/subscriptions/staff` rows: `creator.email`, `creator.phone`, `createdByEmail`. Subscription and payment
    detail: `user.email`, `user.phone`, `creator.*` on the payment and invoice. `/host/branches/:id/members`:
    `users[].email`, `users[].phone`.
-3. **Money taken by front desk or a manager can be offered no action at all.** Add Member or assign with cash by
-   staff gives `PENDING`, `createdByRole: STAFF`, nothing collected, `canRecordCollection: false`,
-   `canVerify: null`, `canReject: null`, for the owner too. The ledger total stays 0. The action route still
-   accepts `collect` then `verify`.
-4. **`canVerify` / `canReject` are `null`, not `false`,** on every payment with nothing collected.
-5. A voided payment on `GET /subscriptions/staff/:id` reads `status: "CANCELLED"`; the lists send the legacy
+3. **Cash recorded by front desk with `POST /payments` is missing from the ledger.** The payment is `PENDING`
+   with `collectedAt` set and `canVerify: true`, but `/ledger/today` has no entry (total 0) and Close Day
+   succeeds (`200`). The ledger counts `STAFF_COLLECTED` and `COMPLETED` only.
+4. A voided payment on `GET /subscriptions/staff/:id` reads `status: "CANCELLED"`; the lists send the legacy
    `FAILED`.
-6. The action route still accepts `verify` and `reject` on an uncollected payment (`200`) although the flags do
+
+Fixed since `7a282f5`: flags are booleans (were `null`), and a payment staff created offers Record collection
+(was nothing at all).
+
+5. The action route still accepts `verify` and `reject` on an uncollected payment (`200`) although the flags do
    not offer them. **Owner decision:** a first request can no longer be rejected from the app without recording a
    collection first.
 
@@ -61,14 +64,14 @@ on weekly, monthly and `/ledger/entries`.
 
 | Scenario | Server | App | Wrong response |
 |---|---|---|---|
-| First-time request pending; submitted; waiting request | Fail | Pass (Record collection only) | `canVerify: null, canReject: null` |
+| First-time request pending; submitted; waiting request | Pass | Pass (Record collection only) | |
 | Collected, not verified; collection on a new day | Pass | Pass | |
 | Approved; Add Member by owner with "Verified by"; another branch | Pass | Pass | |
-| Rejected; failed; expired | Fail | Pass | `canVerify: null` (nothing collected) |
-| Cancelled request, no Verify | Fail | Pass | `null` flags; detail `status: "CANCELLED"` |
+| Rejected; failed; expired | Pass | Pass | |
+| Cancelled request, no Verify | Fail | Pass | detail `status: "CANCELLED"` |
 | Rejected, then approved | Pass | Pass | |
-| Member renewal, not collected | Fail | Pass after fix | `canVerify: null` |
-| Staff-created pending | Fail | No action offered | `false / null / null` |
+| Member renewal, not collected | Pass | Pass after fix | |
+| Staff-created pending | Pass | Pass | |
 | Mixed-day close, direct and requested | Pass | Pass | |
 | Collection into a closed day | Pass | Pass | `409 ledger_day_closed` |
 | Cancel a paid membership, ledger unchanged | Pass | Pass | |
@@ -78,6 +81,7 @@ on weekly, monthly and `/ledger/entries`.
 | Second payment, without id, or money collected | Fail | Not guarded | `201` |
 | Members badge, filter, branch `membershipStatus` | Pass | Pass | |
 | Contact details without permission | Fail | n/a | item 2 |
+| Cash recorded by front desk reaches the ledger | Fail | n/a | item 3 |
 
 953 tests pass; analyzer 143. Collected-money states for rejected and failed requests were not produced.
 
