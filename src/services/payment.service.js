@@ -446,15 +446,14 @@ const LIST_EXCLUDED_PAYMENT_COLUMNS = ['idempotencyKey', 'printedAt', 'printedBy
 const legacyPaymentStatus = (status) => status === PaymentStatus.CANCELLED ? PaymentStatus.FAILED : status;
 const paymentCapabilities = (payment, permissions = {}) => {
   const raw = payment.paymentStatus || payment.status;
-  const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment.createdByRole);
-  const collected = raw === PaymentStatus.STAFF_COLLECTED || !!payment.collectedBy || !!payment.staffCollectedBy || !!payment.collectedAt;
+  const collected = !!(raw === PaymentStatus.STAFF_COLLECTED || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt);
   const pending = raw === PaymentStatus.PENDING && !collected;
   const terminal = [PaymentStatus.COMPLETED, PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.REFUNDED, PaymentStatus.EXPIRED].includes(raw);
   const subscriptionCancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(permissions.subscriptionStatus || '').toUpperCase());
   return {
     status: legacyPaymentStatus(raw),
     paymentStatus: raw,
-    canRecordCollection: pending && !subscriptionCancelled && direct && permissions.record !== false,
+    canRecordCollection: pending && !subscriptionCancelled && permissions.record !== false,
     canVerify: collected && !terminal && permissions.verify !== false,
     canReject: collected && !terminal && permissions.verify !== false,
   };

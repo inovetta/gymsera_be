@@ -1,0 +1,14 @@
+{
+  "subscriptionsList": {
+    "id": "string", "userId": "string", "branchId": "string", "membershipPlanId": "string",
+    "startDate": "string", "endDate": "string", "status": "string", "autoRenew": "boolean",
+    "subscribedAt": "string", "newMemberRequest": "boolean", "user": "object"
+  },
+  "subscriptionDetail": { "subscription": "object", "payments": "array", "invoice": "object|null" },
+  "paymentsList": { "id": "string", "userId": "string", "branchId": "string", "amount": "string", "method": "string", "status": "string", "createdAt": "string" },
+  "paymentDetail": { "id": "string", "userId": "string", "branchId": "string", "amount": "string", "method": "string", "status": "string", "createdAt": "string" },
+  "ledgerEntry": { "id": "string", "userId": "string", "amount": "string", "method": "string", "status": "string", "paymentStatus": "string", "businessDate": "string" },
+  "ledgerTotals": { "expected": "number", "collected": "number", "verified": "number", "pending": "number", "variance": "number", "total": "number" },
+  "member": { "id": "string", "fullName": "string", "email": "string", "phone": "string", "status": "string", "isVerified": "boolean", "profileImageUrl": "string|null", "createdAt": "string", "membershipStatus": "string", "subscriptionStatus": "string", "planName": "string|null", "endDate": "string" },
+  "dashboard": { "todaysCheckins": "number", "monthlyRevenue": "number|null", "activeMembers": "number", "newSubs": "number", "weeklyPerformance": "array", "recentCheckins": "array" }
+}

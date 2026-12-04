@@ -166,7 +166,7 @@ describe('NEW-423 payment action notifications', () => {
 
 describe('NEW-423 hotfix capability semantics', () => {
   test('flags only collected money for verification and respects subscription lifecycle', () => {
-    const pending = { status: 'PENDING', createdByRole: 'FRONT_DESK' };
+    const pending = { status: 'PENDING', createdByRole: 'STAFF' };
     expect(paymentService.paymentCapabilities(pending, { record: true, verify: true })).toMatchObject({
       canRecordCollection: true, canVerify: false, canReject: false,
     });

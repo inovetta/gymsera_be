@@ -890,14 +890,13 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   const userMap = new Map(users.map((u) => [u.id, u]));
   const paymentFlags = (payment, subscriptionStatus, effectivePermissions = permissions) => {
     const rawStatus = payment?.paymentStatus || payment?.status;
-    const collected = payment && (rawStatus === 'STAFF_COLLECTED' || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt);
+    const collected = !!(payment && (rawStatus === 'STAFF_COLLECTED' || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt));
     const unverified = payment && collected && !['COMPLETED', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'].includes(rawStatus);
     const uncollected = rawStatus === 'PENDING' && !collected;
-    const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment?.createdByRole);
     const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(subscriptionStatus || '').toUpperCase());
     return {
       paymentStatus: rawStatus,
-      canRecordCollection: !!uncollected && !cancelled && direct && effectivePermissions.record !== false,
+      canRecordCollection: !!uncollected && !cancelled && effectivePermissions.record !== false,
       canVerify: !!unverified && effectivePermissions.verify !== false,
       canReject: !!unverified && effectivePermissions.verify !== false,
     };
@@ -961,14 +960,13 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
 
   const paymentFlags = (payment) => {
     const rawStatus = payment.paymentStatus || payment.status;
-    const collected = rawStatus === 'STAFF_COLLECTED' || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt;
+    const collected = !!(rawStatus === 'STAFF_COLLECTED' || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt);
     const unverified = collected && !['COMPLETED', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'].includes(rawStatus);
     const uncollected = rawStatus === 'PENDING' && !collected;
-    const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment.createdByRole);
     const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(sub.status || '').toUpperCase());
     return {
       paymentStatus: rawStatus,
-      canRecordCollection: uncollected && !cancelled && direct && permissions.record !== false,
+      canRecordCollection: uncollected && !cancelled && permissions.record !== false,
       canVerify: unverified && permissions.verify !== false,
       canReject: unverified && permissions.verify !== false,
     };

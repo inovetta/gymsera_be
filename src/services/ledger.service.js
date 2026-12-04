@@ -157,7 +157,7 @@ const getOrCreateLedgerDay = async (tenantDb, branchId, businessDate) => {
 
 /** Sum + group payments for a branch over a business-date range in one query. */
 const paymentEntryCapabilities = (payment, subscriptionStatus, permissions = {}) => {
-  const collected = payment.status === PaymentStatus.STAFF_COLLECTED || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt;
+  const collected = !!(payment.status === PaymentStatus.STAFF_COLLECTED || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt);
   const uncollected = payment.status === PaymentStatus.PENDING && !collected;
   const terminal = [PaymentStatus.COMPLETED, PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.REFUNDED, PaymentStatus.EXPIRED].includes(payment.status);
   const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(subscriptionStatus || '').toUpperCase());
