@@ -125,6 +125,11 @@ const listForStaff = async (req, res, next) => {
       page,
       limit,
       offset,
+      permissions: {
+        record: !!req.grants?.has?.('payments.record'),
+        verify: !!req.grants?.has?.('payments.verify'),
+        reject: !!req.grants?.has?.('payments.record'),
+      },
     });
 
     return sendSuccess(
@@ -281,6 +286,7 @@ const createStaffSubscription = async (req, res, next) => {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
 
+    const canVerify = await hasBranchAccess(req, branchId, 'payments.verify');
     const result = await gymService.enrollMember(
       req.tenantDb,
       req.organizationId || req.user.organizationId,
@@ -295,7 +301,7 @@ const createStaffSubscription = async (req, res, next) => {
         paymentMethod,
         waiveJoiningFee,
       },
-      req.user
+      { ...req.user, canVerify }
     );
     return sendSuccess(res, result, 'Subscription created for member', 201);
   } catch (err) {

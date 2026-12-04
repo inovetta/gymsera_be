@@ -1504,8 +1504,11 @@ const lookupBranchMember = async (req, res, next) => {
       where: {
         userId: user.id,
         branchId,
-        status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.PENDING, SubscriptionStatus.FROZEN],
-        activatedAt: { [Op.ne]: null },
+        [Op.or]: [
+          { status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN], activatedAt: { [Op.ne]: null } },
+          { status: SubscriptionStatus.PENDING, activatedAt: { [Op.ne]: null } },
+          { status: SubscriptionStatus.PENDING, newMemberRequest: true },
+        ],
       },
     });
 
@@ -1566,11 +1569,12 @@ const createBranchMember = async (req, res, next) => {
     if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
+    const canVerify = await hasBranchAccess(req, branchId, 'payments.verify');
     const result = await gymService.enrollMember(
       req.tenantDb,
       req.user.organizationId,
       { ...req.body, branchId },
-      req.user
+      { ...req.user, canVerify }
     );
     return sendSuccess(res, result, 'Member enrolled successfully', 201);
   } catch (err) {

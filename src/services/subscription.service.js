@@ -486,9 +486,7 @@ const _cancelRow = async (models, subscriptionId, {
   notFound = 'Subscription not found',
   withinTransaction = null,
   voidReason = null,
-  requirePaymentVoidReason = false,
   deferPaymentVoid = false,
-  voidPayment = false,
 } = {}) => {
   const { MemberSubscription, Payment, Invoice } = models;
   const sub = await MemberSubscription.sequelize.transaction(async (transaction) => {
@@ -501,17 +499,13 @@ const _cancelRow = async (models, subscriptionId, {
       transaction,
       lock: transaction.LOCK.UPDATE,
     });
-    if (payment && requirePaymentVoidReason && ['STAFF_COLLECTED', 'COMPLETED'].includes(payment.status) && !String(voidReason || '').trim()) {
-      throw createError('Cancel the collected payment with a void reason before cancelling this membership.', 409, 'payment_void_required');
-    }
     await row.update({ status: SubscriptionStatus.CANCELLED, cancelledAt: new Date() }, { transaction });
     if (withinTransaction) await withinTransaction(transaction, row);
-    // A combined cancel+refund has already handled the collected payment inside
-    // the same transaction; preserve its COMPLETED/REFUNDED state. Plain staff
-    // cancellation uses voidPayment=true and changes it to CANCELLED.
-    if (payment && voidPayment && !deferPaymentVoid && !withinTransaction) {
+    // Cancellation only voids money that was never collected. Collected or
+    // completed money remains a ledger fact; refunds use their existing flow.
+    if (payment && payment.status === 'PENDING' && !deferPaymentVoid && !withinTransaction) {
       await payment.reload({ transaction });
-      if (!['REFUNDED', 'CANCELLED'].includes(payment.status)) {
+      if (payment.status === 'PENDING') {
         await payment.update({
           status: 'CANCELLED',
           notes: `${payment.notes ? `${payment.notes}\n` : ''}Voided on membership cancellation: ${String(voidReason || 'Uncollected payment voided').trim()}`,
@@ -520,6 +514,12 @@ const _cancelRow = async (models, subscriptionId, {
       if (Invoice) {
         await Invoice.update({ status: InvoiceStatus.CANCELLED }, { where: { referenceEntityId: subscriptionId, status: InvoiceStatus.ISSUED }, transaction });
       }
+      try {
+        await require('./audit.service').record(
+          { tenantDb: { models }, userId: null, roleKey: 'SYSTEM', branchId: row.branchId },
+          { action: 'payments.cancelled_on_subscription_cancel', targetType: 'Payment', targetId: payment.id, after: { status: 'CANCELLED', reason: String(voidReason || 'Uncollected payment voided').trim() } }
+        );
+      } catch (_) { /* cancellation remains authoritative if audit storage is unavailable */ }
     }
     return row;
   });
@@ -540,9 +540,7 @@ const staffCancel = (tenantDb, subscriptionId, { withinTransaction = null, voidR
   _cancelRow(tenantDb.models, subscriptionId, {
     withinTransaction,
     voidReason,
-    requirePaymentVoidReason: true,
     deferPaymentVoid,
-    voidPayment: true,
   });
 
 // ── POST /subscriptions/:id/unfreeze ──────────────────────────────────────────
@@ -814,7 +812,7 @@ const changePlan = async (userId, subscriptionId, newPlanId) => {
 };
 
 // ── Staff: list all subscriptions in tenant DB ────────────────────────────────
-const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, page, limit, offset, view = null }) => {
+const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, page, limit, offset, view = null, permissions = {} }) => {
   const { MemberSubscription, MembershipPlan, Branch, Payment } = tenantDb.models;
 
   const activeBranches = await Branch.findAll({ where: { status: 'ACTIVE' }, attributes: ['id'] });
@@ -869,7 +867,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
         // API-07: clients read id / status / amount / method (and proofUrl) of
         // the embedded payment; creator / verifier detail comes from the
         // subscription detail route. No audit enrichment for it.
-        attributes: ['id', 'referenceEntityId', 'status', 'method', 'amount', 'proofUrl', 'verifiedAt', 'createdAt'],
+        attributes: ['id', 'referenceEntityId', 'status', 'method', 'amount', 'proofUrl', 'verifiedAt', 'createdAt', 'createdByRole', 'collectedBy', 'staffCollectedBy', 'collectedAt'],
         order: [['createdAt', 'DESC']],
         raw: true,
       })
@@ -891,12 +889,16 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
 
   const userMap = new Map(users.map((u) => [u.id, u]));
   const paymentFlags = (payment, subscriptionStatus) => {
-    const unverified = payment && ['PENDING', 'STAFF_COLLECTED'].includes(payment.status);
-    const blocked = ['CANCELLED', 'REJECTED', 'FAILED'].includes(subscriptionStatus);
+    const rawStatus = payment?.paymentStatus || payment?.status;
+    const unverified = payment && ['PENDING', 'STAFF_COLLECTED'].includes(rawStatus);
+    const uncollected = rawStatus === 'PENDING' && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
+    const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment?.createdByRole);
     return {
-      canRecordCollection: !!unverified && !blocked,
-      canVerify: !!unverified && !blocked,
-      canReject: !!unverified,
+      status: rawStatus === 'CANCELLED' ? 'FAILED' : rawStatus,
+      paymentStatus: rawStatus,
+      canRecordCollection: !!uncollected && direct && permissions.record !== false,
+      canVerify: !!unverified && permissions.verify !== false,
+      canReject: !!unverified && permissions.reject !== false,
     };
   };
   const withFlags = (payment, subscriptionStatus) => payment
@@ -950,19 +952,26 @@ const getForStaff = async (tenantDb, subscriptionId) => {
   const [enrichedInvoice] = invoice ? await enrichAuditDetails(tenantDb, [invoice]) : [null];
 
   const paymentFlags = (payment) => {
-    const unverified = ['PENDING', 'STAFF_COLLECTED'].includes(payment.status);
-    const blocked = ['CANCELLED', 'REJECTED', 'FAILED'].includes(sub.status);
+    const rawStatus = payment.paymentStatus || payment.status;
+    const unverified = ['PENDING', 'STAFF_COLLECTED'].includes(rawStatus);
+    const uncollected = rawStatus === 'PENDING' && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
+    const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment.createdByRole);
     return {
-      canRecordCollection: unverified && !blocked,
-      canVerify: unverified && !blocked,
+      status: rawStatus === 'CANCELLED' ? 'FAILED' : rawStatus,
+      paymentStatus: rawStatus,
+      canRecordCollection: uncollected && direct,
+      canVerify: unverified,
       canReject: unverified,
     };
   };
   const paymentsWithFlags = enrichedPayments.map((payment) => ({ ...payment, ...paymentFlags(payment) }));
+  const invoiceWithPaymentStatus = enrichedInvoice
+    ? { ...enrichedInvoice, paymentStatus: paymentsWithFlags[0]?.paymentStatus || paymentsWithFlags[0]?.status || null }
+    : null;
   return {
     subscription: { ...enrichedSub, user: user || null, ...paymentFlags(paymentsWithFlags[0] || { status: null }) },
     payments: paymentsWithFlags,
-    invoice: enrichedInvoice,
+    invoice: invoiceWithPaymentStatus,
   };
 };
 

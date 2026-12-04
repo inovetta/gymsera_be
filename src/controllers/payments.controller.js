@@ -89,6 +89,11 @@ const listPayments = async (req, res, next) => {
       page,
       limit,
       offset,
+      permissions: {
+        record: !!req.grants?.has?.('payments.record'),
+        verify: !!req.grants?.has?.('payments.verify'),
+        reject: !!req.grants?.has?.('payments.record'),
+      },
     });
 
     return sendSuccess(res, { payments: result.payments }, 'OK', 200, result.pagination);

@@ -400,7 +400,21 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 // print markers and the pending-change blob have no screen, updatedAt is unused.
 const LIST_EXCLUDED_PAYMENT_COLUMNS = ['idempotencyKey', 'printedAt', 'printedBy', 'pendingChangeJson', 'expiresAt', 'updatedAt'];
 
-const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset }) => {
+const legacyPaymentStatus = (status) => status === PaymentStatus.CANCELLED ? PaymentStatus.FAILED : status;
+const paymentCapabilities = (payment, permissions = {}) => {
+  const raw = payment.paymentStatus || payment.status;
+  const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment.createdByRole);
+  const pending = raw === PaymentStatus.PENDING && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
+  return {
+    status: legacyPaymentStatus(raw),
+    paymentStatus: raw,
+    canRecordCollection: pending && direct && permissions.record !== false,
+    canVerify: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(raw) && permissions.verify !== false,
+    canReject: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(raw) && permissions.reject !== false,
+  };
+};
+
+const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {} }) => {
   const { Payment, Branch } = tenantDb.models;
   const where = {};
 
@@ -440,7 +454,7 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const enrichedPayments = await enrichAuditDetails(tenantDb, rows);
 
-  return { payments: enrichedPayments, pagination: buildPagination(count, page, limit) };
+  return { payments: enrichedPayments.map((p) => ({ ...p, ...paymentCapabilities(p, permissions) })), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
@@ -451,7 +465,7 @@ const getPayment = async (tenantDb, paymentId) => {
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enriched] = await enrichAuditDetails(tenantDb, [payment]);
-  return enriched;
+  return { ...enriched, ...paymentCapabilities(enriched) };
 };
 
 // ── POST /payments/:id/verify ──────────────────────────────────────────────────
@@ -511,7 +525,11 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   let membershipPlan = null;
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
     membershipSubscription = await MemberSubscription.findByPk(payment.referenceEntityId);
-    if (membershipSubscription && ['CANCELLED', 'REJECTED', 'FAILED'].includes(membershipSubscription.status)) {
+    const wasCollected = Boolean(
+      payment.collectedBy || payment.staffCollectedBy || payment.collectedAt
+      || payment.status === PaymentStatus.STAFF_COLLECTED
+    );
+    if (membershipSubscription && ['CANCELLED', 'REJECTED', 'FAILED'].includes(membershipSubscription.status) && !wasCollected) {
       throw createError(
         `Payment cannot be verified because the membership is ${String(membershipSubscription.status).toLowerCase()}.`,
         409,
@@ -882,6 +900,13 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     const rejectableStatuses = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];
     if (!rejectableStatuses.includes(payment.status)) {
       throw createError(`Payment is already ${payment.status.toLowerCase()}`, 409);
+    }
+    if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+      const sub = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId, { attributes: ['status'] });
+      const wasCollected = Boolean(payment.collectedBy || payment.staffCollectedBy || payment.collectedAt || payment.status === PaymentStatus.STAFF_COLLECTED);
+      if (sub && ['CANCELLED', 'REJECTED', 'FAILED'].includes(sub.status) && !wasCollected) {
+        throw createError(`Payment cannot be rejected because the membership is ${String(sub.status).toLowerCase()}.`, 409, 'payment_not_verifiable');
+      }
     }
     // Older store builds did not send a rejection reason. Keep that wire
     // contract working, but make the compatibility path explicit in the

@@ -90,7 +90,7 @@ const getEntries = async (req, res, next) => {
     }
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
-    const data = await ledgerService.getLedgerEntries(req.tenantDb, branchId, from, to, { page, limit, offset: (page - 1) * limit });
+    const data = await ledgerService.getLedgerEntries(req.tenantDb, branchId, from, to, { page, limit, offset: (page - 1) * limit, includePii: !!req.grants?.has?.('members.pii.view') });
     return sendSuccess(res, data, 'Ledger entries retrieved');
   } catch (err) {
     next(err);

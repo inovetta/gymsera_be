@@ -166,7 +166,7 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
 
   const rows = await Payment.findAll({
     where,
-    attributes: ['id', 'userId', 'amount', 'method', 'status', 'businessDate', 'staffCollectedBy', 'collectedBy', 'createdBy', 'paidAt', 'collectedAt', 'verifiedAt', 'verifiedBy', 'source', 'provider', 'providerReference', 'providerStatus', 'referenceEntityId', 'shift'],
+    attributes: ['id', 'userId', 'amount', 'method', 'status', 'businessDate', 'staffCollectedBy', 'collectedBy', 'createdBy', 'createdByRole', 'paidAt', 'collectedAt', 'verifiedAt', 'verifiedBy', 'source', 'provider', 'providerReference', 'providerStatus', 'referenceEntityId', 'shift'],
     order: [['createdAt', 'DESC']],
   });
 
@@ -252,7 +252,8 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
   return {
     payments: rows.map((p) => {
       const member = userNames.get(p.userId) || {};
-      const entry = { ...(typeof p.toJSON === 'function' ? p.toJSON() : p), status: p.status === PaymentStatus.COMPLETED ? 'VERIFIED' : 'COLLECTED_AWAITING_VERIFICATION', memberName: member.fullName || 'Member', collectedBy: p.collectedBy || p.staffCollectedBy || p.createdBy || null, collectedByName: userNames.get(p.collectedBy || p.staffCollectedBy || p.createdBy)?.fullName || null, verifiedByName: userNames.get(p.verifiedBy)?.fullName || null };
+      const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(p.createdByRole);
+      const entry = { ...(typeof p.toJSON === 'function' ? p.toJSON() : p), status: p.status === PaymentStatus.COMPLETED ? 'VERIFIED' : 'COLLECTED_AWAITING_VERIFICATION', paymentStatus: p.status, memberName: member.fullName || 'Member', collectedBy: p.collectedBy || p.staffCollectedBy || p.createdBy || null, collectedByName: userNames.get(p.collectedBy || p.staffCollectedBy || p.createdBy)?.fullName || null, verifiedByName: userNames.get(p.verifiedBy)?.fullName || null, canRecordCollection: p.status === PaymentStatus.PENDING && direct && !p.collectedBy && !p.staffCollectedBy && !p.collectedAt, canVerify: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(p.status), canReject: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(p.status) };
       if (includePii) { entry.email = member.email || null; entry.phone = member.phone || null; }
       return entry;
     }),
@@ -264,7 +265,8 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
       variance: toMajorUnitsNumber(awaitingMinor),
       awaitingVerification: { count: rows.filter((p) => p.status === PaymentStatus.STAFF_COLLECTED).length, amount: toMajorUnitsNumber(awaitingMinor) },
       verifiedBucket: { count: rows.filter((p) => p.status === PaymentStatus.COMPLETED).length, amount: toMajorUnitsNumber(verifiedMinor) },
-      total: { count: rows.length, amount: toMajorUnitsNumber(expectedMinor) },
+      totalBucket: { count: rows.length, amount: toMajorUnitsNumber(expectedMinor) },
+      total: toMajorUnitsNumber(expectedMinor),
     },
     byMethod: Object.fromEntries(Object.entries(byMethodMinor).map(([k, v]) => [k, toMajorUnitsNumber(v)])),
     byCollector: Object.values(byCollectorMinor).map((c) => ({
@@ -399,7 +401,7 @@ const getRangeLedger = async (tenantDb, branchId, fromDate, toDate, options = {}
 };
 
 /** Paged ledger entries for table views. Uncollected submissions never appear. */
-const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1, limit = 50, offset = 0 } = {}) => {
+const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1, limit = 50, offset = 0, includePii = false } = {}) => {
   const { Payment } = tenantDb.models;
   const { count, rows } = await Payment.findAndCountAll({
     where: { branchId, businessDate: { [Op.between]: [fromDate, toDate] }, status: { [Op.in]: LIVE_STATUSES } },
@@ -409,10 +411,22 @@ const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1
   });
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const entries = await enrichAuditDetails(tenantDb, rows);
+  const { User } = require('../models/platform');
+  const ids = [...new Set(rows.flatMap((p) => [p.userId, p.collectedBy, p.staffCollectedBy, p.verifiedBy]).filter(Boolean))];
+  const people = ids.length ? await User.findAll({ where: { id: ids }, attributes: includePii ? ['id', 'fullName', 'email', 'phone'] : ['id', 'fullName'], raw: true }) : [];
+  const peopleById = new Map(people.map((p) => [p.id, p]));
   return {
     entries: entries.map((entry) => ({
       ...(typeof entry.toJSON === 'function' ? entry.toJSON() : entry),
       status: entry.status === PaymentStatus.COMPLETED ? 'VERIFIED' : 'COLLECTED_AWAITING_VERIFICATION',
+      paymentStatus: entry.status,
+      memberName: peopleById.get(entry.userId)?.fullName || 'Member',
+      collectedByName: peopleById.get(entry.collectedBy || entry.staffCollectedBy)?.fullName || null,
+      verifiedByName: peopleById.get(entry.verifiedBy)?.fullName || null,
+      canRecordCollection: false,
+      canVerify: entry.status === PaymentStatus.PENDING || entry.status === PaymentStatus.STAFF_COLLECTED,
+      canReject: entry.status === PaymentStatus.PENDING || entry.status === PaymentStatus.STAFF_COLLECTED,
+      ...(includePii ? { email: peopleById.get(entry.userId)?.email || null, phone: peopleById.get(entry.userId)?.phone || null } : {}),
     })),
     pagination: buildPagination(count, page, limit),
     fromDate,
@@ -585,7 +599,7 @@ const mergeBranchLedgers = (perBranch, extra = {}) => {
   const out = (minor) => toMajorUnitsNumber(minor);
 
   const totals = { expected: 0, collected: 0, verified: 0, pending: 0, variance: 0 };
-  const buckets = { awaitingVerification: { count: 0, amount: 0 }, verifiedBucket: { count: 0, amount: 0 }, total: { count: 0, amount: 0 } };
+  const buckets = { awaitingVerification: { count: 0, amount: 0 }, verifiedBucket: { count: 0, amount: 0 }, totalBucket: { count: 0, amount: 0 } };
   const byMethod = {};
   const byCollector = {};
   const payments = [];
@@ -663,7 +677,8 @@ const mergeBranchLedgers = (perBranch, extra = {}) => {
       ...Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, out(v)])),
       awaitingVerification: { count: buckets.awaitingVerification.count, amount: out(buckets.awaitingVerification.amount) },
       verifiedBucket: { count: buckets.verifiedBucket.count, amount: out(buckets.verifiedBucket.amount) },
-      total: { count: buckets.total.count, amount: out(buckets.total.amount) },
+      totalBucket: { count: buckets.totalBucket.count, amount: out(buckets.totalBucket.amount) },
+      total: out(totals.expected),
     },
     byMethod: Object.fromEntries(Object.entries(byMethod).map(([k, v]) => [k, out(v)])),
     byCollector: Object.values(byCollector).map((c) => ({
