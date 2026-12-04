@@ -5016,6 +5016,15 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - Provider structure: no tenant provider-event inbox existed. Reused payment idempotency/deduplication patterns. Added migration 034, `PaymentProviderEvent`, provider uniqueness, and the internal provider confirmation service with replay no-ops. Regression: `tests/regression/new-420-membership-ledger.test.js`. Result: implementation in progress.
 - Read-only audit/runbook: added `scripts/audit-membership-ledger.js` and `docs/runbooks/membership-ledger-034.md`; no production or shared database was accessed.
 
+### NEW-420 app: the screens show what the server returns (2026-12-04)
+
+- **Issue:** the app filtered members and subscriptions itself, had no view of new member requests, showed Expected / Collected / Verified / Variance with no entry list for one branch, and gave a close-day refusal as a plain message.
+- **Root cause:** `host_members_tab.dart#hostMembersProvider` and `host_subscriptions_provider.dart` (client branch filter, first page only); `members_list_screen.dart` header counted the loaded page; `team_ledger_workspace_screen.dart#_TotalsGrid`; `payment_model.dart` had no `EXPIRED`, so decoding threw.
+- **Pattern reused:** `payment_verification_sheet.dart` for Verify, the existing `/payments/:id/action` route, `AppException` per error code, `branchGrantProvider`.
+- **Fix:** app `feat/new-420-app`; screens, empty-field handling and scenario table in `docs/changes/NEW-420-app.md`.
+- **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
+- **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
@@ -5197,6 +5206,14 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 
 ## 16. Production deployment checklist
 
+### NEW-423 app: server flags, collection method, ledger entries, member status (2026-12-04)
+
+- **Issue:** the app chose Verify / Reject / Record collection from the status; collected with no method; ledger entries named no member and Weekly / Monthly had none; the Members badge showed account status; a `CANCELLED` payment threw on decode; `totals.total` as an object read as 0.
+- **Root cause:** `host_subscription_detail_dialog.dart#_buildActionButtons`; `recordCollection` / `collectPayment` sent only `action`; `team_ledger_workspace_screen.dart` (`printsReceipt: false`, day rows only); `host_members_tab.dart` read `member['status']`; `payment_model.dart` had no `CANCELLED`; `workspace_models.dart#LedgerTotals` read `total` as a number.
+- **Pattern reused:** the verification sheet and its receipt, `_LedgerEntries`, `userFacingMessage`, the existing `/ledger/today` read for the business day.
+- **Fix:** app `feat/new-423-app` (`b88ce1d`).
+- **Regression test:** `test/regression/new_423_scenarios_test.dart`.
+- **Result:** 939 tests pass, analyzer 144 (same as master). Server findings that block merging `129aec7` are in `docs/changes/NEW-423-app.md`. "Pending" members filter: NOT REPRODUCED.
 
 ### Infrastructure
 - [ ] Separate staging and production: databases, buckets, keys, store apps (Apple/Google test tracks), Stripe accounts.

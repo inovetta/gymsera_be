@@ -23,6 +23,14 @@ next agent won't know it.
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | NEW-423 follow-up contract and CI |
 | Step within issue | Latest commit `21ffd8f` preserves collected/verified money on cancellation, voids only uncollected requests, keeps legacy numeric `totals.total`, adds `totalBucket`/`paymentStatus`/capability fields, gates ledger PII, adds profile membershipStatus and compatibility regression. Focused tests pass; lint has 0 errors. Full shard 1 was run to completion but used a temporary container before the tenant test user was corrected and therefore had harness access failures plus one stale exact-key assertion. Shard 2 is in progress. No production/shared DB used. Next: complete clean shard runs, update contract/runbook/spec, push feature branch. |
+| Last updated | 2026-12-04 (NEW-420 app) |
+| Updated by | Claude Code (Sonnet 5.5) |
+| Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
+| Prompt status | `DONE` (pushed, PRs not opened: no `gh`) |
+| Issue in progress | none |
+| Step within issue | **Next action (owner):** open the app PR (description: `docs/changes/NEW-420-app.md`) and the docs PR, run the phone test list, and decide the seven server points there (first: `collect` into a CLOSED day). No version bump, no build, no upload. |
+
+**NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
 **Joining fee correction, organization code (Agent A, 2026-12-03), DONE.** NEW-415 (spec §13): the NEW-414 script refused on production; it now needs `--organization-code ORG-377A4AE0`. **Next action (owner):** open the PR, merge, then follow `docs/runbooks/joining-fee-correction.md` (back up, dry run, `--apply`). This replaces the next action below.
 
@@ -1103,3 +1111,5 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 200 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 pushed branch, CI shards, legacy migration/refund compatibility | Pushed through `bd3dd7d`; shard 1 failures fixed (legacy VARCHAR migration, stale contract fixtures, refund/void semantics); shard 2 148/148 and 1230/1230 green; shard 3 147/148 and 1591/1592 with only allowed ZKTeco timing failure; read-only backfill report now handles pre-035 schemas | task complete | yes |
 | 201 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 pre-035 report proof | Added `new-423-backfill-report.test.js`: simulated 034 schema with no verifier/creator columns, one SELECT-only query, zero changes; 1/1 passed | task complete | yes |
 | 202 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 migration-035 baseline probe | Added baseline probe for migration 035 (ENUM requires CANCELLED; VARCHAR legacy shape accepted); NEW-127 repair regression 13/13 passed | task complete | yes |
+| 194 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-420 app (members, requests tab, ledger, close day) | NEW-420 app; gyms_era `feat/new-420-app` and docs `docs/new-420-app` pushed, no PR | task complete | yes |
+| 197 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-423 app (flags, collection method, ledger entries, member status) | App and docs pushed, no PR; server merge blockers reported | task complete | yes |
