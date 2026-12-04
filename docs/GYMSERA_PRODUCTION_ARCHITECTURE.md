@@ -5199,6 +5199,14 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 
 ## 16. Production deployment checklist
 
+### NEW-423 app: server flags, collection method, ledger entries, member status (2026-12-04)
+
+- **Issue:** the app chose Verify / Reject / Record collection from the status; collected with no method; ledger entries named no member and Weekly / Monthly had none; the Members badge showed account status; a `CANCELLED` payment threw on decode; `totals.total` as an object read as 0.
+- **Root cause:** `host_subscription_detail_dialog.dart#_buildActionButtons`; `recordCollection` / `collectPayment` sent only `action`; `team_ledger_workspace_screen.dart` (`printsReceipt: false`, day rows only); `host_members_tab.dart` read `member['status']`; `payment_model.dart` had no `CANCELLED`; `workspace_models.dart#LedgerTotals` read `total` as a number.
+- **Pattern reused:** the verification sheet and its receipt, `_LedgerEntries`, `userFacingMessage`, the existing `/ledger/today` read for the business day.
+- **Fix:** app `feat/new-423-app` (`b88ce1d`).
+- **Regression test:** `test/regression/new_423_scenarios_test.dart`.
+- **Result:** 939 tests pass, analyzer 144 (same as master). Server findings that block merging `129aec7` are in `docs/changes/NEW-423-app.md`. "Pending" members filter: NOT REPRODUCED.
 
 ### Infrastructure
 - [ ] Separate staging and production: databases, buckets, keys, store apps (Apple/Google test tracks), Stripe accounts.
