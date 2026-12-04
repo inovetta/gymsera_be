@@ -295,6 +295,8 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, targetBranchId),
         status: autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.PENDING,
         paidAt,
+        verifiedAt: autoComplete ? new Date() : null,
+        verifiedBy: autoComplete ? staffUserId : null,
         collectedAt,
         staffCollectedBy: data.staffCollectedBy || (data.method === 'CASH' ? staffUserId : null),
         collectedBy: data.staffCollectedBy || (data.method === 'CASH' || autoComplete ? staffUserId : null),

@@ -53,7 +53,10 @@ const searchUsers = async ({ q, role, status, page, limit, offset }, tenantDb = 
 
   if (tenantDb) {
     const { MemberSubscription } = tenantDb.models;
-    const subs = MemberSubscription ? await MemberSubscription.findAll({ where: activatedWhere(), attributes: ['userId'] }) : [];
+    const subs = MemberSubscription ? await MemberSubscription.findAll({
+      where: { [Op.or]: [activatedWhere(), { newMemberRequest: true }] },
+      attributes: ['userId'],
+    }) : [];
     const idSet = new Set();
     for (const r of subs) {
       if (r.userId) idSet.add(r.userId);
