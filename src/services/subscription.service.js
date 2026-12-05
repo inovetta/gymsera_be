@@ -342,6 +342,7 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
     invoiceNo,
     invoiceType: 'MEMBERSHIP',
     referenceEntityId: subscription.id,
+    branchId: branchIdToUse,
     subtotal: fromMinorUnits(subtotalMinor),
     discountAmount: '0.00',
     taxAmount: '0.00',
@@ -774,6 +775,7 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
     invoiceType: 'MEMBERSHIP',
     referenceEntityId: sub.id,
     branchId: sub.branchId,
+    branchId: sub.branchId,
     subtotal: amount,
     discountAmount: '0.00',
     taxAmount: '0.00',
@@ -872,7 +874,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
         // API-07: clients read id / status / amount / method (and proofUrl) of
         // the embedded payment; creator / verifier detail comes from the
         // subscription detail route. No audit enrichment for it.
-        attributes: ['id', 'referenceEntityId', 'status', 'method', 'amount', 'proofUrl', 'verifiedAt', 'createdAt', 'createdByRole', 'collectedBy', 'staffCollectedBy', 'collectedAt'],
+        attributes: ['id', 'referenceEntityId', 'status', 'method', 'amount', 'proofUrl', 'verifiedAt', 'createdAt', 'createdByRole', 'collectedBy', 'staffCollectedBy', 'collectedAt', 'rejectedReason'],
         order: [['createdAt', 'DESC']],
         raw: true,
       })
@@ -925,6 +927,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
       return visible ? user : { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl };
     })(),
     latestPayment: withFlags(paymentMap[s.id], s.status, s.branchId),
+    requestStatus: String(s.status || 'PENDING').toUpperCase(),
     paymentStatus: paymentMap[s.id] ? (paymentMap[s.id].status || null) : null,
     ...flagsOnly(paymentMap[s.id], s.status, s.branchId),
   }));
@@ -993,8 +996,10 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     ? { ...enrichedInvoice, paymentStatus: paymentsWithFlags[0]?.paymentStatus || paymentsWithFlags[0]?.status || null }
     : null;
   return {
+    requestStatus: String(sub.status || 'PENDING').toUpperCase(),
     subscription: {
       ...enrichedSub,
+      requestStatus: String(sub.status || 'PENDING').toUpperCase(),
       user: user
         ? (permissions.pii === true
           ? user

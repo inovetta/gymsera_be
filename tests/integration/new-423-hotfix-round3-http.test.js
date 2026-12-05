@@ -119,16 +119,18 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(response.body.data.payment.referenceEntityId).toBe(m.subscription.id);
     expect(response.body.data.payment.paymentFor).toBe('MEMBERSHIP');
     expect(response.body.data.payment.branchId).toBe(branch.id);
+    const invoice = await h.tenant1.models.Invoice.findOne({ where: { referenceEntityId: m.subscription.id }, order: [['createdAt', 'DESC']] });
+    expect(invoice.branchId).toBe(branch.id);
   });
 
   test('member payment-request reuses an already-open uncollected payment', async () => {
     const m = await member('PENDING', personas.member.user);
-    await pendingPayment(m);
+    const existing = await pendingPayment(m);
     const response = await asPersona('member').post('/me/payment-request').send({
       subscriptionId: m.subscription.id, method: 'CASH', amount: 100,
     });
     expect(response.status).toBe(201);
-    expect(response.body.data.payment.id).toBe(m.payment.id);
+    expect(response.body.data.payment.id).toBe(existing.id);
   });
 
   test('eight concurrent records with pool max three complete without timeout or duplicate rows', async () => {
@@ -145,6 +147,28 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     for (const m of members) {
       expect(await h.tenant1.models.Payment.count({ where: { referenceEntityId: m.subscription.id } })).toBe(1);
     }
+  });
+
+  test.each([3, 5, 10])('same-membership concurrency (%i requests) returns one payment without 408', async (count) => {
+    const m = await member();
+    const responses = await Promise.all(Array.from({ length: count }, () => asPersona('owner').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: m.user.id, branchId: branch.id, referenceEntityId: m.subscription.id,
+      method: 'CASH', amount: 100,
+    })));
+    expect(responses.some((response) => response.status === 408)).toBe(false);
+    expect(responses.filter((response) => response.status === 201)).toHaveLength(1);
+    expect(responses.filter((response) => response.status === 409)).toHaveLength(count - 1);
+    expect(await h.tenant1.models.Payment.count({ where: { referenceEntityId: m.subscription.id } })).toBe(1);
+  });
+
+  test('action request works for an assigned staff user whose HR row is missing', async () => {
+    const staff = await h.tenant1.models.GymStaff.findOne({ where: { userId: personas.frontDesk.user.id, branchId: branch.id } });
+    if (staff) await staff.destroy();
+    const response = await asPersona('frontDesk').post(`/staff/branches/${branch.id}/action-requests`).send({
+      actionType: 'add_member',
+      payload: { branchId: branch.id, planId: plan.id, fullName: `No HR Row ${++sequence}`, email: `no-hr-${sequence}@gymseratest.com` },
+    });
+    expect(response.status).toBe(201);
   });
 
   test('manager route sweep contains no contact keys when PII permission is absent', async () => {
@@ -177,7 +201,7 @@ describe('NEW-423 round 3 HTTP regressions', () => {
 
   test('Add Member and assign-plan cash are staff-collected ledger entries on today', async () => {
     const addEmail = `add-cash-${++sequence}@gymseratest.com`;
-    const add = await asPersona('frontDesk').post(`/host/branches/${branch.id}/members`).send({
+    const add = await asPersona('manager').post(`/host/branches/${branch.id}/members`).send({
       fullName: `Add Cash ${sequence}`, email: addEmail, planId: plan.id,
       paymentMethod: 'CASH', paymentCollected: true,
     });
@@ -190,7 +214,7 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(addedPayment.businessDate).toBe(today());
 
     const assignedUser = await factories.createUser({ role: 'MEMBER', fullName: `Assign Cash ${++sequence}`, email: `assign-cash-${sequence}@gymseratest.com` });
-    const assign = await asPersona('frontDesk').post('/subscriptions/staff').send({
+    const assign = await asPersona('manager').post('/subscriptions/staff').send({
       branchId: branch.id, userId: assignedUser.id, planId: plan.id,
       paymentMethod: 'CASH', paymentCollected: true,
     });
@@ -209,7 +233,12 @@ describe('NEW-423 round 3 HTTP regressions', () => {
 
   test('front desk cash activates membership before verification and check-in remains valid', async () => {
     const addEmail = `active-cash-${++sequence}@gymseratest.com`;
-    const add = await asPersona('frontDesk').post(`/host/branches/${branch.id}/members`).send({
+    const denied = await asPersona('frontDesk').post(`/host/branches/${branch.id}/members`).send({
+      fullName: `Front Desk Denied ${sequence}`, email: `front-desk-denied-${sequence}@gymseratest.com`, planId: plan.id,
+      paymentMethod: 'CASH', paymentCollected: true,
+    });
+    expect(denied.status).toBe(403);
+    const add = await asPersona('manager').post(`/host/branches/${branch.id}/members`).send({
       fullName: `Active Cash ${sequence}`, email: addEmail, planId: plan.id,
       paymentMethod: 'CASH', paymentCollected: true,
     });
@@ -222,7 +251,7 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(addedPayment.status).toBe('STAFF_COLLECTED');
     expect(addedPayment.collectedAt).toBeTruthy();
 
-    const checkIn = await asPersona('frontDesk').post('/attendance/manual').send({
+    const checkIn = await asPersona('manager').post('/attendance/manual').send({
       userId: addedUser.id, branchId: branch.id, subscriptionId: addedSub.id,
     });
     expect(checkIn.status).toBe(201);
@@ -270,5 +299,19 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     const refused = await asPersona('owner').post(`/payments/${rejectedPayment.id}/action`).send({ action: 'reject', reason: 'Cash dispute' });
     expect(refused.status).toBe(200);
     expect(refused.body.data.payment.status).toBe('FAILED');
+  });
+
+  test('new-member request list exposes rejected reason and exact request status', async () => {
+    const m = await member('CANCELLED');
+    await m.subscription.update({ newMemberRequest: true });
+    await pendingPayment(m, { status: 'FAILED', rejectedReason: 'Not received' });
+    const list = await asPersona('owner').get(`/subscriptions/staff?branchId=${branch.id}&view=new_member_requests`);
+    expect(list.status).toBe(200);
+    const row = list.body.data.subscriptions.find((item) => item.id === m.subscription.id);
+    expect(row.requestStatus).toBe('CANCELLED');
+    expect(row.latestPayment.rejectedReason).toBe('Not received');
+    const detail = await asPersona('owner').get(`/subscriptions/staff/${m.subscription.id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.requestStatus).toBe('CANCELLED');
   });
 });
