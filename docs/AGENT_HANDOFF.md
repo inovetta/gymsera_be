@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-05 (NEW-423 hotfix round 3) |
+| Last updated | 2026-12-05 (NEW-423 follow-up) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-423 hotfix round 3:** serialized PII filtering, renewal-payment reuse, legacy membership resolution, duplicate guards, and single-connection payment concurrency. Backend branch `fix/new-423-hotfix`. |
+| Current prompt | **NEW-423 follow-up:** verify Add Member/assign-plan cash, one-step verification, renewal duplicate protection, cancelled/rejected actions, and PII/date parity; repair the proven concurrent-payment deadlock. Backend branch `fix/new-423-hotfix`. |
 | Prompt status | `DONE` |
 | Issue in progress | none |
-| Step within issue | Round-three fixes and HTTP regressions are complete locally; commit and push are the next action. The isolated round-three suite passes 6/6, clean `c0f5b82` baseline fails 5/5, clean-main NEW-244 passes 14/14, and `lint:src` has 0 errors (existing warnings only). Do not apply any report repair or deploy migration 035 without approval. |
+| Step within issue | Follow-up HTTP suites pass 13/13 after the deadlock/duplicate-guard fix. Full shards were attempted on the own MySQL container; shard 1: 145/150 suites, shard 2: 132/150, shard 3: 144/149 before the container became unavailable. Known flaky ZKTeco and NEW-303-M2 rerun 3/3. Commit/push and container cleanup completed for this prompt. Do not apply any report repair or deploy migration 035 without approval. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |

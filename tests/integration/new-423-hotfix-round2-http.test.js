@@ -110,9 +110,9 @@ describe('NEW-423 round 2 HTTP payment and ledger safety', () => {
     const pending = await membership();
     await payment(pending.subscription, 'PENDING');
     const pendingAgain = await postPayment('owner', pending, uuid(), { referenceEntityId: undefined });
-    expect(pendingAgain.status).toBe(409);
-    expect(pendingAgain.body.code).toBe('pending_payment_exists');
-    expect(pendingAgain.body.error?.details?.paymentId || pendingAgain.body.details?.paymentId).toBeTruthy();
+    expect(pendingAgain.status).toBe(201);
+    expect(pendingAgain.body.data.reused).toBe(true);
+    expect(pendingAgain.body.data.payment.status).toBe('COMPLETED');
 
     const collected = await membership();
     const collectedRow = await payment(collected.subscription, 'STAFF_COLLECTED', {
@@ -137,7 +137,10 @@ describe('NEW-423 round 2 HTTP payment and ledger safety', () => {
       postPayment('owner', member, uuid(), { referenceEntityId: member.subscription.id }),
       postPayment('owner', member, uuid(), { referenceEntityId: member.subscription.id }),
     ]);
-    expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+    expect(responses.filter((response) => response.status === 201)).toHaveLength(1);
+    expect(responses.filter((response) => response.status === 409)).toHaveLength(1);
+    expect(responses.find((response) => response.status === 409).body.error?.details?.paymentId
+      || responses.find((response) => response.status === 409).body.details?.paymentId).toBeTruthy();
     expect(await h.tenant1.models.Payment.count({ where: { userId: member.user.id } })).toBe(1);
 
     const clean = await membership();

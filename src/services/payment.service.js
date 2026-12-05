@@ -312,7 +312,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
-  const result = await tenantDb.sequelize.transaction(async (tx) => {
+  const runTransaction = () => tenantDb.sequelize.transaction(async (tx) => {
     if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
       // Serialize requests for one membership before checking its open payment.
       // This closes the race between two direct/staff submissions.
@@ -335,6 +335,26 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         }
         const err = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
         err.details = { paymentId: pending.id };
+        throw err;
+      }
+      // A completed membership payment also belongs to this billing request's
+      // locked subscription.  Check it after the lock so a concurrent direct
+      // submission cannot create a second completed row after the first one
+      // commits.  Open pending payments are handled above and are reusable.
+      const completed = await Payment.findOne({
+        where: {
+          referenceEntityId: data.referenceEntityId,
+          paymentFor: 'MEMBERSHIP',
+          status: PaymentStatus.COMPLETED,
+        },
+        attributes: ['id'],
+        order: [['createdAt', 'DESC']],
+        transaction: tx,
+        lock: tx.LOCK.UPDATE,
+      });
+      if (completed) {
+        const err = createError('A verified payment already exists for this membership', 409, 'pending_payment_exists');
+        err.details = { paymentId: completed.id };
         throw err;
       }
     }
@@ -399,6 +419,17 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 
     return { payment: createdPayment, invoice: createdInvoice, reused: false, needsVerify: false };
   });
+  let result;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      result = await runTransaction();
+      break;
+    } catch (err) {
+      const deadlock = err?.parent?.code === 'ER_LOCK_DEADLOCK' || err?.original?.code === 'ER_LOCK_DEADLOCK' || err?.message?.includes('Deadlock found');
+      if (!deadlock || attempt >= 4) throw err;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 25 + Math.floor(Math.random() * 25)));
+    }
+  }
 
   if (result.reused && result.needsVerify) {
     const verified = await verifyPayment(tenantDb, result.payment.id, staffUserId, data.notes);

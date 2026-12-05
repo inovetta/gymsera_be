@@ -75,8 +75,11 @@ const getNextInvoiceNumber = async (dbTarget, branchId = null, transaction = nul
   const branchKey = branchId || 'GLOBAL';
   const defaultPrefix = deriveDefaultPrefix(branchKey);
 
-  // Ensure row exists outside the lock-seeking transaction to prevent S-lock deadlocks in InnoDB
-  await ensureSequenceRow(sequelize, branchKey, defaultPrefix, transaction);
+  // Do not INSERT IGNORE before SELECT ... FOR UPDATE inside a caller transaction:
+  // concurrent payment transactions can each take an insert/intention lock and then
+  // deadlock while trying to promote the sequence row. The locked path below creates
+  // a missing row atomically. Calls without a caller transaction retain pre-create.
+  if (!transaction) await ensureSequenceRow(sequelize, branchKey, defaultPrefix);
 
   const runWithLock = async (t) => {
     // 1. Lock the counter row exclusively

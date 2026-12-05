@@ -3,7 +3,7 @@ const {
   setupTestDatabases, teardownTestDatabases, setupPersonas, asPersona, factories,
 } = require('../harness');
 const { computeBusinessDate } = require('../../src/services/ledger.service');
-const { Tenant } = require('../../src/models/platform');
+const { Tenant, User } = require('../../src/models/platform');
 
 const today = () => computeBusinessDate(new Date(), 'Asia/Karachi');
 const contactKey = /email|phone|mobile|createdByEmail/i;
@@ -173,5 +173,57 @@ describe('NEW-423 round 3 HTTP regressions', () => {
       branchId: branch.id, userId: m.user.id, planId: plan.id, paymentMethod: 'CASH',
     });
     if (assignPlan.status >= 200 && assignPlan.status < 300) expect(stripContacts(assignPlan.body)).toEqual(assignPlan.body);
+  });
+
+  test('Add Member and assign-plan cash are staff-collected ledger entries on today', async () => {
+    const addEmail = `add-cash-${++sequence}@gymseratest.com`;
+    const add = await asPersona('frontDesk').post(`/host/branches/${branch.id}/members`).send({
+      fullName: `Add Cash ${sequence}`, email: addEmail, planId: plan.id,
+      paymentMethod: 'CASH', paymentCollected: true,
+    });
+    expect(add.status).toBe(201);
+    const addedUser = await User.findOne({ where: { email: addEmail } });
+    const addedSub = await h.tenant1.models.MemberSubscription.findOne({ where: { userId: addedUser.id }, order: [['createdAt', 'DESC']] });
+    const addedPayment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: addedSub.id }, order: [['createdAt', 'DESC']] });
+    expect(addedPayment.status).toBe('STAFF_COLLECTED');
+    expect(addedPayment.collectedAt).toBeTruthy();
+    expect(addedPayment.businessDate).toBe(today());
+
+    const assignedUser = await factories.createUser({ role: 'MEMBER', fullName: `Assign Cash ${++sequence}`, email: `assign-cash-${sequence}@gymseratest.com` });
+    const assign = await asPersona('frontDesk').post('/subscriptions/staff').send({
+      branchId: branch.id, userId: assignedUser.id, planId: plan.id,
+      paymentMethod: 'CASH', paymentCollected: true,
+    });
+    expect(assign.status).toBe(201);
+    const assignedSub = await h.tenant1.models.MemberSubscription.findOne({ where: { userId: assignedUser.id }, order: [['createdAt', 'DESC']] });
+    const assignedPayment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: assignedSub.id }, order: [['createdAt', 'DESC']] });
+    expect(assignedPayment.status).toBe('STAFF_COLLECTED');
+    expect(assignedPayment.collectedAt).toBeTruthy();
+    expect(assignedPayment.businessDate).toBe(today());
+
+    const ledger = await asPersona('manager').get(`/ledger/day/${today()}?branchId=${branch.id}`);
+    expect(ledger.status).toBe(200);
+    expect(ledger.body.data.totals.awaitingVerification.count).toBeGreaterThanOrEqual(2);
+    expect(ledger.body.data.payments.some((payment) => payment.paymentStatus === 'STAFF_COLLECTED')).toBe(true);
+  });
+
+  test('collected money on cancelled or rejected memberships remains actionable over HTTP', async () => {
+    const cancelled = await member('CANCELLED');
+    const cancelledPayment = await pendingPayment(cancelled, {
+      status: 'STAFF_COLLECTED', collectedAt: new Date(), collectedBy: personas.frontDesk.user.id,
+      staffCollectedBy: personas.frontDesk.user.id,
+    });
+    const verified = await asPersona('owner').post(`/payments/${cancelledPayment.id}/action`).send({ action: 'verify' });
+    expect(verified.status).toBe(200);
+    expect(verified.body.data.payment.status).toBe('COMPLETED');
+
+    const rejected = await member('PENDING');
+    const rejectedPayment = await pendingPayment(rejected, {
+      status: 'STAFF_COLLECTED', collectedAt: new Date(), collectedBy: personas.frontDesk.user.id,
+      staffCollectedBy: personas.frontDesk.user.id,
+    });
+    const refused = await asPersona('owner').post(`/payments/${rejectedPayment.id}/action`).send({ action: 'reject', reason: 'Cash dispute' });
+    expect(refused.status).toBe(200);
+    expect(refused.body.data.payment.status).toBe('FAILED');
   });
 });
