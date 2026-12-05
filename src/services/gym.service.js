@@ -1911,7 +1911,8 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   // A pre-collected payment isn't verified yet — the member and its
   // subscription can't be more "active" than the payment behind them, no
   // matter who approved the enrollment itself.
-  const autoComplete = enrollerRole === 'GYM_HOST' && !preCollected;
+  const autoComplete = (enrollerRole === 'GYM_HOST' && !preCollected)
+    || (preCollected && enroller.canVerify === true);
   const qrCode = autoComplete ? `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}` : null;
 
   await MemberProfile.findOrCreate({ where: { userId: user.id }, defaults: { userId: user.id } });

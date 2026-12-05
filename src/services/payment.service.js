@@ -199,6 +199,26 @@ const _assertPendingMembershipAmount = async (tenantDb, data) => {
   return Math.min(priced.waivedJoiningMinor, Math.max(0, fullMinor - amountMinor));
 };
 
+const _assertOpenMembershipPaymentAmount = async (tenantDb, subscription, amount) => {
+  const plan = await tenantDb.models.MembershipPlan.findByPk(subscription.membershipPlanId);
+  if (!plan) return;
+  const expectedMinor = subscription.status === PaymentStatus.PENDING
+    ? (await require('./subscription.service').priceFirstPayment(
+      tenantDb.models, plan, subscription.userId, subscription.branchId
+    )).totalAmountMinor
+    : toMinorUnits(plan.price);
+  const amountMinor = toMinorUnits(amount);
+  if (amountMinor >= expectedMinor) return;
+  const { toMajorUnitsNumber } = require('../utils/money.utils');
+  const err = createError(
+    `The amount is below the ${fromMinorUnits(expectedMinor)} due for this membership`,
+    422,
+    'amount_below_expected'
+  );
+  err.details = { expectedAmount: toMajorUnitsNumber(expectedMinor) };
+  throw err;
+};
+
 // ── POST /payments ─────────────────────────────────────────────────────────────
 /**
  * Record a payment.
@@ -249,26 +269,14 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     if (!subscriptionId) return null;
     const subscription = await MemberSubscription.findByPk(subscriptionId, { attributes: ['id', 'status'], transaction });
     if (!subscription) return null;
-    const statuses = subscription.status === 'ACTIVE'
-      ? [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED, PaymentStatus.COMPLETED]
-      : [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];
     return Payment.findOne({
-      where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP', status: statuses },
-      attributes: ['id'],
+      where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP', status: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED] },
+      attributes: ['id', 'status', 'amount', 'method', 'collectedAt', 'collectedBy', 'staffCollectedBy', 'branchId', 'businessDate', 'notes'],
       order: [['createdAt', 'ASC']],
       transaction,
       ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}),
     });
   };
-
-  if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
-    const pending = await findExistingMembershipPayment(data.referenceEntityId);
-    if (pending) {
-      const err = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
-      err.details = { paymentId: pending.id };
-      throw err;
-    }
-  }
 
   const waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data);
 
@@ -304,13 +312,27 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
-  const { payment, invoice } = await tenantDb.sequelize.transaction(async (tx) => {
+  const result = await tenantDb.sequelize.transaction(async (tx) => {
     if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
       // Serialize requests for one membership before checking its open payment.
       // This closes the race between two direct/staff submissions.
-      await MemberSubscription.findByPk(data.referenceEntityId, { transaction: tx, lock: tx.LOCK.UPDATE });
+      const lockedSubscription = await MemberSubscription.findByPk(data.referenceEntityId, { transaction: tx, lock: tx.LOCK.UPDATE });
       const pending = await findExistingMembershipPayment(data.referenceEntityId, tx);
-      if (pending) {
+      if (pending && lockedSubscription) {
+        const alreadyCollected = Boolean(pending.collectedAt || pending.collectedBy || pending.staffCollectedBy || pending.status === PaymentStatus.STAFF_COLLECTED);
+        if (!alreadyCollected && pending.status === PaymentStatus.PENDING) {
+          await _assertOpenMembershipPaymentAmount(tenantDb, lockedSubscription, data.amount);
+          const collectedAt = pending.collectedAt || new Date();
+          await pending.update({
+            method: data.method || pending.method,
+            notes: data.notes || pending.notes,
+            status: data.canVerify === true ? PaymentStatus.STAFF_COLLECTED : PaymentStatus.STAFF_COLLECTED,
+            collectedAt,
+            collectedBy: staffUserId,
+            staffCollectedBy: staffUserId,
+          }, { transaction: tx, fromPaymentServiceTransition: true });
+          return { payment: pending, invoice: null, reused: true, needsVerify: data.canVerify === true };
+        }
         const err = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
         err.details = { paymentId: pending.id };
         throw err;
@@ -328,7 +350,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
           ? `TEST-${Date.now()}`
           : (data.gatewayTransactionId || null),
         amount: data.amount,
-        currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, targetBranchId),
+        currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, targetBranchId, { transaction: tx }),
         status: autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.STAFF_COLLECTED,
         paidAt,
         verifiedAt: autoComplete ? new Date() : null,
@@ -349,7 +371,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 
     let createdInvoice = null;
 
-    if (data.paymentFor === 'MEMBERSHIP' && data.referenceEntityId) {
+    if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
       const subscription = await MemberSubscription.findByPk(data.referenceEntityId, { transaction: tx });
       if (subscription) {
         const plan = await MembershipPlan.findByPk(subscription.membershipPlanId, { transaction: tx });
@@ -375,19 +397,24 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       }
     }
 
-    return { payment: createdPayment, invoice: createdInvoice };
+    return { payment: createdPayment, invoice: createdInvoice, reused: false, needsVerify: false };
   });
+
+  if (result.reused && result.needsVerify) {
+    const verified = await verifyPayment(tenantDb, result.payment.id, staffUserId, data.notes);
+    return { payment: verified, invoice: result.invoice, reused: true };
+  }
 
   if (data.branchId) ledgerService.notifyLedgerUpdated(tenantDb.organizationId, data.branchId, businessDate);
 
-  if (waivedJoiningMinor > 0) {
+  if (!result.reused && waivedJoiningMinor > 0) {
     await require('./audit.service').record(
       { tenantDb, userId: staffUserId, roleKey: resolvedRole, branchId: data.branchId },
       {
         action: 'payments.waive_joining_fee',
         targetType: 'Payment',
-        targetId: payment.id,
-        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(payment.amount)) },
+        targetId: result.payment.id,
+        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(result.payment.amount)) },
       }
     );
   }
@@ -428,7 +455,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
-  return { payment, invoice };
+  return { payment: result.payment, invoice: result.invoice, ...(result.reused ? { reused: true } : {}) };
 };
 
 // ── GET /payments ──────────────────────────────────────────────────────────────

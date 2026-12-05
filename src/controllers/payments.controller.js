@@ -328,7 +328,11 @@ const listInvoices = async (req, res, next) => {
       offset,
     });
 
-    return sendSuccess(res, { invoices: result.invoices }, 'OK', 200, result.pagination);
+    const pii = branchId
+      ? await hasBranchAccess(req, branchId, 'members.pii.view')
+      : Boolean(req.user?.role === 'GYM_HOST' || req.grants?.isOwner || req.grants?.has?.('members.pii.view'));
+    const data = { invoices: result.invoices };
+    return sendSuccess(res, pii ? data : stripPrivateContactFields(data), 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
@@ -349,7 +353,8 @@ const getInvoice = async (req, res, next) => {
       req.user.id,
       isHost
     );
-    return sendSuccess(res, { invoice });
+    const pii = existing?.branchId ? await hasBranchAccess(req, existing.branchId, 'members.pii.view') : false;
+    return sendSuccess(res, pii ? { invoice } : stripPrivateContactFields({ invoice }));
   } catch (err) {
     next(err);
   }

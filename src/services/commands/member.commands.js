@@ -92,15 +92,22 @@ register({
     // to pre-collect against there. When it is, enrollMember attributes the
     // resulting payment to the real collector instead of ctx.userId (who, on
     // this path, is the approver).
+    const requestCollected = payload.paymentCollected === true || payload.collected === true || payload.payment?.collected === true;
     const collection = ctx.collectedBy
       ? { collectedBy: ctx.collectedBy, collectedAt: ctx.collectedAt, collectionMethod: ctx.collectionMethod }
-      : null;
+      : requestCollected
+        ? {
+          collectedBy: ctx.approvalId ? ctx.requestedBy : ctx.userId,
+          collectedAt: new Date(),
+          collectionMethod: payload.collectionMethod || payload.paymentMethod || 'CASH',
+        }
+        : null;
 
     const enrolled = await gymService.enrollMember(
       ctx.tenantDb,
       ctx.organizationId,
       enrollPayload,
-      { role: 'GYM_HOST', id: ctx.userId },
+      { role: 'GYM_HOST', id: ctx.userId, canVerify: Boolean(ctx.grants?.isOwner || ctx.grants?.has?.('payments.verify')) },
       collection
     );
     // The generic engine keys audit entries and approval_requests.resultRef off

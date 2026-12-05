@@ -56,3 +56,5 @@ node scripts/report-verified-by-backfill.js --organization-code ORGANIZATION_COD
 The report is read-only; it does not apply the backfill. Do not run it against production or a shared database without the approved release procedure. NEW-421 waiver work must use migration 036.
 
 The report output also contains `pendingCollected` (the IDs and count of `PENDING` payments that already have `collected_at`) and `closedDaysExcludingPendingCollected` (closed ledger-day IDs, branch/date, payment IDs, and count where those payments were excluded). This is a read-only audit. If either count is non-zero, propose a reviewed repair to normalize each affected payment to `STAFF_COLLECTED`, reconcile the corresponding ledger day, and reopen/reclose only through the owner-approved ledger process; do not change data until the owner says “go”.
+
+The report command accepts either `node scripts/report-verified-by-backfill.js ORGANIZATION_CODE` or the explicit `--organization-code ORGANIZATION_CODE` form. Do not run the proposed repair until the owner says “go”.

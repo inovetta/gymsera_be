@@ -1,8 +1,10 @@
 const PRIVATE_KEYS = /email|phone|mobile/i;
 
-const stripPrivateContactFields = (value) => {
+const stripPrivateContactFields = (body) => {
+  if (body === undefined || body === null) return body;
+  const value = JSON.parse(JSON.stringify(body));
   if (Array.isArray(value)) return value.map(stripPrivateContactFields);
-  if (!value || typeof value !== 'object') return value;
+  if (typeof value !== 'object') return value;
 
   const output = {};
   for (const [key, child] of Object.entries(value)) {

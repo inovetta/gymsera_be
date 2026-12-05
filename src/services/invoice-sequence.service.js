@@ -51,12 +51,13 @@ const deriveDefaultPrefix = (branchKey) => {
  * @param {object|null} transaction - Active Sequelize transaction, or null
  * @returns {Promise<string>} e.g. "INV-C3D528B3-000001"
  */
-const ensureSequenceRow = async (sequelize, branchKey, defaultPrefix) => {
+const ensureSequenceRow = async (sequelize, branchKey, defaultPrefix, transaction = null) => {
   await sequelize.query(
     `INSERT IGNORE INTO invoice_sequences (branch_id, prefix, next_number, created_at, updated_at)
      VALUES (?, ?, 1, NOW(), NOW())`,
     {
       replacements: [branchKey, defaultPrefix],
+      ...(transaction ? { transaction } : {}),
     }
   ).catch(() => {});
 };
@@ -75,7 +76,7 @@ const getNextInvoiceNumber = async (dbTarget, branchId = null, transaction = nul
   const defaultPrefix = deriveDefaultPrefix(branchKey);
 
   // Ensure row exists outside the lock-seeking transaction to prevent S-lock deadlocks in InnoDB
-  await ensureSequenceRow(sequelize, branchKey, defaultPrefix);
+  await ensureSequenceRow(sequelize, branchKey, defaultPrefix, transaction);
 
   const runWithLock = async (t) => {
     // 1. Lock the counter row exclusively

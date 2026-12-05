@@ -1966,6 +1966,9 @@ Record or edit payout received for the committee. **A payout can be edited at an
 - Payment read serializers keep `status` in the 044f6fc enum (`STAFF_COLLECTED` is exposed as legacy `PENDING`, and `CANCELLED` as legacy `FAILED`) and expose the exact lifecycle value in additive `paymentStatus`.
 - A membership cannot receive a second open payment: `PENDING`, `STAFF_COLLECTED`, and an already active `COMPLETED` payment are guarded under a membership row lock, including requests that omit `referenceEntityId`; the response is `409 pending_payment_exists` with the existing `paymentId`.
 - `verify` and `reject` payment actions require `payments.verify`; verification of a legacy uncollected payment remains allowed and stamps `collectedBy`/`collectedAt` with the verifier. A payment with `collectedAt` is included in the ledger while non-terminal, regardless of its legacy status string.
+- Responses are JSON-serialised before privacy filtering; without `members.pii.view`, only contact keys named `email`, `phone`, `mobile`, or `createdByEmail` (case-insensitive) are removed recursively. Dates remain ISO strings and Sequelize internals are never exposed.
+- When exactly one open, uncollected `PENDING` membership payment exists, `POST /payments` collects that row and creates no second row; an already collected-but-unverified row returns `409 pending_payment_exists`. Legacy bodies may omit `paymentFor`, `referenceEntityId`, and `branchId` only when one unique open membership supplies the target; otherwise the API returns `422 membership_required` or `membership_ambiguous`.
+- Add Member and staff plan assignment requests carrying collected money use the same `STAFF_COLLECTED`/`COMPLETED` semantics as `POST /payments`; no-money requests remain uncollected. The tenant pool default is `TENANT_POOL_MAX_CONNECTIONS=3`; invoice sequencing and payment creation use one transaction connection.
 
 ## 9. Change log
 

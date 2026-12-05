@@ -338,7 +338,9 @@ const listMembers = async (req, res, next) => {
       limit,
       offset,
     });
-    const pii = branchId ? await hasBranchAccess(req, branchId, 'members.pii.view') : true;
+    const pii = branchId
+      ? await hasBranchAccess(req, branchId, 'members.pii.view')
+      : Boolean(req.user?.role === 'GYM_HOST' || req.grants?.isOwner || req.grants?.has?.('members.pii.view'));
     return sendSuccess(res, { members: pii ? result.members : stripPrivateContactFields(result.members) }, 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
@@ -351,7 +353,10 @@ const searchMember = async (req, res, next) => {
     const { email } = req.query;
     if (!email) throw createError('email query param is required', 422);
     const result = await gymService.searchMember(email);
-    return sendSuccess(res, result);
+    const pii = req.query.branchId
+      ? await hasBranchAccess(req, req.query.branchId, 'members.pii.view')
+      : Boolean(req.user?.role === 'GYM_HOST' || req.grants?.isOwner || req.grants?.has?.('members.pii.view'));
+    return sendSuccess(res, pii ? result : stripPrivateContactFields(result));
   } catch (err) {
     next(err);
   }
@@ -395,7 +400,8 @@ const enrollMember = async (req, res, next) => {
     const outcome = await approvalService.perform(ctx, 'members.create', req.body, { idempotencyKey });
 
     if (outcome.status === 'EXECUTED') {
-      return sendSuccess(res, outcome.result, 'Member enrolled successfully', 201);
+      const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
+      return sendSuccess(res, pii ? outcome.result : stripPrivateContactFields(outcome.result), 'Member enrolled successfully', 201);
     }
     return sendSuccess(
       res,

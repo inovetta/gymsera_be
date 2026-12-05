@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (NEW-423 hotfix round 2) |
+| Last updated | 2026-12-05 (NEW-423 hotfix round 3) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-423 hotfix round 2:** staff cash ledger visibility, duplicate-payment locking, contact privacy, legacy status mapping, action permissions, and read-only report. Backend branch `fix/new-423-hotfix` at `ca9a6d5`. |
+| Current prompt | **NEW-423 hotfix round 3:** serialized PII filtering, renewal-payment reuse, legacy membership resolution, duplicate guards, and single-connection payment concurrency. Backend branch `fix/new-423-hotfix`. |
 | Prompt status | `DONE` |
 | Issue in progress | none |
-| Step within issue | Round-two fixes committed in `ca9a6d5`. Real-route round-two tests pass 5/5; compatibility/scenario matrix 6/6; report 2/2; PAY-04 5/5; `lint:src` 0 errors. The same front-desk case fails on clean `044f6fc` with `PENDING`, proving item 1 predates this branch. Baseline ca51270 failures were recorded in the session log. Next action: owner reviews the pushed branch; do not apply any report repair or deploy migration 035 without approval. |
+| Step within issue | Round-three fixes and HTTP regressions are complete locally; commit and push are the next action. The isolated round-three suite passes 6/6, clean `c0f5b82` baseline fails 5/5, clean-main NEW-244 passes 14/14, and `lint:src` has 0 errors (existing warnings only). Do not apply any report repair or deploy migration 035 without approval. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |

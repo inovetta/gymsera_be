@@ -71,28 +71,46 @@ const requirePaymentBranchAccess = async (req, _res, next) => {
   try {
     // NEW-365: a payment against a membership is at that membership's branch, whatever the body says.
     let branchId = req.body?.branchId || null;
+    const paymentFor = req.body?.paymentFor || 'MEMBERSHIP';
     const { MemberSubscription } = req.tenantDb?.models || {};
-    if (MemberSubscription && typeof req.body?.referenceEntityId === 'string') {
+    if (paymentFor === 'MEMBERSHIP' && MemberSubscription && typeof req.body?.referenceEntityId === 'string') {
       const subscription = await MemberSubscription.findByPk(req.body.referenceEntityId, {
         attributes: ['id', 'branchId'],
       });
       assertAtBranch(branchId, subscription?.branchId, 'That membership');
       branchId = subscription?.branchId || branchId;
-    } else if (MemberSubscription && req.body?.paymentFor === 'MEMBERSHIP' && req.body?.userId && branchId) {
+    } else if (paymentFor === 'MEMBERSHIP' && MemberSubscription && req.body?.userId) {
       const { Op } = require('sequelize');
-      const subscription = await MemberSubscription.findOne({
+      const where = {
+        userId: req.body.userId,
+        status: { [Op.in]: ['PENDING', 'ACTIVE', 'FROZEN'] },
+        ...(branchId ? { branchId } : {}),
+      };
+      const subscriptions = await MemberSubscription.findAll({
         where: {
-          userId: req.body.userId,
-          branchId,
-          [Op.or]: [
-            { status: ['PENDING', 'ACTIVE', 'FROZEN'] },
-            { endDate: { [Op.gte]: new Date() } },
-          ],
+          ...where,
         },
         attributes: ['id', 'branchId'],
         order: [['subscribedAt', 'DESC']],
       });
-      if (subscription) req.resolvedMembershipId = subscription.id;
+      if (subscriptions.length !== 1) {
+        const code = subscriptions.length === 0 ? 'membership_required' : 'membership_ambiguous';
+        const err = new Error(
+          subscriptions.length === 0
+            ? 'A unique open membership is required for a membership payment'
+            : 'The payment must identify one membership because this member has multiple open memberships'
+        );
+        err.statusCode = 422;
+        err.code = code;
+        return next(err);
+      }
+      req.resolvedMembershipId = subscriptions[0].id;
+      branchId = subscriptions[0].branchId;
+    } else if (paymentFor === 'MEMBERSHIP') {
+      const err = new Error('A membership is required for a membership payment');
+      err.statusCode = 422;
+      err.code = 'membership_required';
+      return next(err);
     }
     if (!(await hasBranchAccess(req, branchId, 'payments.record'))) {
       const err = new Error(

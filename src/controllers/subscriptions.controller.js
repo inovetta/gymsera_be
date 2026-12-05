@@ -316,9 +316,13 @@ const createStaffSubscription = async (req, res, next) => {
         paymentMethod,
         waiveJoiningFee,
       },
-      { ...req.user, canVerify }
+      { ...req.user, canVerify },
+      req.body.paymentCollected === true || req.body.collected === true || req.body.payment?.collected === true
+        ? { collectedBy: req.user.id, collectedAt: new Date(), collectionMethod: req.body.collectionMethod || req.body.paymentMethod || 'CASH' }
+        : null
     );
-    return sendSuccess(res, result, 'Subscription created for member', 201);
+    const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
+    return sendSuccess(res, pii ? result : stripPrivateContactFields(result), 'Subscription created for member', 201);
   } catch (err) {
     next(err);
   }

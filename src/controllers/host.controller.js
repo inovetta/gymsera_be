@@ -1582,9 +1582,13 @@ const createBranchMember = async (req, res, next) => {
       req.tenantDb,
       req.user.organizationId,
       { ...req.body, branchId },
-      { ...req.user, canVerify }
+      { ...req.user, canVerify },
+      req.body.paymentCollected === true || req.body.collected === true || req.body.payment?.collected === true
+        ? { collectedBy: req.user.id, collectedAt: new Date(), collectionMethod: req.body.collectionMethod || req.body.paymentMethod || 'CASH' }
+        : null
     );
-    return sendSuccess(res, result, 'Member enrolled successfully', 201);
+    const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
+    return sendSuccess(res, pii ? result : stripPrivateContactFields(result), 'Member enrolled successfully', 201);
   } catch (err) {
     next(err);
   }
