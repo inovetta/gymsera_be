@@ -1954,6 +1954,14 @@ Record or edit payout received for the committee. **A payout can be edited at an
 
 ## 21.1 Amendment A12.1 — ledger follow-ups (NEW-423, 2026-12-04)
 
+Hotfix compatibility rules: an uncollected member payment request reuses the
+single open `PENDING` payment for that subscription; a collected open payment
+returns `409 pending_payment_exists` with `paymentId`. Staff cash collection
+activates membership access immediately, while the payment remains
+`paymentStatus: STAFF_COLLECTED` (legacy `status: PENDING`) until a caller with
+`payments.verify` verifies it. Direct `POST /host/branches/:branchId/members`
+requires `members.create.direct`; request-tier callers use action requests.
+
 - Ledger entries always include `memberName`; `email` and `phone` are included only when the caller has `members.pii.view`. All-branch totals use the same `{ count, amount }` buckets as branch totals. The legacy numeric `totals.total` remains unchanged; additive buckets are `totals.awaitingVerification`, `totals.verifiedBucket`, and `totals.totalBucket`.
 - Collection records the supplied real method, preserves the requested method in the audit trail, stamps `collectedAt` and the current branch-local business date, and refuses a closed ledger day. It never backdates a collection.
 - An uncollected payment linked to a cancelled, rejected, or failed subscription is not verifiable; a collected payment remains verifiable or rejectable so close-day reconciliation cannot be blocked. Cancelling a subscription never blocks and never rewrites collected or verified money. Cancelling an uncollected request voids its payment and invoice. Payment and subscription responses expose `canRecordCollection`, `canVerify`, and `canReject`.

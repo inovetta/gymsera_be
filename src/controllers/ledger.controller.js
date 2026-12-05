@@ -2,6 +2,7 @@ const ledgerService = require('../services/ledger.service');
 const approvalService = require('../services/approval.service');
 const { sendSuccess, createError } = require('../utils/response.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
+const { canViewMemberPii } = require('../utils/branchAccess.utils');
 
 const paymentPermissions = (req) => ({
   record: !!req.grants?.has?.('payments.record'),
@@ -14,11 +15,12 @@ const paymentPermissions = (req) => ({
 // ledger.routes.js): a non-owner without a branchId resolves no grants at all.
 const getToday = async (req, res, next) => {
   try {
-    const options = { includePii: !!req.grants?.has?.('members.pii.view'), permissions: paymentPermissions(req) };
+    const includePii = await canViewMemberPii(req, req.branchId || null);
+    const options = { includePii, permissions: paymentPermissions(req) };
     const data = req.branchId
       ? await ledgerService.getTodayLedger(req.tenantDb, req.branchId, options)
       : await ledgerService.getTodayLedgerAllBranches(req.tenantDb, options);
-    return sendSuccess(res, req.grants?.has?.('members.pii.view') ? data : stripPrivateContactFields(data), 'Today\'s ledger retrieved');
+    return sendSuccess(res, includePii ? data : stripPrivateContactFields(data), 'Today\'s ledger retrieved');
   } catch (err) {
     next(err);
   }
@@ -28,7 +30,8 @@ const getToday = async (req, res, next) => {
 // Views any specific business date — how a missed/open day gets reconciled.
 const getDay = async (req, res, next) => {
   try {
-    const options = { includePii: !!req.grants?.has?.('members.pii.view'), permissions: paymentPermissions(req) };
+    const includePii = await canViewMemberPii(req, req.branchId || null);
+    const options = { includePii, permissions: paymentPermissions(req) };
     const { businessDate } = req.params;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
       throw createError('businessDate must be YYYY-MM-DD', 400);
@@ -36,7 +39,7 @@ const getDay = async (req, res, next) => {
     const data = req.branchId
       ? await ledgerService.getDayLedger(req.tenantDb, req.branchId, businessDate, options)
       : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, businessDate, businessDate, options);
-    return sendSuccess(res, req.grants?.has?.('members.pii.view') ? data : stripPrivateContactFields(data), 'Ledger day retrieved');
+    return sendSuccess(res, includePii ? data : stripPrivateContactFields(data), 'Ledger day retrieved');
   } catch (err) {
     next(err);
   }
@@ -58,14 +61,15 @@ const getOpenDays = async (req, res, next) => {
 // ── GET /ledger/weekly ───────────────────────────────────────────────────────
 const getWeekly = async (req, res, next) => {
   try {
-    const options = { includePii: !!req.grants?.has?.('members.pii.view'), permissions: paymentPermissions(req) };
+    const includePii = await canViewMemberPii(req, req.branchId || null);
+    const options = { includePii, permissions: paymentPermissions(req) };
     const anchor = req.query.businessDate
       || (req.branchId ? await ledgerService.todayBusinessDate(req.tenantDb, req.branchId) : ledgerService.computeBusinessDate(new Date()));
     const [from, to] = ledgerService.weekRange(anchor);
     const data = req.branchId
       ? await ledgerService.getRangeLedger(req.tenantDb, req.branchId, from, to, options)
       : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, from, to, options);
-    return sendSuccess(res, req.grants?.has?.('members.pii.view') ? data : stripPrivateContactFields(data), 'Weekly ledger retrieved');
+    return sendSuccess(res, includePii ? data : stripPrivateContactFields(data), 'Weekly ledger retrieved');
   } catch (err) {
     next(err);
   }
@@ -74,14 +78,15 @@ const getWeekly = async (req, res, next) => {
 // ── GET /ledger/monthly ──────────────────────────────────────────────────────
 const getMonthly = async (req, res, next) => {
   try {
-    const options = { includePii: !!req.grants?.has?.('members.pii.view'), permissions: paymentPermissions(req) };
+    const includePii = await canViewMemberPii(req, req.branchId || null);
+    const options = { includePii, permissions: paymentPermissions(req) };
     const anchor = req.query.businessDate
       || (req.branchId ? await ledgerService.todayBusinessDate(req.tenantDb, req.branchId) : ledgerService.computeBusinessDate(new Date()));
     const [from, to] = ledgerService.monthRange(anchor);
     const data = req.branchId
       ? await ledgerService.getRangeLedger(req.tenantDb, req.branchId, from, to, options)
       : await ledgerService.getRangeLedgerAllBranches(req.tenantDb, from, to, options);
-    return sendSuccess(res, req.grants?.has?.('members.pii.view') ? data : stripPrivateContactFields(data), 'Monthly ledger retrieved');
+    return sendSuccess(res, includePii ? data : stripPrivateContactFields(data), 'Monthly ledger retrieved');
   } catch (err) {
     next(err);
   }
@@ -96,8 +101,9 @@ const getEntries = async (req, res, next) => {
     }
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
-    const data = await ledgerService.getLedgerEntries(req.tenantDb, branchId, from, to, { page, limit, offset: (page - 1) * limit, includePii: !!req.grants?.has?.('members.pii.view'), permissions: paymentPermissions(req) });
-    return sendSuccess(res, req.grants?.has?.('members.pii.view') ? data : stripPrivateContactFields(data), 'Ledger entries retrieved');
+    const includePii = await canViewMemberPii(req, branchId);
+    const data = await ledgerService.getLedgerEntries(req.tenantDb, branchId, from, to, { page, limit, offset: (page - 1) * limit, includePii, permissions: paymentPermissions(req) });
+    return sendSuccess(res, includePii ? data : stripPrivateContactFields(data), 'Ledger entries retrieved');
   } catch (err) {
     next(err);
   }

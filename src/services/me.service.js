@@ -296,8 +296,9 @@ const submitPaymentRequest = async (userId, { subscriptionId, method, amount, no
     }
   }
 
-  // A member may not create or mutate a second request while any payment for
-  // this membership remains open. The host-side payment route owns collection.
+  // A member's first uncollected request is the payment row created during
+  // subscription creation. Reuse it and record the member's claim on that row;
+  // only a row already physically collected is a duplicate conflict.
   let payment = await Payment.findOne({
     where: {
       referenceEntityId: resolvedSubscriptionId,
@@ -309,13 +310,13 @@ const submitPaymentRequest = async (userId, { subscriptionId, method, amount, no
 
   if (payment) {
     const collected = Boolean(payment.collectedAt || payment.collectedBy || payment.staffCollectedBy || payment.status === PaymentStatus.STAFF_COLLECTED);
-    const err = createError(
-      'An open payment already exists for this membership',
-      409,
-      'pending_payment_exists'
-    );
-    err.details = { paymentId: payment.id, collected };
-    throw err;
+    if (collected) {
+      const err = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
+      err.details = { paymentId: payment.id, collected: true };
+      throw err;
+    }
+    await payment.update({ method, notes: notes || payment.notes });
+    return payment;
   }
 
   // FLOW-08: the server priced this payment when it was created. The member

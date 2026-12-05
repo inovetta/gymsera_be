@@ -210,8 +210,8 @@ describe('PAY-08: pending member payments expire; only the verified server path 
       const res = await as(m.token).post('/me/payment-request', {
         subscriptionId: m.subscription.id, method: 'ONLINE', status: 'COMPLETED', paidAt: new Date().toISOString(),
       });
-      expect(res.status).toBe(409);
-      expect(res.body.error.code).toBe('pending_payment_exists');
+      expect(res.status).toBe(201);
+      expect(res.body.data.payment.id).toBe(m.payment.id);
       await stillPending();
     });
 

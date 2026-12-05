@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-05 (NEW-423 activation follow-up) |
+| Last updated | 2026-12-05 (NEW-423 round 5) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-423 activation follow-up:** staff cash activates membership access while payment verification remains a separate money state. Backend branch `fix/new-423-hotfix`. |
-| Prompt status | `DONE` |
-| Issue in progress | none |
-| Step within issue | Clean-main comparison established that direct record permission activated memberships while front-desk request-tier collection did not. Branch now activates on staff collection; HTTP activation/check-in/verification regressions pass 17/17 plus round2 5/5. Commit/push and private-container cleanup remain the final actions. Do not apply any report repair or deploy migration 035 without approval. |
+| Current prompt | **NEW-423 round 5:** real-route payment reuse, staff cash lifecycle, renewal period guard, shared PII permission resolution, and follow-up compatibility. Backend branch `fix/new-423-hotfix`. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-423-hotfix.13 |
+| Step within issue | Code changes are uncommitted. Focused tests previously passed on the private container, but the container/Docker Desktop is currently unavailable and the round-5 rerun is pending. Never apply a report repair or deploy migration 035 without approval. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |

@@ -1,5 +1,9 @@
 # Ledger follow-ups migration 035 (NEW-423)
 
+The hotfix does not backfill payments or invoices. Use the existing read-only
+report commands before proposing any repair; do not run a repair without the
+owner's explicit approval.
+
 Migration 035 is additive and idempotent. It adds the `CANCELLED` payment status where needed, ensures `verified_by` and `verified_at` exist, and attributes existing `COMPLETED` payments to a known creator only when verifier data is missing. It never rewrites a closed ledger day and does not alter ledger totals.
 
 Production order (PowerShell, from the deployed API directory; use only the C: drive and `C:\gymsera-secure\dump.cnf`):

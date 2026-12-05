@@ -65,7 +65,7 @@ const _createInvoice = async (
 const _activateSubscription = async (tenantDb, subscriptionId, transaction = null, requestedStartDate = null) => {
   const { MemberSubscription } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId, transaction ? { transaction } : {});
-  if (sub && sub.status === 'PENDING') {
+  if (sub && ['PENDING', 'EXPIRED'].includes(sub.status)) {
     const qrCode = sub.qrCode || `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
     // BUG-31: a traveller's request starts on the day it is approved.
     const dates = await require('./subscription.service').datesOnApproval(
@@ -320,6 +320,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   }
 
   const runTransaction = () => tenantDb.sequelize.transaction(async (tx) => {
+    // Never let a request occupy a scarce pool connection for the default
+    // MySQL lock timeout while another payment owns the membership row.
+    await tenantDb.sequelize.query('SET SESSION innodb_lock_wait_timeout = 1', { transaction: tx });
     if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
       // Serialize requests for one membership before checking its open payment.
       // This closes the race between two direct/staff submissions.
@@ -356,6 +359,10 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
           referenceEntityId: data.referenceEntityId,
           paymentFor: 'MEMBERSHIP',
           status: PaymentStatus.COMPLETED,
+          // A host renewal updates the subscription row before the new
+          // period's payment is recorded.  Completed money from an earlier
+          // period must not block that new period.
+          createdAt: { [Op.gte]: lockedSubscription.updatedAt },
         },
         attributes: ['id'],
         order: [['createdAt', 'DESC']],
@@ -437,6 +444,23 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       result = await runTransaction();
       break;
     } catch (err) {
+      const lockTimeout = err?.parent?.code === 'ER_LOCK_WAIT_TIMEOUT'
+        || err?.original?.code === 'ER_LOCK_WAIT_TIMEOUT'
+        || err?.parent?.errno === 1205;
+      if (lockTimeout) {
+        const open = data.referenceEntityId
+          ? await Payment.findOne({
+            where: { referenceEntityId: data.referenceEntityId, paymentFor: 'MEMBERSHIP', status: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED] },
+            attributes: ['id'],
+            order: [['createdAt', 'ASC']],
+          })
+          : null;
+        if (open) {
+          const duplicate = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
+          duplicate.details = { paymentId: open.id };
+          throw duplicate;
+        }
+      }
       const deadlock = err?.parent?.code === 'ER_LOCK_DEADLOCK' || err?.original?.code === 'ER_LOCK_DEADLOCK' || err?.message?.includes('Deadlock found');
       if (!deadlock || attempt >= 4) throw err;
       await new Promise((resolve) => setTimeout(resolve, attempt * 25 + Math.floor(Math.random() * 25)));
@@ -1005,6 +1029,10 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       businessDate,
       notes: notes || payment.notes,
     }, { fromCollectionTransition: true });
+    if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+      // Collection grants access; verification only changes the money state.
+      await _activateSubscription(tenantDb, payment.referenceEntityId);
+    }
     await require('./audit.service').record(
       { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: effectiveBranchId },
       {

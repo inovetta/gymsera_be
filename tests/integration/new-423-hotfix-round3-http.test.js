@@ -121,14 +121,14 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(response.body.data.payment.branchId).toBe(branch.id);
   });
 
-  test('member payment-request refuses an already-open payment', async () => {
+  test('member payment-request reuses an already-open uncollected payment', async () => {
     const m = await member('PENDING', personas.member.user);
     await pendingPayment(m);
     const response = await asPersona('member').post('/me/payment-request').send({
       subscriptionId: m.subscription.id, method: 'CASH', amount: 100,
     });
-    expect(response.status).toBe(409);
-    expect(response.body.code).toBe('pending_payment_exists');
+    expect(response.status).toBe(201);
+    expect(response.body.data.payment.id).toBe(m.payment.id);
   });
 
   test('eight concurrent records with pool max three complete without timeout or duplicate rows', async () => {

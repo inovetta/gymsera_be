@@ -92,7 +92,13 @@ register({
     // to pre-collect against there. When it is, enrollMember attributes the
     // resulting payment to the real collector instead of ctx.userId (who, on
     // this path, is the approver).
-    const requestCollected = payload.paymentCollected === true || payload.collected === true || payload.payment?.collected === true;
+    const requestCollected = payload.paymentCollected === true
+      || payload.collected === true
+      || payload.payment?.collected === true
+      // A direct members.create request carries the cash method rather than
+      // the approval-flow `paymentCollected` marker.  It is still collection,
+      // never verification, unless the actor has payments.verify.
+      || String(payload.paymentMethod || '').toUpperCase() === 'CASH';
     const collection = ctx.collectedBy
       ? { collectedBy: ctx.collectedBy, collectedAt: ctx.collectedAt, collectionMethod: ctx.collectionMethod }
       : requestCollected

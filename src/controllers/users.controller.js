@@ -1,10 +1,10 @@
 const userService = require('../services/user.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const storageService = require('../services/storage.service');
-const { hasBranchAccess } = require('../utils/branchAccess.utils');
+const { hasBranchAccess, canViewMemberPii } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
 
-const mayViewPii = (req) => Boolean(req.user?.role === 'GYM_HOST' || req.user?.isHost || req.grants?.isOwner || req.grants?.has?.('members.pii.view'));
+const mayViewPii = (req) => canViewMemberPii(req, req.query?.branchId || null);
 
 /**
  * Ensures the target user belongs to the caller's tenant (and authorized branch).
@@ -66,7 +66,7 @@ const search = async (req, res, next) => {
       req.user?.role === 'PLATFORM_ADMIN' ? null : req.tenantDb
     );
     const data = { users: result.users };
-    return sendSuccess(res, mayViewPii(req) ? data : stripPrivateContactFields(data), 'OK', 200, result.pagination);
+    return sendSuccess(res, await mayViewPii(req) ? data : stripPrivateContactFields(data), 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
@@ -77,7 +77,7 @@ const getById = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
     const user = await userService.getUserById(req.params.id, req.tenantDb || null);
-    return sendSuccess(res, mayViewPii(req) ? { user } : stripPrivateContactFields({ user }), 'User retrieved');
+    return sendSuccess(res, await mayViewPii(req) ? { user } : stripPrivateContactFields({ user }), 'User retrieved');
   } catch (err) {
     next(err);
   }
