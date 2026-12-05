@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-05 (NEW-423 CI follow-up) |
+| Last updated | 2026-12-05 (NEW-423 activation follow-up) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-423 CI follow-up:** compare all 11 red suites against clean `044f6fc`, repair only regressions or stale assertions contradicted by decided NEW-423 rules, and rerun the full CI shard split. Backend branch `fix/new-423-hotfix`. |
+| Current prompt | **NEW-423 activation follow-up:** staff cash activates membership access while payment verification remains a separate money state. Backend branch `fix/new-423-hotfix`. |
 | Prompt status | `DONE` |
 | Issue in progress | none |
-| Step within issue | All 11 suites pass on clean `044f6fc` and after fixes on this branch. Full clean CI split passes: shard 1 150/150 suites (1393/1393 tests), shard 2 150/150 (1276/1276), shard 3 149/149 (1554/1554); p7a passed three reruns. Commit/push and private-container cleanup remain the final actions. Do not apply any report repair or deploy migration 035 without approval. |
+| Step within issue | Clean-main comparison established that direct record permission activated memberships while front-desk request-tier collection did not. Branch now activates on staff collection; HTTP activation/check-in/verification regressions pass 17/17 plus round2 5/5. Commit/push and private-container cleanup remain the final actions. Do not apply any report repair or deploy migration 035 without approval. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |

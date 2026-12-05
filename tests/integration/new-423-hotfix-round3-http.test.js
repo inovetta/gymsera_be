@@ -207,6 +207,51 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(ledger.body.data.payments.some((payment) => payment.paymentStatus === 'STAFF_COLLECTED')).toBe(true);
   });
 
+  test('front desk cash activates membership before verification and check-in remains valid', async () => {
+    const addEmail = `active-cash-${++sequence}@gymseratest.com`;
+    const add = await asPersona('frontDesk').post(`/host/branches/${branch.id}/members`).send({
+      fullName: `Active Cash ${sequence}`, email: addEmail, planId: plan.id,
+      paymentMethod: 'CASH', paymentCollected: true,
+    });
+    expect(add.status).toBe(201);
+    const addedUser = await User.findOne({ where: { email: addEmail } });
+    const addedSub = await h.tenant1.models.MemberSubscription.findOne({ where: { userId: addedUser.id }, order: [['createdAt', 'DESC']] });
+    const addedPayment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: addedSub.id }, order: [['createdAt', 'DESC']] });
+    expect(addedSub.status).toBe('ACTIVE');
+    expect(addedSub.activatedAt).toBeTruthy();
+    expect(addedPayment.status).toBe('STAFF_COLLECTED');
+    expect(addedPayment.collectedAt).toBeTruthy();
+
+    const checkIn = await asPersona('frontDesk').post('/attendance/manual').send({
+      userId: addedUser.id, branchId: branch.id, subscriptionId: addedSub.id,
+    });
+    expect(checkIn.status).toBe(201);
+
+    const activatedAt = addedSub.activatedAt.getTime();
+    const ledger = await asPersona('manager').get(`/ledger/day/${today()}?branchId=${branch.id}`);
+    expect(ledger.status).toBe(200);
+    expect(ledger.body.data.totals.awaitingVerification.count).toBeGreaterThanOrEqual(1);
+
+    const verified = await asPersona('owner').post(`/payments/${addedPayment.id}/action`).send({ action: 'verify' });
+    expect(verified.status).toBe(200);
+    await addedSub.reload();
+    expect(addedSub.status).toBe('ACTIVE');
+    expect(addedSub.activatedAt.getTime()).toBe(activatedAt);
+
+    const assignedUser = await factories.createUser({ role: 'MEMBER', fullName: `Assigned Active ${++sequence}`, email: `assigned-active-${sequence}@gymseratest.com` });
+    const assign = await asPersona('frontDesk').post('/subscriptions/staff').send({
+      branchId: branch.id, userId: assignedUser.id, planId: plan.id,
+      paymentMethod: 'CASH', paymentCollected: true,
+    });
+    expect(assign.status).toBe(201);
+    const assignedSub = await h.tenant1.models.MemberSubscription.findOne({ where: { userId: assignedUser.id }, order: [['createdAt', 'DESC']] });
+    const assignedPayment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: assignedSub.id }, order: [['createdAt', 'DESC']] });
+    expect(assignedSub.status).toBe('ACTIVE');
+    expect(assignedSub.activatedAt).toBeTruthy();
+    expect(assignedPayment.status).toBe('STAFF_COLLECTED');
+    expect(assignedPayment.collectedAt).toBeTruthy();
+  });
+
   test('collected money on cancelled or rejected memberships remains actionable over HTTP', async () => {
     const cancelled = await member('CANCELLED');
     const cancelledPayment = await pendingPayment(cancelled, {

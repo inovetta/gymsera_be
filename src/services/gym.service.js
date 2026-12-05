@@ -1915,9 +1915,10 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   // A pre-collected payment isn't verified yet — the member and its
   // subscription can't be more "active" than the payment behind them, no
   // matter who approved the enrollment itself.
-  const autoComplete = (enrollerRole === 'GYM_HOST' && !preCollected)
+  const verifiesPayment = (enrollerRole === 'GYM_HOST' && !preCollected)
     || (preCollected && enroller.canVerify === true);
-  const qrCode = autoComplete ? `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}` : null;
+  const activatesMembership = (enrollerRole === 'GYM_HOST' && !preCollected) || preCollected;
+  const qrCode = activatesMembership ? `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}` : null;
 
   await MemberProfile.findOrCreate({ where: { userId: user.id }, defaults: { userId: user.id } });
 
@@ -1937,7 +1938,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     membershipPlanId: planId,
     startDate: start,
     endDate: end,
-    status: autoComplete ? SubscriptionStatus.ACTIVE : SubscriptionStatus.PENDING,
+    status: activatesMembership ? SubscriptionStatus.ACTIVE : SubscriptionStatus.PENDING,
     autoRenew: false,
     qrCode,
     subscribedAt: new Date(),
@@ -1947,11 +1948,11 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     createdBy: recordCreatedBy,
     createdByRole: recordCreatedByRole,
     newMemberRequest: false,
-    activatedAt: autoComplete ? new Date() : null,
+    activatedAt: activatesMembership ? new Date() : null,
   });
 
   // Create unified Host notification for staff action pending approval
-  if (!autoComplete) {
+  if (!activatesMembership) {
     try {
       const { Tenant, User: PlatformUser } = require('../models/platform');
       const notificationsService = require('./notifications.service');
@@ -1989,7 +1990,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
       planName: plan.name,
       startDate: start,
       endDate: end,
-      status: autoComplete ? SubscriptionStatus.ACTIVE : SubscriptionStatus.PENDING,
+      status: activatesMembership ? SubscriptionStatus.ACTIVE : SubscriptionStatus.PENDING,
     }).catch(() => { }); // ignore duplicate
   }
 
@@ -2009,7 +2010,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
 
   const paymentStatus = preCollected
     ? PaymentStatus.STAFF_COLLECTED
-    : (autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.PENDING);
+    : (verifiesPayment ? PaymentStatus.COMPLETED : PaymentStatus.PENDING);
 
   const payment = await Payment.create({
     userId: user.id,
@@ -2020,20 +2021,20 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     amount: totalAmount,
     currency: branch.currency || 'PKR',
     status: paymentStatus,
-    verifiedBy: autoComplete && enroller.canVerify !== false ? enrollerId : null,
-    verifiedAt: autoComplete && enroller.canVerify !== false ? new Date() : null,
-    paidAt: autoComplete ? new Date() : null,
+    verifiedBy: verifiesPayment ? enrollerId : null,
+    verifiedAt: verifiesPayment ? new Date() : null,
+    paidAt: verifiesPayment ? new Date() : null,
     // Pre-collected: the real collector, not the approver. Otherwise unchanged.
     createdBy: recordCreatedBy,
     createdByRole: recordCreatedByRole,
     staffCollectedBy: preCollected ? collection.collectedBy : null,
-    collectedBy: preCollected ? collection.collectedBy : (autoComplete ? enrollerId : null),
+    collectedBy: preCollected ? collection.collectedBy : (verifiesPayment ? enrollerId : null),
     source: 'STAFF',
     collectedAt: preCollected ? collection.collectedAt : null,
     notes: preCollected ? 'Collected prior to member approval' : null,
     businessDate,
   });
-  if (autoComplete || preCollected) ledgerService.notifyLedgerUpdated(organizationId, branchId, businessDate);
+  if (activatesMembership || preCollected) ledgerService.notifyLedgerUpdated(organizationId, branchId, businessDate);
 
   const invoiceNo = await getNextInvoiceNumber(tenantDb, branchId);
   const invoice = await Invoice.create({
@@ -2047,8 +2048,8 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     taxAmount: 0,
     totalAmount,
     dueDate: today,
-    paidAt: autoComplete ? new Date() : null,
-    status: autoComplete ? InvoiceStatus.PAID : InvoiceStatus.ISSUED,
+    paidAt: verifiesPayment ? new Date() : null,
+    status: verifiesPayment ? InvoiceStatus.PAID : InvoiceStatus.ISSUED,
     createdBy: recordCreatedBy,
     createdByRole: recordCreatedByRole,
   });

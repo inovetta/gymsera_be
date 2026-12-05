@@ -96,22 +96,22 @@ describe('NEW-364: payment on a pending membership', () => {
     expect(res.status).toBe(422);
   });
 
-  test('the full total is accepted and awaits verification without payments.verify', async () => {
+  test('the full total is accepted and activates', async () => {
     const sub = await subscription();
     const res = await pay(brAdmin, sub, FULL);
     expect(res.status).toBe(201);
     const after = await state(sub);
-    expect(after.status).toBe('PENDING');
+    expect(after.status).toBe('ACTIVE');
     expect(String(after.payments[0].amount)).toBe('2600.00');
     expect(await waiveAudits(after.payments[0].id)).toHaveLength(0);
   });
 
-  test('a permitted waiver is accepted, audited, and stored at the actual amount while awaiting verification', async () => {
+  test('a permitted waiver is accepted, audited, and stored at the actual amount', async () => {
     const sub = await subscription();
     const res = await pay(waiver, sub, WAIVED, { waiveJoiningFee: true });
     expect(res.status).toBe(201);
     const after = await state(sub);
-    expect(after.status).toBe('PENDING');
+    expect(after.status).toBe('ACTIVE');
     expect(String(after.payments[0].amount)).toBe('2100.00');
     expect(String(after.invoice.totalAmount)).toBe('2100.00');
     expect(String(after.invoice.discountAmount)).toBe('500.00');

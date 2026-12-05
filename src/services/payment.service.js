@@ -338,6 +338,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
             collectedBy: staffUserId,
             staffCollectedBy: staffUserId,
           }, { transaction: tx, fromPaymentServiceTransition: true });
+          if (lockedSubscription.status === 'PENDING') {
+            await _activateSubscription(tenantDb, data.referenceEntityId, tx);
+          }
           return { payment: pending, invoice: null, reused: true, needsVerify: data.canVerify === true };
         }
         const err = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
@@ -418,7 +421,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
             tx
           );
         }
-        if (autoComplete) {
+        // Collection grants membership access immediately. Verification only
+        // changes the money lifecycle; it must not be the access gate.
+        if (autoComplete || createdPayment.collectedAt) {
           await _activateSubscription(tenantDb, data.referenceEntityId, tx);
         }
       }

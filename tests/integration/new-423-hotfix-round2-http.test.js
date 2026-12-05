@@ -81,6 +81,9 @@ describe('NEW-423 round 2 HTTP payment and ledger safety', () => {
     expect(recorded.body.data.payment.status).toBe('COMPLETED');
     expect(recorded.body.data.payment.collectedBy).toBe(personas.owner.user.id);
     expect(recorded.body.data.payment.verifiedBy).toBe(personas.owner.user.id);
+    await ownerMember.subscription.reload();
+    expect(ownerMember.subscription.status).toBe('ACTIVE');
+    expect(ownerMember.subscription.activatedAt).toBeTruthy();
 
     const legacyMember = await membership('PENDING');
     const legacy = await payment(legacyMember.subscription, 'PENDING');
