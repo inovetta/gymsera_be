@@ -1848,6 +1848,10 @@ const searchMember = async (email) => {
  */
 const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, notes, paymentMethod, waiveJoiningFee = false }, enroller = { role: 'GYM_HOST' }, collection = null) => {
   const { MemberSubscription, MembershipPlan, MemberProfile } = tenantDb.models;
+  const requestedPaymentMethod = collection?.collectionMethod || paymentMethod;
+  if (requestedPaymentMethod === 'TEST' && process.env.NODE_ENV === 'production') {
+    throw createError('TEST payment method is not allowed in production', 403, 'test_payment_forbidden');
+  }
   const enrollerRole = typeof enroller === 'string' ? enroller : (enroller?.role || 'GYM_HOST');
   const enrollerId = typeof enroller === 'object' && enroller !== null
     ? (enroller.id || enroller.sub || enroller.userId || null)

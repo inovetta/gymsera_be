@@ -72,7 +72,8 @@ describe('Phase 7 P7a: booking and payment', () => {
       // The amount a client sends with the payment request is never stored (5% fee, promo).
       const subId = res.body.data.subscription.id;
       const pr = await asPersona('member').post('/me/payment-request', { subscriptionId: subId, method: 'BANK_TRANSFER', amount: 5985 });
-      expect(pr.status).toBeLessThan(300);
+      expect(pr.status).toBe(409);
+      expect(pr.body.error.code).toBe('pending_payment_exists');
       const payment = await ctx.tenant1Db.models.Payment.findByPk(res.body.data.payment.id);
       expect(Number(payment.amount)).toBe(6000);
 

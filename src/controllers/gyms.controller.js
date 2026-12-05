@@ -353,9 +353,10 @@ const searchMember = async (req, res, next) => {
     const { email } = req.query;
     if (!email) throw createError('email query param is required', 422);
     const result = await gymService.searchMember(email);
-    const pii = req.query.branchId
-      ? await hasBranchAccess(req, req.query.branchId, 'members.pii.view')
-      : Boolean(req.user?.role === 'GYM_HOST' || req.grants?.isOwner || req.grants?.has?.('members.pii.view'));
+    const piiBranches = req.query.branchId
+      ? [req.query.branchId]
+      : await branchIdsWithPermission(req, 'members.pii.view');
+    const pii = piiBranches === null || piiBranches.length > 0;
     return sendSuccess(res, pii ? result : stripPrivateContactFields(result));
   } catch (err) {
     next(err);

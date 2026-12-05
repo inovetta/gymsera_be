@@ -242,6 +242,10 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   const { resolveCreatorRole } = require('../utils/audit.utils');
   const ledgerService = require('./ledger.service');
 
+  if (data.method === PaymentMethod.TEST && process.env.NODE_ENV === 'production') {
+    throw createError('TEST payment method is not allowed in production', 403, 'test_payment_forbidden');
+  }
+
   // A retried/double-tapped submit with the same key returns the original
   // payment instead of recording the collection twice.
   if (data.idempotencyKey) {
@@ -284,7 +288,10 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   const isTest = data.method === 'TEST' && process.env.NODE_ENV !== 'production';
   const autoComplete = data.canVerify === true || isDirect === true || isTest;
   const paidAt = data.paidAt || (autoComplete ? new Date() : null);
-  const collectedAt = data.collectedAt || new Date();
+  // For legacy direct callers, paidAt was the collection timestamp for a cash
+  // payment. Preserve that business-date behavior when no explicit collection
+  // stamp is supplied; staff HTTP collection still supplies collectedAt.
+  const collectedAt = data.collectedAt || data.paidAt || new Date();
   const collectionTime = ledgerService.getPaymentCollectionTime({
     method: data.method,
     collectedAt,

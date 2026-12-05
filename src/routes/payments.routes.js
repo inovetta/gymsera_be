@@ -130,8 +130,8 @@ const requirePaymentBranchAccess = async (req, _res, next) => {
 
 router.post(
   '/',
-  requirePaymentBranchAccess,
   idempotency({ required: true }),
+  requirePaymentBranchAccess,
   // TEST payment key guard — only enforced when method === TEST (impossible in production)
   (req, _res, next) => {
     if (req.body && req.body.method === 'TEST') {
