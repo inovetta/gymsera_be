@@ -3,6 +3,84 @@
 App branch `feat/new-423b-app` (`02553b0`, from `master` `7e0f73c`). Tested against `gymsera_be` `5ff1dbc`
 (`485b65b` adds documents only) on a local server with fake users.
 
+## Round four: retest against `ffb2df8` (2026-12-06)
+
+App `feat/new-423b-app` `b9648b5` (`ffc73fc` then `b9648b5`). Server `fix/new-423-hotfix` `ffb2df8`,
+**unpatched**, local server, own temporary MySQL 5.7 on port 3319 (removed), fake users. Sections below
+describe older server commits and are history. 967 app tests pass; analyzer 143 (unchanged).
+
+**Do not deploy `ffb2df8`:** server failures 1 to 5 affect money or access. **Do not release `b9648b5`
+before failure 1 is fixed.**
+
+### Cases
+
+| # | Case | Result | Evidence |
+|---|---|---|---|
+| 1 | Front desk Add Member with cash | Pass (through approval) | `members.create` `202`, collect `200`, owner approves: `ACTIVE`, `STAFF_COLLECTED`, ledger "awaiting verification", check-in `201`. The member exists only after approval. |
+| 2 | Front desk assign plan with cash | Partial | `ACTIVE`, `STAFF_COLLECTED` only with `paymentCollected: true`; `paymentMethod: CASH` alone stays `PENDING`. The app has no front desk screen that sends it. |
+| 3 | Renewal with money, no duplicate | Partial | One payment, second request `409 pending_payment_exists`. After verification a second charge is accepted (failure 2). |
+| 4 | Collect and verify / record only | Pass | App tests; branch admin verify `403`. |
+| 5 | No contacts without `members.pii.view` | Pass | 55 reads answered of 76, plus writes: only the caller's own phone. |
+| 6 | Members and requests tabs; old build | Pass | Collected requests are now served with the members. Released `1.1.0+31` screens: 24 / 24. |
+| 7 | Collected money on cancelled or rejected | Pass | Verify and reject `200`. |
+| 8 | Ledger buckets, Close Day 409 | Pass | `details {count: 4, totalAmount: 12000}`. |
+| 9 | Manager Payments tab | Pass | `200` with `userId` and `branchId`. |
+
+### Extra checks
+
+| # | Check | Result | Evidence |
+|---|---|---|---|
+| 1 | `/me/payment-request` for a new subscription | Pass | `201` twice; `amount: 1` ignored; one payment of 3000. |
+| 2 | `POST /payments` for paid and lapsed members | Pass | `201`, one new payment. Access for lapsed members: check 5. |
+| 3 | 3, 5, 10 simultaneous `POST /payments` | **Fail** | Always one `201`, never `408`, but `500 database_error` in 16 of 18 runs. |
+| 4 | Branch admin `members.create` CASH | Pass | `STAFF_COLLECTED`; verify `403`. |
+| 5 | `POST /payments` and `collect` activate, expired too | **Fail** | Failure 3. All other combinations pass. |
+| 6 | Cash today lands on today's business day | **Fail** | `collect` passes; failure 5 for `POST /payments`. |
+| 7 | Front desk direct add refused | Pass | `403 permission_denied`; both request routes work. |
+| 8 | Contacts for manager and front desk | Pass | Owner, manager, desk, branch admin see them; no-PII user sees none. |
+| 9 | `GET /invoices?branchId=` | Pass | `200`, the branch's 2 invoices; other branch 0. |
+| 10 | Rejected request reads Rejected | Partial | App list (now with the reason) and detail read Rejected. Server sends `requestStatus: PENDING` (failure 6). |
+
+### Server failures (not patched)
+
+1. **"Not yet" is ignored for cash.** Front desk `POST /actions/members.create` with `paymentMethod: "CASH"`
+   `202`; no `/collect` call; owner `POST /approvals/{requestId}/approve` `200`. Payment is `STAFF_COLLECTED`,
+   `collectedBy` the desk user, membership `ACTIVE`. `member.commands.js` treats `CASH` as collected on
+   approvals too. Applies to the app (both Add Member screens) and the CMS.
+2. **Second charge after verification.** New member; owner `POST /payments/{id}/action {"action":"verify"}`
+   `200`; then desk `POST /payments {userId, branchId, paymentFor: "MEMBERSHIP", referenceEntityId,
+   method: "CASH", amount: 3000}` returns `201 "Payment recorded"`. The guard in `payment.service.js` counts
+   only completed payments created after the subscription row's `updatedAt`, which verification moves.
+3. **Expired member stays expired.** `POST /subscriptions/{id}/renew` (member) `200`; the same desk
+   `POST /payments` returns `201`, `status: "STAFF_COLLECTED"`; subscription stays `EXPIRED` and check-in is
+   `403 "Subscription is expired"`. The reuse branch activates only `PENDING`.
+4. **Two periods for one renewal payment.** Expired member (end `2026-02-01`) renews; one verify; end date
+   `2027-02-06` for a monthly plan on 2026-12-06. Same through `collect` then verify.
+5. **Reused payment keeps a closed day.** Open payment with yesterday's `business_date`, yesterday closed;
+   desk `POST /payments` `201`, `businessDate: "2026-12-05"` on 2026-12-06.
+   With 3 to 10 parallel requests: `500 {"success":false,"code":"database_error","message":"A database error
+   occurred"}` (server log: lock wait timeout; mapped to 409 only when an open payment is already visible).
+6. **Rejected request status.** After reject, list row: `status: "PENDING"`, `requestStatus: "PENDING"`,
+   reason only in `latestPayment.rejectedReason`.
+
+### Observations, for the owner
+
+- Rejecting a collected payment leaves the membership `ACTIVE` and check-in works. The contract does not say.
+- Released apps still send front desk requests to `/staff/branches/{id}/action-requests`; approving one stores
+  the cash as `COMPLETED`, verified by the owner.
+- Manager and branch admin `POST /host/branches/{id}/members` with `CASH` stores an uncollected `PENDING`
+  payment; `members.create` with the same data stores collected money.
+- `SET SESSION innodb_lock_wait_timeout = 1` stays on the pooled connection after the payment.
+
+### App changes
+
+- `b9648b5`: Add Member for team members sends `members.create` through the approval engine (the old route
+  could not record a collection), then asks "Payment already collected?". Requests now appear in Approvals,
+  not Staff Requests. A manager or branch admin with direct permission now adds the member at once.
+  A receipt for an unverified payment no longer reads complete.
+- `ffc73fc`: rejection reason on the request card; texts no longer say collection activates nothing; replay
+  fixture recaptured from `ffb2df8`.
+
 ## Round three: retest against `f3383ed` (2026-12-05)
 
 App `feat/new-423b-app` `22dc0bf`. Server `fix/new-423-hotfix` `f3383ed`, **unpatched**, local server, own

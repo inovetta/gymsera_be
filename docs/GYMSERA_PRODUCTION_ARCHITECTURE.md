@@ -5018,6 +5018,15 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-423b app: round four against `ffb2df8` (2026-12-06)
+
+- **Issue:** the front desk Add Member Request had no "Payment already collected?" question.
+- **Root cause:** `add_member_screen.dart` used `/staff/branches/:id/action-requests`, which has no collect step; approval stored the cash as verified by the owner.
+- **Pattern reused:** `TeamRepository.performAction('members.create')`, `markApprovalCollected`, the team screen's dialog (now `request_collected_question.dart`).
+- **Fix:** gyms_era `b9648b5`; with `ffc73fc` (rejection reason on the card, outdated activation texts).
+- **Regression test:** `new_423_front_desk_request_test.dart` (5 of 6 red on the old screen); replay fixture from `ffb2df8`.
+- **Result:** 967 pass, analyzer 143. **Server still fails:** "Not yet" ignored for cash; second charge after verification; expired member stays expired after `POST /payments`; two periods for one renewal; parallel payments answer 500; reused payment keeps a closed day; `requestStatus` PENDING for rejected. Do not deploy `ffb2df8`. Details: `docs/changes/NEW-423b-app.md`.
+
 ### NEW-423b app: round three against `f3383ed` (2026-12-05)
 
 - **Issue:** someone with `payments.record` and `payments.verify` needed two steps on an uncollected payment.
