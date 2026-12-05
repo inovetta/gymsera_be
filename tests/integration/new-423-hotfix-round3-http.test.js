@@ -231,6 +231,18 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(ledger.body.data.payments.some((payment) => payment.paymentStatus === 'STAFF_COLLECTED')).toBe(true);
   });
 
+  test('front desk collection ignores an old requested business date and stamps today', async () => {
+    const m = await member();
+    const oldDate = '2020-01-02';
+    await h.tenant1.models.LedgerDay.create({ branchId: branch.id, businessDate: oldDate, status: 'CLOSED', openedAt: new Date(0), closedAt: new Date(0) });
+    const response = await asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: m.user.id, branchId: branch.id, referenceEntityId: m.subscription.id,
+      paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, businessDate: oldDate,
+    });
+    expect(response.status).toBe(201);
+    expect(response.body.data.payment.businessDate).toBe(today());
+  });
+
   test('front desk cash activates membership before verification and check-in remains valid', async () => {
     const addEmail = `active-cash-${++sequence}@gymseratest.com`;
     const denied = await asPersona('frontDesk').post(`/host/branches/${branch.id}/members`).send({
