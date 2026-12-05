@@ -775,7 +775,6 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
     invoiceType: 'MEMBERSHIP',
     referenceEntityId: sub.id,
     branchId: sub.branchId,
-    branchId: sub.branchId,
     subtotal: amount,
     discountAmount: '0.00',
     taxAmount: '0.00',

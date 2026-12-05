@@ -281,7 +281,7 @@ const getMyPaymentRequests = async (userId, { page, limit, offset }) => {
  * Member submits a payment request.
  * Resolves tenant via subscriptionId — no tenantDb arg needed.
  */
-const submitPaymentRequest = async (userId, { subscriptionId, method, amount, notes }) => {
+const submitPaymentRequest = async (userId, { subscriptionId, method, notes }) => {
   const { models, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
   const { Payment, MemberSubscription } = models;
 
@@ -315,15 +315,21 @@ const submitPaymentRequest = async (userId, { subscriptionId, method, amount, no
       err.details = { paymentId: payment.id, collected: true };
       throw err;
     }
-    await payment.update({ method, notes: notes || payment.notes });
+    // The row may have been created before the member made the claim, or by an
+    // older client with a stale amount. Re-price it from the current server
+    // plan; the request amount is never authoritative.
+    const plan = await models.MembershipPlan.findByPk(subscription.membershipPlanId);
+    if (!plan) throw createError('The membership plan is no longer available', 409);
+    const { priceFirstPayment } = require('./subscription.service');
+    const { totalAmountMinor } = await priceFirstPayment(models, plan, userId, subscription.branchId);
+    const currency = await require('./ledger.service').branchCurrency({ models }, subscription.branchId);
+    await payment.update({
+      method,
+      notes: notes || payment.notes,
+      amount: fromMinorUnits(totalAmountMinor),
+      currency,
+    });
     return payment;
-  }
-
-  // FLOW-08: the server priced this payment when it was created. The member
-  // only says how they paid; the `amount` a client sends is never stored.
-  if (amount !== undefined && amount !== null && payment &&
-      toMinorUnits(amount) !== toMinorUnits(payment.amount)) {
-    console.warn(`[payments] payment request ${payment.id}: client amount ignored, server amount kept`);
   }
 
   {
