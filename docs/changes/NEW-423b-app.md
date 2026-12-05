@@ -3,6 +3,71 @@
 App branch `feat/new-423b-app` (`02553b0`, from `master` `7e0f73c`). Tested against `gymsera_be` `5ff1dbc`
 (`485b65b` adds documents only) on a local server with fake users.
 
+## Round three: retest against `f3383ed` (2026-12-05)
+
+App `feat/new-423b-app` `22dc0bf`. Server `fix/new-423-hotfix` `f3383ed`, **unpatched**, local server, own
+temporary MySQL 5.7 (removed), fake users. Sections below describe older server commits and are history.
+
+**Do not deploy `f3383ed`:** server failures 1 to 3 block normal use.
+
+### Cases
+
+| # | Case | Result | Evidence |
+|---|---|---|---|
+| 1 | Front desk Add Member with cash | **Partial** | With `paymentCollected: true`: `201`, `ACTIVE`, `STAFF_COLLECTED`, ledger "awaiting verification", check-in `201`. Body without it (what the app and released builds send on `/host/branches/:id/members`): `PENDING`, not collected. Team app flow (request, "mark as collected", owner approves): `ACTIVE`, `STAFF_COLLECTED`, check-in `201`, but the member exists only after approval; check-in before approval is impossible. |
+| 2 | Front desk assign plan with cash | **Partial** | Same: `ACTIVE` only with `paymentCollected: true`. The app has no front desk screen that sends it. |
+| 2 | Ledger wording "awaiting verification", not "Variance" | Pass | Entry `COLLECTED_AWAITING_VERIFICATION`; app shows "Awaiting verification" and never reads `totals.variance` (still sent). |
+| 3 | Member renews, desk records, once | Pass | `201 reused: true`, one new payment; second attempt `409 pending_payment_exists`. |
+| 3 | Host renews a paid membership and records the money | **Fail** | Server failure 2. App shows the `pending_payment_exists` text cleanly. |
+| 4 | Record and verify: one step; record only: no verify | Pass after app fix | `22dc0bf`; live `collect` then verify (both routes) `200`, `ACTIVE`. Desk verify `403`. |
+| 5 | No contacts without `members.pii.view`, dates readable | Pass | 54 reads answered of 76 tried (others 400/403/404/422) and 12 writes; only the caller's own phone (`/me/context`, `/me/bootstrap`). No `{}`, no "Invalid date". Invoices checked after payments existed. |
+| 6 | Members tab and New Member Requests; old values parse | Pass | Requests tab holds pending, cancelled and rejected; members lists hold neither. Released `1.1.0+31` (`cd7bc7a`) host screens rendered the captured answers: 24 / 24 (layout overflow ignored; team workspace not run). |
+| 7 | Collected money on cancelled or rejected request | Pass | Verify and reject `200`; membership stays cancelled. Cash recorded on a rejected request can be verified. |
+| 8 | Ledger buckets, Close Day 409 | Pass | `awaitingVerification`, `verifiedBucket`, `totalBucket`; `409 unverified_payments_block_close` `details {count: 4, totalAmount: 12000}`; closes after all decided. |
+| 9 | Member Payments tab, non-owner manager | Pass | `GET /payments?userId&branchId` `200` for manager, branch admin, desk. Without `branchId` still `400` (the app sends it). |
+
+### Server failures (not patched)
+
+1. **Member checkout is blocked.** `POST /api/v1/me/payment-request` `{"subscriptionId":"<new request>","method":"BANK_TRANSFER"}`
+   answers `409 {"code":"pending_payment_exists","error":{"details":{"paymentId":"<id>","collected":false}}}` for every
+   member who has just subscribed (`CASH` too). The app calls this right after subscribing and needs the payment id to
+   upload proof. New in this series of commits (`me.service.js:313`).
+2. **Renewal money on a paid membership cannot be recorded.** `POST /api/v1/actions/subscriptions.create` `200
+   {"status":"EXECUTED"}`, then `POST /api/v1/payments` `{userId, paymentFor:"MEMBERSHIP", referenceEntityId, method:"CASH",
+   amount:3000}` answers `409 pending_payment_exists "A verified payment already exists for this membership"` (owner,
+   manager, branch admin). Same for a lapsed, previously paid member paying at the desk (`payment.service.js:354-366`).
+3. **Three or more simultaneous `POST /payments` all answer `408 request_timeout`** after 15 s; one payment is saved.
+   Two give `201` + `409`. Default tenant pool (3).
+4. **A role without `payments.verify` creates verified money.** Branch admin `POST /api/v1/actions/members.create`
+   `{branchId, payload:{fullName,email,planId,startDate,paymentMethod:"CASH"}}` `200`; the payment is `COMPLETED`,
+   `verifiedBy` = the branch admin, whose own flag is `canVerify: false` (`member.commands.js:110` passes
+   `role: 'GYM_HOST'`; `gym.service.js:1918`). The app's team Add Member uses this call.
+5. **The two ways of collecting differ.** `POST /payments/:id/action {"action":"collect"}`: membership stays `PENDING`,
+   check-in `403 Subscription is pending`. `POST /payments` on the same open request: `ACTIVE`, check-in `201`.
+6. **Expired member who renews and pays the desk stays `EXPIRED`** (check-in `403`) until verification.
+7. **Front desk holds `members.create` at request tier only**, yet `POST /host/branches/:id/members` answers `201` and,
+   with `paymentCollected: true`, activates the member without approval. Older than this commit.
+8. `POST /api/v1/staff/branches/:id/action-requests` `{actionType:"add_member", payload:{...}}` by the desk user answers
+   `400 referenced_record_not_found` (`staff-actions.routes.js:50` uses the role assignment id as `staffId`). The test
+   user had a role assignment and no `gym_staff` row; whether real accounts have one was not checked.
+
+Also seen: a manager (who has `payments.verify`) adding through `/host/branches/:id/members` without
+`paymentCollected` gets `PENDING`, while the owner gets `COMPLETED`.
+
+### App changes (`22dc0bf`)
+
+- "Collect and verify" on the host subscription detail and the team payment sheet, with the approver's waiver and
+  start date choices. A refused verify is retried without collecting twice.
+- Fixture `server_f3383ed.json` replaces `server_c0f5b82.json`. The capture now records the "POST /payments on a
+  waiting request" call against its own member, because the server now collects that request (`201 reused`).
+- 961 tests pass; analyzer 143.
+
+### Not covered
+
+No phone or simulator, printer or push. CMS not touched. Host Payments rows for an uncollected payment still offer no
+action (open the request instead). **Open owner decision:** whether front desk Add Member should create the member at
+once (failures 7 and case 1); the app keeps the approval flow until then, and sends no `paymentCollected`.
+
 ## Round two: retest against `c0f5b82` (2026-12-05)
 
 App `feat/new-423b-app` `4489e33`. Server `fix/new-423-hotfix` `c0f5b82`, **unpatched**, local server, own

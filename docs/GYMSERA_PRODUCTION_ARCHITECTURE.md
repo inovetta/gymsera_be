@@ -5018,6 +5018,14 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-423b app: round three against `f3383ed` (2026-12-05)
+
+- **Issue:** someone with `payments.record` and `payments.verify` needed two steps on an uncollected payment.
+- **Root cause (at `4489e33`):** `host_subscription_detail_dialog.dart` and `payment_verification_sheet.dart` offered only Record collection / a disabled verify until the money was recorded.
+- **Pattern reused:** `showRecordCollectionDialog`, `VerifyPaymentFields`, existing collect and verify calls, server capability flags.
+- **Fix:** app `22dc0bf`. **Regression test:** `test/regression/new_423_collect_and_verify_test.dart` (3 failed before the fix).
+- **Result:** 961 pass, analyzer 143. **Server still fails:** member `/me/payment-request` always 409; renewal money refused on a paid membership; 3+ parallel payments 408; branch admin creates verified money without `payments.verify`. Details: `docs/changes/NEW-423b-app.md`.
+
 ### NEW-423b app: round two against `c0f5b82` (2026-12-05)
 
 - **Issue:** front desk cash (`STAFF_COLLECTED`) missing from the app's Payments > Pending; refused payments read as waiting or as a raw error.
