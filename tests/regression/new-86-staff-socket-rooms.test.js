@@ -35,6 +35,7 @@ describe('NEW-86: staff socket rooms from verified membership', () => {
   let socketGateway;
   let ledgerService;
   let accessService;
+  let originalOwnerPasswordHash;
   let T1;
   let T2;
   const clients = [];
@@ -49,6 +50,7 @@ describe('NEW-86: staff socket rooms from verified membership', () => {
     T2 = require('../harness/personas').personaManager.context.tenant2.id;
     const tenant = await Tenant.findByPk(T1);
     team.ownerUser = await User.findByPk(tenant.ownerUserId);
+    originalOwnerPasswordHash = team.ownerUser.passwordHash;
     await team.ownerUser.update({ passwordHash: bcrypt.hashSync(PASSWORD, 8) });
 
     appServer = await startTestServer();
@@ -68,6 +70,9 @@ describe('NEW-86: staff socket rooms from verified membership', () => {
   });
 
   afterAll(async () => {
+    if (team?.ownerUser && originalOwnerPasswordHash) {
+      await team.ownerUser.update({ passwordHash: originalOwnerPasswordHash });
+    }
     while (clients.length) clients.pop().disconnect();
     const io = socketGateway.getIO();
     if (io) await new Promise((r) => io.close(() => r()));
