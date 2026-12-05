@@ -1,6 +1,7 @@
 const subscriptionService = require('../services/subscription.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const { hasBranchAccess, resolveBranchScope } = require('../utils/branchAccess.utils');
+const { stripPrivateContactFields } = require('../utils/pii.utils');
 const refundService = require('../services/subscription-refund.service');
 const { refundPaymentInTransaction } = require('../services/commands/payment.commands');
 
@@ -115,6 +116,14 @@ const listForStaff = async (req, res, next) => {
     const { status, branchId, userId, view } = req.query;
     if (view && !['new_member_requests', 'regular'].includes(view)) throw createError('view must be new_member_requests or regular', 422, 'validation_failed');
     const scope = await resolveBranchScope(req, branchId, 'subscriptions.view', 'subscriptions');
+    const ownerOrOrg = scope.branchIds === null && !scope.branchId;
+    const branchIdsForPermissions = scope.branchId ? [scope.branchId] : (scope.branchIds || []);
+    const permissionRows = await Promise.all(branchIdsForPermissions.map(async (id) => [id, {
+      record: await hasBranchAccess(req, id, 'payments.record'),
+      verify: await hasBranchAccess(req, id, 'payments.verify'),
+      pii: await hasBranchAccess(req, id, 'members.pii.view'),
+    }]));
+    const permissionsByBranch = Object.fromEntries(permissionRows);
 
     const result = await subscriptionService.listForStaff(req.tenantDb, {
       status: status || null,
@@ -125,16 +134,15 @@ const listForStaff = async (req, res, next) => {
       page,
       limit,
       offset,
-      permissions: {
-        record: !!req.grants?.has?.('payments.record'),
-        verify: !!req.grants?.has?.('payments.verify'),
-        reject: !!req.grants?.has?.('payments.record'),
-      },
+      permissions: ownerOrOrg ? { record: true, verify: true, pii: true } : { permissionsByBranch },
     });
 
+    const response = ownerOrOrg
+      ? result
+      : { ...result, subscriptions: result.subscriptions.map((subscription) => permissionsByBranch[subscription.branchId]?.pii ? subscription : stripPrivateContactFields(subscription)) };
     return sendSuccess(
       res,
-      { subscriptions: result.subscriptions },
+      { subscriptions: response.subscriptions },
       'OK',
       200,
       result.pagination,
@@ -148,16 +156,18 @@ const listForStaff = async (req, res, next) => {
 // ── GET /subscriptions/:id — staff detail ─────────────────────────────────────
 const getForStaff = async (req, res, next) => {
   try {
-    const result = await subscriptionService.getForStaff(req.tenantDb, req.params.id);
-    if (result.subscription?.branchId && !(await hasBranchAccess(req, result.subscription.branchId, 'subscriptions.view'))) {
+    const target = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
+    if (!target) throw createError('Subscription not found', 404);
+    if (!(await hasBranchAccess(req, target.branchId, 'subscriptions.view'))) {
       throw createError('Subscription not found', 404);
     }
-    const canRecord = !!req.grants?.has?.('payments.record');
-    const canVerify = !!req.grants?.has?.('payments.verify');
-    const applyFlags = (p) => p ? { ...p, canRecordCollection: p.canRecordCollection && canRecord, canVerify: p.canVerify && canVerify, canReject: p.canReject && canRecord } : p;
-    result.payments = (result.payments || []).map(applyFlags);
-    result.subscription = result.subscription ? applyFlags(result.subscription) : result.subscription;
-    return sendSuccess(res, result, 'Subscription retrieved');
+    const permissions = {
+      record: await hasBranchAccess(req, target.branchId, 'payments.record'),
+      verify: await hasBranchAccess(req, target.branchId, 'payments.verify'),
+      pii: await hasBranchAccess(req, target.branchId, 'members.pii.view'),
+    };
+    const result = await subscriptionService.getForStaff(req.tenantDb, req.params.id, permissions);
+    return sendSuccess(res, permissions.pii ? result : stripPrivateContactFields(result), 'Subscription retrieved');
   } catch (err) {
     next(err);
   }
@@ -306,9 +316,13 @@ const createStaffSubscription = async (req, res, next) => {
         paymentMethod,
         waiveJoiningFee,
       },
-      { ...req.user, canVerify }
+      { ...req.user, canVerify },
+      req.body.paymentCollected === true || req.body.collected === true || req.body.payment?.collected === true
+        ? { collectedBy: req.user.id, collectedAt: new Date(), collectionMethod: req.body.collectionMethod || req.body.paymentMethod || 'CASH' }
+        : null
     );
-    return sendSuccess(res, result, 'Subscription created for member', 201);
+    const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
+    return sendSuccess(res, pii ? result : stripPrivateContactFields(result), 'Subscription created for member', 201);
   } catch (err) {
     next(err);
   }

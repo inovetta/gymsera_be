@@ -138,7 +138,7 @@ describe('members.create command — pre-collected attribution', () => {
       ctx.tenantDb,
       'tenant-1',
       expect.objectContaining({ fullName: 'Ahmed' }),
-      { role: 'GYM_HOST', id: 'approver-1' },
+      { role: 'GYM_HOST', id: 'approver-1', canVerify: false },
       { collectedBy: 'desk-1', collectedAt: ctx.collectedAt, collectionMethod: 'CASH' }
     );
     jest.dontMock('../../src/services/gym.service');
@@ -157,7 +157,7 @@ describe('members.create command — pre-collected attribution', () => {
       ctx.tenantDb,
       'tenant-1',
       expect.objectContaining({ fullName: 'Ahmed' }),
-      { role: 'GYM_HOST', id: 'host-1' },
+      { role: 'GYM_HOST', id: 'host-1', canVerify: false },
       null
     );
     jest.dontMock('../../src/services/gym.service');

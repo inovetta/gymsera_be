@@ -51,12 +51,13 @@ const deriveDefaultPrefix = (branchKey) => {
  * @param {object|null} transaction - Active Sequelize transaction, or null
  * @returns {Promise<string>} e.g. "INV-C3D528B3-000001"
  */
-const ensureSequenceRow = async (sequelize, branchKey, defaultPrefix) => {
+const ensureSequenceRow = async (sequelize, branchKey, defaultPrefix, transaction = null) => {
   await sequelize.query(
     `INSERT IGNORE INTO invoice_sequences (branch_id, prefix, next_number, created_at, updated_at)
      VALUES (?, ?, 1, NOW(), NOW())`,
     {
       replacements: [branchKey, defaultPrefix],
+      ...(transaction ? { transaction } : {}),
     }
   ).catch(() => {});
 };
@@ -74,8 +75,11 @@ const getNextInvoiceNumber = async (dbTarget, branchId = null, transaction = nul
   const branchKey = branchId || 'GLOBAL';
   const defaultPrefix = deriveDefaultPrefix(branchKey);
 
-  // Ensure row exists outside the lock-seeking transaction to prevent S-lock deadlocks in InnoDB
-  await ensureSequenceRow(sequelize, branchKey, defaultPrefix);
+  // Do not INSERT IGNORE before SELECT ... FOR UPDATE inside a caller transaction:
+  // concurrent payment transactions can each take an insert/intention lock and then
+  // deadlock while trying to promote the sequence row. The locked path below creates
+  // a missing row atomically. Calls without a caller transaction retain pre-create.
+  if (!transaction) await ensureSequenceRow(sequelize, branchKey, defaultPrefix);
 
   const runWithLock = async (t) => {
     // 1. Lock the counter row exclusively

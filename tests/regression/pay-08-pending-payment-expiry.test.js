@@ -103,11 +103,11 @@ describe('PAY-08: pending member payments expire; only the verified server path 
     const { payment } = await paymentService.recordPayment(ctx.tenant1Db, personas.frontDesk.user.id, 'BRANCH_MANAGER', {
       userId: someone.id, branchId: ctx.branch1.id, amount: '500.00', method: 'CASH', paymentFor: 'OTHER',
     }, false);
-    expect(payment.status).toBe('PENDING');
+    expect(payment.status).toBe('STAFF_COLLECTED');
     expect(payment.expiresAt == null).toBe(true);
 
     await paymentService.expireStalePendingPayments(ctx.tenant1Db, { now: later(24 * 365) });
-    expect((await models().Payment.findByPk(payment.id)).status).toBe('PENDING');
+    expect((await models().Payment.findByPk(payment.id)).status).toBe('STAFF_COLLECTED');
   });
 
   test('3. overdue first checkout → payment EXPIRED, membership CANCELLED, invoice CANCELLED, nothing active', async () => {
@@ -211,7 +211,7 @@ describe('PAY-08: pending member payments expire; only the verified server path 
         subscriptionId: m.subscription.id, method: 'ONLINE', status: 'COMPLETED', paidAt: new Date().toISOString(),
       });
       expect(res.status).toBe(201);
-      expect(res.body.data.payment.status).toBe('PENDING');
+      expect(res.body.data.payment.id).toBe(m.payment.id);
       await stillPending();
     });
 
@@ -228,7 +228,7 @@ describe('PAY-08: pending member payments expire; only the verified server path 
         userId: someone.id, branchId: ctx.branch1.id, amount: '100.00', method, paymentFor: 'OTHER',
         gatewayTransactionId: method === 'ONLINE' ? 'gw-claimed' : undefined,
       }, false);
-      expect([method, payment.status]).toEqual([method, 'PENDING']);
+      expect([method, payment.status]).toEqual([method, 'STAFF_COLLECTED']);
     }
   });
 });

@@ -65,7 +65,7 @@ const _createInvoice = async (
 const _activateSubscription = async (tenantDb, subscriptionId, transaction = null, requestedStartDate = null) => {
   const { MemberSubscription } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId, transaction ? { transaction } : {});
-  if (sub && sub.status === 'PENDING') {
+  if (sub && ['PENDING', 'EXPIRED'].includes(sub.status)) {
     const qrCode = sub.qrCode || `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
     // BUG-31: a traveller's request starts on the day it is approved.
     const dates = await require('./subscription.service').datesOnApproval(
@@ -199,6 +199,26 @@ const _assertPendingMembershipAmount = async (tenantDb, data) => {
   return Math.min(priced.waivedJoiningMinor, Math.max(0, fullMinor - amountMinor));
 };
 
+const _assertOpenMembershipPaymentAmount = async (tenantDb, subscription, amount) => {
+  const plan = await tenantDb.models.MembershipPlan.findByPk(subscription.membershipPlanId);
+  if (!plan) return;
+  const expectedMinor = subscription.status === PaymentStatus.PENDING
+    ? (await require('./subscription.service').priceFirstPayment(
+      tenantDb.models, plan, subscription.userId, subscription.branchId
+    )).totalAmountMinor
+    : toMinorUnits(plan.price);
+  const amountMinor = toMinorUnits(amount);
+  if (amountMinor >= expectedMinor) return;
+  const { toMajorUnitsNumber } = require('../utils/money.utils');
+  const err = createError(
+    `The amount is below the ${fromMinorUnits(expectedMinor)} due for this membership`,
+    422,
+    'amount_below_expected'
+  );
+  err.details = { expectedAmount: toMajorUnitsNumber(expectedMinor) };
+  throw err;
+};
+
 // ── POST /payments ─────────────────────────────────────────────────────────────
 /**
  * Record a payment.
@@ -221,6 +241,10 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   const { Payment, MemberSubscription, MembershipPlan } = tenantDb.models;
   const { resolveCreatorRole } = require('../utils/audit.utils');
   const ledgerService = require('./ledger.service');
+
+  if (data.method === PaymentMethod.TEST && process.env.NODE_ENV === 'production') {
+    throw createError('TEST payment method is not allowed in production', 403, 'test_payment_forbidden');
+  }
 
   // A retried/double-tapped submit with the same key returns the original
   // payment instead of recording the collection twice.
@@ -245,13 +269,29 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
+  const findExistingMembershipPayment = async (subscriptionId, transaction = undefined) => {
+    if (!subscriptionId) return null;
+    const subscription = await MemberSubscription.findByPk(subscriptionId, { attributes: ['id', 'status'], transaction });
+    if (!subscription) return null;
+    return Payment.findOne({
+      where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP', status: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED] },
+      attributes: ['id', 'status', 'amount', 'method', 'collectedAt', 'collectedBy', 'staffCollectedBy', 'branchId', 'businessDate', 'notes'],
+      order: [['createdAt', 'ASC']],
+      transaction,
+      ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}),
+    });
+  };
+
   const waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data);
 
   const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, targetBranchId);
   const isTest = data.method === 'TEST' && process.env.NODE_ENV !== 'production';
-  const autoComplete = isDirect || isTest;
+  const autoComplete = data.canVerify === true || isDirect === true || isTest;
   const paidAt = data.paidAt || (autoComplete ? new Date() : null);
-  const collectedAt = data.collectedAt || (data.method === 'CASH' ? (data.paidAt || new Date()) : (autoComplete ? paidAt : null));
+  // For legacy direct callers, paidAt was the collection timestamp for a cash
+  // payment. Preserve that business-date behavior when no explicit collection
+  // stamp is supplied; staff HTTP collection still supplies collectedAt.
+  const collectedAt = data.collectedAt || data.paidAt || new Date();
   const collectionTime = ledgerService.getPaymentCollectionTime({
     method: data.method,
     collectedAt,
@@ -279,7 +319,62 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
-  const { payment, invoice } = await tenantDb.sequelize.transaction(async (tx) => {
+  const runTransaction = () => tenantDb.sequelize.transaction(async (tx) => {
+    // Never let a request occupy a scarce pool connection for the default
+    // MySQL lock timeout while another payment owns the membership row.
+    await tenantDb.sequelize.query('SET SESSION innodb_lock_wait_timeout = 1', { transaction: tx });
+    if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
+      // Serialize requests for one membership before checking its open payment.
+      // This closes the race between two direct/staff submissions.
+      const lockedSubscription = await MemberSubscription.findByPk(data.referenceEntityId, { transaction: tx, lock: tx.LOCK.UPDATE });
+      const pending = await findExistingMembershipPayment(data.referenceEntityId, tx);
+      if (pending && lockedSubscription) {
+        const alreadyCollected = Boolean(pending.collectedAt || pending.collectedBy || pending.staffCollectedBy || pending.status === PaymentStatus.STAFF_COLLECTED);
+        if (!alreadyCollected && pending.status === PaymentStatus.PENDING) {
+          await _assertOpenMembershipPaymentAmount(tenantDb, lockedSubscription, data.amount);
+          const collectedAt = pending.collectedAt || new Date();
+          await pending.update({
+            method: data.method || pending.method,
+            notes: data.notes || pending.notes,
+            status: data.canVerify === true ? PaymentStatus.STAFF_COLLECTED : PaymentStatus.STAFF_COLLECTED,
+            collectedAt,
+            collectedBy: staffUserId,
+            staffCollectedBy: staffUserId,
+          }, { transaction: tx, fromPaymentServiceTransition: true });
+          if (lockedSubscription.status === 'PENDING') {
+            await _activateSubscription(tenantDb, data.referenceEntityId, tx);
+          }
+          return { payment: pending, invoice: null, reused: true, needsVerify: data.canVerify === true };
+        }
+        const err = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
+        err.details = { paymentId: pending.id };
+        throw err;
+      }
+      // A completed membership payment also belongs to this billing request's
+      // locked subscription.  Check it after the lock so a concurrent direct
+      // submission cannot create a second completed row after the first one
+      // commits.  Open pending payments are handled above and are reusable.
+      const completed = await Payment.findOne({
+        where: {
+          referenceEntityId: data.referenceEntityId,
+          paymentFor: 'MEMBERSHIP',
+          status: PaymentStatus.COMPLETED,
+          // A host renewal updates the subscription row before the new
+          // period's payment is recorded.  Completed money from an earlier
+          // period must not block that new period.
+          createdAt: { [Op.gte]: lockedSubscription.updatedAt },
+        },
+        attributes: ['id'],
+        order: [['createdAt', 'DESC']],
+        transaction: tx,
+        lock: tx.LOCK.UPDATE,
+      });
+      if (completed) {
+        const err = createError('A verified payment already exists for this membership', 409, 'pending_payment_exists');
+        err.details = { paymentId: completed.id };
+        throw err;
+      }
+    }
     const createdPayment = await Payment.create(
       {
         userId: data.userId,
@@ -292,14 +387,14 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
           ? `TEST-${Date.now()}`
           : (data.gatewayTransactionId || null),
         amount: data.amount,
-        currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, targetBranchId),
-        status: autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.PENDING,
+        currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, targetBranchId, { transaction: tx }),
+        status: autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.STAFF_COLLECTED,
         paidAt,
         verifiedAt: autoComplete ? new Date() : null,
         verifiedBy: autoComplete ? staffUserId : null,
         collectedAt,
-        staffCollectedBy: data.staffCollectedBy || (data.method === 'CASH' ? staffUserId : null),
-        collectedBy: data.staffCollectedBy || (data.method === 'CASH' || autoComplete ? staffUserId : null),
+        staffCollectedBy: data.staffCollectedBy || staffUserId,
+        collectedBy: data.staffCollectedBy || staffUserId,
         source: 'STAFF',
         shift: data.shift || 'DEFAULT',
         notes: data.notes || null,
@@ -313,7 +408,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 
     let createdInvoice = null;
 
-    if (data.paymentFor === 'MEMBERSHIP' && data.referenceEntityId) {
+    if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
       const subscription = await MemberSubscription.findByPk(data.referenceEntityId, { transaction: tx });
       if (subscription) {
         const plan = await MembershipPlan.findByPk(subscription.membershipPlanId, { transaction: tx });
@@ -333,25 +428,60 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
             tx
           );
         }
-        if (autoComplete) {
+        // Collection grants membership access immediately. Verification only
+        // changes the money lifecycle; it must not be the access gate.
+        if (autoComplete || createdPayment.collectedAt) {
           await _activateSubscription(tenantDb, data.referenceEntityId, tx);
         }
       }
     }
 
-    return { payment: createdPayment, invoice: createdInvoice };
+    return { payment: createdPayment, invoice: createdInvoice, reused: false, needsVerify: false };
   });
+  let result;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      result = await runTransaction();
+      break;
+    } catch (err) {
+      const lockTimeout = err?.parent?.code === 'ER_LOCK_WAIT_TIMEOUT'
+        || err?.original?.code === 'ER_LOCK_WAIT_TIMEOUT'
+        || err?.parent?.errno === 1205;
+      if (lockTimeout) {
+        const open = data.referenceEntityId
+          ? await Payment.findOne({
+            where: { referenceEntityId: data.referenceEntityId, paymentFor: 'MEMBERSHIP', status: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED] },
+            attributes: ['id'],
+            order: [['createdAt', 'ASC']],
+          })
+          : null;
+        if (open) {
+          const duplicate = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
+          duplicate.details = { paymentId: open.id };
+          throw duplicate;
+        }
+      }
+      const deadlock = err?.parent?.code === 'ER_LOCK_DEADLOCK' || err?.original?.code === 'ER_LOCK_DEADLOCK' || err?.message?.includes('Deadlock found');
+      if (!deadlock || attempt >= 4) throw err;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 25 + Math.floor(Math.random() * 25)));
+    }
+  }
+
+  if (result.reused && result.needsVerify) {
+    const verified = await verifyPayment(tenantDb, result.payment.id, staffUserId, data.notes);
+    return { payment: verified, invoice: result.invoice, reused: true };
+  }
 
   if (data.branchId) ledgerService.notifyLedgerUpdated(tenantDb.organizationId, data.branchId, businessDate);
 
-  if (waivedJoiningMinor > 0) {
+  if (!result.reused && waivedJoiningMinor > 0) {
     await require('./audit.service').record(
       { tenantDb, userId: staffUserId, roleKey: resolvedRole, branchId: data.branchId },
       {
         action: 'payments.waive_joining_fee',
         targetType: 'Payment',
-        targetId: payment.id,
-        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(payment.amount)) },
+        targetId: result.payment.id,
+        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(result.payment.amount)) },
       }
     );
   }
@@ -392,7 +522,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
-  return { payment, invoice };
+  return { payment: result.payment, invoice: result.invoice, ...(result.reused ? { reused: true } : {}) };
 };
 
 // ── GET /payments ──────────────────────────────────────────────────────────────
@@ -400,17 +530,23 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 // print markers and the pending-change blob have no screen, updatedAt is unused.
 const LIST_EXCLUDED_PAYMENT_COLUMNS = ['idempotencyKey', 'printedAt', 'printedBy', 'pendingChangeJson', 'expiresAt', 'updatedAt'];
 
-const legacyPaymentStatus = (status) => status === PaymentStatus.CANCELLED ? PaymentStatus.FAILED : status;
+const legacyPaymentStatus = (status) => {
+  if (status === PaymentStatus.CANCELLED) return PaymentStatus.FAILED;
+  if (status === PaymentStatus.STAFF_COLLECTED) return PaymentStatus.PENDING;
+  return status;
+};
 const paymentCapabilities = (payment, permissions = {}) => {
   const raw = payment.paymentStatus || payment.status;
-  const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment.createdByRole);
-  const pending = raw === PaymentStatus.PENDING && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
+  const collected = !!(raw === PaymentStatus.STAFF_COLLECTED || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt);
+  const pending = raw === PaymentStatus.PENDING && !collected;
+  const terminal = [PaymentStatus.COMPLETED, PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.REFUNDED, PaymentStatus.EXPIRED].includes(raw);
+  const subscriptionCancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(permissions.subscriptionStatus || '').toUpperCase());
   return {
     status: legacyPaymentStatus(raw),
     paymentStatus: raw,
-    canRecordCollection: pending && direct && permissions.record !== false,
-    canVerify: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(raw) && permissions.verify !== false,
-    canReject: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(raw) && permissions.reject !== false,
+    canRecordCollection: pending && !subscriptionCancelled && permissions.record !== false,
+    canVerify: collected && !terminal && permissions.verify !== false,
+    canReject: collected && !terminal && permissions.verify !== false,
   };
 };
 
@@ -454,18 +590,29 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const enrichedPayments = await enrichAuditDetails(tenantDb, rows);
 
-  return { payments: enrichedPayments.map((p) => ({ ...p, ...paymentCapabilities(p, permissions) })), pagination: buildPagination(count, page, limit) };
+  const subscriptions = tenantDb.models.MemberSubscription?.findAll ? await tenantDb.models.MemberSubscription.findAll({
+    where: { id: [...new Set(enrichedPayments.map((p) => p.referenceEntityId).filter(Boolean))] },
+    attributes: ['id', 'status'],
+    raw: true,
+  }) : [];
+  const subscriptionStatus = new Map(subscriptions.map((s) => [s.id, s.status]));
+  return { payments: enrichedPayments.map((p) => ({ ...p, ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) })), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
-const getPayment = async (tenantDb, paymentId) => {
+const getPayment = async (tenantDb, paymentId, permissions = {}) => {
   const { Payment } = tenantDb.models;
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enriched] = await enrichAuditDetails(tenantDb, [payment]);
-  return { ...enriched, ...paymentCapabilities(enriched) };
+  let subscriptionStatus;
+  if (enriched.referenceEntityId && tenantDb.models.MemberSubscription) {
+    const subscription = await tenantDb.models.MemberSubscription.findByPk(enriched.referenceEntityId, { attributes: ['status'] });
+    subscriptionStatus = subscription?.status;
+  }
+  return { ...enriched, ...paymentCapabilities(enriched, { ...permissions, subscriptionStatus }) };
 };
 
 // ── POST /payments/:id/verify ──────────────────────────────────────────────────
@@ -580,10 +727,15 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   const finalAmount = fromMinorUnits(finalAmountMinor);
+  const collectedAt = payment.collectedAt || new Date();
+  const collectedBy = payment.collectedBy || payment.staffCollectedBy || verifiedByUserId;
   const updatePayload = {
     status: PaymentStatus.COMPLETED,
     amount: finalAmount,
     paidAt: new Date(),
+    collectedAt,
+    collectedBy,
+    staffCollectedBy: payment.staffCollectedBy || (!payment.collectedBy ? verifiedByUserId : null),
     verifiedAt: new Date(),
     verifiedBy: verifiedByUserId,
     notes: notes || payment.notes,
@@ -877,6 +1029,10 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       businessDate,
       notes: notes || payment.notes,
     }, { fromCollectionTransition: true });
+    if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+      // Collection grants access; verification only changes the money state.
+      await _activateSubscription(tenantDb, payment.referenceEntityId);
+    }
     await require('./audit.service').record(
       { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: effectiveBranchId },
       {
@@ -1203,7 +1359,7 @@ const getInvoice = async (tenantDb, invoiceId, requestingUserId, isHost) => {
 };
 
 module.exports = {
-  recordPayment, listPayments, getPayment, verifyPayment, verifyOrRejectPayment,
+  recordPayment, listPayments, getPayment, paymentCapabilities, verifyPayment, verifyOrRejectPayment,
   uploadPaymentProof, collectionAction, markPaymentFailed,
   listInvoices, getInvoice,
   memberPaymentExpiresAt, isMemberPaymentExpiryEnabled, expireStalePendingPayments,

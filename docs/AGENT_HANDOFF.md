@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-04 (NEW-423 CI verification) |
-| Updated by | Codex (GPT-5), session NEW-423 |
-| Current prompt | **NEW-423 follow-up:** additive cancellation, payment-status compatibility, capability flags, member lookup/profile, ledger entries, and CI verification. Backend branch `feat/new-423-ledger-followups`. |
+| Last updated | 2026-12-05 (NEW-423 round 5) |
+| Updated by | Codex (GPT-5) |
+| Current prompt | **NEW-423 round 5:** real-route payment reuse, staff cash lifecycle, renewal period guard, shared PII permission resolution, and follow-up compatibility. Backend branch `fix/new-423-hotfix`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-423 follow-up contract and CI |
-| Step within issue | Latest commit `21ffd8f` preserves collected/verified money on cancellation, voids only uncollected requests, keeps legacy numeric `totals.total`, adds `totalBucket`/`paymentStatus`/capability fields, gates ledger PII, adds profile membershipStatus and compatibility regression. Focused tests pass; lint has 0 errors. Full shard 1 was run to completion but used a temporary container before the tenant test user was corrected and therefore had harness access failures plus one stale exact-key assertion. Shard 2 is in progress. No production/shared DB used. Next: complete clean shard runs, update contract/runbook/spec, push feature branch. |
+| Issue in progress | NEW-423-hotfix.13 |
+| Step within issue | Code changes are uncommitted. Focused tests previously passed on the private container, but the container/Docker Desktop is currently unavailable and the round-5 rerun is pending. Never apply a report repair or deploy migration 035 without approval. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
@@ -1113,3 +1113,6 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 202 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 migration-035 baseline probe | Added baseline probe for migration 035 (ENUM requires CANCELLED; VARCHAR legacy shape accepted); NEW-127 repair regression 13/13 passed | task complete | yes |
 | 194 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-420 app (members, requests tab, ledger, close day) | NEW-420 app; gyms_era `feat/new-420-app` and docs `docs/new-420-app` pushed, no PR | task complete | yes |
 | 197 | 2026-12-04 | Claude Code (Sonnet 5.5) | NEW-423 app (flags, collection method, ledger entries, member status) | App and docs pushed, no PR; server merge blockers reported | task complete | yes |
+| 203 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 hotfix from main `3c7f146` | Fixed status collision, caller-scoped capability semantics, ledger permissions/PII, duplicate pending payments, member status, and report CLI; updated A12.1/runbook/spec; focused 47/47; isolated MySQL run removed; branch not yet pushed | task complete; owner review/push remains | yes |
+| 204 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 items 7/8 completion | Added 044f6fc compatibility fixtures and real-route HTTP matrix (`a6f7603`); matrix 6/6, NEW-244 clean-main comparison 14/14, deliberate old-bug proof runs failed as expected; docs updated | task complete; push remains | yes |
+| 205 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 hotfix round 2 | Staff cash collection/ledger visibility, duplicate-payment lock, action permissions, recursive PII removal, legacy status mapping, report extensions, and real-route regression coverage committed as `ca9a6d5`; round 2 5/5, compatibility matrix 6/6, report 2/2, PAY-04 5/5, lint 0 errors; clean `044f6fc` front-desk case fails with `PENDING` | task complete; branch push pending | yes |

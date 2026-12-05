@@ -5,6 +5,7 @@ const { User, UserGymMembership, Tenant, SavedGym, GymListing, City, Area } = re
 const TenantDbManager = require('../database/TenantDbManager');
 const { createError } = require('../utils/response.utils');
 const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
+const { PaymentStatus } = require('../constants/payment-status');
 
 const _resolveBySubscriptionId = async (subscriptionId, userId) => {
   let index = await UserGymMembership.findOne({ where: { subscriptionId, userId } });
@@ -295,15 +296,28 @@ const submitPaymentRequest = async (userId, { subscriptionId, method, amount, no
     }
   }
 
-  // Check if there is already a PENDING payment for this subscription
+  // A member's first uncollected request is the payment row created during
+  // subscription creation. Reuse it and record the member's claim on that row;
+  // only a row already physically collected is a duplicate conflict.
   let payment = await Payment.findOne({
     where: {
       referenceEntityId: resolvedSubscriptionId,
       userId,
-      status: 'PENDING'
+      status: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED]
     },
     order: [['createdAt', 'DESC']],
   });
+
+  if (payment) {
+    const collected = Boolean(payment.collectedAt || payment.collectedBy || payment.staffCollectedBy || payment.status === PaymentStatus.STAFF_COLLECTED);
+    if (collected) {
+      const err = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
+      err.details = { paymentId: payment.id, collected: true };
+      throw err;
+    }
+    await payment.update({ method, notes: notes || payment.notes });
+    return payment;
+  }
 
   // FLOW-08: the server priced this payment when it was created. The member
   // only says how they paid; the `amount` a client sends is never stored.
@@ -312,16 +326,7 @@ const submitPaymentRequest = async (userId, { subscriptionId, method, amount, no
     console.warn(`[payments] payment request ${payment.id}: client amount ignored, server amount kept`);
   }
 
-  if (payment) {
-    // Update the existing pending payment instead of creating a duplicate
-    const businessDate = payment.businessDate || (await require('./ledger.service').stampBusinessDate({ models }, subscription.branchId));
-    await payment.update({
-      method,
-      branchId: subscription.branchId,
-      notes: notes || payment.notes,
-      businessDate,
-    });
-  } else {
+  {
     // Only a membership still waiting for its first payment (say the last
     // one was rejected) gets a new one, priced here like POST /subscriptions.
     if (subscription.status !== 'PENDING') {

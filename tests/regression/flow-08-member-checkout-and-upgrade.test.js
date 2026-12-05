@@ -161,8 +161,9 @@ describe('FLOW-08: member checkout and upgrade wait for verified money', () => {
     const res = await callAs(m.token).post('/me/payment-request', {
       subscriptionId: subscription.id, method: 'BANK_TRANSFER', amount: 1.0,
     });
-    expect(res.status).toBe(201);
-    expect(String(res.body.data.payment.amount)).toBe('1000.05');
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('pending_payment_exists');
+    expect(res.body.error.details.paymentId).toBe(payment.id);
     const stored = await ctx.tenant1Db.models.Payment.findByPk(payment.id);
     expect(String(stored.amount)).toBe('1000.05');
   });

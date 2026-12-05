@@ -1,9 +1,9 @@
-const { Op } = require('sequelize');
 const paymentService = require('../services/payment.service');
 const accessService = require('../services/access.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 
-const { hasBranchAccess, hasDirectBranchAccess } = require('../utils/branchAccess.utils');
+const { hasBranchAccess } = require('../utils/branchAccess.utils');
+const { stripPrivateContactFields } = require('../utils/pii.utils');
 
 // ── POST /payments ─────────────────────────────────────────────────────────────
 const recordPayment = async (req, res, next) => {
@@ -25,7 +25,7 @@ const recordPayment = async (req, res, next) => {
     if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
-    const isDirect = await hasDirectBranchAccess(req, branchId, 'payments.record');
+    const canVerify = await hasBranchAccess(req, branchId, 'payments.verify');
 
     // The resolved branchId (subscription fallback included) must actually reach
     // the service — req.body.branchId alone is what was missing before, which
@@ -42,8 +42,8 @@ const recordPayment = async (req, res, next) => {
       req.tenantDb,
       req.user.id,
       req.user.role,
-      { ...req.body, branchId, idempotencyKey },
-      isDirect
+      { ...req.body, branchId, idempotencyKey, canVerify, referenceEntityId: req.resolvedMembershipId || req.body.referenceEntityId },
+      canVerify
     );
     return sendSuccess(res, result, 'Payment recorded', 201);
   } catch (err) {
@@ -54,13 +54,17 @@ const recordPayment = async (req, res, next) => {
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
 const getPaymentById = async (req, res, next) => {
   try {
-    const payment = await paymentService.getPayment(req.tenantDb, req.params.id);
-    if (!(await hasBranchAccess(req, payment.branchId, 'payments.view'))) {
+    const existing = await req.tenantDb.models.Payment.findByPk(req.params.id, { attributes: ['branchId'] });
+    if (!existing) throw createError('Payment not found', 404);
+    if (!(await hasBranchAccess(req, existing.branchId, 'payments.view'))) {
       throw createError('Payment not found', 404);
     }
-    const canRecord = !!req.grants?.has?.('payments.record');
-    const canVerify = !!req.grants?.has?.('payments.verify');
-    return sendSuccess(res, { payment: { ...payment, canRecordCollection: payment.canRecordCollection && canRecord, canVerify: payment.canVerify && canVerify, canReject: payment.canReject && canRecord } }, 'Payment retrieved');
+    const payment = await paymentService.getPayment(req.tenantDb, req.params.id, {
+      record: await hasBranchAccess(req, existing.branchId, 'payments.record'),
+      verify: await hasBranchAccess(req, existing.branchId, 'payments.verify'),
+    });
+    const pii = await hasBranchAccess(req, existing.branchId, 'members.pii.view');
+    return sendSuccess(res, { payment: pii ? payment : stripPrivateContactFields(payment) }, 'Payment retrieved');
   } catch (err) {
     next(err);
   }
@@ -92,13 +96,13 @@ const listPayments = async (req, res, next) => {
       limit,
       offset,
       permissions: {
-        record: !!req.grants?.has?.('payments.record'),
-        verify: !!req.grants?.has?.('payments.verify'),
-        reject: !!req.grants?.has?.('payments.record'),
+        record: branchId ? await hasBranchAccess(req, branchId, 'payments.record') : true,
+        verify: branchId ? await hasBranchAccess(req, branchId, 'payments.verify') : true,
       },
     });
 
-    return sendSuccess(res, { payments: result.payments }, 'OK', 200, result.pagination);
+    const pii = branchId ? await hasBranchAccess(req, branchId, 'members.pii.view') : true;
+    return sendSuccess(res, { payments: pii ? result.payments : stripPrivateContactFields(result.payments) }, 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
@@ -143,7 +147,7 @@ const verifyPayment = async (req, res, next) => {
 };
 
 // action → the permission it needs, resolved on the payment's own branch.
-const ACTION_PERMISSION = { collect: 'payments.record', verify: 'payments.verify', reject: 'payments.record' };
+const ACTION_PERMISSION = { collect: 'payments.record', verify: 'payments.verify', reject: 'payments.verify' };
 
 // ── POST /payments/:id/action — collect / verify / reject ─────────────────────
 const verifyOrReject = async (req, res, next) => {
@@ -158,14 +162,10 @@ const verifyOrReject = async (req, res, next) => {
       throw createError('startDate is only accepted for the verify action', 422, 'start_date_not_allowed');
     }
 
-    // 'reject' is allowed by whoever could have recorded OR verified the payment.
-    const allowed = req.body.action === 'reject'
-      ? (await hasBranchAccess(req, existing.branchId, 'payments.record'))
-        || (await hasBranchAccess(req, existing.branchId, 'payments.verify'))
-      : await hasBranchAccess(req, existing.branchId, permissionKey);
+    const allowed = await hasBranchAccess(req, existing.branchId, permissionKey);
 
     if (!allowed) {
-      throw createError('Payment not found', 404);
+      throw createError('You do not have permission to perform this payment action', 403, 'permission_denied');
     }
     if (req.body.action === 'verify') await assertMayVerifyMembership(req, existing);
     if (req.body.action === 'verify' && req.body.waiveJoiningFee === true
@@ -328,7 +328,11 @@ const listInvoices = async (req, res, next) => {
       offset,
     });
 
-    return sendSuccess(res, { invoices: result.invoices }, 'OK', 200, result.pagination);
+    const pii = branchId
+      ? await hasBranchAccess(req, branchId, 'members.pii.view')
+      : Boolean(req.user?.role === 'GYM_HOST' || req.grants?.isOwner || req.grants?.has?.('members.pii.view'));
+    const data = { invoices: result.invoices };
+    return sendSuccess(res, pii ? data : stripPrivateContactFields(data), 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
@@ -349,7 +353,8 @@ const getInvoice = async (req, res, next) => {
       req.user.id,
       isHost
     );
-    return sendSuccess(res, { invoice });
+    const pii = existing?.branchId ? await hasBranchAccess(req, existing.branchId, 'members.pii.view') : false;
+    return sendSuccess(res, pii ? { invoice } : stripPrivateContactFields({ invoice }));
   } catch (err) {
     next(err);
   }

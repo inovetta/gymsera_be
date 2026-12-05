@@ -141,7 +141,6 @@ describe('SEC-16: source guard', () => {
 
   // Raw SQL strings that interpolate a value. Each is reviewed: the value is a constant, or validated first.
   const REVIEWED_INTERPOLATION = [
-    { file: 'src/services/ledger.service.js', fragment: 'COLLECTED_STATUSES.join', reason: 'status constants from the code, no request data' },
     { file: 'src/services/ledger.service.js', fragment: 'PaymentStatus.COMPLETED', reason: 'a constant' },
     { file: 'src/services/orphan-database.service.js', fragment: '${dbName}', reason: 'dbName must match /^gymsera_[A-Za-z0-9_]+$/ (SAFE_NAME) before any query; CLI tool, not a route' },
     { file: 'src/services/orphan-database.service.js', fragment: '${table}', reason: 'table comes from the MONEY_TABLES constant' },

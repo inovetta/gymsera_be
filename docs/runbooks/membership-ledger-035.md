@@ -1,5 +1,9 @@
 # Ledger follow-ups migration 035 (NEW-423)
 
+The hotfix does not backfill payments or invoices. Use the existing read-only
+report commands before proposing any repair; do not run a repair without the
+owner's explicit approval.
+
 Migration 035 is additive and idempotent. It adds the `CANCELLED` payment status where needed, ensures `verified_by` and `verified_at` exist, and attributes existing `COMPLETED` payments to a known creator only when verifier data is missing. It never rewrites a closed ledger day and does not alter ledger totals.
 
 Production order (PowerShell, from the deployed API directory; use only the C: drive and `C:\gymsera-secure\dump.cnf`):
@@ -21,8 +25,8 @@ foreach ($db in $dbs) {
 git fetch origin
 git pull --ff-only origin main
 
-# 3. Read-only report, using the plain positional organization code.
-node scripts\report-verified-by-backfill.js ORGANIZATION_CODE
+# 3. Read-only report. Both forms are supported; use the explicit form in automation.
+node scripts\report-verified-by-backfill.js --organization-code ORGANIZATION_CODE
 
 # 4. Preview and apply tenant migration 035.
 node src\scripts\run-tenant-migrations.js --dry-run
@@ -34,14 +38,14 @@ node src\scripts\run-tenant-migrations.js
 # 6. Health check.
 Invoke-RestMethod -Uri "https://api.gymsera.com/api/v1/health/tenant-schema" | ConvertTo-Json -Depth 4
 
-# 7. Read-only audit, again using the plain positional organization code.
+# 7. Read-only audit (this script intentionally keeps the plain positional form).
 node scripts\audit-membership-ledger.js ORGANIZATION_CODE
 ```
 
 Before applying it, take the normal platform and tenant backups and run the read-only report for every organization:
 
 ```powershell
-node scripts/report-verified-by-backfill.js ORGANIZATION_CODE
+node scripts/report-verified-by-backfill.js --organization-code ORGANIZATION_CODE
 node src\scripts\run-tenant-migrations.js --dry-run
 ```
 
@@ -50,7 +54,11 @@ Review the reported eligible counts. Apply only after the owner approves the bac
 ```powershell
 node src\scripts\run-tenant-migrations.js
 node src\scripts\run-tenant-migrations.js --check
-node scripts/report-verified-by-backfill.js ORGANIZATION_CODE
+node scripts/report-verified-by-backfill.js --organization-code ORGANIZATION_CODE
 ```
 
 The report is read-only; it does not apply the backfill. Do not run it against production or a shared database without the approved release procedure. NEW-421 waiver work must use migration 036.
+
+The report output also contains `pendingCollected` (the IDs and count of `PENDING` payments that already have `collected_at`) and `closedDaysExcludingPendingCollected` (closed ledger-day IDs, branch/date, payment IDs, and count where those payments were excluded). This is a read-only audit. If either count is non-zero, propose a reviewed repair to normalize each affected payment to `STAFF_COLLECTED`, reconcile the corresponding ledger day, and reopen/reclose only through the owner-approved ledger process; do not change data until the owner says “go”.
+
+The report command accepts either `node scripts/report-verified-by-backfill.js ORGANIZATION_CODE` or the explicit `--organization-code ORGANIZATION_CODE` form. Do not run the proposed repair until the owner says “go”.

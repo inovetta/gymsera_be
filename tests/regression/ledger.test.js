@@ -233,11 +233,11 @@ describe('getDayLedger — expected / collected / verified / variance', () => {
   it('computes totals correctly from a mix of payment statuses', async () => {
     const payments = [
       { id: 'p1', amount: '1000.00', method: 'CASH', status: 'COMPLETED', staffCollectedBy: 'staff-1', createdBy: 'staff-1' },
-      { id: 'p2', amount: '2000.00', method: 'CASH', status: 'STAFF_COLLECTED', staffCollectedBy: 'staff-2', createdBy: 'staff-2' },
+      { id: 'p2', amount: '2000.00', method: 'CASH', status: 'STAFF_COLLECTED', staffCollectedBy: 'staff-2', collectedAt: new Date(), createdBy: 'staff-2' },
       { id: 'p3', amount: '500.00', method: 'BANK_TRANSFER', status: 'PENDING', staffCollectedBy: null, createdBy: 'staff-1' },
     ];
     const Payment = { findAll: jest.fn().mockImplementation(({ where }) => Promise.resolve(
-      payments.filter((p) => !where?.status?.[require('sequelize').Op.in] || where.status[require('sequelize').Op.in].includes(p.status))
+      payments.filter((p) => p.status === 'COMPLETED' || (p.status !== 'FAILED' && p.status !== 'CANCELLED' && p.status !== 'REFUNDED' && p.status !== 'EXPIRED' && p.collectedAt != null))
     )) };
     const LedgerDay = {
       findOne: jest.fn().mockResolvedValue({ id: 'day-1', branchId: 'branch-1', businessDate: '2026-09-15', status: 'OPEN' }),

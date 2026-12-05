@@ -20,6 +20,8 @@ const { hasBranchAccess } = require('../utils/branchAccess.utils');
 const { computeBusinessDate } = require('../services/ledger.service');
 const { activatedWhere } = require('../services/membership-eligibility.service');
 const { businessDayRange, startOfBusinessDay, monthStartOf, addDays } = require('../utils/business-date.utils');
+const { membershipDisplayStatus } = require('../utils/membership-status.utils');
+const { stripPrivateContactFields } = require('../utils/pii.utils');
 
 /**
  * Check-ins per day for the 7 business days ending at `todayStr`, days cut at the branch's local midnight
@@ -1054,7 +1056,6 @@ const getBranchDashboard = async (req, res, next) => {
     if (!branch) {
       throw createError('Branch not found or has been deleted', 404);
     }
-
     // GLB-01: the branch's own day and month.
     const todayStr = computeBusinessDate(new Date(), branch.timezone);
     const { start: startOfDay, end: endOfDay } = businessDayRange(todayStr, branch.timezone);
@@ -1181,6 +1182,7 @@ const getBranchMembers = async (req, res, next) => {
       throw createError('Branch not found or has been deleted', 404);
     }
 
+    const membershipToday = computeBusinessDate(new Date(), branch.timezone);
     const subWhere = { branchId, ...activatedWhere() };
     if (status) {
       subWhere.status = status;
@@ -1239,13 +1241,15 @@ const getBranchMembers = async (req, res, next) => {
           status: sub.status === 'ACTIVE' ? 'ACTIVE' : (sub.status || u.status),
           planName: sub.plan ? sub.plan.name : null, // NEW-187: never an invented plan
           endDate: sub.endDate,
-          subscriptionStatus: sub.status
+          subscriptionStatus: sub.status,
+          membershipStatus: membershipDisplayStatus(sub, membershipToday),
         });
       }
     }
 
+    const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
     return sendSuccess(res, {
-      users: usersList,
+      users: pii ? usersList : stripPrivateContactFields(usersList),
       pagination: buildPagination(count, page, limit)
     });
   } catch (err) {
@@ -1532,7 +1536,8 @@ const lookupBranchMember = async (req, res, next) => {
       }));
 
     if (subscription) {
-      return sendSuccess(res, {
+      const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
+      const response = {
         exists: true,
         user: {
           id: user.id,
@@ -1541,13 +1546,16 @@ const lookupBranchMember = async (req, res, next) => {
           phone: user.phone || null,
           profileImageUrl: user.profileImageUrl || null,
           status: subscription.status,
+          membershipStatus: membershipDisplayStatus(subscription, today),
         },
         subscriptions,
-      });
+      };
+      return sendSuccess(res, pii ? response : stripPrivateContactFields(response), 'OK');
     }
 
     // Exist globally, but not subscribed in this branch
-    return sendSuccess(res, {
+    const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
+    return sendSuccess(res, pii ? {
       exists: false,
       user: {
         id: user.id,
@@ -1557,7 +1565,7 @@ const lookupBranchMember = async (req, res, next) => {
         profileImageUrl: user.profileImageUrl || null,
       },
       subscriptions,
-    });
+    } : stripPrivateContactFields({ exists: false, user: { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl }, subscriptions }));
   } catch (err) {
     next(err);
   }
@@ -1566,6 +1574,9 @@ const lookupBranchMember = async (req, res, next) => {
 const createBranchMember = async (req, res, next) => {
   try {
     const { branchId } = req.params;
+    if (!(await hasBranchAccess(req, branchId, 'members.create.direct'))) {
+      throw createError('Direct member creation permission is required; submit an action request instead', 403, 'permission_denied');
+    }
     if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
@@ -1574,9 +1585,13 @@ const createBranchMember = async (req, res, next) => {
       req.tenantDb,
       req.user.organizationId,
       { ...req.body, branchId },
-      { ...req.user, canVerify }
+      { ...req.user, canVerify },
+      req.body.paymentCollected === true || req.body.collected === true || req.body.payment?.collected === true
+        ? { collectedBy: req.user.id, collectedAt: new Date(), collectionMethod: req.body.collectionMethod || req.body.paymentMethod || 'CASH' }
+        : null
     );
-    return sendSuccess(res, result, 'Member enrolled successfully', 201);
+    const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
+    return sendSuccess(res, pii ? result : stripPrivateContactFields(result), 'Member enrolled successfully', 201);
   } catch (err) {
     next(err);
   }

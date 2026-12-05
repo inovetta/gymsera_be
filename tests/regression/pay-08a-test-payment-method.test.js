@@ -171,7 +171,7 @@ describe('PAY-08a: Method TEST impossible in production (spec §12.13, §13)', (
   });
 
   describe('Service: payment.service.js recordPayment with method TEST', () => {
-    test('ignores TEST method auto-completion in production', async () => {
+    test('rejects TEST method in production', async () => {
       process.env.NODE_ENV = 'production';
 
       const paymentData = {
@@ -185,19 +185,13 @@ describe('PAY-08a: Method TEST impossible in production (spec §12.13, §13)', (
       };
 
       // Calling with isDirect = false
-      const result = await paymentService.recordPayment(
+      await expect(paymentService.recordPayment(
         tenant1,
         personas.frontDesk.user.id,
         'FRONT_DESK',
         paymentData,
         false
-      );
-
-      // In production, method TEST must be ignored:
-      // It must NOT auto-complete to COMPLETED, and gatewayName must not be TEST_GATEWAY
-      expect(result.payment.status).toBe('PENDING');
-      expect(result.payment.gatewayName).toBeNull();
-      expect(result.payment.paidAt).toBeNull();
+      )).rejects.toMatchObject({ statusCode: 403, code: 'test_payment_forbidden' });
     });
 
     test('auto-completes TEST method in test environment', async () => {

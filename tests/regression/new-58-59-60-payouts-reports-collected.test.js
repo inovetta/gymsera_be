@@ -213,7 +213,8 @@ describe('NEW-58: GET /payments list accepts status=STAFF_COLLECTED', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.payments.length).toBeGreaterThan(0);
     for (const p of res.body.data.payments) {
-      expect(p.status).toBe('STAFF_COLLECTED');
+      expect(p.status).toBe('PENDING');
+      expect(p.paymentStatus).toBe('STAFF_COLLECTED');
     }
   });
 
@@ -222,7 +223,8 @@ describe('NEW-58: GET /payments list accepts status=STAFF_COLLECTED', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.payments.length).toBeGreaterThan(0);
     for (const p of res.body.data.payments) {
-      expect(p.status).toBe('STAFF_COLLECTED');
+      expect(p.status).toBe('PENDING');
+      expect(p.paymentStatus).toBe('STAFF_COLLECTED');
     }
   });
 

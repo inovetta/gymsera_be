@@ -148,7 +148,7 @@ describe('PAY-01: Payment Idempotency and Atomic Transactionality (spec ยง6.3, ย
     expect(finalCount).toBe(initialCount);
   });
 
-  test('Caller without branch permission gets 403 Forbidden without requiring idempotency key', async () => {
+  test('Missing idempotency key is rejected before body or permission resolution', async () => {
     // Cleaner has no branch payment record permission
     const res = await asPersona('cleaner')
       .post('/payments', {
@@ -158,6 +158,7 @@ describe('PAY-01: Payment Idempotency and Atomic Transactionality (spec ยง6.3, ย
         method: 'CASH',
       });
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('idempotency_key_required');
   });
 });
