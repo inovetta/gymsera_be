@@ -5217,6 +5217,26 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `tests/components/new-423-ledger-followups.test.tsx`, `approvals-page.test.tsx`, `payments-money.test.tsx`.
 - **Result:** vitest 941 / 941, tsc, lint (2 earlier warnings), build; Playwright 55 / 56, the one device test green on rerun. **Do not deploy with server `5ff1dbc` / `485b65b`:** the two blockers the app found (see its NEW-423b note) reproduce in the CMS. Also open: `canRecordCollection` is false for a staff-recorded pending payment although `collect` succeeds; flags ignore a cancelled membership with an old uncollected payment (all three true); nested `user` / `creator` in `/ledger/entries` carry contacts without `members.pii.view`. The browser scenario table passed only with a throwaway local patch for the two blockers, except the old cancelled-uncollected row.
 
+### NEW-423b CMS retest on server `ffb2df8` (2026-12-06)
+
+Server unpatched, local MySQL, fake data, real role users in the browser.
+
+| Issue | Root cause | Pattern reused | Fix | Regression test | Result |
+|---|---|---|---|---|---|
+| Add Member by a Branch Admin (no `payments.verify`) recorded Verified money | CMS `gym/members/page.tsx` sent no `paymentMethod` (the app does); server `gym.service.js#enrollMember` `verifiesPayment` ignores `canVerify` when nothing is collected | `holdsAtBranch`, `COLLECTION_METHODS` | `lib/members/enroll-collection.ts` | `new-423b-cms-hotfix.test.tsx` | DONE (CMS `f78af46`); server still accepts it |
+| Manager and Front Desk saw no member contacts | server strips them from `GET /organizations/me/members` without `branchId`; CMS sent none | invoices page's branch rule | name the branch when the person works at one | same file | DONE (CMS); server open |
+| Collect and verify in two steps; no "already collected" question; member Payments tab `400`; ids and Phone column without contacts; raw dates | CMS screens | `paymentsApi.paymentAction`, `approvals/:id/collect`, `formatDate` | same commit | same file | DONE |
+
+Result: vitest 962 / 962, `tsc`, lint 0 errors, Playwright 56 / 56 (`ledger.spec.ts` 20 / 20 over five
+repeats), clean build. **Do not release on `ffb2df8`.** Open server defects, with exact requests in
+gymsera_cms `docs/changes/NEW-423b.md`: (1) `POST /payments` keeps an old, closed business date;
+(2) it leaves a lapsed member `EXPIRED`; (3) it takes a second payment for a paid period after a
+freeze (`payment.service.js` compares with `subscription.updatedAt`); (4) `500` under simultaneous
+requests with no open payment; (5) `members.create` records Verified money for a caller without
+`payments.verify`; (6) an approved request cannot be "not collected"; (7) rejected money leaves the
+membership `ACTIVE`; (8) member list contacts without `branchId`; (9) a rejected request stays
+`PENDING`; (10) lapsed members are missing from the host lookup.
+
 ### NEW-423 hotfix retest, CMS (2026-12-04)
 
 Server `fix/new-423-hotfix` `7a282f5`, then `ca51270`, unpatched, local MySQL, fake data. The two
