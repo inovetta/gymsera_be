@@ -71,9 +71,9 @@ describe('POST /payments/:id/verify — permission-aware, not role-string-only',
 
     await paymentsController.verifyPayment(req, res, next);
 
-    // SEC-01 (4de6020): a payment the caller has no branch grant for answers a
-    // scoped 404, not 403, so its existence is not revealed.
-    expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 404 }));
+    // NEW-423 round 8: the payment verify endpoint has an explicit permission
+    // contract; a known payment denied to front desk is a 403.
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 403, code: 'permission_denied' }));
     expect(paymentService.verifyPayment).not.toHaveBeenCalled();
   });
 
