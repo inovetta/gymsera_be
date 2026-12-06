@@ -1,6 +1,6 @@
 /**
- * NEW-56: GET /host/branches/:branchId/members/lookup also returns the member's ACTIVE,
- * check-in-valid subscriptions at that branch, so a team member with checkins.manual.create
+ * NEW-56: GET /host/branches/:branchId/members/lookup returns the member's eligible
+ * subscriptions at that branch, including expired rows needed by renewal/payment clients.
  * but not subscriptions.view (403 on GET /subscriptions/staff) can still pick a subscription id.
  *
  * Validity is the one POST /attendance/manual uses (attendance.service _validateSubscription):
@@ -10,8 +10,8 @@
  *  2. Manager of 1: own branch works (positive control), another branch is 403.
  *  3. Front Desk (members.view, subscriptions.view DENIED) gets the ids; /subscriptions/staff stays 403.
  *  4. Owner works. Member with no subscription gets []. Unknown email gets exists:false and [].
- *  5. Expired, zero-visit, frozen and other-branch subscriptions are left out.
- *  6. Each item carries only id, planName, endDate, remainingVisits.
+ *  5. Expired, zero-visit and frozen subscriptions remain visible; other-branch rows are left out.
+ *  6. Each item carries id, status, plan, dates, and the legacy summary fields.
  *  7. An id from the lookup is accepted by POST /attendance/manual.
  */
 const request = require('supertest');
@@ -150,11 +150,11 @@ describe('NEW-56 member lookup returns check-in subscriptions', () => {
     }
   });
 
-  test('only subscriptions POST /attendance/manual would accept are returned, at this branch only', async () => {
+  test('all eligible subscriptions are returned at this branch only', async () => {
     const res = await lookup(managerOne.token, 'a', 'mixed@new56.test');
     expect(res.status).toBe(200);
     const ids = res.body.data.subscriptions.map((s) => s.id).sort();
-    expect(ids).toEqual([mixed.valid.id, mixed.unlimited.id].sort());
+    expect(ids).toEqual([mixed.valid.id, mixed.unlimited.id, mixed.expired.id, mixed.noVisits.id, mixed.frozen.id].sort());
 
     const byId = Object.fromEntries(res.body.data.subscriptions.map((s) => [s.id, s]));
     expect(byId[mixed.valid.id].remainingVisits).toBe(3);
@@ -162,10 +162,10 @@ describe('NEW-56 member lookup returns check-in subscriptions', () => {
     expect(byId[mixed.valid.id].endDate).toBe(day(20));
   });
 
-  test('items carry only id, planName, endDate, remainingVisits (nothing financial)', async () => {
+  test('items carry subscription identity, status, plan and dates (nothing financial)', async () => {
     const res = await lookup(managerOne.token, 'a', 'mixed@new56.test');
     for (const item of res.body.data.subscriptions) {
-      expect(Object.keys(item).sort()).toEqual(['endDate', 'id', 'planName', 'remainingVisits']);
+      expect(Object.keys(item).sort()).toEqual(['endDate', 'id', 'plan', 'planName', 'remainingVisits', 'startDate', 'status']);
     }
   });
 
