@@ -293,7 +293,10 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   // stamp is supplied; staff HTTP collection still supplies collectedAt.
   // Staff collection happens now; an old client-supplied paidAt must not move
   // today's cash into a historical or closed business day.
-  const collectedAt = data.collectedAt || new Date();
+  // HTTP staff collection always supplies/uses the current collection time.
+  // Preserve the legacy service contract for callers that explicitly pass
+  // paidAt without collectedAt (the old integration/import path).
+  const collectedAt = data.collectedAt || (isDirect && data.paidAt) || new Date();
   const collectionTime = ledgerService.getPaymentCollectionTime({
     method: data.method,
     collectedAt,

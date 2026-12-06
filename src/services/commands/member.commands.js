@@ -114,7 +114,10 @@ register({
         // Approval is only authorization to create the member. It must never
         // turn an uncollected request, or staff-collected cash, into verified
         // money; verification is a separate payments.verify action.
-        role: ctx.approvalId ? 'STAFF' : (canVerify ? 'GYM_HOST' : 'STAFF'),
+        // Keep the legacy enrollment attribution shape for callers.  The
+        // explicit canVerify flag, not the role label, controls whether the
+        // payment may be verified.
+        role: 'GYM_HOST',
         id: ctx.userId,
         canVerify: ctx.approvalId ? false : canVerify,
       },
