@@ -2,7 +2,7 @@ const gymService = require('../services/gym.service');
 const areaRequests = require('../services/area-requests.service');
 const { sendSuccess, createError, parsePagination } = require('../utils/response.utils');
 const storageService = require('../services/storage.service');
-const { hasBranchAccess, branchIdsWithAnyGrant, branchIdsWithPermission, hasAllBranches } = require('../utils/branchAccess.utils');
+const { hasBranchAccess, branchIdsWithAnyGrant, branchIdsWithPermission, hasAllBranches, canViewMemberPii } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
 
 // NEW-45 / NEW-231: bank details are shown to, and changed by, only someone who may manage them
@@ -338,9 +338,7 @@ const listMembers = async (req, res, next) => {
       limit,
       offset,
     });
-    const pii = branchId
-      ? await hasBranchAccess(req, branchId, 'members.pii.view')
-      : Boolean(req.user?.role === 'GYM_HOST' || req.grants?.isOwner || req.grants?.has?.('members.pii.view'));
+    const pii = await canViewMemberPii(req, branchId);
     return sendSuccess(res, { members: pii ? result.members : stripPrivateContactFields(result.members) }, 'OK', 200, result.pagination);
   } catch (err) {
     next(err);

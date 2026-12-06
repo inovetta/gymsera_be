@@ -926,7 +926,8 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
       return visible ? user : { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl };
     })(),
     latestPayment: withFlags(paymentMap[s.id], s.status, s.branchId),
-    requestStatus: String(s.status || 'PENDING').toUpperCase(),
+    requestStatus: paymentMap[s.id]?.status === 'FAILED' ? 'REJECTED' : String(s.status || 'PENDING').toUpperCase(),
+    paymentRejected: paymentMap[s.id]?.status === 'FAILED',
     paymentStatus: paymentMap[s.id] ? (paymentMap[s.id].status || null) : null,
     ...flagsOnly(paymentMap[s.id], s.status, s.branchId),
   }));
@@ -995,7 +996,7 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     ? { ...enrichedInvoice, paymentStatus: paymentsWithFlags[0]?.paymentStatus || paymentsWithFlags[0]?.status || null }
     : null;
   return {
-    requestStatus: String(sub.status || 'PENDING').toUpperCase(),
+    requestStatus: paymentsWithFlags[0]?.status === 'FAILED' ? 'REJECTED' : String(sub.status || 'PENDING').toUpperCase(),
     subscription: {
       ...enrichedSub,
       requestStatus: String(sub.status || 'PENDING').toUpperCase(),
@@ -1005,6 +1006,7 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
           : { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl })
         : null,
       ...subscriptionFlags,
+      paymentRejected: paymentsWithFlags[0]?.status === 'FAILED',
     },
     payments: paymentsWithFlags,
     invoice: invoiceWithPaymentStatus,

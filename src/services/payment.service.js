@@ -275,7 +275,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     if (!subscription) return null;
     return Payment.findOne({
       where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP', status: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED] },
-      attributes: ['id', 'status', 'amount', 'method', 'collectedAt', 'collectedBy', 'staffCollectedBy', 'branchId', 'businessDate', 'notes'],
+      attributes: ['id', 'status', 'amount', 'method', 'collectedAt', 'collectedBy', 'staffCollectedBy', 'branchId', 'businessDate', 'notes', 'pendingChangeJson', 'referenceEntityId'],
       order: [['createdAt', 'ASC']],
       transaction,
       ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}),
@@ -291,7 +291,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   // For legacy direct callers, paidAt was the collection timestamp for a cash
   // payment. Preserve that business-date behavior when no explicit collection
   // stamp is supplied; staff HTTP collection still supplies collectedAt.
-  const collectedAt = data.collectedAt || data.paidAt || new Date();
+  // Staff collection happens now; an old client-supplied paidAt must not move
+  // today's cash into a historical or closed business day.
+  const collectedAt = data.collectedAt || new Date();
   const collectionTime = ledgerService.getPaymentCollectionTime({
     method: data.method,
     collectedAt,
@@ -362,7 +364,6 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
           // A host renewal updates the subscription row before the new
           // period's payment is recorded.  Completed money from an earlier
           // period must not block that new period.
-          createdAt: { [Op.gte]: lockedSubscription.updatedAt },
         },
         attributes: ['id'],
         order: [['createdAt', 'DESC']],
@@ -462,14 +463,29 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         }
       }
       const deadlock = err?.parent?.code === 'ER_LOCK_DEADLOCK' || err?.original?.code === 'ER_LOCK_DEADLOCK' || err?.message?.includes('Deadlock found');
-      if (!deadlock || attempt >= 4) throw err;
+      if ((!deadlock && !lockTimeout) || attempt >= 10) throw err;
       await new Promise((resolve) => setTimeout(resolve, attempt * 25 + Math.floor(Math.random() * 25)));
     }
   }
 
   if (result.reused && result.needsVerify) {
+    const change = require('./subscription.service').parsePendingChange(result.payment);
+    if (change?.type === 'RENEW') {
+      await require('./subscription.service').applyRenewal(tenantDb.models, result.payment.referenceEntityId, change.planId);
+      await result.payment.update({ pendingChangeJson: null });
+    }
     const verified = await verifyPayment(tenantDb, result.payment.id, staffUserId, data.notes);
     return { payment: verified, invoice: result.invoice, reused: true };
+  }
+
+  // Collection activates a renewal immediately. Clear the one-shot marker so
+  // a later verification cannot extend the same period a second time.
+  if (result.payment?.collectedAt) {
+    const change = require('./subscription.service').parsePendingChange(result.payment);
+    if (change?.type === 'RENEW') {
+      await require('./subscription.service').applyRenewal(tenantDb.models, result.payment.referenceEntityId, change.planId);
+      await result.payment.update({ pendingChangeJson: null });
+    }
   }
 
   if (data.branchId) ledgerService.notifyLedgerUpdated(tenantDb.organizationId, data.branchId, businessDate);
@@ -827,6 +843,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         await subscriptionService.applyUpgrade(tenantDb.models, payment.referenceEntityId, change.planId);
       } else if (change && change.type === 'RENEW') {
         await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change.planId);
+        await payment.update({ pendingChangeJson: null });
       }
     }
   }
@@ -1139,6 +1156,32 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
           deepLink: '/host/subscriptions',
           metadataJson: { subscriptionId: payment.referenceEntityId },
         });
+      }
+
+      if (tenant && payment.branchId && tenantDb.models.RoleAssignment) {
+        const { RoleAssignment, RoleAssignmentBranch } = tenantDb.models;
+        const assignments = await RoleAssignment.findAll({
+          where: { status: 'ACTIVE', roleKey: ['ORG_ADMIN', 'BRANCH_MANAGER'] },
+          include: RoleAssignmentBranch ? [{ model: RoleAssignmentBranch, as: 'branchLinks', required: false }] : [],
+        });
+        const recipientIds = assignments
+          .filter((assignment) => assignment.userId && (
+            assignment.scopeType === 'ORG'
+            || (assignment.branchLinks || []).some((link) => link.branchId === payment.branchId)
+          ))
+          .map((assignment) => assignment.userId)
+          .filter((id, index, all) => all.indexOf(id) === index && id !== tenant.ownerUserId);
+        for (const userId of recipientIds) {
+          await notificationsService.createNotification({
+            userId,
+            role: 'staff',
+            type: 'payment_update',
+            title: 'Payment Verification Rejected',
+            message: `Payment of PKR ${payment.amount} was rejected. Reason: ${effectiveRejectedReason}`,
+            deepLink: '/host/subscriptions',
+            metadataJson: { subscriptionId: payment.referenceEntityId },
+          });
+        }
       }
 
       // 3. Recipient: Staff (if this payment was recorded by staff)

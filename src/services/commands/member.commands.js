@@ -94,11 +94,7 @@ register({
     // this path, is the approver).
     const requestCollected = payload.paymentCollected === true
       || payload.collected === true
-      || payload.payment?.collected === true
-      // A direct members.create request carries the cash method rather than
-      // the approval-flow `paymentCollected` marker.  It is still collection,
-      // never verification, unless the actor has payments.verify.
-      || String(payload.paymentMethod || '').toUpperCase() === 'CASH';
+      || payload.payment?.collected === true;
     const collection = ctx.collectedBy
       ? { collectedBy: ctx.collectedBy, collectedAt: ctx.collectedAt, collectionMethod: ctx.collectionMethod }
       : requestCollected
@@ -109,11 +105,19 @@ register({
         }
         : null;
 
+    const canVerify = Boolean(ctx.grants?.isOwner || ctx.grants?.has?.('payments.verify'));
     const enrolled = await gymService.enrollMember(
       ctx.tenantDb,
       ctx.organizationId,
       enrollPayload,
-      { role: 'GYM_HOST', id: ctx.userId, canVerify: Boolean(ctx.grants?.isOwner || ctx.grants?.has?.('payments.verify')) },
+      {
+        // Approval is only authorization to create the member. It must never
+        // turn an uncollected request, or staff-collected cash, into verified
+        // money; verification is a separate payments.verify action.
+        role: ctx.approvalId ? 'STAFF' : (canVerify ? 'GYM_HOST' : 'STAFF'),
+        id: ctx.userId,
+        canVerify: ctx.approvalId ? false : canVerify,
+      },
       collection
     );
     // The generic engine keys audit entries and approval_requests.resultRef off

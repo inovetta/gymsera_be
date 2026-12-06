@@ -1510,6 +1510,7 @@ const lookupBranchMember = async (req, res, next) => {
         branchId,
         [Op.or]: [
           { status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN], activatedAt: { [Op.ne]: null } },
+          { status: SubscriptionStatus.EXPIRED, activatedAt: { [Op.ne]: null } },
           { status: SubscriptionStatus.PENDING, activatedAt: { [Op.ne]: null } },
           { status: SubscriptionStatus.PENDING, newMemberRequest: true },
         ],

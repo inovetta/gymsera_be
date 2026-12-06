@@ -199,6 +199,21 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     if (assignPlan.status >= 200 && assignPlan.status < 300) expect(stripContacts(assignPlan.body)).toEqual(assignPlan.body);
   });
 
+  test('members list uses branch-resolved PII permission with and without branchId', async () => {
+    const m = await member();
+    const ownerAll = await asPersona('owner').get('/organizations/me/members');
+    const frontAll = await asPersona('frontDesk').get('/organizations/me/members');
+    expect(ownerAll.status).toBe(200);
+    expect(frontAll.status).toBe(200);
+    expect(frontAll.body.data).toEqual(stripContacts(ownerAll.body.data));
+    const ownerBranch = await asPersona('owner').get(`/organizations/me/members?branchId=${branch.id}`);
+    const frontBranch = await asPersona('frontDesk').get(`/organizations/me/members?branchId=${branch.id}`);
+    expect(ownerBranch.status).toBe(200);
+    expect(frontBranch.status).toBe(200);
+    expect(frontBranch.body.data).toEqual(stripContacts(ownerBranch.body.data));
+    expect(ownerBranch.body.data.members.some((row) => row.id === m.user.id)).toBe(true);
+  });
+
   test('Add Member and assign-plan cash are staff-collected ledger entries on today', async () => {
     const addEmail = `add-cash-${++sequence}@gymseratest.com`;
     const add = await asPersona('manager').post(`/host/branches/${branch.id}/members`).send({
@@ -229,6 +244,61 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(ledger.status).toBe(200);
     expect(ledger.body.data.totals.awaitingVerification.count).toBeGreaterThanOrEqual(2);
     expect(ledger.body.data.payments.some((payment) => payment.paymentStatus === 'STAFF_COLLECTED')).toBe(true);
+  });
+
+  test('cash without paymentCollected stays pending through action approval', async () => {
+    const email = `legacy-cash-${++sequence}@gymseratest.com`;
+    const requested = await asPersona('frontDesk').post('/actions/members.create').send({
+      branchId: branch.id,
+      payload: { branchId: branch.id, fullName: `Legacy Cash ${sequence}`, email, planId: plan.id, paymentMethod: 'CASH' },
+    });
+    expect(requested.status).toBe(202);
+    const approved = await asPersona('owner').post(`/approvals/${requested.body.data.requestId}/approve`).send({});
+    expect(approved.status).toBe(200);
+    const user = await User.findOne({ where: { email } });
+    const sub = await h.tenant1.models.MemberSubscription.findOne({ where: { userId: user.id }, order: [['createdAt', 'DESC']] });
+    const payment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: sub.id } });
+    expect(payment.status).toBe('PENDING');
+    expect(payment.collectedAt).toBeNull();
+    expect(payment.collectedBy).toBeNull();
+  });
+
+  test('a verified current-period payment blocks a second staff charge', async () => {
+    const m = await member();
+    const payment = await pendingPayment(m);
+    const verified = await asPersona('owner').post(`/payments/${payment.id}/action`).send({ action: 'verify' });
+    expect(verified.status).toBe(200);
+    const second = await asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: m.user.id, branchId: branch.id, referenceEntityId: m.subscription.id,
+      paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100,
+    });
+    expect(second.status).toBe(409);
+    expect(second.body.error.details.paymentId).toBe(payment.id);
+  });
+
+  test('expired renewal collection activates once and lookup finds the member', async () => {
+    const m = await member('EXPIRED', personas.member.user);
+    await m.subscription.update({ endDate: '2020-01-01', activatedAt: new Date('2019-01-01') });
+    const lookup = await asPersona('manager').get(`/host/branches/${branch.id}/members/lookup?email=${encodeURIComponent(m.user.email)}`);
+    expect(lookup.status).toBe(200);
+    expect(lookup.body.data.exists).toBe(true);
+    const renewed = await asPersona('member').post(`/subscriptions/${m.subscription.id}/renew`).send({});
+    expect(renewed.status).toBe(200);
+    const collected = await asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: m.user.id, branchId: branch.id, referenceEntityId: m.subscription.id,
+      paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100,
+    });
+    expect(collected.status).toBe(201);
+    const afterCollection = await h.tenant1.models.MemberSubscription.findByPk(m.subscription.id);
+    expect(afterCollection.status).toBe('ACTIVE');
+    const endAfterCollection = String(afterCollection.endDate);
+    const payment = await h.tenant1.models.Payment.findByPk(collected.body.data.payment.id);
+    const verified = await asPersona('owner').post(`/payments/${payment.id}/action`).send({ action: 'verify' });
+    expect(verified.status).toBe(200);
+    const afterVerify = await h.tenant1.models.MemberSubscription.findByPk(m.subscription.id);
+    expect(String(afterVerify.endDate)).toBe(endAfterCollection);
+    const twice = await asPersona('owner').post(`/payments/${payment.id}/action`).send({ action: 'verify' });
+    expect(twice.status).toBe(409);
   });
 
   test('front desk collection ignores an old requested business date and stamps today', async () => {
@@ -320,10 +390,10 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     const list = await asPersona('owner').get(`/subscriptions/staff?branchId=${branch.id}&view=new_member_requests`);
     expect(list.status).toBe(200);
     const row = list.body.data.subscriptions.find((item) => item.id === m.subscription.id);
-    expect(row.requestStatus).toBe('CANCELLED');
+    expect(row.requestStatus).toBe('REJECTED');
     expect(row.latestPayment.rejectedReason).toBe('Not received');
     const detail = await asPersona('owner').get(`/subscriptions/staff/${m.subscription.id}`);
     expect(detail.status).toBe(200);
-    expect(detail.body.data.requestStatus).toBe('CANCELLED');
+    expect(detail.body.data.requestStatus).toBe('REJECTED');
   });
 });
