@@ -75,3 +75,10 @@ Operational hotfix note: approval requests do not imply cash collection. Only an
 activates a renewal once, stamps the current branch business day, and verification does not
 extend the period again. Rejected payments retain membership access and are reported with the
 additive `paymentRejected` flag; do not repair or rewrite rejected money from this runbook.
+
+Round-8 operational note: completed payments from ended periods do not block a new renewal
+collection. All collection routes apply a renewal once at collection, clear the pending marker,
+and stamp the current branch-local business date. A legacy provisional date may be corrected on
+first collection; historical closed days are not reopened. Member lookup exposes the subscription
+choices needed by payment clients, and ambiguous reference-less payments are rejected without
+creating a row.

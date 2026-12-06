@@ -1212,7 +1212,7 @@ const getBranchMembers = async (req, res, next) => {
 
     const { count, rows: subs } = await MemberSubscription.findAndCountAll({
       where: subWhere,
-      include: [{ model: MembershipPlan, as: 'plan', attributes: ['name'] }],
+      include: [{ model: MembershipPlan, as: 'plan', attributes: ['id', 'name'] }],
       order: [['updatedAt', 'DESC']],
       limit: parseInt(limit),
       offset: parseInt(offset),
@@ -1521,17 +1521,23 @@ const lookupBranchMember = async (req, res, next) => {
     // but not subscriptions.view need not call GET /subscriptions/staff. Same validity as
     // POST /attendance/manual; id, plan name, end date and visits left only, nothing financial.
     const activeSubs = await MemberSubscription.findAll({
-      where: { userId: user.id, branchId, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
-      include: [{ model: MembershipPlan, as: 'plan', attributes: ['name'] }],
-      order: [['endDate', 'ASC']],
+      where: {
+        userId: user.id,
+        branchId,
+        status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.EXPIRED, SubscriptionStatus.PENDING],
+        [Op.or]: [{ activatedAt: { [Op.ne]: null } }, { newMemberRequest: true }],
+      },
+      include: [{ model: MembershipPlan, as: 'plan', attributes: ['id', 'name'] }],
+      order: [['subscribedAt', 'DESC']],
     });
     const lookupBranch = await req.tenantDb.models.Branch.findByPk(branchId, { attributes: ['id', 'timezone'] });
     const today = computeBusinessDate(new Date(), lookupBranch ? lookupBranch.timezone : undefined);
-    const subscriptions = activeSubs
-      .filter((s) => attendanceService.isCheckinValid(s, today))
-      .map((s) => ({
+    const subscriptions = activeSubs.map((s) => ({
         id: s.id,
+        status: s.status,
+        plan: s.plan ? { id: s.plan.id, name: s.plan.name } : null,
         planName: s.plan ? s.plan.name : null,
+        startDate: s.startDate,
         endDate: s.endDate,
         remainingVisits: s.remainingVisits,
       }));

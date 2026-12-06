@@ -1981,6 +1981,14 @@ requires `members.create.direct`; request-tier callers use action requests.
 - A collected renewal activates and applies exactly one new period at collection; verification only changes the payment state. A verified payment in the current period, including after freeze/unfreeze, blocks another charge with `409 pending_payment_exists` and its `paymentId`.
 - Subscription reads add `paymentRejected: true` and expose `requestStatus: REJECTED` when the latest membership payment is rejected; the legacy subscription `status` remains unchanged and access is retained. Rejection notifications go to the owner and branch/org managers.
 
+### 21.2 Amendment A12.2 — renewal collection and legacy payment targeting (NEW-423, 2026-12-07)
+
+- A completed payment blocks a new charge only while it belongs to the subscription's current period. An ended/expired period never blocks a new collection; collection starts one new period from the current branch-local day.
+- Every collection route (`POST /payments`, payment `action=collect`, and `/payments/collection-action`) applies a pending renewal exactly once and clears its renewal marker. Verification changes only the payment state.
+- Reusing an open payment stamps its first real collection with the current branch-local business date, even when the provisional row has an old date. Closed historical days are never used for new collection.
+- `GET /host/branches/:branchId/members/lookup` returns eligible branch subscriptions with `id`, `status`, `plan`, `startDate`, and `endDate`. A membership payment may omit `referenceEntityId` only when one unique branch subscription resolves it; ambiguous choices return `422 membership_ambiguous` with IDs.
+- `POST /payments/:id/verify` returns `403 permission_denied` when the caller lacks `payments.verify`.
+
 ## 9. Change log
 
 | Date | Change | By |

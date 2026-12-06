@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-06 (NEW-423 round 7) |
+| Last updated | 2026-12-07 (NEW-423 round 8) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-423 round 7:** restore legacy enrollment attribution and legacy direct `paidAt` business-date behavior without weakening the new collection rules. Backend branch `fix/new-423-hotfix`. |
-| Prompt status | `DONE` locally; targeted verification complete |
+| Current prompt | **NEW-423 round 8:** current-period duplicate guards, one-shot renewal collection, current-day reuse stamping, notification role resolution, subscription lookup, and verify status. Backend branch `fix/new-423-hotfix`. |
+| Prompt status | `IN PROGRESS` |
 | Issue in progress | none |
-| Step within issue | Code fix is committed after `7ac2974`. Approval suite and payment-date suite pass on the fix; round2/round3 HTTP suites also pass. Full CI remains the release gate. Never apply a report repair or deploy migration 035 without approval. |
+| Step within issue | Round-8 code and HTTP regressions are implemented locally; round3 is 24/24. Next: run approval/payment-date/round2/round3 together, then the full CI 1/3, 2/3, 3/3 split. Bug 7 remains proposal-only pending owner choice. Never apply a report repair or deploy migration 035 without approval. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |

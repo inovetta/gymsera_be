@@ -268,7 +268,7 @@ module.exports = (sequelize) => {
     // open before reaching this hook.
     if (
       options &&
-      options.fromCollectionTransition === true &&
+      (options.fromCollectionTransition === true || options.fromPaymentServiceTransition === true) &&
       prevStatus === PaymentStatus.PENDING &&
       newStatus === PaymentStatus.STAFF_COLLECTED
     ) {
@@ -309,6 +309,11 @@ module.exports = (sequelize) => {
 
     // 2. NEVER change an existing business_date: if an update tries to change it, throw an error
     if (previousBDate) {
+      // A legacy open payment may carry a provisional/stale date. Its first
+      // real collection is the authoritative current branch business day.
+      if (options.fromCollectionTransition && prevStatus === PaymentStatus.PENDING && instance.changed('businessDate')) {
+        return;
+      }
       if (instance.changed('businessDate') && currentBDate !== previousBDate) {
         throw new Error('business_date is immutable and cannot be changed once set');
       }

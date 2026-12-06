@@ -396,4 +396,96 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(detail.status).toBe(200);
     expect(detail.body.data.requestStatus).toBe('REJECTED');
   });
+
+  test('expired membership with only an ended verified payment starts a new period', async () => {
+    const m = await member('EXPIRED');
+    await m.subscription.update({ endDate: '2025-11-01', activatedAt: new Date('2025-01-01') });
+    await pendingPayment(m, {
+      status: 'COMPLETED', amount: 100, paidAt: new Date('2025-01-01'),
+      collectedAt: new Date('2025-01-01'), verifiedAt: new Date('2025-01-01'),
+      businessDate: '2025-01-01',
+    });
+    const response = await asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: m.user.id, branchId: branch.id, paymentFor: 'MEMBERSHIP',
+      referenceEntityId: m.subscription.id, method: 'CASH', amount: 100,
+    });
+    expect(response.status).toBe(201);
+    expect(response.body.data.payment.referenceEntityId).toBe(m.subscription.id);
+    await m.subscription.reload();
+    expect(m.subscription.status).toBe('ACTIVE');
+  });
+
+  test('action collect and batch collect apply a renewal once before verification', async () => {
+    const actionMember = await member('EXPIRED');
+    await actionMember.subscription.update({ endDate: '2025-11-01', activatedAt: new Date('2025-01-01') });
+    const actionPayment = await pendingPayment(actionMember, {
+      pendingChangeJson: JSON.stringify({ type: 'RENEW', planId: plan.id }),
+    });
+    const oldEnd = String(actionMember.subscription.endDate);
+    const collected = await asPersona('frontDesk').post(`/payments/${actionPayment.id}/action`).send({ action: 'collect', method: 'CASH' });
+    expect(collected.status).toBe(200);
+    await actionMember.subscription.reload();
+    expect(actionMember.subscription.status).toBe('ACTIVE');
+    expect(String(actionMember.subscription.endDate)).not.toBe(oldEnd);
+    const afterCollectEnd = String(actionMember.subscription.endDate);
+    expect((await asPersona('owner').post(`/payments/${actionPayment.id}/action`).send({ action: 'verify' })).status).toBe(200);
+    await actionMember.subscription.reload();
+    expect(String(actionMember.subscription.endDate)).toBe(afterCollectEnd);
+
+    const batchMember = await member('EXPIRED');
+    await batchMember.subscription.update({ endDate: '2025-11-01', activatedAt: new Date('2025-01-01') });
+    const batchPayment = await pendingPayment(batchMember, {
+      pendingChangeJson: JSON.stringify({ type: 'RENEW', planId: plan.id }),
+    });
+    const batch = await asPersona('frontDesk').post('/payments/collection-action').send({ paymentIds: [batchPayment.id], method: 'CASH' });
+    expect(batch.status).toBe(200);
+    await batchMember.subscription.reload();
+    expect(batchMember.subscription.status).toBe('ACTIVE');
+    expect(String(batchMember.subscription.endDate)).not.toBe('2025-11-01');
+    expect((await h.tenant1.models.Payment.findByPk(batchPayment.id)).pendingChangeJson).toBeNull();
+  });
+
+  test('reusing an old payment stamps today and an owner retry leaves no partial collection', async () => {
+    const m = await member();
+    const oldDate = '2025-01-01';
+    await h.tenant1.models.LedgerDay.create({ branchId: branch.id, businessDate: oldDate, status: 'CLOSED', openedAt: new Date(0), closedAt: new Date(0) });
+    const payment = await pendingPayment(m, { businessDate: oldDate, createdAt: new Date('2025-01-01'), updatedAt: new Date('2025-01-01') });
+    const first = await asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: m.user.id, branchId: branch.id, paymentFor: 'MEMBERSHIP', referenceEntityId: m.subscription.id,
+      method: 'CASH', amount: 100,
+    });
+    expect(first.status).toBe(201);
+    expect(first.body.data.payment.businessDate).toBe(today());
+    const beforeRetry = await h.tenant1.models.Payment.findByPk(payment.id);
+    const second = await asPersona('owner').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: m.user.id, branchId: branch.id, paymentFor: 'MEMBERSHIP', referenceEntityId: m.subscription.id,
+      method: 'CASH', amount: 100,
+    });
+    expect(second.status).toBe(409);
+    const afterRetry = await h.tenant1.models.Payment.findByPk(payment.id);
+    expect(afterRetry.status).toBe(beforeRetry.status);
+    expect(afterRetry.businessDate).toBe(today());
+    expect(afterRetry.collectedAt).toEqual(beforeRetry.collectedAt);
+  });
+
+  test('lookup returns expired subscriptions and legacy payment resolves the unique branch subscription', async () => {
+    const m = await member('EXPIRED');
+    await m.subscription.update({ endDate: '2025-11-01', activatedAt: new Date('2025-01-01') });
+    const lookup = await asPersona('manager').get(`/host/branches/${branch.id}/members/lookup?email=${encodeURIComponent(m.user.email)}`);
+    expect(lookup.status).toBe(200);
+    expect(lookup.body.data.subscriptions.some((s) => s.id === m.subscription.id && s.status === 'EXPIRED' && s.plan.id === plan.id)).toBe(true);
+    const payment = await asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: m.user.id, branchId: branch.id, method: 'CASH', amount: 100,
+    });
+    expect(payment.status).toBe(201);
+    expect(payment.body.data.payment.referenceEntityId).toBe(m.subscription.id);
+  });
+
+  test('legacy verify endpoint returns 403 to front desk', async () => {
+    const m = await member();
+    const payment = await pendingPayment(m);
+    const response = await asPersona('frontDesk').post(`/payments/${payment.id}/verify`).send({});
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('permission_denied');
+  });
 });

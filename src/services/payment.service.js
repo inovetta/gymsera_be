@@ -345,6 +345,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
             collectedAt,
             collectedBy: staffUserId,
             staffCollectedBy: staffUserId,
+            businessDate,
           }, { transaction: tx, fromPaymentServiceTransition: true });
           if (lockedSubscription.status === 'PENDING') {
             await _activateSubscription(tenantDb, data.referenceEntityId, tx);
@@ -359,7 +360,15 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       // locked subscription.  Check it after the lock so a concurrent direct
       // submission cannot create a second completed row after the first one
       // commits.  Open pending payments are handled above and are reusable.
-      const completed = await Payment.findOne({
+      const subscriptionEndDate = lockedSubscription?.endDate
+        ? (lockedSubscription.endDate instanceof Date
+          ? lockedSubscription.endDate.toISOString().slice(0, 10)
+          : String(lockedSubscription.endDate).slice(0, 10))
+        : null;
+      const currentPeriod = lockedSubscription
+        && !['EXPIRED', 'CANCELLED', 'REJECTED', 'FAILED'].includes(lockedSubscription.status)
+        && (!subscriptionEndDate || subscriptionEndDate >= String(businessDate));
+      const completed = currentPeriod ? await Payment.findOne({
         where: {
           referenceEntityId: data.referenceEntityId,
           paymentFor: 'MEMBERSHIP',
@@ -372,7 +381,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         order: [['createdAt', 'DESC']],
         transaction: tx,
         lock: tx.LOCK.UPDATE,
-      });
+      }) : null;
       if (completed) {
         const err = createError('A verified payment already exists for this membership', 409, 'pending_payment_exists');
         err.details = { paymentId: completed.id };
@@ -1052,6 +1061,12 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
       // Collection grants access; verification only changes the money state.
       await _activateSubscription(tenantDb, payment.referenceEntityId);
+      const subscriptionService = require('./subscription.service');
+      const change = subscriptionService.parsePendingChange(payment);
+      if (change?.type === 'RENEW') {
+        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change.planId);
+        await payment.update({ pendingChangeJson: null });
+      }
     }
     await require('./audit.service').record(
       { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: effectiveBranchId },
@@ -1164,7 +1179,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       if (tenant && payment.branchId && tenantDb.models.RoleAssignment) {
         const { RoleAssignment, RoleAssignmentBranch } = tenantDb.models;
         const assignments = await RoleAssignment.findAll({
-          where: { status: 'ACTIVE', roleKey: ['ORG_ADMIN', 'BRANCH_MANAGER'] },
+          where: { status: 'ACTIVE', roleKey: ['ORG_ADMIN', 'MANAGER', 'BR_ADMIN'] },
           include: RoleAssignmentBranch ? [{ model: RoleAssignmentBranch, as: 'branchLinks', required: false }] : [],
         });
         const recipientIds = assignments
@@ -1257,6 +1272,7 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
     const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
     for (const branch of branches) assertBranchNotBillingLocked(branch);
 
+    const renewals = [];
     for (const payment of payments) {
       const branch = branchById.get(payment.branchId);
       const businessDate = await require('./ledger.service').stampBusinessDate(
@@ -1280,9 +1296,18 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
         collectedAt: collectionTime,
         businessDate,
       }, { transaction, fromCollectionTransition: true });
+      const change = require('./subscription.service').parsePendingChange(payment);
+      if (change?.type === 'RENEW') renewals.push({ id: payment.id, subscriptionId: payment.referenceEntityId, planId: change.planId });
       if (branch) payment.setDataValue('businessDate', businessDate);
     }
     await transaction.commit();
+    if (renewals.length) {
+      const subscriptionService = require('./subscription.service');
+      for (const renewal of renewals) {
+        await subscriptionService.applyRenewal(tenantDb.models, renewal.subscriptionId, renewal.planId);
+        await Payment.update({ pendingChangeJson: null }, { where: { id: renewal.id } });
+      }
+    }
     return { collected: payments.length };
   } catch (err) {
     await transaction.rollback().catch(() => {});

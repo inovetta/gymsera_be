@@ -130,7 +130,7 @@ const verifyPayment = async (req, res, next) => {
     if (!existing) throw createError('Payment not found', 404);
 
     if (!(await hasBranchAccess(req, existing.branchId, 'payments.verify'))) {
-      throw createError('Payment not found', 404);
+      throw createError('You do not have permission to verify this payment', 403, 'permission_denied');
     }
     await assertMayVerifyMembership(req, existing);
 

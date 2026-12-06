@@ -83,7 +83,7 @@ const requirePaymentBranchAccess = async (req, _res, next) => {
       const { Op } = require('sequelize');
       const where = {
         userId: req.body.userId,
-        status: { [Op.in]: ['PENDING', 'ACTIVE', 'FROZEN'] },
+        status: { [Op.in]: ['PENDING', 'ACTIVE', 'FROZEN', 'EXPIRED'] },
         ...(branchId ? { branchId } : {}),
       };
       const subscriptions = await MemberSubscription.findAll({
@@ -102,6 +102,9 @@ const requirePaymentBranchAccess = async (req, _res, next) => {
         );
         err.statusCode = 422;
         err.code = code;
+        if (subscriptions.length > 1) {
+          err.details = { choices: subscriptions.map((subscription) => ({ id: subscription.id, branchId: subscription.branchId })) };
+        }
         return next(err);
       }
       req.resolvedMembershipId = subscriptions[0].id;
