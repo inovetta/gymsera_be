@@ -68,3 +68,10 @@ The report is read-only; it does not apply the backfill. Do not run it against p
 The report output also contains `pendingCollected` (the IDs and count of `PENDING` payments that already have `collected_at`) and `closedDaysExcludingPendingCollected` (closed ledger-day IDs, branch/date, payment IDs, and count where those payments were excluded). This is a read-only audit. If either count is non-zero, propose a reviewed repair to normalize each affected payment to `STAFF_COLLECTED`, reconcile the corresponding ledger day, and reopen/reclose only through the owner-approved ledger process; do not change data until the owner says “go”.
 
 The report command accepts either `node scripts/report-verified-by-backfill.js ORGANIZATION_CODE` or the explicit `--organization-code ORGANIZATION_CODE` form. Do not run the proposed repair until the owner says “go”.
+
+Operational hotfix note: approval requests do not imply cash collection. Only an explicit
+`paymentCollected: true` marker (or the documented nested collected marker) creates
+`STAFF_COLLECTED`; released clients that omit it remain uncollected `PENDING`. Collection
+activates a renewal once, stamps the current branch business day, and verification does not
+extend the period again. Rejected payments retain membership access and are reported with the
+additive `paymentRejected` flag; do not repair or rewrite rejected money from this runbook.
