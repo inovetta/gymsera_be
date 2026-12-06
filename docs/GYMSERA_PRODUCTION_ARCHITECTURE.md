@@ -5018,6 +5018,15 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-423b app: round five against `2b80a8a` (2026-12-06)
+
+- **Issue:** with no collected marker the server leaves at-once adds uncollected, and rejected cash keeps access without saying so.
+- **Root cause:** `add_member_screen.dart` and the team sheet asked only for requests sent for approval; the detail and card read rejected cash as an ordinary active member; `source_tracking_widget.dart` read every `PENDING` subscription as "Pending Owner Approval".
+- **Pattern reused:** `askRequestCollected`, `WorkspaceRepository.collectPayment`, `paymentStateLabel`.
+- **Fix:** gyms_era `f8fffcb`, `31673d7`.
+- **Regression test:** `new_423_front_desk_request_test.dart`, `new_423_rejected_collected_test.dart`; fixture `server_2b80a8a.json`.
+- **Result:** 975 pass, analyzer 143. **Server still fails:** earlier payment blocks every new one (lapsed and renewing members cannot pay); collect then verify moves the end date twice; `POST /payments` keeps a closed day; managers not notified of rejections. Do not deploy `2b80a8a`.
+
 ### NEW-423b app: round four against `ffb2df8` (2026-12-06)
 
 - **Issue:** the front desk Add Member Request had no "Payment already collected?" question.

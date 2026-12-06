@@ -3,6 +3,58 @@
 App branch `feat/new-423b-app` (`02553b0`, from `master` `7e0f73c`). Tested against `gymsera_be` `5ff1dbc`
 (`485b65b` adds documents only) on a local server with fake users.
 
+## Round five: retest against `2b80a8a` (2026-12-06)
+
+App `feat/new-423b-app` `31673d7` (`f8fffcb`, `31673d7`). Server `fix/new-423-hotfix` `2b80a8a`, **unpatched**, local
+server, own temporary MySQL 5.7 on port 3319 (removed), fake users. 975 app tests pass; analyzer 143 (unchanged).
+**Do not deploy `2b80a8a`:** failures 1 and 2 stop staff taking money from lapsed or renewing members.
+
+### Results
+
+| # | Check | Result | Evidence |
+|---|---|---|---|
+| 1-9 | Original cases | Same as round four, except 2 and 3 | Case 3 renewal: the host Renew screen can no longer record the money (failure 1) |
+| 1 | Extra: new member payment request | Pass | `201`, client `amount` ignored |
+| 2 | Extra: renewal money, paid and lapsed | **Fail** | `409 pending_payment_exists` for both (failure 1) |
+| 3-10 | Other extras | Pass, except 5 and 6 | 5: `collect` then verify (failure 2). 6: `POST /payments` on a closed day (failure 3) |
+| R1 | "Not yet" / "Yes" | Pass | "Not yet": `PENDING`, `collectedBy` null. "Yes": `STAFF_COLLECTED`, `collectedBy` the desk user |
+| R2 | Second `POST /payments` after verify; freeze | Pass | `409` with `paymentId`; frozen, unfrozen: `409` (for any earlier payment: failure 1) |
+| R3 | Expired: renew, desk cash | Partial | Through `POST /payments`: `ACTIVE`, check-in `201`, lookup finds the member, verify twice leaves the end date. Through action `collect`: end date moves again at verify (failure 2) |
+| R4 | 3, 5, 10 simultaneous | Pass | One `201`, rest `409`, no `500` or `408`, same and different memberships; 18 requests over 6 memberships took 14.7 s |
+| R4 | Yesterday's closed day | **Fail** | `collect` lands today; `POST /payments` keeps yesterday (failure 3) |
+| R5 | Rejected request reads REJECTED | Pass | List `requestStatus: REJECTED`, `paymentRejected: true`, reason in `latestPayment`; detail top-level `REJECTED` |
+| R6 | Branch admin never creates verified money | Pass | Host route, `members.create`, enroll, staff plan assignment, CASH and BANK_TRANSFER: 0 verified rows |
+| R7 | Contacts without `branchId` | Pass | Manager, desk, branch admin: 12 contact fields; no-pii user: 0 |
+| R8 | Reject collected cash | Partial | Access kept, `paymentRejected: true`, owner notified; manager and branch admin not (failure 4) |
+
+### Server failures (not patched)
+
+1. **An earlier payment blocks every new one.** Expired member, last paid 400 days ago. Front desk
+   `POST /payments {"userId":U,"branchId":B,"paymentFor":"MEMBERSHIP","referenceEntityId":S,"method":"CASH","amount":3000}`
+   returns `409 {"code":"pending_payment_exists","message":"A verified payment already exists for this membership",
+   "data":{"paymentId":...}}`; the membership stays `EXPIRED`. Same for the host Renew screen after
+   `subscriptions.create`. The period filter was removed from the guard (`payment.service.js`).
+2. **Collect then verify moves the end date twice.** Expired member renews; desk
+   `POST /payments/{id}/action {"action":"collect","method":"CASH"}` `200`, end `2027-01-06`; owner
+   `{"action":"verify"}` `200`, end `2027-02-06`. Only the `POST /payments` route clears the renewal marker.
+3. **`POST /payments` on an open payment keeps its old day.** Payment dated yesterday, yesterday closed:
+   `201`, `business_date` `2026-12-05`, collected `2026-12-06`.
+4. **Rejection notifications miss managers.** The recipient filter uses role keys `ORG_ADMIN` and `BRANCH_MANAGER`;
+   the branch roles are `MANAGER` and `BR_ADMIN`. Only the owner is notified.
+
+### Observation
+
+A branch admin or manager adding a member at once now gets an `ACTIVE` member with an uncollected `PENDING`
+payment (contract: no marker, no collection). Collect and verify stay possible afterwards.
+
+### App changes
+
+- `31673d7`: both Add Member screens ask "Payment already collected?" after an at-once add that left money
+  uncollected, and collect that payment on yes. No receipt for money nobody has taken.
+- `f8fffcb`: detail and card say "Payment rejected, membership still active. Cancel it if the money will not
+  come." for rejected cash on an active membership; a rejected request no longer reads "Pending Owner Approval".
+  Replay fixture recaptured from `2b80a8a`.
+
 ## Round four: retest against `ffb2df8` (2026-12-06)
 
 App `feat/new-423b-app` `b9648b5` (`ffc73fc` then `b9648b5`). Server `fix/new-423-hotfix` `ffb2df8`,
