@@ -64,7 +64,7 @@ describe('POST /payments/:id/verify — permission-aware, not role-string-only',
   });
 
   it('rejects a team member who does not hold payments.verify', async () => {
-    accessService.resolve.mockResolvedValue(grantsWith([])); // e.g. Front Desk
+    accessService.resolve.mockResolvedValue(grantsWith(['payments.view'])); // e.g. Front Desk: visible, not verifiable
     const req = baseReq({ id: 'desk-1', organizationId: 'tenant-1', role: 'BRANCH_MANAGER' });
     const res = fakeRes();
     const next = jest.fn();
