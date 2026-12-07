@@ -122,17 +122,27 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
     expect(payment).toBeNull();
   });
 
-  test('host Renew on an expired member queues one pending period; collection activates it', async () => {
+  test('host Renew on an expired member applies at once; the later payment attaches without moving dates', async () => {
     await subscription.update({ status: 'EXPIRED', startDate: '2025-11-01', endDate: '2026-11-01', activatedAt: new Date('2025-11-01') });
+    const expectedStart = new Date().toISOString().slice(0, 10);
+    const expectedEndDate = new Date(`${expectedStart}T00:00:00.000Z`);
+    expectedEndDate.setUTCMonth(expectedEndDate.getUTCMonth() + 1);
+    const expectedEnd = expectedEndDate.toISOString().slice(0, 10);
     const renewal = await asPersona('owner').post('/actions/subscriptions.create').send({
       branchId: branch.id,
       payload: { branchId: branch.id, subscriptionId: subscription.id, memberUserId: member.id },
     });
     expect([200, 201]).toContain(renewal.status);
     await subscription.reload();
-    expect(subscription.status).toBe('EXPIRED');
-    const pending = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: subscription.id, status: 'PENDING' }, order: [['createdAt', 'DESC']] });
-    expect(pending).toBeTruthy();
+    expect(subscription.status).toBe('ACTIVE');
+    expect(new Date(subscription.startDate).toISOString().slice(0, 10)).toBe(expectedStart);
+    expect(new Date(subscription.endDate).toISOString().slice(0, 10)).toBe(expectedEnd);
+    const renewedStart = new Date(subscription.startDate).toISOString().slice(0, 10);
+    const renewedEnd = new Date(subscription.endDate).toISOString().slice(0, 10);
+    const checkInBeforePayment = await asPersona('manager').post('/attendance/manual').send({
+      userId: member.id, branchId: branch.id, subscriptionId: subscription.id,
+    });
+    expect(checkInBeforePayment.status).toBe(201);
     const collected = await asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({
       userId: member.id, branchId: branch.id, referenceEntityId: subscription.id,
       paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100,
@@ -140,8 +150,21 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
     expect(collected.status).toBe(201);
     await subscription.reload();
     expect(subscription.status).toBe('ACTIVE');
-    expect(String(subscription.startDate).slice(0, 10)).toBe(new Date().toISOString().slice(0, 10));
+    expect(new Date(subscription.startDate).toISOString().slice(0, 10)).toBe(renewedStart);
+    expect(new Date(subscription.endDate).toISOString().slice(0, 10)).toBe(renewedEnd);
     expect(await h.tenant1.models.Payment.count({ where: { referenceEntityId: subscription.id } })).toBe(1);
+    expect((await asPersona('manager').post('/attendance/manual').send({
+      userId: member.id, branchId: branch.id, subscriptionId: subscription.id,
+    })).status).toBe(201);
+    const payment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: subscription.id } });
+    const verified = await asPersona('owner').post(`/payments/${payment.id}/verify`).send({});
+    expect(verified.status).toBe(200);
+    await subscription.reload();
+    expect(new Date(subscription.startDate).toISOString().slice(0, 10)).toBe(renewedStart);
+    expect(new Date(subscription.endDate).toISOString().slice(0, 10)).toBe(renewedEnd);
+    expect((await asPersona('manager').post('/attendance/manual').send({
+      userId: member.id, branchId: branch.id, subscriptionId: subscription.id,
+    })).status).toBe(201);
   });
 
   test('approval collect endpoint preserves its collector on later rejection', async () => {
