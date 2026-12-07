@@ -28,6 +28,7 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
       branchId: branch.id, subscriptionId: subscription.id, businessName: 'Downtown Gym', planName: plan.name,
       startDate: subscription.startDate, endDate: subscription.endDate, status: subscription.status,
     });
+    h.tenant1.sequelize.connectionManager.pool.max = 3;
   });
 
   afterAll(async () => { await teardownTestDatabases(); });
@@ -133,5 +134,27 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
     const payment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: requested.body.data.requestId } });
     expect(payment).toMatchObject({ status: 'FAILED', collectedBy: personas.frontDesk.user.id, staffCollectedBy: personas.frontDesk.user.id, rejectedReason: 'Duplicate identity' });
     expect(payment.collectedAt).toBeTruthy();
+  });
+
+  test.each([3, 6, 10, 18])('different-membership concurrency (%i requests) stays under 5 seconds with pool 3', async (count) => {
+    const members = [];
+    for (let i = 0; i < count; i += 1) {
+      const user = await factories.createUser({ role: 'MEMBER', fullName: `Concurrent ${count}-${i}`, email: `concurrent-${count}-${i}-${uuid()}@gymseratest.com` });
+      const sub = await h.tenant1.models.MemberSubscription.create({
+        id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id,
+        startDate: new Date(), endDate: new Date(Date.now() + 30 * 86400000), status: 'ACTIVE', activatedAt: new Date(),
+        sourceChannel: 'WALK_IN', createdBy: personas.owner.user.id, createdByRole: 'HOST',
+      });
+      members.push({ user, sub });
+    }
+    const started = Date.now();
+    const responses = await Promise.all(members.map((m) => asPersona('owner').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: m.user.id, branchId: branch.id, referenceEntityId: m.sub.id, paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100,
+    })));
+    const elapsed = Date.now() - started;
+    console.log(`[round10] different-membership concurrency ${count}: ${elapsed}ms`);
+    expect(elapsed).toBeLessThan(5000);
+    expect(responses.some((response) => [408, 500].includes(response.status))).toBe(false);
+    expect(responses.every((response) => response.status === 201)).toBe(true);
   });
 });
