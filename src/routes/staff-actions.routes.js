@@ -46,14 +46,17 @@ const _resolveActiveStaff = async (tenantDb, branchId, user) => {
     });
   }
 
-  return staff || {
-    id: matchingAssignment.id,
-    userId,
+  // staff_action_requests.staff_id is an FK to gym_staff.  A valid RBAC
+  // assignment can predate the HR projection, so do not pass the assignment
+  // id as a fake FK (that produced referenced_record_not_found). Materialize
+  // the missing branch-local HR row, then use its real id.
+  return GymStaff.create({
     branchId,
+    userId,
     status: 'active',
     employmentStatus: 'ACTIVE',
     designation: matchingAssignment.roleKey,
-  };
+  });
 };
 
 // Helper to resolve Tenant DB from branch ID

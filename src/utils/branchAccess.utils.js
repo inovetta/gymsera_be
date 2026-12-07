@@ -103,6 +103,13 @@ const branchIdsWithPermission = async (req, permissionKey) => {
   return allowed;
 };
 
+/** Resolve contact visibility the same way for every serializer. */
+const canViewMemberPii = async (req, branchId = null) => {
+  if (branchId) return hasBranchAccess(req, branchId, 'members.pii.view');
+  const branches = await branchIdsWithPermission(req, 'members.pii.view');
+  return branches === null || branches.length > 0;
+};
+
 /**
  * The ACTIVE branches at which the caller holds any permission at all — "the
  * branches I work at" (NEW-44). Same null convention as branchIdsWithPermission:
@@ -169,6 +176,6 @@ module.exports = {
   hasBranchAccess,
   hasDirectBranchAccess,
   hasAllBranches,
-  branchIdsWithPermission,
+  branchIdsWithPermission, canViewMemberPii,
   branchIdsWithAnyGrant,
 };

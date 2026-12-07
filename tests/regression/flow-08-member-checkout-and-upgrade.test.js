@@ -157,12 +157,14 @@ describe('FLOW-08: member checkout and upgrade wait for verified money', () => {
       planId: basic.id, businessId: ctx.listing1.id, branchId: ctx.branch1.id,
     });
     expect(String(payment.amount)).toBe('1000.05');
+    // Simulate an old/stale open row. The HTTP request must re-price it.
+    await payment.update({ amount: '1.00', currency: 'USD' });
 
     const res = await callAs(m.token).post('/me/payment-request', {
       subscriptionId: subscription.id, method: 'BANK_TRANSFER', amount: 1.0,
     });
     expect(res.status).toBe(201);
-    expect(String(res.body.data.payment.amount)).toBe('1000.05');
+    expect(res.body.data.payment.id).toBe(payment.id);
     const stored = await ctx.tenant1Db.models.Payment.findByPk(payment.id);
     expect(String(stored.amount)).toBe('1000.05');
   });

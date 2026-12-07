@@ -24,10 +24,36 @@ const emailService = require('./email.service');
 const { addPlanDuration } = require('../utils/business-date.utils');
 const _calcEndDate = addPlanDuration;
 
+/**
+ * Return the immutable period a payment is intended to settle.  For a renewal
+ * request, calculate the next period without changing the subscription.  This
+ * is intentionally date-based and never uses updatedAt.
+ */
+const paymentPeriodFor = async (models, subscription, planId = null, transaction = null) => {
+  if (!subscription) return { startDate: null, endDate: null };
+  const opts = transaction ? { transaction } : {};
+  const plan = await models.MembershipPlan.findByPk(planId || subscription.membershipPlanId, opts);
+  if (!plan) return { startDate: subscription.startDate, endDate: subscription.endDate };
+  if (!planId) return { startDate: subscription.startDate, endDate: subscription.endDate };
+  const branch = subscription.branchId
+    ? await models.Branch.findByPk(subscription.branchId, { ...opts, attributes: ['id', 'timezone'] })
+    : null;
+  const today = require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+  const startDate = subscription.endDate && String(subscription.endDate) > today
+    ? String(subscription.endDate).slice(0, 10)
+    : today;
+  return { startDate, endDate: _calcEndDate(startDate, plan.durationType, plan.durationValue) };
+};
+
 const { getNextInvoiceNumber } = require('./invoice-sequence.service');
 
 // Payments a member has started for a subscription that nobody has settled yet.
 const LIVE_PAYMENT_STATUSES = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];
+const legacyPaymentStatus = (status) => {
+  if (status === PaymentStatus.CANCELLED) return PaymentStatus.FAILED;
+  if (status === PaymentStatus.STAFF_COLLECTED) return PaymentStatus.PENDING;
+  return status;
+};
 
 /**
  * Generate a unique QR token for a new subscription.
@@ -134,7 +160,7 @@ const _resolveBySubscriptionId = async (subscriptionId, userId) => {
  * plan price + security fee + joining fee (waived when the member already had
  * a non-pending membership at this branch). The client never sends a price.
  */
-const priceFirstPayment = async (models, plan, userId, branchId, { waiveJoiningFee = false } = {}) => {
+const priceFirstPayment = async (models, plan, userId, branchId, { waiveJoiningFee = false, transaction = null } = {}) => {
   const hasPreviousSubscription = await models.MemberSubscription.findOne({
     where: {
       userId,
@@ -143,6 +169,7 @@ const priceFirstPayment = async (models, plan, userId, branchId, { waiveJoiningF
         [Op.not]: SubscriptionStatus.PENDING,
       },
     },
+    ...(transaction ? { transaction } : {}),
   });
   const subtotalMinor = toMinorUnits(plan.price);
   const planJoiningMinor = toMinorUnits(plan.joiningFee || 0);
@@ -327,6 +354,8 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
     currency: branch.currency || 'PKR',
     status: PaymentStatus.PENDING,
     businessDate,
+    periodStartDate: startDate,
+    periodEndDate: endDate,
     expiresAt: require('./payment.service').memberPaymentExpiresAt(),
   });
 
@@ -337,6 +366,7 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
     invoiceNo,
     invoiceType: 'MEMBERSHIP',
     referenceEntityId: subscription.id,
+    branchId: branchIdToUse,
     subtotal: fromMinorUnits(subtotalMinor),
     discountAmount: '0.00',
     taxAmount: '0.00',
@@ -591,17 +621,18 @@ const cancel = async (userId, subscriptionId) => {
  * timezone). Runs only once the renewal is paid for — from verifyPayment, or
  * from the host-approved staff renewal. A cancelled subscription is left alone.
  */
-const applyRenewal = async (models, subscriptionId, planId, customStartDate = null) => {
+const applyRenewal = async (models, subscriptionId, planId, customStartDate = null, transaction = null) => {
   const { MemberSubscription } = models;
-  const sub = await MemberSubscription.findByPk(subscriptionId);
+  const dbOptions = transaction ? { transaction } : {};
+  const sub = await MemberSubscription.findByPk(subscriptionId, dbOptions);
   if (!sub || sub.status === SubscriptionStatus.CANCELLED) return null;
-  const plan = await models.MembershipPlan.findByPk(planId);
+  const plan = await models.MembershipPlan.findByPk(planId, dbOptions);
   if (!plan) return null;
 
   // Extend from customStartDate or max(now, sub.endDate) in the branch timezone (FLOW-06)
   let branchTimezone = 'Asia/Karachi';
   if (sub.branchId) {
-    const branch = await models.Branch.findByPk(sub.branchId);
+    const branch = await models.Branch.findByPk(sub.branchId, dbOptions);
     if (branch && branch.timezone) {
       branchTimezone = branch.timezone;
     }
@@ -629,19 +660,22 @@ const applyRenewal = async (models, subscriptionId, planId, customStartDate = nu
     freezeFrom: null,
     freezeTo: null,
     cancelledAt: null,
-  });
+  }, dbOptions);
   const index = await UserGymMembership.findOne({ where: { subscriptionId: sub.id } });
   if (index) {
-    await index.update({
+    const syncIndex = () => index.update({
       status: SubscriptionStatus.ACTIVE,
       startDate: baseDate,
       endDate: newEndDate,
       planName: plan.name,
-    });
+    }).catch((err) => console.warn('[Subscription] Failed to sync platform membership after renewal:', err.message));
+    if (transaction) transaction.afterCommit(syncIndex);
+    else await syncIndex();
   }
 
-  // Direct notifications (in-app, push, email)
-  try {
+  // Direct notifications (in-app, push, email) never hold the payment
+  // transaction or delay its HTTP response.
+  const sendRenewalNotifications = async () => { try {
     const user = await User.findByPk(sub.userId, { attributes: ['id', 'email', 'fullName'] });
     if (user) {
       const businessName = (index && index.businessName) || 'your gym';
@@ -677,7 +711,9 @@ const applyRenewal = async (models, subscriptionId, planId, customStartDate = nu
     }
   } catch (err) {
     console.warn('[Notification] Failed to dispatch SUBSCRIPTION_RENEWED notification:', err.message);
-  }
+  } };
+  if (transaction) transaction.afterCommit(() => sendRenewalNotifications());
+  else await sendRenewalNotifications();
 
   return { subscription: await sub.reload(), qrCode: newQr };
 };
@@ -746,6 +782,7 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
   // out when the payment is verified, so a member-chosen start date is ignored.
   const amount = fromMinorUnits(toMinorUnits(plan.price));
   const businessDate = await require('./ledger.service').stampBusinessDate({ models }, sub.branchId);
+  const paymentPeriod = await paymentPeriodFor(models, sub, plan.id);
   const payment = await Payment.create({
     userId: sub.userId,
     paymentFor: 'MEMBERSHIP',
@@ -757,6 +794,8 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
     status: PaymentStatus.PENDING,
     notes: `Renewal: ${plan.name}`,
     businessDate,
+    periodStartDate: paymentPeriod.startDate,
+    periodEndDate: paymentPeriod.endDate,
     pendingChangeJson: JSON.stringify({ type: 'RENEW', planId: plan.id }),
     expiresAt: require('./payment.service').memberPaymentExpiresAt(),
   });
@@ -867,7 +906,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
         // API-07: clients read id / status / amount / method (and proofUrl) of
         // the embedded payment; creator / verifier detail comes from the
         // subscription detail route. No audit enrichment for it.
-        attributes: ['id', 'referenceEntityId', 'status', 'method', 'amount', 'proofUrl', 'verifiedAt', 'createdAt', 'createdByRole', 'collectedBy', 'staffCollectedBy', 'collectedAt'],
+        attributes: ['id', 'referenceEntityId', 'status', 'method', 'amount', 'proofUrl', 'verifiedAt', 'createdAt', 'createdByRole', 'collectedBy', 'staffCollectedBy', 'collectedAt', 'rejectedReason'],
         order: [['createdAt', 'DESC']],
         raw: true,
       })
@@ -888,27 +927,42 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   }
 
   const userMap = new Map(users.map((u) => [u.id, u]));
-  const paymentFlags = (payment, subscriptionStatus) => {
+  const paymentFlags = (payment, subscriptionStatus, effectivePermissions = permissions) => {
     const rawStatus = payment?.paymentStatus || payment?.status;
-    const unverified = payment && ['PENDING', 'STAFF_COLLECTED'].includes(rawStatus);
-    const uncollected = rawStatus === 'PENDING' && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
-    const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment?.createdByRole);
+    const collected = !!(payment && (rawStatus === 'STAFF_COLLECTED' || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt));
+    const unverified = payment && collected && !['COMPLETED', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'].includes(rawStatus);
+    const uncollected = rawStatus === 'PENDING' && !collected;
+    const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(subscriptionStatus || '').toUpperCase());
     return {
-      status: rawStatus === 'CANCELLED' ? 'FAILED' : rawStatus,
+      status: legacyPaymentStatus(rawStatus),
       paymentStatus: rawStatus,
-      canRecordCollection: !!uncollected && direct && permissions.record !== false,
-      canVerify: !!unverified && permissions.verify !== false,
-      canReject: !!unverified && permissions.reject !== false,
+      canRecordCollection: !!uncollected && !cancelled && effectivePermissions.record !== false,
+      canVerify: !!unverified && effectivePermissions.verify !== false,
+      canReject: !!unverified && effectivePermissions.verify !== false,
     };
   };
-  const withFlags = (payment, subscriptionStatus) => payment
-    ? { ...payment, ...paymentFlags(payment, subscriptionStatus) }
+  const permissionsFor = (branchId) => permissions.permissionsByBranch?.[branchId] || permissions;
+  const withFlags = (payment, subscriptionStatus, branchId) => payment
+    ? { ...payment, ...paymentFlags(payment, subscriptionStatus, permissionsFor(branchId)) }
     : null;
+  const flagsOnly = (payment, subscriptionStatus, branchId) => {
+    const flags = paymentFlags(payment, subscriptionStatus, permissionsFor(branchId));
+    delete flags.status;
+    return flags;
+  };
   const subscriptions = enrichedSubs.map((s) => ({
     ...s,
-    user: userMap.get(s.userId) || null,
-    latestPayment: withFlags(paymentMap[s.id], s.status),
-    ...paymentFlags(paymentMap[s.id], s.status),
+    user: (() => {
+      const user = userMap.get(s.userId);
+      if (!user) return null;
+      const visible = permissionsFor(s.branchId)?.pii === true;
+      return visible ? user : { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl };
+    })(),
+    latestPayment: withFlags(paymentMap[s.id], s.status, s.branchId),
+    requestStatus: paymentMap[s.id]?.status === 'FAILED' ? 'REJECTED' : String(s.status || 'PENDING').toUpperCase(),
+    paymentRejected: paymentMap[s.id]?.status === 'FAILED',
+    paymentStatus: paymentMap[s.id] ? (paymentMap[s.id].status || null) : null,
+    ...flagsOnly(paymentMap[s.id], s.status, s.branchId),
   }));
 
   const pendingNewMemberRequests = await MemberSubscription.count({ where: { ...where, newMemberRequest: true, status: 'PENDING' } });
@@ -920,7 +974,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
 };
 
 // ── Staff: get single subscription ───────────────────────────────────────────
-const getForStaff = async (tenantDb, subscriptionId) => {
+const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
   const { MemberSubscription, MembershipPlan, Branch, Payment, Invoice } = tenantDb.models;
 
   const sub = await MemberSubscription.findOne({
@@ -953,23 +1007,40 @@ const getForStaff = async (tenantDb, subscriptionId) => {
 
   const paymentFlags = (payment) => {
     const rawStatus = payment.paymentStatus || payment.status;
-    const unverified = ['PENDING', 'STAFF_COLLECTED'].includes(rawStatus);
-    const uncollected = rawStatus === 'PENDING' && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
-    const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment.createdByRole);
+    const collected = !!(rawStatus === 'STAFF_COLLECTED' || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt);
+    const unverified = collected && !['COMPLETED', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'].includes(rawStatus);
+    const uncollected = rawStatus === 'PENDING' && !collected;
+    const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(sub.status || '').toUpperCase());
     return {
-      status: rawStatus === 'CANCELLED' ? 'FAILED' : rawStatus,
+      status: legacyPaymentStatus(rawStatus),
       paymentStatus: rawStatus,
-      canRecordCollection: uncollected && direct,
-      canVerify: unverified,
-      canReject: unverified,
+      canRecordCollection: uncollected && !cancelled && permissions.record !== false,
+      canVerify: unverified && permissions.verify !== false,
+      canReject: unverified && permissions.verify !== false,
     };
   };
   const paymentsWithFlags = enrichedPayments.map((payment) => ({ ...payment, ...paymentFlags(payment) }));
+  const subscriptionFlags = (() => {
+    const flags = paymentFlags(paymentsWithFlags[0] || { status: null });
+    delete flags.status;
+    return flags;
+  })();
   const invoiceWithPaymentStatus = enrichedInvoice
     ? { ...enrichedInvoice, paymentStatus: paymentsWithFlags[0]?.paymentStatus || paymentsWithFlags[0]?.status || null }
     : null;
   return {
-    subscription: { ...enrichedSub, user: user || null, ...paymentFlags(paymentsWithFlags[0] || { status: null }) },
+    requestStatus: paymentsWithFlags[0]?.status === 'FAILED' ? 'REJECTED' : String(sub.status || 'PENDING').toUpperCase(),
+    subscription: {
+      ...enrichedSub,
+      requestStatus: String(sub.status || 'PENDING').toUpperCase(),
+      user: user
+        ? (permissions.pii === true
+          ? user
+          : { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl })
+        : null,
+      ...subscriptionFlags,
+      paymentRejected: paymentsWithFlags[0]?.status === 'FAILED',
+    },
     payments: paymentsWithFlags,
     invoice: invoiceWithPaymentStatus,
   };
@@ -1324,6 +1395,8 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
     notes: `Upgrade to ${newPlan.name}`,
     businessDate,
     pendingChangeJson: approvedByHost ? null : JSON.stringify({ type: 'UPGRADE', planId: newPlan.id }),
+    periodStartDate: sub.startDate,
+    periodEndDate: sub.endDate,
     expiresAt: approvedByHost ? null : require('./payment.service').memberPaymentExpiresAt(),
   });
 
@@ -1375,7 +1448,7 @@ module.exports = {
   listForStaff, getForStaff, previewSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
   getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeSubscription,
-  getSubscriptionQrToken, applyUpgrade, applyRenewal, parsePendingChange: _parsePendingChange, priceFirstPayment,
+  getSubscriptionQrToken, applyUpgrade, applyRenewal, paymentPeriodFor, parsePendingChange: _parsePendingChange, priceFirstPayment,
   quoteFirstPayment, datesOnApproval,
   staffFreeze, staffCancel, assertFreezable, assertCancellable,
   // NEW-253: the member's own subscription (the NEW-08 ownership lookup) with its tenant connection.

@@ -79,7 +79,7 @@ describe('API-07/08: slim list DTOs', () => {
     const row = res.body.data.subscriptions.find((s) => s.id === sub.id);
     expect(row).toBeDefined();
     expect(Object.keys(row.latestPayment).sort()).toEqual(
-      ['amount', 'canRecordCollection', 'canReject', 'canVerify', 'collectedAt', 'collectedBy', 'createdAt', 'createdByRole', 'id', 'method', 'paymentStatus', 'proofUrl', 'referenceEntityId', 'staffCollectedBy', 'status', 'verifiedAt']
+      ['amount', 'canRecordCollection', 'canReject', 'canVerify', 'collectedAt', 'collectedBy', 'createdAt', 'createdByRole', 'id', 'method', 'paymentStatus', 'proofUrl', 'referenceEntityId', 'rejectedReason', 'staffCollectedBy', 'status', 'verifiedAt']
     );
     expect(row.latestPayment.id).toBe(payment.id);
     expect(row.latestPayment.status).toBe('COMPLETED');

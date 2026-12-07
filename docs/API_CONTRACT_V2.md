@@ -1946,7 +1946,7 @@ Record or edit payout received for the committee. **A payout can be edited at an
 - **Membership rule:** within one branch, a user is a member iff `member_subscriptions.activatedAt` is non-null. It is set once on first activation and is never cleared; expiry, cancellation, and pending renewals do not remove membership. All member lists, counts, reports, search, attendance, exports, and notifications must use this server rule.
 - **Subscriptions:** `GET /subscriptions` keeps its existing default view. `view=new_member_requests` returns rows with `newMemberRequest: true`; `view=regular` excludes them. The response `meta.pendingNewMemberRequests` is the pending badge count. `newMemberRequest` is set only on a direct member-created request before first activation and becomes false on activation. Staff-created rows are never flagged.
 - **Ledger:** only collected or verified payments are entries. Entry `status` is `COLLECTED_AWAITING_VERIFICATION` or `VERIFIED`; fields include `collectedBy`, `verifiedBy`, `amount`, `method`, `collectedAt`, `verifiedAt`, `source`, `provider`, `providerReference`, and `providerStatus`. `totals.awaitingVerification` and `totals.verifiedBucket` are `{ count, amount }`; `totals.total` is their sum. Backward-compatible mapping: `expected = total`, `collected = total`, `verified = verifiedBucket.amount`, `pending = awaitingVerification.amount`, and `variance = awaitingVerification.amount`.
-- **Collection:** the existing payment action with `action=collect` is the record-collection action and uses `payments.record`; verification continues to use `payments.verify`. A payment submission alone is not a ledger entry.
+- **Collection:** the existing payment action with `action=collect` is the record-collection action and uses `payments.record`; verification continues to use `payments.verify`. A staff `POST /payments` records cash as collected immediately: without `payments.verify` it is `STAFF_COLLECTED` and awaits verification; with it, it is `COMPLETED`.
 - **Close Day:** `409 unverified_payments_block_close` includes `{ count, totalAmount, paymentIds }` when collected-but-unverified payments remain for that day. Provider-verified payments do not block close.
 - **Rejected collection:** rejecting a pending or collected payment requires a reason (`422 payment_rejection_reason_required`) and cancels its still-issued invoice; the payment remains in history and is excluded from ledger totals.
 - **Provider structure:** tenant table `payment_provider_events` deduplicates `(provider, providerEventId)`. `(provider, providerReference)` is unique on payments. Internal `recordProviderConfirmation` has no webhook or SDK; only `succeeded` creates/updates a `source=PROVIDER`, `VERIFIED` entry. Replays are no-ops; pending/failed/cancelled are not ledger entries.
@@ -1954,12 +1954,53 @@ Record or edit payout received for the committee. **A payout can be edited at an
 
 ## 21.1 Amendment A12.1 — ledger follow-ups (NEW-423, 2026-12-04)
 
+Hotfix compatibility rules: an uncollected member payment request reuses the
+single open `PENDING` payment for that subscription; a collected open payment
+returns `409 pending_payment_exists` with `paymentId`. Staff cash collection
+activates membership access immediately, while the payment remains
+`paymentStatus: STAFF_COLLECTED` (legacy `status: PENDING`) until a caller with
+`payments.verify` verifies it. Direct `POST /host/branches/:branchId/members`
+requires `members.create.direct`; request-tier callers use action requests.
+
 - Ledger entries always include `memberName`; `email` and `phone` are included only when the caller has `members.pii.view`. All-branch totals use the same `{ count, amount }` buckets as branch totals. The legacy numeric `totals.total` remains unchanged; additive buckets are `totals.awaitingVerification`, `totals.verifiedBucket`, and `totals.totalBucket`.
 - Collection records the supplied real method, preserves the requested method in the audit trail, stamps `collectedAt` and the current branch-local business date, and refuses a closed ledger day. It never backdates a collection.
 - An uncollected payment linked to a cancelled, rejected, or failed subscription is not verifiable; a collected payment remains verifiable or rejectable so close-day reconciliation cannot be blocked. Cancelling a subscription never blocks and never rewrites collected or verified money. Cancelling an uncollected request voids its payment and invoice. Payment and subscription responses expose `canRecordCollection`, `canVerify`, and `canReject`.
 - `GET /ledger/entries?branchId&from&to&page&limit` returns paged collected/verified entries in the existing entry shape and excludes uncollected payments. Close-day approval checks unverified payments both when requested and when approved.
 - Instant completed payments attribute `verifiedBy`/`verifiedAt` to the creator when permitted. The exact raw payment status is additive `paymentStatus`; legacy `status` maps `CANCELLED` to `FAILED` for old clients. Migration 035 adds the cancelled status and verifier backfill columns/data without changing ledger totals; the backfill is additive and idempotent.
 - Member lookup includes pending first requests from people who have not activated membership. Member responses expose derived `membershipStatus` beside account status. `VARIANCE_ADJUSTMENT` remains the enum while its display text is “Awaiting verification adjustment”.
+- Capability flags are caller-scoped: `canRecordCollection` requires `payments.record` and is true only for an uncollected `PENDING` payment on a non-cancelled/rejected/failed subscription; `canVerify` and `canReject` require `payments.verify` and are true only after collection and before a terminal payment state. Collected money remains actionable even when its subscription is cancelled/rejected/failed. Payment fields are nested under `latestPayment`/`payment`; they never overwrite the subscription's own `status`.
+- `POST /payments` reuses exactly one open, uncollected `PENDING` membership payment, collecting it without creating a second row; an already collected-but-unverified row, or an already verified membership payment, returns `409` with code `pending_payment_exists` and `{ paymentId }`.
+- `GET /subscriptions/staff`, `GET /subscriptions/staff/:id`, payment reads, and ledger reads preserve the 044f6fc field names/types. Email and phone are omitted unless the caller has `members.pii.view`; ledger entry flags use the same caller permissions as the action routes.
+- Payment read serializers keep `status` in the 044f6fc enum (`STAFF_COLLECTED` is exposed as legacy `PENDING`, and `CANCELLED` as legacy `FAILED`) and expose the exact lifecycle value in additive `paymentStatus`.
+- A membership cannot receive a second open payment: `PENDING`, `STAFF_COLLECTED`, and an already active `COMPLETED` payment are guarded under a membership row lock, including requests that omit `referenceEntityId`; the response is `409 pending_payment_exists` with the existing `paymentId`.
+- `verify` and `reject` payment actions require `payments.verify`; verification of a legacy uncollected payment remains allowed and stamps `collectedBy`/`collectedAt` with the verifier. A payment with `collectedAt` is included in the ledger while non-terminal, regardless of its legacy status string.
+- Responses are JSON-serialised before privacy filtering; without `members.pii.view`, only contact keys named `email`, `phone`, `mobile`, or `createdByEmail` (case-insensitive) are removed recursively. Dates remain ISO strings and Sequelize internals are never exposed.
+- When exactly one open, uncollected `PENDING` membership payment exists, `POST /payments` collects that row and creates no second row; an already collected-but-unverified row returns `409 pending_payment_exists`. Legacy bodies may omit `paymentFor`, `referenceEntityId`, and `branchId` only when one unique open membership supplies the target; otherwise the API returns `422 membership_required` or `membership_ambiguous`.
+- Add Member and staff plan assignment requests carrying collected money use the same `STAFF_COLLECTED`/`COMPLETED` semantics as `POST /payments`; no-money requests remain uncollected. The tenant pool default is `TENANT_POOL_MAX_CONNECTIONS=3`; invoice sequencing and payment creation use one transaction connection.
+- Approval payloads are not collection evidence: `paymentCollected: true` (or the equivalent nested collected marker) is required to create collected money; a legacy payload that omits the marker remains uncollected `PENDING`, even when `paymentMethod` is `CASH`. Approval never substitutes the approver as collector.
+- A collected renewal activates and applies exactly one new period at collection; verification only changes the payment state. A verified payment in the current period, including after freeze/unfreeze, blocks another charge with `409 pending_payment_exists` and its `paymentId`.
+- Subscription reads add `paymentRejected: true` and expose `requestStatus: REJECTED` when the latest membership payment is rejected; the legacy subscription `status` remains unchanged and access is retained. Rejection notifications go to the owner and branch/org managers.
+
+### 21.2 Amendment A12.2 — renewal collection and legacy payment targeting (NEW-423, 2026-12-07)
+
+Host-approved `POST /actions/subscriptions.create` applies the renewed period immediately;
+the later payment attaches to that period and does not change its dates. A member's own
+renewal remains pending until payment verification. Collection of a member-created renewal
+marker applies exactly one period, and a second payment for the same period returns
+`409 pending_payment_exists` with the existing `paymentId`.
+
+- A completed payment blocks a new charge only while it belongs to the subscription's current period. An ended/expired period never blocks a new collection; collection starts one new period from the current branch-local day.
+- Every collection route (`POST /payments`, payment `action=collect`, and `/payments/collection-action`) applies a pending renewal exactly once and clears its renewal marker. Verification changes only the payment state.
+- Reusing an open payment stamps its first real collection with the current branch-local business date, even when the provisional row has an old date. Closed historical days are never used for new collection.
+- `GET /host/branches/:branchId/members/lookup` returns eligible branch subscriptions with `id`, `status`, `plan`, `startDate`, and `endDate`. A membership payment may omit `referenceEntityId` only when one unique branch subscription resolves it; ambiguous choices return `422 membership_ambiguous` with IDs.
+- `POST /payments/:id/verify` returns `403 permission_denied` when the caller lacks `payments.verify`.
+
+### 21.3 Amendment A12.3 — rejected pre-approval payment records (NEW-423, 2026-12-07)
+
+- Rejecting or cancelling an approval request with membership payment intent creates one immutable terminal payment linked by `referenceEntityId` to the approval request. It retains amount, method, branch business date, collector/timestamp when `paymentCollected: true`, and rejection reason; legacy payloads without that marker remain uncollected.
+- The record is audited as `payments.request_rejected`, notified to the owner and rejecting actor, excluded from verified revenue and Close Day blocking, and remains visible in audit history. A request rejected before approval creates no member or subscription.
+- Only money-bearing request types with a positive amount create this record; plan-change and cancellation requests do not. Request records add `isRequestRecord`, `requestId`, `requestedFor { fullName }`, and `requestedBy` without changing legacy fields or exposing contact data.
+- Host Renew creates a pending renewal payment. Expired or ended memberships start exactly one new period from the current branch day when collected; verification does not extend dates again.
 
 ## 9. Change log
 

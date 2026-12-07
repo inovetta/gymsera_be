@@ -139,6 +139,18 @@ module.exports = (sequelize) => {
         type: DataTypes.DATEONLY,
         allowNull: true,
       },
+      // Immutable billing-period identity.  This is deliberately independent
+      // of payment/subscription updatedAt timestamps: edits such as freeze,
+      // notes, check-in and verification must not move a payment to another
+      // period.
+      periodStartDate: {
+        type: DataTypes.DATEONLY,
+        allowNull: true,
+      },
+      periodEndDate: {
+        type: DataTypes.DATEONLY,
+        allowNull: true,
+      },
       // Optional client-supplied key so a retried/double-tapped "record payment"
       // can't create the same collection twice.
       idempotencyKey: {
@@ -252,6 +264,13 @@ module.exports = (sequelize) => {
       return;
     }
 
+    // Rejected/cancelled request records are the immutable audit ledger for
+    // money attached to an approval that never created a member. They must not
+    // be repurposed as a later charge or have their collector/reason rewritten.
+    if ([PaymentStatus.FAILED, PaymentStatus.CANCELLED].includes(instance.previous('status'))) {
+      throw new Error('Rejected or cancelled payments are immutable audit records.');
+    }
+
     const previousBDate = instance.previous('businessDate');
     const currentBDate = (instance.getDataValue && instance.getDataValue('businessDate')) || instance.businessDate;
 
@@ -268,7 +287,7 @@ module.exports = (sequelize) => {
     // open before reaching this hook.
     if (
       options &&
-      options.fromCollectionTransition === true &&
+      (options.fromCollectionTransition === true || options.fromPaymentServiceTransition === true) &&
       prevStatus === PaymentStatus.PENDING &&
       newStatus === PaymentStatus.STAFF_COLLECTED
     ) {
@@ -309,6 +328,11 @@ module.exports = (sequelize) => {
 
     // 2. NEVER change an existing business_date: if an update tries to change it, throw an error
     if (previousBDate) {
+      // A legacy open payment may carry a provisional/stale date. Its first
+      // real collection is the authoritative current branch business day.
+      if (options.fromCollectionTransition && prevStatus === PaymentStatus.PENDING && instance.changed('businessDate')) {
+        return;
+      }
       if (instance.changed('businessDate') && currentBDate !== previousBDate) {
         throw new Error('business_date is immutable and cannot be changed once set');
       }

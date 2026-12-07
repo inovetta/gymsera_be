@@ -69,10 +69,12 @@ describe('Phase 7 P7a: booking and payment', () => {
       expect(Number(res.body.data.invoice.discountAmount)).toBe(0);
       expect(Number(res.body.data.invoice.taxAmount)).toBe(0);
 
-      // The amount a client sends with the payment request is never stored (5% fee, promo).
+      // An open payment is reused and re-priced; the client amount is never stored.
       const subId = res.body.data.subscription.id;
+      await ctx.tenant1Db.models.Payment.update({ amount: '1.00', currency: 'USD' }, { where: { id: res.body.data.payment.id } });
       const pr = await asPersona('member').post('/me/payment-request', { subscriptionId: subId, method: 'BANK_TRANSFER', amount: 5985 });
-      expect(pr.status).toBeLessThan(300);
+      expect(pr.status).toBe(201);
+      expect(pr.body.data.payment.id).toBe(res.body.data.payment.id);
       const payment = await ctx.tenant1Db.models.Payment.findByPk(res.body.data.payment.id);
       expect(Number(payment.amount)).toBe(6000);
 

@@ -92,15 +92,35 @@ register({
     // to pre-collect against there. When it is, enrollMember attributes the
     // resulting payment to the real collector instead of ctx.userId (who, on
     // this path, is the approver).
+    const requestCollected = payload.paymentCollected === true
+      || payload.collected === true
+      || payload.payment?.collected === true;
     const collection = ctx.collectedBy
       ? { collectedBy: ctx.collectedBy, collectedAt: ctx.collectedAt, collectionMethod: ctx.collectionMethod }
-      : null;
+      : requestCollected
+        ? {
+          collectedBy: ctx.approvalId ? ctx.requestedBy : ctx.userId,
+          collectedAt: new Date(),
+          collectionMethod: payload.collectionMethod || payload.paymentMethod || 'CASH',
+        }
+        : null;
 
+    const canVerify = Boolean(ctx.grants?.isOwner || ctx.grants?.has?.('payments.verify'));
     const enrolled = await gymService.enrollMember(
       ctx.tenantDb,
       ctx.organizationId,
       enrollPayload,
-      { role: 'GYM_HOST', id: ctx.userId },
+      {
+        // Approval is only authorization to create the member. It must never
+        // turn an uncollected request, or staff-collected cash, into verified
+        // money; verification is a separate payments.verify action.
+        // Keep the legacy enrollment attribution shape for callers.  The
+        // explicit canVerify flag, not the role label, controls whether the
+        // payment may be verified.
+        role: 'GYM_HOST',
+        id: ctx.userId,
+        canVerify: ctx.approvalId ? false : canVerify,
+      },
       collection
     );
     // The generic engine keys audit entries and approval_requests.resultRef off

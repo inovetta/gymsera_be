@@ -19,6 +19,115 @@ const accessService = require('./access.service');
 const { createError } = require('../utils/response.utils');
 const { assertAtBranch } = require('../utils/branchAccess.utils');
 const { getPermission, directKeyFor } = require('../constants/permissions');
+const { PaymentStatus, PaymentMethod } = require('../constants/payment-status');
+const REQUEST_PAYMENT_ACTIONS = new Set(['members.create', 'subscriptions.create']);
+
+/**
+ * Keep money auditable when a request is rejected before its command can run.
+ * There is deliberately no member/subscription yet on this path, so the
+ * requester's platform id is the required Payment.userId and referenceEntityId
+ * points at the approval request. Terminal rows are excluded by the ledger and
+ * are never eligible for verification or close-day blocking.
+ */
+const createRejectedRequestPayment = async (ctx, request, reason, status) => {
+  const { Payment, MembershipPlan } = ctx.tenantDb.models;
+  if (!REQUEST_PAYMENT_ACTIONS.has(request.actionKey)) return null;
+  const payload = request.payload || {};
+  const already = await Payment.findOne({
+    where: { referenceEntityId: request.id, notes: { [Op.like]: 'approval_request:%' } },
+  });
+  if (already) return already;
+
+  const branchId = request.branchId || payload.branchId || null;
+  const businessDate = branchId
+    ? await require('./ledger.service').stampBusinessDate(ctx.tenantDb, branchId, new Date())
+    : null;
+  const plan = payload.planId && MembershipPlan
+    ? await MembershipPlan.findByPk(payload.planId, { attributes: ['price'] })
+    : null;
+  const collected = Boolean(request.collectedAt || request.collectedBy)
+    || payload.paymentCollected === true
+    || payload.collected === true
+    || payload.payment?.collected === true;
+  const collectionMethod = request.collectionMethod || payload.collectionMethod || payload.paymentMethod || payload.method || PaymentMethod.CASH;
+  const collectedAt = collected ? (request.collectedAt || new Date()) : null;
+  const collector = collected ? (request.collectedBy || request.requestedBy) : null;
+  const amount = payload.amount ?? payload.payment?.amount ?? plan?.price ?? 0;
+  if (!collected || Number(amount) <= 0) return null;
+  let requestedFor = payload.fullName || payload.memberName || payload.name || null;
+  const requestedMemberId = request.memberUserId || payload.memberUserId;
+  if (!requestedFor && requestedMemberId) {
+    const { User } = require('../models/platform');
+    const requestedMember = await User.findByPk(requestedMemberId, { attributes: ['fullName'] });
+    requestedFor = requestedMember?.fullName || null;
+  }
+  const requestNote = JSON.stringify({ approvalRequestId: request.id, requestedFor });
+  const payment = await Payment.create({
+    userId: request.requestedBy,
+    paymentFor: 'MEMBERSHIP',
+    referenceEntityId: request.id,
+    method: Object.values(PaymentMethod).includes(collectionMethod) ? collectionMethod : PaymentMethod.CASH,
+    amount,
+    status,
+    branchId,
+    createdBy: request.requestedBy,
+    createdByRole: 'STAFF',
+    collectedBy: collector,
+    staffCollectedBy: collector,
+    collectedAt,
+    businessDate,
+    rejectedReason: reason || 'Request rejected',
+    notes: `approval_request:${request.id}|${requestNote}`,
+  });
+
+  await auditService.record(ctx, {
+    action: 'payments.request_rejected',
+    branchId,
+    targetType: 'Payment',
+    targetId: payment.id,
+    after: {
+      requestId: request.id,
+      status,
+      amount: String(amount),
+      collectedBy: collector,
+      collectedAt,
+      businessDate,
+      rejectedReason: reason || 'Request rejected',
+    },
+  });
+
+  const { Tenant } = require('../models/platform');
+  const notificationsService = require('./notifications.service');
+  const tenant = await Tenant.findByPk(ctx.organizationId, { attributes: ['ownerUserId'] });
+  const recipients = new Set([tenant?.ownerUserId, ctx.userId, request.requestedBy].filter(Boolean));
+  const staffRecipients = new Set();
+  const { RoleAssignment, RoleAssignmentBranch } = ctx.tenantDb.models;
+  if (branchId && RoleAssignment) {
+    const managers = await RoleAssignment.findAll({
+      where: { status: 'ACTIVE', roleKey: ['ORG_ADMIN', 'MANAGER', 'BR_ADMIN', 'ORGANIZATION_ADMIN', 'BRANCH_MANAGER'] },
+      include: RoleAssignmentBranch ? [{ model: RoleAssignmentBranch, as: 'branchLinks', required: false }] : [],
+    });
+    managers.forEach((assignment) => {
+      if (assignment.userId && (['ORG', 'ORGANIZATION'].includes(assignment.scopeType)
+        || !assignment.branchLinks?.length
+        || (assignment.branchLinks || []).some((link) => link.branchId === branchId))) {
+        recipients.add(assignment.userId);
+        staffRecipients.add(assignment.userId);
+      }
+    });
+  }
+  for (const userId of recipients) {
+    await notificationsService.createNotification({
+      userId,
+      role: staffRecipients.has(userId) ? 'staff' : 'host',
+      type: 'approval_payment_rejected',
+      title: status === PaymentStatus.CANCELLED ? 'Payment request cancelled' : 'Payment request rejected',
+      message: `${request.summary || 'Payment request'} was ${status === PaymentStatus.CANCELLED ? 'cancelled' : 'rejected'}.${reason ? ` Reason: ${reason}` : ''}`,
+      metadataJson: { event: 'approval_payment_rejected', requestId: request.id, paymentId: payment.id },
+    }).catch(() => {});
+  }
+  return payment;
+};
 
 /** Fallback policy when a tenant has configured none for an action. */
 const DEFAULT_POLICY = {
@@ -124,11 +233,17 @@ const perform = async (ctx, actionKey, payload, opts = {}) => {
     ? new Date(Date.now() + policy.autoExpireHours * 3600 * 1000)
     : null;
 
+  let summary = command.summarize(payload) || null;
+  if (actionKey === 'subscriptions.create' && payload.memberUserId && !payload.memberName) {
+    const { User } = require('../models/platform');
+    const member = await User.findByPk(payload.memberUserId, { attributes: ['fullName'] });
+    if (member?.fullName) summary = `Renew — ${member.fullName}`;
+  }
   const request = await ApprovalRequest.create({
     branchId: ctx.branchId || null,
     actionKey,
     payload,
-    summary: command.summarize(payload) || null,
+    summary,
     requestedBy: ctx.userId,
     requestedByAssignmentId: (ctx.grants.assignmentIds || [])[0] || null,
     status: 'PENDING',
@@ -237,6 +352,7 @@ const decide = async (ctx, requestId, decision, reason = null) => {
   await request.reload();
 
   if (decision === 'REJECT') {
+    await createRejectedRequestPayment(ctx, request, reason, 'FAILED');
     await auditService.record(ctx, {
       action: 'approvals.reject',
       branchId: request.branchId,
@@ -326,7 +442,6 @@ const decide = async (ctx, requestId, decision, reason = null) => {
  * inferred, so a future action doesn't silently become "collectible" by
  * accident. */
 const COLLECTIBLE_ACTION_KEYS = new Set(['members.create']);
-const { PaymentMethod } = require('../constants/payment-status');
 
 /**
  * Mark a still-PENDING request as collected — cash (or a transfer) is already
@@ -408,6 +523,8 @@ const cancel = async (ctx, requestId) => {
   );
   if (affected === 0) throw createError('This request is no longer pending', 409);
   await request.reload();
+  await createRejectedRequestPayment(ctx, request, 'Request cancelled', 'CANCELLED');
+  await notifyRequester(ctx, request, 'cancelled', 'Request cancelled').catch(() => {});
   return request;
 };
 
@@ -522,11 +639,11 @@ const notifyRequester = async (ctx, request, outcome, reason = null) => {
       userId: request.requestedBy,
       role: 'traveler',
       type: `approval_${outcome}`,
-      title: outcome === 'approved' ? 'Request approved' : 'Request rejected',
+      title: outcome === 'approved' ? 'Request approved' : outcome === 'cancelled' ? 'Request cancelled' : 'Request rejected',
       message:
         outcome === 'approved'
           ? `Your request — ${label}${request.summary ? `: ${request.summary}` : ''} — was approved.`
-          : `Your request — ${label}${request.summary ? `: ${request.summary}` : ''} — was rejected.${reason ? ` Reason: ${reason}` : ''}`,
+          : `Your request — ${label}${request.summary ? `: ${request.summary}` : ''} — was ${outcome === 'cancelled' ? 'cancelled' : 'rejected'}.${reason ? ` Reason: ${reason}` : ''}`,
       metadataJson: { event: `approval_${outcome}`, requestId: request.id, actionKey: request.actionKey, ...(reason && { reason }) }, // NEW-324
     })
     .catch(() => {});

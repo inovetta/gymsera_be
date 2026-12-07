@@ -372,7 +372,7 @@ router.get('/staff/:id', tenantContext, authorize(...staffRoles), controller.get
  *         description: Already active or cancelled
  */
 router.post('/staff/:id/activate', tenantContext, authorize(...staffRoles), validate.allowBody([]), controller.activateSubscription);
-router.post('/staff', tenantContext, authorize(...staffRoles), validate.strict(validators.staffCreate, { allow: ['branchId', 'notes', 'paymentMethod', 'planId', 'startDate', 'userId', 'waiveJoiningFee'], stage: 2 }), controller.createStaffSubscription);
+router.post('/staff', tenantContext, authorize(...staffRoles), validate.strict(validators.staffCreate, { allow: ['branchId', 'notes', 'paymentMethod', 'planId', 'startDate', 'userId', 'waiveJoiningFee', 'paymentCollected', 'collected', 'collectionMethod', 'payment'], stage: 2 }), controller.createStaffSubscription);
 
 /**
  * @swagger

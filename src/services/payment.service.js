@@ -9,6 +9,32 @@ const { User, UserGymMembership } = require('../models/platform');
 
 const { getNextInvoiceNumber } = require('./invoice-sequence.service');
 
+// Keep the default three-connection tenant pool from being exhausted by the
+// request-side idempotency/permission reads surrounding a payment transaction.
+// Two active payment transactions leave one connection for those short reads;
+// queued callers still serialize quickly and receive the committed result.
+const paymentSlots = new Map();
+const acquirePaymentSlot = async (key) => {
+  const state = paymentSlots.get(key) || { active: 0, waiters: [] };
+  paymentSlots.set(key, state);
+  if (state.active < 2) {
+    state.active += 1;
+    return () => {
+      state.active -= 1;
+      const next = state.waiters.shift();
+      if (next) { state.active += 1; next(); }
+      if (state.active === 0 && state.waiters.length === 0) paymentSlots.delete(key);
+    };
+  }
+  await new Promise((resolve) => state.waiters.push(resolve));
+  return () => {
+    state.active -= 1;
+    const next = state.waiters.shift();
+    if (next) { state.active += 1; next(); }
+    if (state.active === 0 && state.waiters.length === 0) paymentSlots.delete(key);
+  };
+};
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 const _createInvoice = async (
@@ -65,7 +91,7 @@ const _createInvoice = async (
 const _activateSubscription = async (tenantDb, subscriptionId, transaction = null, requestedStartDate = null) => {
   const { MemberSubscription } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId, transaction ? { transaction } : {});
-  if (sub && sub.status === 'PENDING') {
+  if (sub && ['PENDING', 'EXPIRED'].includes(sub.status)) {
     const qrCode = sub.qrCode || `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
     // BUG-31: a traveller's request starts on the day it is approved.
     const dates = await require('./subscription.service').datesOnApproval(
@@ -73,14 +99,19 @@ const _activateSubscription = async (tenantDb, subscriptionId, transaction = nul
     );
     const activated = { status: 'ACTIVE', activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) };
     await sub.update({ ...activated, qrCode }, transaction ? { transaction } : {});
+    const indexActivated = {
+      ...activated,
+      startDate: dates?.startDate || sub.startDate,
+      endDate: dates?.endDate || sub.endDate,
+    };
     if (transaction) {
       transaction.afterCommit(async () => {
-        await UserGymMembership.update(activated, { where: { subscriptionId } }).catch((err) => {
+        await UserGymMembership.update(indexActivated, { where: { subscriptionId } }).catch((err) => {
           console.warn('[Payment] Failed to sync UserGymMembership after commit:', err.message);
         });
       });
     } else {
-      await UserGymMembership.update(activated, { where: { subscriptionId } }).catch(() => {});
+      await UserGymMembership.update(indexActivated, { where: { subscriptionId } }).catch(() => {});
     }
   }
 };
@@ -167,16 +198,16 @@ const expireStalePendingPayments = async (tenantDb, { now = new Date(), batchSiz
  * total by the joining fee. Payments on any other membership are not priced here.
  * → the joining fee actually left uncollected, in minor units.
  */
-const _assertPendingMembershipAmount = async (tenantDb, data) => {
+const _assertPendingMembershipAmount = async (tenantDb, data, transaction = null) => {
   if ((data.paymentFor || 'MEMBERSHIP') !== 'MEMBERSHIP' || !data.referenceEntityId) return 0;
   const { MemberSubscription, MembershipPlan } = tenantDb.models;
-  const sub = await MemberSubscription.findByPk(data.referenceEntityId);
+  const sub = await MemberSubscription.findByPk(data.referenceEntityId, transaction ? { transaction } : {});
   if (!sub || sub.status !== 'PENDING') return 0;
-  const plan = await MembershipPlan.findByPk(sub.membershipPlanId);
+  const plan = await MembershipPlan.findByPk(sub.membershipPlanId, transaction ? { transaction } : {});
   if (!plan) return 0;
 
   const priced = await require('./subscription.service').priceFirstPayment(
-    tenantDb.models, plan, sub.userId, sub.branchId, { waiveJoiningFee: data.waiveJoiningFee === true }
+    tenantDb.models, plan, sub.userId, sub.branchId, { waiveJoiningFee: data.waiveJoiningFee === true, transaction }
   );
   const amountMinor = toMinorUnits(data.amount);
   if (amountMinor < priced.totalAmountMinor) {
@@ -197,6 +228,26 @@ const _assertPendingMembershipAmount = async (tenantDb, data) => {
   }
   const fullMinor = priced.totalAmountMinor + priced.waivedJoiningMinor;
   return Math.min(priced.waivedJoiningMinor, Math.max(0, fullMinor - amountMinor));
+};
+
+const _assertOpenMembershipPaymentAmount = async (tenantDb, subscription, amount, transaction = null) => {
+  const plan = await tenantDb.models.MembershipPlan.findByPk(subscription.membershipPlanId, transaction ? { transaction } : {});
+  if (!plan) return;
+  const expectedMinor = subscription.status === PaymentStatus.PENDING
+    ? (await require('./subscription.service').priceFirstPayment(
+      tenantDb.models, plan, subscription.userId, subscription.branchId, transaction ? { transaction } : {}
+    )).totalAmountMinor
+    : toMinorUnits(plan.price);
+  const amountMinor = toMinorUnits(amount);
+  if (amountMinor >= expectedMinor) return;
+  const { toMajorUnitsNumber } = require('../utils/money.utils');
+  const err = createError(
+    `The amount is below the ${fromMinorUnits(expectedMinor)} due for this membership`,
+    422,
+    'amount_below_expected'
+  );
+  err.details = { expectedAmount: toMajorUnitsNumber(expectedMinor) };
+  throw err;
 };
 
 // ── POST /payments ─────────────────────────────────────────────────────────────
@@ -222,6 +273,10 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   const { resolveCreatorRole } = require('../utils/audit.utils');
   const ledgerService = require('./ledger.service');
 
+  if (data.method === PaymentMethod.TEST && process.env.NODE_ENV === 'production') {
+    throw createError('TEST payment method is not allowed in production', 403, 'test_payment_forbidden');
+  }
+
   // A retried/double-tapped submit with the same key returns the original
   // payment instead of recording the collection twice.
   if (data.idempotencyKey) {
@@ -245,13 +300,34 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
-  const waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data);
+  const findExistingMembershipPayment = async (subscriptionId, transaction = undefined) => {
+    if (!subscriptionId) return null;
+    const subscription = await MemberSubscription.findByPk(subscriptionId, { attributes: ['id', 'status'], transaction });
+    if (!subscription) return null;
+    return Payment.findOne({
+      where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP', status: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED] },
+      attributes: ['id', 'status', 'amount', 'method', 'collectedAt', 'collectedBy', 'staffCollectedBy', 'branchId', 'businessDate', 'notes', 'pendingChangeJson', 'referenceEntityId'],
+      order: [['createdAt', 'ASC']],
+      transaction,
+      ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}),
+    });
+  };
+
+  let waivedJoiningMinor = 0;
 
   const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, targetBranchId);
   const isTest = data.method === 'TEST' && process.env.NODE_ENV !== 'production';
-  const autoComplete = isDirect || isTest;
+  const autoComplete = data.canVerify === true || isDirect === true || isTest;
   const paidAt = data.paidAt || (autoComplete ? new Date() : null);
-  const collectedAt = data.collectedAt || (data.method === 'CASH' ? (data.paidAt || new Date()) : (autoComplete ? paidAt : null));
+  // For legacy direct callers, paidAt was the collection timestamp for a cash
+  // payment. Preserve that business-date behavior when no explicit collection
+  // stamp is supplied; staff HTTP collection still supplies collectedAt.
+  // Staff collection happens now; an old client-supplied paidAt must not move
+  // today's cash into a historical or closed business day.
+  // HTTP staff collection always supplies/uses the current collection time.
+  // Preserve the legacy service contract for callers that explicitly pass
+  // paidAt without collectedAt (the old integration/import path).
+  const collectedAt = data.collectedAt || (isDirect && data.paidAt) || new Date();
   const collectionTime = ledgerService.getPaymentCollectionTime({
     method: data.method,
     collectedAt,
@@ -279,7 +355,105 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
-  const { payment, invoice } = await tenantDb.sequelize.transaction(async (tx) => {
+  let implicitRenewalPlanId = null;
+  let targetPeriod = { startDate: null, endDate: null };
+  const runTransaction = () => tenantDb.sequelize.transaction(async (tx) => {
+    implicitRenewalPlanId = null;
+    waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data, tx);
+    // Never let a request occupy a scarce pool connection for the default
+    // MySQL lock timeout while another payment owns the membership row.
+    await tenantDb.sequelize.query('SET SESSION innodb_lock_wait_timeout = 1', { transaction: tx });
+    if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
+      // Serialize requests for one membership before checking its open payment.
+      // This closes the race between two direct/staff submissions.
+      const lockedSubscription = await MemberSubscription.findByPk(data.referenceEntityId, { transaction: tx, lock: tx.LOCK.UPDATE });
+      const pending = await findExistingMembershipPayment(data.referenceEntityId, tx);
+      if (pending && lockedSubscription) {
+        const alreadyCollected = Boolean(pending.collectedAt || pending.collectedBy || pending.staffCollectedBy || pending.status === PaymentStatus.STAFF_COLLECTED);
+        if (!alreadyCollected && pending.status === PaymentStatus.PENDING) {
+          await _assertOpenMembershipPaymentAmount(tenantDb, lockedSubscription, data.amount, tx);
+          const collectedAt = pending.collectedAt || new Date();
+          const pendingPeriod = await require('./subscription.service').paymentPeriodFor(
+            tenantDb.models, lockedSubscription, null, tx
+          );
+          await pending.update({
+            method: data.method || pending.method,
+            notes: data.notes || pending.notes,
+            status: data.canVerify === true ? PaymentStatus.STAFF_COLLECTED : PaymentStatus.STAFF_COLLECTED,
+            collectedAt,
+            collectedBy: staffUserId,
+            staffCollectedBy: staffUserId,
+            businessDate,
+            ...(pending.periodStartDate ? {} : {
+              periodStartDate: pendingPeriod.startDate,
+              periodEndDate: pendingPeriod.endDate,
+            }),
+          }, { transaction: tx, fromPaymentServiceTransition: true });
+          if (lockedSubscription.status === 'PENDING') {
+            await _activateSubscription(tenantDb, data.referenceEntityId, tx);
+          }
+          return { payment: pending, invoice: null, reused: true, needsVerify: data.canVerify === true };
+        }
+        const err = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
+        err.details = { paymentId: pending.id };
+        throw err;
+      }
+      const ended = lockedSubscription && lockedSubscription.endDate
+        && String(lockedSubscription.endDate).slice(0, 10) < String(businessDate);
+      if (lockedSubscription && ended && !['CANCELLED', 'REJECTED', 'FAILED'].includes(lockedSubscription.status)) {
+        implicitRenewalPlanId = lockedSubscription.membershipPlanId;
+      }
+      const subscriptionService = require('./subscription.service');
+      targetPeriod = lockedSubscription
+        ? await subscriptionService.paymentPeriodFor(tenantDb.models, lockedSubscription, implicitRenewalPlanId, tx)
+        : { startDate: null, endDate: null };
+      // A completed membership payment also belongs to this billing request's
+      // locked subscription.  Check it after the lock so a concurrent direct
+      // submission cannot create a second completed row after the first one
+      // commits.  Open pending payments are handled above and are reusable.
+      const subscriptionEndDate = lockedSubscription?.endDate
+        ? (lockedSubscription.endDate instanceof Date
+          ? lockedSubscription.endDate.toISOString().slice(0, 10)
+          : String(lockedSubscription.endDate).slice(0, 10))
+        : null;
+      const currentPeriod = lockedSubscription
+        && !['EXPIRED', 'CANCELLED', 'REJECTED', 'FAILED'].includes(lockedSubscription.status)
+        && (!subscriptionEndDate || subscriptionEndDate >= String(businessDate));
+      const completed = currentPeriod ? await Payment.findOne({
+        where: {
+          referenceEntityId: data.referenceEntityId,
+          paymentFor: 'MEMBERSHIP',
+          status: PaymentStatus.COMPLETED,
+          ...(targetPeriod.startDate ? {
+            [Op.or]: [
+              // New rows carry their immutable period identity.  The end date
+              // is retained for audit; the start date is the stable identity
+              // when a freeze extends the same period's end date.
+              { periodStartDate: targetPeriod.startDate },
+              // Legacy rows have no period columns.  Their only safe fallback
+              // is the business-date range of the period being paid.
+              {
+                periodStartDate: null,
+                periodEndDate: null,
+                businessDate: { [Op.between]: [targetPeriod.startDate, targetPeriod.endDate] },
+              },
+            ],
+          } : {}),
+          // A host renewal updates the subscription row before the new
+          // period's payment is recorded.  Completed money from an earlier
+          // period must not block that new period.
+        },
+        attributes: ['id'],
+        order: [['createdAt', 'DESC']],
+        transaction: tx,
+        lock: tx.LOCK.UPDATE,
+      }) : null;
+      if (completed) {
+        const err = createError('A verified payment already exists for this membership', 409, 'pending_payment_exists');
+        err.details = { paymentId: completed.id };
+        throw err;
+      }
+    }
     const createdPayment = await Payment.create(
       {
         userId: data.userId,
@@ -292,28 +466,33 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
           ? `TEST-${Date.now()}`
           : (data.gatewayTransactionId || null),
         amount: data.amount,
-        currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, targetBranchId),
-        status: autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.PENDING,
+        currency: data.currency || await require('./ledger.service').branchCurrency(tenantDb, targetBranchId, { transaction: tx }),
+        status: autoComplete ? PaymentStatus.COMPLETED : PaymentStatus.STAFF_COLLECTED,
         paidAt,
         verifiedAt: autoComplete ? new Date() : null,
         verifiedBy: autoComplete ? staffUserId : null,
         collectedAt,
-        staffCollectedBy: data.staffCollectedBy || (data.method === 'CASH' ? staffUserId : null),
-        collectedBy: data.staffCollectedBy || (data.method === 'CASH' || autoComplete ? staffUserId : null),
+        staffCollectedBy: data.staffCollectedBy || staffUserId,
+        collectedBy: data.staffCollectedBy || staffUserId,
         source: 'STAFF',
         shift: data.shift || 'DEFAULT',
         notes: data.notes || null,
         createdBy: staffUserId || null,
         createdByRole: resolvedRole,
         businessDate,
+        periodStartDate: targetPeriod.startDate || null,
+        periodEndDate: targetPeriod.endDate || null,
         idempotencyKey: data.idempotencyKey || null,
+        pendingChangeJson: implicitRenewalPlanId
+          ? JSON.stringify({ type: 'RENEW', planId: implicitRenewalPlanId })
+          : null,
       },
       { transaction: tx }
     );
 
     let createdInvoice = null;
 
-    if (data.paymentFor === 'MEMBERSHIP' && data.referenceEntityId) {
+    if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
       const subscription = await MemberSubscription.findByPk(data.referenceEntityId, { transaction: tx });
       if (subscription) {
         const plan = await MembershipPlan.findByPk(subscription.membershipPlanId, { transaction: tx });
@@ -333,31 +512,100 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
             tx
           );
         }
-        if (autoComplete) {
+        // Collection grants membership access immediately. Verification only
+        // changes the money lifecycle; it must not be the access gate.
+        const ended = ['EXPIRED'].includes(subscription.status)
+          || (subscription.endDate && String(subscription.endDate).slice(0, 10) < String(businessDate));
+        // A renewal marker is applied by the post-transaction renewal path below.
+        // Activating first would make datesOnApproval choose today and then
+        // applyRenewal extend that newly-created period a second time.
+        if ((autoComplete || createdPayment.collectedAt) && (subscription.status === 'PENDING' || ended) && !implicitRenewalPlanId) {
           await _activateSubscription(tenantDb, data.referenceEntityId, tx);
+        }
+        if (implicitRenewalPlanId && createdPayment.collectedAt) {
+          await require('./subscription.service').applyRenewal(
+            tenantDb.models, data.referenceEntityId, implicitRenewalPlanId, null, tx
+          );
+          await createdPayment.update({ pendingChangeJson: null }, { transaction: tx });
         }
       }
     }
 
-    return { payment: createdPayment, invoice: createdInvoice };
+    return { payment: createdPayment, invoice: createdInvoice, reused: false, needsVerify: false };
   });
+  let result;
+  const releasePaymentSlot = await acquirePaymentSlot(tenantDb.organizationId || tenantDb.sequelize);
+  try {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        result = await runTransaction();
+        break;
+      } catch (err) {
+      const lockTimeout = err?.parent?.code === 'ER_LOCK_WAIT_TIMEOUT'
+        || err?.original?.code === 'ER_LOCK_WAIT_TIMEOUT'
+        || err?.parent?.errno === 1205;
+      if (lockTimeout) {
+        const open = data.referenceEntityId
+          ? await Payment.findOne({
+            where: { referenceEntityId: data.referenceEntityId, paymentFor: 'MEMBERSHIP', status: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED] },
+            attributes: ['id'],
+            order: [['createdAt', 'ASC']],
+          })
+          : null;
+        if (open) {
+          const duplicate = createError('An open payment already exists for this membership', 409, 'pending_payment_exists');
+          duplicate.details = { paymentId: open.id };
+          throw duplicate;
+        }
+      }
+      const deadlock = err?.parent?.code === 'ER_LOCK_DEADLOCK' || err?.original?.code === 'ER_LOCK_DEADLOCK' || err?.message?.includes('Deadlock found');
+        if ((!deadlock && !lockTimeout) || attempt >= 10) throw err;
+        await new Promise((resolve) => setTimeout(resolve, attempt * 25 + Math.floor(Math.random() * 25)));
+      }
+    }
+  } finally {
+    releasePaymentSlot();
+  }
+
+  if (result.reused && result.needsVerify) {
+    const change = require('./subscription.service').parsePendingChange(result.payment);
+    if (change?.type === 'RENEW') {
+      await require('./subscription.service').applyRenewal(tenantDb.models, result.payment.referenceEntityId, change.planId);
+      await result.payment.update({ pendingChangeJson: null });
+    }
+    const verified = await verifyPayment(tenantDb, result.payment.id, staffUserId, data.notes);
+    return { payment: verified, invoice: result.invoice, reused: true };
+  }
+
+  // Collection activates a renewal immediately. Clear the one-shot marker so
+  // a later verification cannot extend the same period a second time.
+  if (result.payment?.collectedAt) {
+    const change = require('./subscription.service').parsePendingChange(result.payment);
+    if (change?.type === 'RENEW') {
+      await require('./subscription.service').applyRenewal(tenantDb.models, result.payment.referenceEntityId, change.planId);
+      await result.payment.update({ pendingChangeJson: null });
+    }
+  }
 
   if (data.branchId) ledgerService.notifyLedgerUpdated(tenantDb.organizationId, data.branchId, businessDate);
 
-  if (waivedJoiningMinor > 0) {
+  if (!result.reused && waivedJoiningMinor > 0) {
     await require('./audit.service').record(
       { tenantDb, userId: staffUserId, roleKey: resolvedRole, branchId: data.branchId },
       {
         action: 'payments.waive_joining_fee',
         targetType: 'Payment',
-        targetId: payment.id,
-        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(payment.amount)) },
+        targetId: result.payment.id,
+        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(result.payment.amount)) },
       }
     );
   }
 
   if (!autoComplete) {
-    try {
+    // Notifications are post-commit side effects. They must never hold the
+    // payment response open or consume a tenant-pool connection while a burst
+    // of payment transactions is finishing.
+    setImmediate(() => Promise.resolve().then(async () => {
       const { Tenant, User } = require('../models/platform');
       const notificationsService = require('./notifications.service');
       const tenant = await Tenant.findByPk(tenantDb.organizationId);
@@ -387,12 +635,12 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
           metadataJson: { subscriptionId: data.referenceEntityId, branchId: data.branchId },
         });
       }
-    } catch (notifErr) {
+    }).catch((notifErr) => {
       console.warn('[Notification Error] Failed to create staff action pending notification:', notifErr.message);
-    }
+    }));
   }
 
-  return { payment, invoice };
+  return { payment: result.payment, invoice: result.invoice, ...(result.reused ? { reused: true } : {}) };
 };
 
 // ── GET /payments ──────────────────────────────────────────────────────────────
@@ -400,17 +648,37 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 // print markers and the pending-change blob have no screen, updatedAt is unused.
 const LIST_EXCLUDED_PAYMENT_COLUMNS = ['idempotencyKey', 'printedAt', 'printedBy', 'pendingChangeJson', 'expiresAt', 'updatedAt'];
 
-const legacyPaymentStatus = (status) => status === PaymentStatus.CANCELLED ? PaymentStatus.FAILED : status;
+const legacyPaymentStatus = (status) => {
+  if (status === PaymentStatus.CANCELLED) return PaymentStatus.FAILED;
+  if (status === PaymentStatus.STAFF_COLLECTED) return PaymentStatus.PENDING;
+  return status;
+};
+const requestRecordFields = (payment) => {
+  const marker = String(payment.notes || '').match(/^approval_request:([^|]+)/);
+  if (!marker) return {};
+  let requestedFor = null;
+  const json = String(payment.notes || '').split('|').slice(1).join('|');
+  try { requestedFor = JSON.parse(json).requestedFor || null; } catch (_) { /* legacy marker */ }
+  return {
+    isRequestRecord: true,
+    requestId: marker[1],
+    requestedFor: requestedFor ? { fullName: requestedFor } : null,
+    requestedBy: payment.createdBy || payment.userId || null,
+  };
+};
 const paymentCapabilities = (payment, permissions = {}) => {
   const raw = payment.paymentStatus || payment.status;
-  const direct = !['STAFF', 'HOST', 'GYM_HOST', 'BRANCH_MANAGER'].includes(payment.createdByRole);
-  const pending = raw === PaymentStatus.PENDING && !payment.collectedBy && !payment.staffCollectedBy && !payment.collectedAt;
+  const collected = !!(raw === PaymentStatus.STAFF_COLLECTED || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt);
+  const pending = raw === PaymentStatus.PENDING && !collected;
+  const terminal = [PaymentStatus.COMPLETED, PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.REFUNDED, PaymentStatus.EXPIRED].includes(raw);
+  const subscriptionCancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(permissions.subscriptionStatus || '').toUpperCase());
   return {
+    ...requestRecordFields(payment),
     status: legacyPaymentStatus(raw),
     paymentStatus: raw,
-    canRecordCollection: pending && direct && permissions.record !== false,
-    canVerify: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(raw) && permissions.verify !== false,
-    canReject: [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(raw) && permissions.reject !== false,
+    canRecordCollection: pending && !subscriptionCancelled && permissions.record !== false,
+    canVerify: collected && !terminal && permissions.verify !== false,
+    canReject: collected && !terminal && permissions.verify !== false,
   };
 };
 
@@ -454,18 +722,29 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const enrichedPayments = await enrichAuditDetails(tenantDb, rows);
 
-  return { payments: enrichedPayments.map((p) => ({ ...p, ...paymentCapabilities(p, permissions) })), pagination: buildPagination(count, page, limit) };
+  const subscriptions = tenantDb.models.MemberSubscription?.findAll ? await tenantDb.models.MemberSubscription.findAll({
+    where: { id: [...new Set(enrichedPayments.map((p) => p.referenceEntityId).filter(Boolean))] },
+    attributes: ['id', 'status'],
+    raw: true,
+  }) : [];
+  const subscriptionStatus = new Map(subscriptions.map((s) => [s.id, s.status]));
+  return { payments: enrichedPayments.map((p) => ({ ...p, ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) })), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
-const getPayment = async (tenantDb, paymentId) => {
+const getPayment = async (tenantDb, paymentId, permissions = {}) => {
   const { Payment } = tenantDb.models;
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enriched] = await enrichAuditDetails(tenantDb, [payment]);
-  return { ...enriched, ...paymentCapabilities(enriched) };
+  let subscriptionStatus;
+  if (enriched.referenceEntityId && tenantDb.models.MemberSubscription) {
+    const subscription = await tenantDb.models.MemberSubscription.findByPk(enriched.referenceEntityId, { attributes: ['status'] });
+    subscriptionStatus = subscription?.status;
+  }
+  return { ...enriched, ...paymentCapabilities(enriched, { ...permissions, subscriptionStatus }) };
 };
 
 // ── POST /payments/:id/verify ──────────────────────────────────────────────────
@@ -580,10 +859,15 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   const finalAmount = fromMinorUnits(finalAmountMinor);
+  const collectedAt = payment.collectedAt || new Date();
+  const collectedBy = payment.collectedBy || payment.staffCollectedBy || verifiedByUserId;
   const updatePayload = {
     status: PaymentStatus.COMPLETED,
     amount: finalAmount,
     paidAt: new Date(),
+    collectedAt,
+    collectedBy,
+    staffCollectedBy: payment.staffCollectedBy || (!payment.collectedBy ? verifiedByUserId : null),
     verifiedAt: new Date(),
     verifiedBy: verifiedByUserId,
     notes: notes || payment.notes,
@@ -666,15 +950,22 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     }
 
     if (payment.paymentFor === 'MEMBERSHIP') {
-      await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate);
-
-      // FLOW-08: the change this payment paid for applies only now.
       const subscriptionService = require('./subscription.service');
       const change = subscriptionService.parsePendingChange(payment);
+      const shouldActivate = membershipSubscription
+        && (membershipSubscription.status === 'PENDING'
+          || membershipSubscription.status === 'EXPIRED'
+          || (membershipSubscription.endDate && String(membershipSubscription.endDate).slice(0, 10) < String(require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone || 'Asia/Karachi'))));
+      // A renewal marker is applied exactly once below. Activation first would
+      // alter the dates and make the renewal extend the new period again.
+      if (shouldActivate && change?.type !== 'RENEW') await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate);
+
+      // FLOW-08: the change this payment paid for applies only now.
       if (change && change.type === 'UPGRADE') {
         await subscriptionService.applyUpgrade(tenantDb.models, payment.referenceEntityId, change.planId);
       } else if (change && change.type === 'RENEW') {
         await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change.planId);
+        await payment.update({ pendingChangeJson: null });
       }
     }
   }
@@ -866,6 +1157,21 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       }
     }
     const requestedMethod = payment.method;
+    let periodForCollection = null;
+    if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+      const periodSub = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
+      if (periodSub) {
+        const periodChange = require('./subscription.service').parsePendingChange(payment);
+        const periodBusinessDate = businessDate;
+        const periodEnded = periodSub.endDate && String(periodSub.endDate).slice(0, 10) < String(periodBusinessDate);
+        const periodPlanId = periodChange?.type === 'RENEW' || (periodEnded && periodSub.status !== 'CANCELLED')
+          ? (periodChange?.planId || periodSub.membershipPlanId)
+          : null;
+        periodForCollection = await require('./subscription.service').paymentPeriodFor(
+          tenantDb.models, periodSub, periodPlanId
+        );
+      }
+    }
     await payment.update({
       status: PaymentStatus.STAFF_COLLECTED,
       method: collectionMethod,
@@ -876,7 +1182,30 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       collectedAt: collectionTime,
       businessDate,
       notes: notes || payment.notes,
+      ...(payment.periodStartDate ? {} : {
+        periodStartDate: periodForCollection?.startDate || null,
+        periodEndDate: periodForCollection?.endDate || null,
+      }),
     }, { fromCollectionTransition: true });
+    if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+      // Collection grants access; verification only changes the money state.
+      const currentSubscription = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
+      const subscriptionService = require('./subscription.service');
+      const change = subscriptionService.parsePendingChange(payment);
+      const sub = currentSubscription || await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
+      const ended = sub?.endDate && String(sub.endDate).slice(0, 10) < String(businessDate);
+      const appliesRenewal = change?.type === 'RENEW' || (ended && sub.status !== 'CANCELLED');
+      const shouldActivate = currentSubscription
+        && (currentSubscription.status === 'PENDING' || currentSubscription.status === 'EXPIRED'
+          || (currentSubscription.endDate && String(currentSubscription.endDate).slice(0, 10) < String(businessDate)));
+      // Renewal dates are applied exactly once below. Calling activation first
+      // would make a member-created renewal start today and then extend again.
+      if (shouldActivate && !appliesRenewal) await _activateSubscription(tenantDb, payment.referenceEntityId);
+      if (appliesRenewal) {
+        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId);
+        await payment.update({ pendingChangeJson: null });
+      }
+    }
     await require('./audit.service').record(
       { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: effectiveBranchId },
       {
@@ -985,6 +1314,32 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
         });
       }
 
+      if (tenant && payment.branchId && tenantDb.models.RoleAssignment) {
+        const { RoleAssignment, RoleAssignmentBranch } = tenantDb.models;
+        const assignments = await RoleAssignment.findAll({
+          where: { status: 'ACTIVE', roleKey: ['ORG_ADMIN', 'MANAGER', 'BR_ADMIN', 'ORGANIZATION_ADMIN', 'BRANCH_MANAGER'] },
+          include: RoleAssignmentBranch ? [{ model: RoleAssignmentBranch, as: 'branchLinks', required: false }] : [],
+        });
+        const recipientIds = assignments
+          .filter((assignment) => assignment.userId && (
+            ['ORG', 'ORGANIZATION'].includes(assignment.scopeType)
+            || (assignment.branchLinks || []).some((link) => link.branchId === payment.branchId)
+          ))
+          .map((assignment) => assignment.userId)
+          .filter((id, index, all) => all.indexOf(id) === index && id !== tenant.ownerUserId);
+        for (const userId of recipientIds) {
+          await notificationsService.createNotification({
+            userId,
+            role: 'staff',
+            type: 'payment_update',
+            title: 'Payment Verification Rejected',
+            message: `Payment of PKR ${payment.amount} was rejected. Reason: ${effectiveRejectedReason}`,
+            deepLink: '/host/subscriptions',
+            metadataJson: { subscriptionId: payment.referenceEntityId },
+          });
+        }
+      }
+
       // 3. Recipient: Staff (if this payment was recorded by staff)
       if (payment.createdBy && tenant && payment.createdBy !== tenant.ownerUserId) {
         let actionText = 'add member';
@@ -1055,6 +1410,7 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
     const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
     for (const branch of branches) assertBranchNotBillingLocked(branch);
 
+    const renewals = [];
     for (const payment of payments) {
       const branch = branchById.get(payment.branchId);
       const businessDate = await require('./ledger.service').stampBusinessDate(
@@ -1078,9 +1434,23 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
         collectedAt: collectionTime,
         businessDate,
       }, { transaction, fromCollectionTransition: true });
+      const subscriptionService = require('./subscription.service');
+      const change = subscriptionService.parsePendingChange(payment);
+      const sub = payment.referenceEntityId ? await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId, { transaction }) : null;
+      const ended = sub?.endDate && String(sub.endDate).slice(0, 10) < String(businessDate);
+      if (change?.type === 'RENEW' || (ended && sub.status !== 'CANCELLED')) {
+        renewals.push({ id: payment.id, subscriptionId: payment.referenceEntityId, planId: change?.planId || sub.membershipPlanId });
+      }
       if (branch) payment.setDataValue('businessDate', businessDate);
     }
     await transaction.commit();
+    if (renewals.length) {
+      const subscriptionService = require('./subscription.service');
+      for (const renewal of renewals) {
+        await subscriptionService.applyRenewal(tenantDb.models, renewal.subscriptionId, renewal.planId);
+        await Payment.update({ pendingChangeJson: null }, { where: { id: renewal.id } });
+      }
+    }
     return { collected: payments.length };
   } catch (err) {
     await transaction.rollback().catch(() => {});
@@ -1203,7 +1573,7 @@ const getInvoice = async (tenantDb, invoiceId, requestingUserId, isHost) => {
 };
 
 module.exports = {
-  recordPayment, listPayments, getPayment, verifyPayment, verifyOrRejectPayment,
+  recordPayment, listPayments, getPayment, paymentCapabilities, verifyPayment, verifyOrRejectPayment,
   uploadPaymentProof, collectionAction, markPaymentFailed,
   listInvoices, getInvoice,
   memberPaymentExpiresAt, isMemberPaymentExpiryEnabled, expireStalePendingPayments,
