@@ -380,7 +380,18 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
           referenceEntityId: data.referenceEntityId,
           paymentFor: 'MEMBERSHIP',
           status: PaymentStatus.COMPLETED,
-          ...(periodStartDate ? { businessDate: { [Op.gte]: periodStartDate } } : {}),
+          ...(periodStartDate ? {
+            [Op.or]: [
+              { businessDate: { [Op.gte]: periodStartDate } },
+              // Host-approved early renewals start in the future. Their first
+              // payment is recorded today, before that start date, so the
+              // subscription update timestamp identifies this current period.
+              ...(lockedSubscription.updatedAt ? [
+                { verifiedAt: { [Op.gte]: lockedSubscription.updatedAt } },
+                { collectedAt: { [Op.gte]: lockedSubscription.updatedAt } },
+              ] : []),
+            ],
+          } : {}),
           // A host renewal updates the subscription row before the new
           // period's payment is recorded.  Completed money from an earlier
           // period must not block that new period.
@@ -464,7 +475,10 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         // changes the money lifecycle; it must not be the access gate.
         const ended = ['EXPIRED'].includes(subscription.status)
           || (subscription.endDate && String(subscription.endDate).slice(0, 10) < String(businessDate));
-        if ((autoComplete || createdPayment.collectedAt) && (subscription.status === 'PENDING' || ended)) {
+        // A renewal marker is applied by the post-transaction renewal path below.
+        // Activating first would make datesOnApproval choose today and then
+        // applyRenewal extend that newly-created period a second time.
+        if ((autoComplete || createdPayment.collectedAt) && (subscription.status === 'PENDING' || ended) && !implicitRenewalPlanId) {
           await _activateSubscription(tenantDb, data.referenceEntityId, tx);
         }
       }
@@ -881,15 +895,17 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     }
 
     if (payment.paymentFor === 'MEMBERSHIP') {
+      const subscriptionService = require('./subscription.service');
+      const change = subscriptionService.parsePendingChange(payment);
       const shouldActivate = membershipSubscription
         && (membershipSubscription.status === 'PENDING'
           || membershipSubscription.status === 'EXPIRED'
           || (membershipSubscription.endDate && String(membershipSubscription.endDate).slice(0, 10) < String(require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone || 'Asia/Karachi'))));
-      if (shouldActivate) await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate);
+      // A renewal marker is applied exactly once below. Activation first would
+      // alter the dates and make the renewal extend the new period again.
+      if (shouldActivate && change?.type !== 'RENEW') await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate);
 
       // FLOW-08: the change this payment paid for applies only now.
-      const subscriptionService = require('./subscription.service');
-      const change = subscriptionService.parsePendingChange(payment);
       if (change && change.type === 'UPGRADE') {
         await subscriptionService.applyUpgrade(tenantDb.models, payment.referenceEntityId, change.planId);
       } else if (change && change.type === 'RENEW') {
@@ -1100,15 +1116,18 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
       // Collection grants access; verification only changes the money state.
       const currentSubscription = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
-      const shouldActivate = currentSubscription
-        && (currentSubscription.status === 'PENDING' || currentSubscription.status === 'EXPIRED'
-          || (currentSubscription.endDate && String(currentSubscription.endDate).slice(0, 10) < String(businessDate)));
-      if (shouldActivate) await _activateSubscription(tenantDb, payment.referenceEntityId);
       const subscriptionService = require('./subscription.service');
       const change = subscriptionService.parsePendingChange(payment);
       const sub = currentSubscription || await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
       const ended = sub?.endDate && String(sub.endDate).slice(0, 10) < String(businessDate);
-      if (change?.type === 'RENEW' || (ended && sub.status !== 'CANCELLED')) {
+      const appliesRenewal = change?.type === 'RENEW' || (ended && sub.status !== 'CANCELLED');
+      const shouldActivate = currentSubscription
+        && (currentSubscription.status === 'PENDING' || currentSubscription.status === 'EXPIRED'
+          || (currentSubscription.endDate && String(currentSubscription.endDate).slice(0, 10) < String(businessDate)));
+      // Renewal dates are applied exactly once below. Calling activation first
+      // would make a member-created renewal start today and then extend again.
+      if (shouldActivate && !appliesRenewal) await _activateSubscription(tenantDb, payment.referenceEntityId);
+      if (appliesRenewal) {
         await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId);
         await payment.update({ pendingChangeJson: null });
       }
@@ -1224,12 +1243,12 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       if (tenant && payment.branchId && tenantDb.models.RoleAssignment) {
         const { RoleAssignment, RoleAssignmentBranch } = tenantDb.models;
         const assignments = await RoleAssignment.findAll({
-          where: { status: 'ACTIVE', roleKey: ['ORG_ADMIN', 'MANAGER', 'BR_ADMIN'] },
+          where: { status: 'ACTIVE', roleKey: ['ORG_ADMIN', 'MANAGER', 'BR_ADMIN', 'ORGANIZATION_ADMIN', 'BRANCH_MANAGER'] },
           include: RoleAssignmentBranch ? [{ model: RoleAssignmentBranch, as: 'branchLinks', required: false }] : [],
         });
         const recipientIds = assignments
           .filter((assignment) => assignment.userId && (
-            assignment.scopeType === 'ORG'
+            ['ORG', 'ORGANIZATION'].includes(assignment.scopeType)
             || (assignment.branchLinks || []).some((link) => link.branchId === payment.branchId)
           ))
           .map((assignment) => assignment.userId)

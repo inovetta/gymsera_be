@@ -54,7 +54,13 @@ const createRejectedRequestPayment = async (ctx, request, reason, status) => {
   const collector = collected ? (request.collectedBy || request.requestedBy) : null;
   const amount = payload.amount ?? payload.payment?.amount ?? plan?.price ?? 0;
   if (!collected || Number(amount) <= 0) return null;
-  const requestedFor = payload.fullName || payload.memberName || payload.name || null;
+  let requestedFor = payload.fullName || payload.memberName || payload.name || null;
+  const requestedMemberId = request.memberUserId || payload.memberUserId;
+  if (!requestedFor && requestedMemberId) {
+    const { User } = require('../models/platform');
+    const requestedMember = await User.findByPk(requestedMemberId, { attributes: ['fullName'] });
+    requestedFor = requestedMember?.fullName || null;
+  }
   const requestNote = JSON.stringify({ approvalRequestId: request.id, requestedFor });
   const payment = await Payment.create({
     userId: request.requestedBy,
@@ -93,11 +99,27 @@ const createRejectedRequestPayment = async (ctx, request, reason, status) => {
   const { Tenant } = require('../models/platform');
   const notificationsService = require('./notifications.service');
   const tenant = await Tenant.findByPk(ctx.organizationId, { attributes: ['ownerUserId'] });
-  const recipients = new Set([tenant?.ownerUserId, ctx.userId].filter(Boolean));
+  const recipients = new Set([tenant?.ownerUserId, ctx.userId, request.requestedBy].filter(Boolean));
+  const staffRecipients = new Set();
+  const { RoleAssignment, RoleAssignmentBranch } = ctx.tenantDb.models;
+  if (branchId && RoleAssignment) {
+    const managers = await RoleAssignment.findAll({
+      where: { status: 'ACTIVE', roleKey: ['ORG_ADMIN', 'MANAGER', 'BR_ADMIN', 'ORGANIZATION_ADMIN', 'BRANCH_MANAGER'] },
+      include: RoleAssignmentBranch ? [{ model: RoleAssignmentBranch, as: 'branchLinks', required: false }] : [],
+    });
+    managers.forEach((assignment) => {
+      if (assignment.userId && (['ORG', 'ORGANIZATION'].includes(assignment.scopeType)
+        || !assignment.branchLinks?.length
+        || (assignment.branchLinks || []).some((link) => link.branchId === branchId))) {
+        recipients.add(assignment.userId);
+        staffRecipients.add(assignment.userId);
+      }
+    });
+  }
   for (const userId of recipients) {
     await notificationsService.createNotification({
       userId,
-      role: 'host',
+      role: staffRecipients.has(userId) ? 'staff' : 'host',
       type: 'approval_payment_rejected',
       title: status === PaymentStatus.CANCELLED ? 'Payment request cancelled' : 'Payment request rejected',
       message: `${request.summary || 'Payment request'} was ${status === PaymentStatus.CANCELLED ? 'cancelled' : 'rejected'}.${reason ? ` Reason: ${reason}` : ''}`,
