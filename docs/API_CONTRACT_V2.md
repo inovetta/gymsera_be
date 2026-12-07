@@ -1983,6 +1983,12 @@ requires `members.create.direct`; request-tier callers use action requests.
 
 ### 21.2 Amendment A12.2 — renewal collection and legacy payment targeting (NEW-423, 2026-12-07)
 
+Host-approved `POST /actions/subscriptions.create` applies the renewed period immediately;
+the later payment attaches to that period and does not change its dates. A member's own
+renewal remains pending until payment verification. Collection of a member-created renewal
+marker applies exactly one period, and a second payment for the same period returns
+`409 pending_payment_exists` with the existing `paymentId`.
+
 - A completed payment blocks a new charge only while it belongs to the subscription's current period. An ended/expired period never blocks a new collection; collection starts one new period from the current branch-local day.
 - Every collection route (`POST /payments`, payment `action=collect`, and `/payments/collection-action`) applies a pending renewal exactly once and clears its renewal marker. Verification changes only the payment state.
 - Reusing an open payment stamps its first real collection with the current branch-local business date, even when the provisional row has an old date. Closed historical days are never used for new collection.
