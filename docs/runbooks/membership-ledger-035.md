@@ -76,6 +76,11 @@ legacy requests without the marker remain uncollected. These terminal records ar
 verified revenue and Close Day blocking. Do not edit or delete them; use the approval audit event
 and notification history for review.
 
+Round-10 lifecycle note: Host Renew is not an activation operation. It creates a pending
+renewal payment; collection starts one period for expired/ended memberships and applies its
+dates once. Later verification changes only the money state. Request audit payments are
+created only for positive-amount money actions; plan changes and cancellations create none.
+
 Operational hotfix note: approval requests do not imply cash collection. Only an explicit
 `paymentCollected: true` marker (or the documented nested collected marker) creates
 `STAFF_COLLECTED`; released clients that omit it remain uncollected `PENDING`. Collection

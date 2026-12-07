@@ -20,6 +20,7 @@ const { createError } = require('../utils/response.utils');
 const { assertAtBranch } = require('../utils/branchAccess.utils');
 const { getPermission, directKeyFor } = require('../constants/permissions');
 const { PaymentStatus, PaymentMethod } = require('../constants/payment-status');
+const REQUEST_PAYMENT_ACTIONS = new Set(['members.create', 'subscriptions.create']);
 
 /**
  * Keep money auditable when a request is rejected before its command can run.
@@ -30,6 +31,7 @@ const { PaymentStatus, PaymentMethod } = require('../constants/payment-status');
  */
 const createRejectedRequestPayment = async (ctx, request, reason, status) => {
   const { Payment, MembershipPlan } = ctx.tenantDb.models;
+  if (!REQUEST_PAYMENT_ACTIONS.has(request.actionKey)) return null;
   const payload = request.payload || {};
   const already = await Payment.findOne({
     where: { referenceEntityId: request.id, notes: { [Op.like]: 'approval_request:%' } },
@@ -43,13 +45,17 @@ const createRejectedRequestPayment = async (ctx, request, reason, status) => {
   const plan = payload.planId && MembershipPlan
     ? await MembershipPlan.findByPk(payload.planId, { attributes: ['price'] })
     : null;
-  const collected = payload.paymentCollected === true
+  const collected = Boolean(request.collectedAt || request.collectedBy)
+    || payload.paymentCollected === true
     || payload.collected === true
     || payload.payment?.collected === true;
-  const collectionMethod = payload.collectionMethod || payload.paymentMethod || payload.method || PaymentMethod.CASH;
-  const collectedAt = collected ? new Date() : null;
-  const collector = collected ? request.requestedBy : null;
+  const collectionMethod = request.collectionMethod || payload.collectionMethod || payload.paymentMethod || payload.method || PaymentMethod.CASH;
+  const collectedAt = collected ? (request.collectedAt || new Date()) : null;
+  const collector = collected ? (request.collectedBy || request.requestedBy) : null;
   const amount = payload.amount ?? payload.payment?.amount ?? plan?.price ?? 0;
+  if (Number(amount) <= 0) return null;
+  const requestedFor = payload.fullName || payload.memberName || payload.name || null;
+  const requestNote = JSON.stringify({ approvalRequestId: request.id, requestedFor });
   const payment = await Payment.create({
     userId: request.requestedBy,
     paymentFor: 'MEMBERSHIP',
@@ -65,7 +71,7 @@ const createRejectedRequestPayment = async (ctx, request, reason, status) => {
     collectedAt,
     businessDate,
     rejectedReason: reason || 'Request rejected',
-    notes: `approval_request:${request.id}`,
+    notes: `approval_request:${request.id}|${requestNote}`,
   });
 
   await auditService.record(ctx, {
@@ -94,7 +100,7 @@ const createRejectedRequestPayment = async (ctx, request, reason, status) => {
       role: 'host',
       type: 'approval_payment_rejected',
       title: status === PaymentStatus.CANCELLED ? 'Payment request cancelled' : 'Payment request rejected',
-      message: `Payment request ${request.id} was ${status === PaymentStatus.CANCELLED ? 'cancelled' : 'rejected'}.${reason ? ` Reason: ${reason}` : ''}`,
+      message: `${request.summary || 'Payment request'} was ${status === PaymentStatus.CANCELLED ? 'cancelled' : 'rejected'}.${reason ? ` Reason: ${reason}` : ''}`,
       metadataJson: { event: 'approval_payment_rejected', requestId: request.id, paymentId: payment.id },
     }).catch(() => {});
   }
@@ -205,11 +211,17 @@ const perform = async (ctx, actionKey, payload, opts = {}) => {
     ? new Date(Date.now() + policy.autoExpireHours * 3600 * 1000)
     : null;
 
+  let summary = command.summarize(payload) || null;
+  if (actionKey === 'subscriptions.create' && payload.memberUserId && !payload.memberName) {
+    const { User } = require('../models/platform');
+    const member = await User.findByPk(payload.memberUserId, { attributes: ['fullName'] });
+    if (member?.fullName) summary = `Renew — ${member.fullName}`;
+  }
   const request = await ApprovalRequest.create({
     branchId: ctx.branchId || null,
     actionKey,
     payload,
-    summary: command.summarize(payload) || null,
+    summary,
     requestedBy: ctx.userId,
     requestedByAssignmentId: (ctx.grants.assignmentIds || [])[0] || null,
     status: 'PENDING',
@@ -490,6 +502,7 @@ const cancel = async (ctx, requestId) => {
   if (affected === 0) throw createError('This request is no longer pending', 409);
   await request.reload();
   await createRejectedRequestPayment(ctx, request, 'Request cancelled', 'CANCELLED');
+  await notifyRequester(ctx, request, 'cancelled', 'Request cancelled').catch(() => {});
   return request;
 };
 
@@ -604,11 +617,11 @@ const notifyRequester = async (ctx, request, outcome, reason = null) => {
       userId: request.requestedBy,
       role: 'traveler',
       type: `approval_${outcome}`,
-      title: outcome === 'approved' ? 'Request approved' : 'Request rejected',
+      title: outcome === 'approved' ? 'Request approved' : outcome === 'cancelled' ? 'Request cancelled' : 'Request rejected',
       message:
         outcome === 'approved'
           ? `Your request — ${label}${request.summary ? `: ${request.summary}` : ''} — was approved.`
-          : `Your request — ${label}${request.summary ? `: ${request.summary}` : ''} — was rejected.${reason ? ` Reason: ${reason}` : ''}`,
+          : `Your request — ${label}${request.summary ? `: ${request.summary}` : ''} — was ${outcome === 'cancelled' ? 'cancelled' : 'rejected'}.${reason ? ` Reason: ${reason}` : ''}`,
       metadataJson: { event: `approval_${outcome}`, requestId: request.id, actionKey: request.actionKey, ...(reason && { reason }) }, // NEW-324
     })
     .catch(() => {});

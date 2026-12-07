@@ -324,7 +324,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     }
   }
 
+  let implicitRenewalPlanId = null;
   const runTransaction = () => tenantDb.sequelize.transaction(async (tx) => {
+    implicitRenewalPlanId = null;
     // Never let a request occupy a scarce pool connection for the default
     // MySQL lock timeout while another payment owns the membership row.
     await tenantDb.sequelize.query('SET SESSION innodb_lock_wait_timeout = 1', { transaction: tx });
@@ -387,6 +389,14 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         err.details = { paymentId: completed.id };
         throw err;
       }
+      // An ended/expired membership with no renewal request starts a new
+      // period with this collection. Store the one-shot marker on the payment;
+      // the common post-transaction collection path applies it exactly once.
+      const ended = lockedSubscription && lockedSubscription.endDate
+        && String(lockedSubscription.endDate).slice(0, 10) < String(businessDate);
+      if (lockedSubscription && ended && !['CANCELLED', 'REJECTED', 'FAILED'].includes(lockedSubscription.status)) {
+        implicitRenewalPlanId = lockedSubscription.membershipPlanId;
+      }
     }
     const createdPayment = await Payment.create(
       {
@@ -415,6 +425,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         createdByRole: resolvedRole,
         businessDate,
         idempotencyKey: data.idempotencyKey || null,
+        pendingChangeJson: implicitRenewalPlanId
+          ? JSON.stringify({ type: 'RENEW', planId: implicitRenewalPlanId })
+          : null,
       },
       { transaction: tx }
     );
@@ -563,6 +576,19 @@ const legacyPaymentStatus = (status) => {
   if (status === PaymentStatus.STAFF_COLLECTED) return PaymentStatus.PENDING;
   return status;
 };
+const requestRecordFields = (payment) => {
+  const marker = String(payment.notes || '').match(/^approval_request:([^|]+)/);
+  if (!marker) return {};
+  let requestedFor = null;
+  const json = String(payment.notes || '').split('|').slice(1).join('|');
+  try { requestedFor = JSON.parse(json).requestedFor || null; } catch (_) { /* legacy marker */ }
+  return {
+    isRequestRecord: true,
+    requestId: marker[1],
+    requestedFor: requestedFor ? { fullName: requestedFor } : null,
+    requestedBy: payment.createdBy || payment.userId || null,
+  };
+};
 const paymentCapabilities = (payment, permissions = {}) => {
   const raw = payment.paymentStatus || payment.status;
   const collected = !!(raw === PaymentStatus.STAFF_COLLECTED || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt);
@@ -570,6 +596,7 @@ const paymentCapabilities = (payment, permissions = {}) => {
   const terminal = [PaymentStatus.COMPLETED, PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.REFUNDED, PaymentStatus.EXPIRED].includes(raw);
   const subscriptionCancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(permissions.subscriptionStatus || '').toUpperCase());
   return {
+    ...requestRecordFields(payment),
     status: legacyPaymentStatus(raw),
     paymentStatus: raw,
     canRecordCollection: pending && !subscriptionCancelled && permissions.record !== false,

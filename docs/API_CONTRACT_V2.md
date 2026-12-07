@@ -1993,6 +1993,8 @@ requires `members.create.direct`; request-tier callers use action requests.
 
 - Rejecting or cancelling an approval request with membership payment intent creates one immutable terminal payment linked by `referenceEntityId` to the approval request. It retains amount, method, branch business date, collector/timestamp when `paymentCollected: true`, and rejection reason; legacy payloads without that marker remain uncollected.
 - The record is audited as `payments.request_rejected`, notified to the owner and rejecting actor, excluded from verified revenue and Close Day blocking, and remains visible in audit history. A request rejected before approval creates no member or subscription.
+- Only money-bearing request types with a positive amount create this record; plan-change and cancellation requests do not. Request records add `isRequestRecord`, `requestId`, `requestedFor { fullName }`, and `requestedBy` without changing legacy fields or exposing contact data.
+- Host Renew creates a pending renewal payment. Expired or ended memberships start exactly one new period from the current branch day when collected; verification does not extend dates again.
 
 ## 9. Change log
 

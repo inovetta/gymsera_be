@@ -2,7 +2,7 @@ const { v4: uuid } = require('uuid');
 const {
   setupTestDatabases, teardownTestDatabases, setupPersonas, asPersona, factories,
 } = require('../harness');
-const { User, Notification } = require('../../src/models/platform');
+const { User, Notification, UserGymMembership } = require('../../src/models/platform');
 
 describe('NEW-423 rejected pre-approval money HTTP contract', () => {
   let h; let branch; let plan; let personas; let member; let subscription;
@@ -22,6 +22,11 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
       id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
       startDate: new Date(), endDate: tomorrow, status: 'ACTIVE', activatedAt: new Date(),
       sourceChannel: 'WALK_IN', createdBy: personas.owner.user.id, createdByRole: 'HOST',
+    });
+    await UserGymMembership.create({
+      userId: member.id, organizationId: personas.owner.organizationId, businessId: personas.owner.businessId,
+      branchId: branch.id, subscriptionId: subscription.id, businessName: 'Downtown Gym', planName: plan.name,
+      startDate: subscription.startDate, endDate: subscription.endDate, status: subscription.status,
     });
   });
 
@@ -47,7 +52,7 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
     expect(payment).toMatchObject({ status: 'FAILED', userId: personas.frontDesk.user.id, branchId: branch.id, collectedBy: personas.frontDesk.user.id, rejectedReason: 'ID check failed' });
     expect(payment.collectedAt).toBeTruthy();
     expect(payment.businessDate).toBeTruthy();
-    expect(payment.notes).toBe(`approval_request:${requestId}`);
+    expect(payment.notes).toContain(`approval_request:${requestId}`);
     expect(await h.tenant1.models.MemberSubscription.count({ where: { userId: personas.frontDesk.user.id } })).toBe(0);
     expect(await h.tenant1.models.AuditLog.count({ where: { action: 'payments.request_rejected', targetId: payment.id } })).toBe(1);
     expect(await Notification.count({ where: { userId: personas.owner.user.id, type: 'approval_payment_rejected' } })).toBeGreaterThan(0);
@@ -67,7 +72,7 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
     expect(await User.findOne({ where: { email } })).toBeNull();
   });
 
-  test('assign-plan request rejected: request-linked terminal record and existing subscription unchanged', async () => {
+  test('assign-plan request rejected: no payment record because this action carries no money', async () => {
     const requested = await asPersona('frontDesk').post('/actions/subscriptions.plan.change').send({
       branchId: branch.id,
       payload: { branchId: branch.id, subscriptionId: subscription.id, newPlanId: plan.id, paymentMethod: 'BANK_TRANSFER', paymentCollected: true, amount: 100 },
@@ -76,7 +81,7 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
     const rejected = await asPersona('owner').post(`/approvals/${requested.body.data.requestId}/reject`).send({ reason: 'Plan not available' });
     expect(rejected.status).toBe(200);
     const payment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: requested.body.data.requestId } });
-    expect(payment).toMatchObject({ status: 'FAILED', method: 'BANK_TRANSFER', collectedBy: personas.frontDesk.user.id, rejectedReason: 'Plan not available' });
+    expect(payment).toBeNull();
     await subscription.reload();
     expect(subscription.status).toBe('ACTIVE');
   });
@@ -90,6 +95,43 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
     const cancelled = await asPersona('frontDesk').post(`/approvals/${requested.body.data.requestId}/cancel`).send({});
     expect(cancelled.status).toBe(200);
     const payment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: requested.body.data.requestId } });
-    expect(payment).toMatchObject({ status: 'CANCELLED', collectedBy: null, collectedAt: null, rejectedReason: 'Request cancelled' });
+    expect(payment).toBeNull();
+  });
+
+  test('host Renew on an expired member queues one pending period; collection activates it', async () => {
+    await subscription.update({ status: 'EXPIRED', startDate: '2025-11-01', endDate: '2026-11-01', activatedAt: new Date('2025-11-01') });
+    const renewal = await asPersona('owner').post('/actions/subscriptions.create').send({
+      branchId: branch.id,
+      payload: { branchId: branch.id, subscriptionId: subscription.id, memberUserId: member.id },
+    });
+    expect([200, 201]).toContain(renewal.status);
+    await subscription.reload();
+    expect(subscription.status).toBe('EXPIRED');
+    const pending = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: subscription.id, status: 'PENDING' }, order: [['createdAt', 'DESC']] });
+    expect(pending).toBeTruthy();
+    const collected = await asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: member.id, branchId: branch.id, referenceEntityId: subscription.id,
+      paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100,
+    });
+    expect(collected.status).toBe(201);
+    await subscription.reload();
+    expect(subscription.status).toBe('ACTIVE');
+    expect(String(subscription.startDate).slice(0, 10)).toBe(new Date().toISOString().slice(0, 10));
+    expect(await h.tenant1.models.Payment.count({ where: { referenceEntityId: subscription.id } })).toBe(1);
+  });
+
+  test('approval collect endpoint preserves its collector on later rejection', async () => {
+    const requested = await asPersona('frontDesk').post('/actions/members.create').send({
+      branchId: branch.id,
+      payload: { branchId: branch.id, fullName: 'Collected then rejected', email: `collect-reject-${uuid()}@gymseratest.com`, planId: plan.id, paymentMethod: 'CASH', amount: 100 },
+    });
+    expect(requested.status).toBe(202);
+    const collected = await asPersona('frontDesk').post(`/approvals/${requested.body.data.requestId}/collect`).send({ method: 'CASH' });
+    expect(collected.status).toBe(200);
+    const rejected = await asPersona('owner').post(`/approvals/${requested.body.data.requestId}/reject`).send({ reason: 'Duplicate identity' });
+    expect(rejected.status).toBe(200);
+    const payment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: requested.body.data.requestId } });
+    expect(payment).toMatchObject({ status: 'FAILED', collectedBy: personas.frontDesk.user.id, staffCollectedBy: personas.frontDesk.user.id, rejectedReason: 'Duplicate identity' });
+    expect(payment.collectedAt).toBeTruthy();
   });
 });
