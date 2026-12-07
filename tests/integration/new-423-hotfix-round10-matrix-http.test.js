@@ -131,7 +131,7 @@ describe('NEW-423 round 10 subscription/payment HTTP matrix', () => {
     const collectedStart = day(f.sub.startDate);
     const collectedEnd = day(f.sub.endDate);
     const payment = currentPayments[0];
-    if (payment.status === 'PENDING') {
+    if (['PENDING', 'STAFF_COLLECTED'].includes(payment.status)) {
       const verified = await asPersona('owner').post(`/payments/${payment.id}/verify`).send({});
       expect(verified.status).toBe(200);
       await f.sub.reload();
