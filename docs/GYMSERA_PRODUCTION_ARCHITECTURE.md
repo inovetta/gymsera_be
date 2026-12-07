@@ -5018,6 +5018,17 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-423b app round eight: retest against server `b11e5e0` (2026-12-07)
+
+- **Issue:** retest of B's repro (bugs 1 to 3), the expired no-renewal burst, and the full previous matrix.
+- **Root cause (app):** none; captured responses match `server_3265ef0.json`.
+- **Pattern reused:** the round-seven scripts and replay fixture.
+- **Fix:** none in the app.
+- **Regression test:** existing suite (981).
+- **Result:** bugs 1 to 5 fixed (dates, bursts with no `408` and no partial state, member name, notices). **New server
+  failure:** verifying the previous period's payment after a host renewal makes the renewal's `POST /payments` `409`
+  (`payment.service.js:421-423`). Details: `docs/changes/NEW-423b-app.md` round eight.
+
 ### NEW-423b app round seven: retest against server `3265ef0` (2026-12-07)
 
 - **Issue:** final retest with the corrected renewal rules; the approvals card said "Payment collected and verified" for

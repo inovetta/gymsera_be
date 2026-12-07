@@ -3,6 +3,38 @@
 App branch `feat/new-423b-app` (`02553b0`, from `master` `7e0f73c`). Tested against `gymsera_be` `5ff1dbc`
 (`485b65b` adds documents only) on a local server with fake users.
 
+## Round eight: retest against `b11e5e0` (2026-12-07)
+
+App `feat/new-423b-app` `a69274b`, unchanged. Server `fix/new-423-hotfix` `b11e5e0`, **unpatched**, local server, own
+temporary MySQL on port 3327 (removed), fake users. 981 app tests pass; analyzer 143. Captured app responses match
+`server_3265ef0.json` (no status, shape or state change), so the app needs no change.
+**Bugs 1 to 5 of round seven are fixed.** One new failure (A below) blocks recording a host renewal's money.
+
+| Case | Result | Evidence |
+|---|---|---|
+| Bug 1: expired (371 and 309 days), no request, desk `POST /payments` | Pass | Before `EXPIRED 2025-11-01..2025-12-01` (or `2026-01-01..2026-02-01`), `[COMPLETED]`. `201`; `ACTIVE 2026-12-07..2027-01-07`, `[STAFF_COLLECTED, COMPLETED]`, tenant DB and platform copy agree; verify `200`, dates unchanged; check-in `201`; second `409` |
+| Bug 1, CMS (no `referenceEntityId`) | Pass | `201`, `COMPLETED` at once, `2026-12-07..2027-01-07` (371 and 309 days) |
+| Bug 2: expired member's own renewal, action `collect` | Pass | After renew request `EXPIRED`, `[PENDING, COMPLETED]`; collect `200` gives `ACTIVE 2026-12-07..2027-01-07`; verify `200` unchanged; verify again `409` (371 and 309 days) |
+| Bug 2 controls | Pass | `POST /payments` and batch collect: `2026-12-07..2027-01-07`; paid member early renewal + collect: `2027-01-02..2027-02-02` |
+| Bug 3: R1 6x1, R2 6x3, R3 6x1, R4 6x3, R5 3x3 (open PENDING payment each) | Pass | Each member one `201` (+ `409`s), no `408`/`5xx`; slowest request 0.2 to 0.6 s; all members `ACTIVE 2026-12-07..2027-01-07`, one collected payment, platform copy matches, right after, +2 s and +20 s; DB monitor saw no partial state |
+| Bug 3 variant: expired no-renewal, 6x1, 18x1, 6x3 | Pass | Before `EXPIRED 2025-11-01..2025-12-01`, `[COMPLETED]`. All `201` (6x3: `1x201 + 2x409` each); slowest 0.4 / 0.8 / 0.5 s; all `ACTIVE 2026-12-07..2027-01-07`, one new payment, platform copy matches at all three moments; check-in `201` |
+| Bug 4: renewal request record names the member | Pass (fixed) | `requestedFor: {"fullName":"Test n8"}` |
+| Bug 5: requester and managers notified | Pass (fixed) | Reject and cancel notices now in `GET /notifications` for desk, manager and branch admin |
+| Last round's full matrix (24 scripts) | Pass, except A | Other differences are ordering, random seed names and the bug 1/2 dates now correct |
+| **A. Old period's payment verified after a host renewal** | **Fail (new)** | See below |
+| A'. Verified moments before the renewal (same second) | Fail, timing | 1 of 5 runs: `409`; with 1.5 s between, 3 of 3 `201`. This caused the matrix's `c3`/`r9` `409`s (fixtures verify then renew at once); `c3` with a 1.5 s gap passes |
+
+**A. Steps:** member pays the first period; desk collects (`STAFF_COLLECTED`, collected 3 days ago), not verified;
+membership `ACTIVE 2026-11-10..2026-12-10`. Owner `POST /actions/subscriptions.create {"branchId":B,"payload":{"subscriptionId":S,"memberUserId":U,"planId":P,"startDate":"2026-12-07"}}`
+`200`, `ACTIVE 2026-12-07..2027-01-07`. Owner `POST /payments/<old>/action {"action":"verify"}` `200`. Desk
+`POST /payments {"userId":U,"branchId":B,"paymentFor":"MEMBERSHIP","referenceEntityId":S,"method":"CASH","amount":3000}`
+returns `409 pending_payment_exists "A verified payment already exists for this membership"`: the renewed period cannot be
+paid. **Cause:** `payment.service.js:421-423` counts any payment with `verifiedAt` or `collectedAt` at or after the
+subscription's `updatedAt` as this period's payment, so verifying the previous period's money after the renewal makes it
+count (`>=` on second precision also catches a verification in the same second). The period should be decided by the
+payment's own period (business date or a link to the renewal), not by verification time.
+Checked and fine: a later freeze (which moves `updatedAt`) does not let a second payment in (`409`).
+
 ## Round seven: retest against `3265ef0` (2026-12-07)
 
 App `feat/new-423b-app` `a69274b` (`3184a72`, `a69274b`). Server `fix/new-423-hotfix` `3265ef0`, **unpatched**, local
