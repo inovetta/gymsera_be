@@ -139,7 +139,7 @@ const _resolveBySubscriptionId = async (subscriptionId, userId) => {
  * plan price + security fee + joining fee (waived when the member already had
  * a non-pending membership at this branch). The client never sends a price.
  */
-const priceFirstPayment = async (models, plan, userId, branchId, { waiveJoiningFee = false } = {}) => {
+const priceFirstPayment = async (models, plan, userId, branchId, { waiveJoiningFee = false, transaction = null } = {}) => {
   const hasPreviousSubscription = await models.MemberSubscription.findOne({
     where: {
       userId,
@@ -148,6 +148,7 @@ const priceFirstPayment = async (models, plan, userId, branchId, { waiveJoiningF
         [Op.not]: SubscriptionStatus.PENDING,
       },
     },
+    ...(transaction ? { transaction } : {}),
   });
   const subtotalMinor = toMinorUnits(plan.price);
   const planJoiningMinor = toMinorUnits(plan.joiningFee || 0);
@@ -597,17 +598,18 @@ const cancel = async (userId, subscriptionId) => {
  * timezone). Runs only once the renewal is paid for — from verifyPayment, or
  * from the host-approved staff renewal. A cancelled subscription is left alone.
  */
-const applyRenewal = async (models, subscriptionId, planId, customStartDate = null) => {
+const applyRenewal = async (models, subscriptionId, planId, customStartDate = null, transaction = null) => {
   const { MemberSubscription } = models;
-  const sub = await MemberSubscription.findByPk(subscriptionId);
+  const dbOptions = transaction ? { transaction } : {};
+  const sub = await MemberSubscription.findByPk(subscriptionId, dbOptions);
   if (!sub || sub.status === SubscriptionStatus.CANCELLED) return null;
-  const plan = await models.MembershipPlan.findByPk(planId);
+  const plan = await models.MembershipPlan.findByPk(planId, dbOptions);
   if (!plan) return null;
 
   // Extend from customStartDate or max(now, sub.endDate) in the branch timezone (FLOW-06)
   let branchTimezone = 'Asia/Karachi';
   if (sub.branchId) {
-    const branch = await models.Branch.findByPk(sub.branchId);
+    const branch = await models.Branch.findByPk(sub.branchId, dbOptions);
     if (branch && branch.timezone) {
       branchTimezone = branch.timezone;
     }
@@ -635,19 +637,22 @@ const applyRenewal = async (models, subscriptionId, planId, customStartDate = nu
     freezeFrom: null,
     freezeTo: null,
     cancelledAt: null,
-  });
+  }, dbOptions);
   const index = await UserGymMembership.findOne({ where: { subscriptionId: sub.id } });
   if (index) {
-    await index.update({
+    const syncIndex = () => index.update({
       status: SubscriptionStatus.ACTIVE,
       startDate: baseDate,
       endDate: newEndDate,
       planName: plan.name,
-    });
+    }).catch((err) => console.warn('[Subscription] Failed to sync platform membership after renewal:', err.message));
+    if (transaction) transaction.afterCommit(syncIndex);
+    else await syncIndex();
   }
 
-  // Direct notifications (in-app, push, email)
-  try {
+  // Direct notifications (in-app, push, email) never hold the payment
+  // transaction or delay its HTTP response.
+  const sendRenewalNotifications = async () => { try {
     const user = await User.findByPk(sub.userId, { attributes: ['id', 'email', 'fullName'] });
     if (user) {
       const businessName = (index && index.businessName) || 'your gym';
@@ -683,7 +688,9 @@ const applyRenewal = async (models, subscriptionId, planId, customStartDate = nu
     }
   } catch (err) {
     console.warn('[Notification] Failed to dispatch SUBSCRIPTION_RENEWED notification:', err.message);
-  }
+  } };
+  if (transaction) transaction.afterCommit(() => sendRenewalNotifications());
+  else await sendRenewalNotifications();
 
   return { subscription: await sub.reload(), qrCode: newQr };
 };

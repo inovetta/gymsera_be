@@ -118,6 +118,52 @@ describe('NEW-423 round 11 period identity HTTP matrix', () => {
     expect(await h.tenant1.models.Payment.count({ where: { referenceEntityId: sub.id } })).toBe(1);
   });
 
+  test.each([6, 18])('pool-3 open-payment burst: %i memberships finish without timeout or partial writes', async (count) => {
+    const members = [];
+    for (let i = 0; i < count; i += 1) {
+      const f = await createExpired({ days: 1, prior: false, plan: monthly });
+      await f.sub.update({ status: 'PENDING', startDate: today(), endDate: add(today(), 1) });
+      await h.tenant1.models.Payment.create({ userId: f.user.id, branchId: branch.id, referenceEntityId: f.sub.id, paymentFor: 'MEMBERSHIP', method: 'CASH', amount: monthly.price, status: 'PENDING', businessDate: today() });
+      members.push(f);
+    }
+    const started = Date.now();
+    const responses = await Promise.all(members.flatMap((f) => [0, 1, 2].map(() => asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({ userId: f.user.id, branchId: branch.id, referenceEntityId: f.sub.id, paymentFor: 'MEMBERSHIP', method: 'CASH', amount: monthly.price }))));
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(responses.some((response) => [408, 500].includes(response.status))).toBe(false);
+    for (const f of members) {
+      const payments = await h.tenant1.models.Payment.findAll({ where: { referenceEntityId: f.sub.id } });
+      expect(payments).toHaveLength(1);
+      expect(payments[0].status).toBe('STAFF_COLLECTED');
+      await f.sub.reload();
+      expect(f.sub.status).toBe('ACTIVE');
+      expect(date(f.sub.startDate)).toBe(today());
+      expect(date(f.sub.endDate)).toBe(add(today(), 1));
+      const index = await UserGymMembership.findOne({ where: { subscriptionId: f.sub.id } });
+      expect(index.status).toBe('ACTIVE');
+      expect(date(index.startDate)).toBe(today());
+      expect(date(index.endDate)).toBe(add(today(), 1));
+    }
+  });
+
+  test.each([6, 18])('pool-3 expired no-renewal burst: %i members start one period today', async (count) => {
+    const members = [];
+    for (let i = 0; i < count; i += 1) members.push(await createExpired({ days: 371, prior: true, plan: monthly }));
+    const started = Date.now();
+    const responses = await Promise.all(members.map((f) => asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({ userId: f.user.id, branchId: branch.id, referenceEntityId: f.sub.id, paymentFor: 'MEMBERSHIP', method: 'CASH', amount: monthly.price })));
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(responses.every((response) => response.status === 201)).toBe(true);
+    for (const f of members) {
+      const payments = await h.tenant1.models.Payment.findAll({ where: { referenceEntityId: f.sub.id } });
+      expect(payments).toHaveLength(2);
+      await f.sub.reload();
+      expect(date(f.sub.startDate)).toBe(today());
+      expect(date(f.sub.endDate)).toBe(add(today(), 1));
+      const index = await UserGymMembership.findOne({ where: { subscriptionId: f.sub.id } });
+      expect(date(index.startDate)).toBe(today());
+      expect(date(index.endDate)).toBe(add(today(), 1));
+    }
+  });
+
   test('rejected renewal request keeps requested member name and notifies the requester and manager', async () => {
     const f = await createExpired({ days: 35, prior: false, plan: monthly });
     const requested = await asPersona('frontDesk').post('/actions/subscriptions.create').send({

@@ -9,6 +9,32 @@ const { User, UserGymMembership } = require('../models/platform');
 
 const { getNextInvoiceNumber } = require('./invoice-sequence.service');
 
+// Keep the default three-connection tenant pool from being exhausted by the
+// request-side idempotency/permission reads surrounding a payment transaction.
+// Two active payment transactions leave one connection for those short reads;
+// queued callers still serialize quickly and receive the committed result.
+const paymentSlots = new Map();
+const acquirePaymentSlot = async (key) => {
+  const state = paymentSlots.get(key) || { active: 0, waiters: [] };
+  paymentSlots.set(key, state);
+  if (state.active < 2) {
+    state.active += 1;
+    return () => {
+      state.active -= 1;
+      const next = state.waiters.shift();
+      if (next) { state.active += 1; next(); }
+      if (state.active === 0 && state.waiters.length === 0) paymentSlots.delete(key);
+    };
+  }
+  await new Promise((resolve) => state.waiters.push(resolve));
+  return () => {
+    state.active -= 1;
+    const next = state.waiters.shift();
+    if (next) { state.active += 1; next(); }
+    if (state.active === 0 && state.waiters.length === 0) paymentSlots.delete(key);
+  };
+};
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 const _createInvoice = async (
@@ -73,14 +99,19 @@ const _activateSubscription = async (tenantDb, subscriptionId, transaction = nul
     );
     const activated = { status: 'ACTIVE', activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) };
     await sub.update({ ...activated, qrCode }, transaction ? { transaction } : {});
+    const indexActivated = {
+      ...activated,
+      startDate: dates?.startDate || sub.startDate,
+      endDate: dates?.endDate || sub.endDate,
+    };
     if (transaction) {
       transaction.afterCommit(async () => {
-        await UserGymMembership.update(activated, { where: { subscriptionId } }).catch((err) => {
+        await UserGymMembership.update(indexActivated, { where: { subscriptionId } }).catch((err) => {
           console.warn('[Payment] Failed to sync UserGymMembership after commit:', err.message);
         });
       });
     } else {
-      await UserGymMembership.update(activated, { where: { subscriptionId } }).catch(() => {});
+      await UserGymMembership.update(indexActivated, { where: { subscriptionId } }).catch(() => {});
     }
   }
 };
@@ -167,16 +198,16 @@ const expireStalePendingPayments = async (tenantDb, { now = new Date(), batchSiz
  * total by the joining fee. Payments on any other membership are not priced here.
  * → the joining fee actually left uncollected, in minor units.
  */
-const _assertPendingMembershipAmount = async (tenantDb, data) => {
+const _assertPendingMembershipAmount = async (tenantDb, data, transaction = null) => {
   if ((data.paymentFor || 'MEMBERSHIP') !== 'MEMBERSHIP' || !data.referenceEntityId) return 0;
   const { MemberSubscription, MembershipPlan } = tenantDb.models;
-  const sub = await MemberSubscription.findByPk(data.referenceEntityId);
+  const sub = await MemberSubscription.findByPk(data.referenceEntityId, transaction ? { transaction } : {});
   if (!sub || sub.status !== 'PENDING') return 0;
-  const plan = await MembershipPlan.findByPk(sub.membershipPlanId);
+  const plan = await MembershipPlan.findByPk(sub.membershipPlanId, transaction ? { transaction } : {});
   if (!plan) return 0;
 
   const priced = await require('./subscription.service').priceFirstPayment(
-    tenantDb.models, plan, sub.userId, sub.branchId, { waiveJoiningFee: data.waiveJoiningFee === true }
+    tenantDb.models, plan, sub.userId, sub.branchId, { waiveJoiningFee: data.waiveJoiningFee === true, transaction }
   );
   const amountMinor = toMinorUnits(data.amount);
   if (amountMinor < priced.totalAmountMinor) {
@@ -199,12 +230,12 @@ const _assertPendingMembershipAmount = async (tenantDb, data) => {
   return Math.min(priced.waivedJoiningMinor, Math.max(0, fullMinor - amountMinor));
 };
 
-const _assertOpenMembershipPaymentAmount = async (tenantDb, subscription, amount) => {
-  const plan = await tenantDb.models.MembershipPlan.findByPk(subscription.membershipPlanId);
+const _assertOpenMembershipPaymentAmount = async (tenantDb, subscription, amount, transaction = null) => {
+  const plan = await tenantDb.models.MembershipPlan.findByPk(subscription.membershipPlanId, transaction ? { transaction } : {});
   if (!plan) return;
   const expectedMinor = subscription.status === PaymentStatus.PENDING
     ? (await require('./subscription.service').priceFirstPayment(
-      tenantDb.models, plan, subscription.userId, subscription.branchId
+      tenantDb.models, plan, subscription.userId, subscription.branchId, transaction ? { transaction } : {}
     )).totalAmountMinor
     : toMinorUnits(plan.price);
   const amountMinor = toMinorUnits(amount);
@@ -282,7 +313,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     });
   };
 
-  const waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data);
+  let waivedJoiningMinor = 0;
 
   const resolvedRole = await resolveCreatorRole(tenantDb, staffUserId, creatorRole, targetBranchId);
   const isTest = data.method === 'TEST' && process.env.NODE_ENV !== 'production';
@@ -327,6 +358,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   let implicitRenewalPlanId = null;
   const runTransaction = () => tenantDb.sequelize.transaction(async (tx) => {
     implicitRenewalPlanId = null;
+    waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data, tx);
     // Never let a request occupy a scarce pool connection for the default
     // MySQL lock timeout while another payment owns the membership row.
     await tenantDb.sequelize.query('SET SESSION innodb_lock_wait_timeout = 1', { transaction: tx });
@@ -338,7 +370,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       if (pending && lockedSubscription) {
         const alreadyCollected = Boolean(pending.collectedAt || pending.collectedBy || pending.staffCollectedBy || pending.status === PaymentStatus.STAFF_COLLECTED);
         if (!alreadyCollected && pending.status === PaymentStatus.PENDING) {
-          await _assertOpenMembershipPaymentAmount(tenantDb, lockedSubscription, data.amount);
+          await _assertOpenMembershipPaymentAmount(tenantDb, lockedSubscription, data.amount, tx);
           const collectedAt = pending.collectedAt || new Date();
           await pending.update({
             method: data.method || pending.method,
@@ -481,17 +513,25 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         if ((autoComplete || createdPayment.collectedAt) && (subscription.status === 'PENDING' || ended) && !implicitRenewalPlanId) {
           await _activateSubscription(tenantDb, data.referenceEntityId, tx);
         }
+        if (implicitRenewalPlanId && createdPayment.collectedAt) {
+          await require('./subscription.service').applyRenewal(
+            tenantDb.models, data.referenceEntityId, implicitRenewalPlanId, null, tx
+          );
+          await createdPayment.update({ pendingChangeJson: null }, { transaction: tx });
+        }
       }
     }
 
     return { payment: createdPayment, invoice: createdInvoice, reused: false, needsVerify: false };
   });
   let result;
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      result = await runTransaction();
-      break;
-    } catch (err) {
+  const releasePaymentSlot = await acquirePaymentSlot(tenantDb.organizationId || tenantDb.sequelize);
+  try {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        result = await runTransaction();
+        break;
+      } catch (err) {
       const lockTimeout = err?.parent?.code === 'ER_LOCK_WAIT_TIMEOUT'
         || err?.original?.code === 'ER_LOCK_WAIT_TIMEOUT'
         || err?.parent?.errno === 1205;
@@ -510,9 +550,12 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         }
       }
       const deadlock = err?.parent?.code === 'ER_LOCK_DEADLOCK' || err?.original?.code === 'ER_LOCK_DEADLOCK' || err?.message?.includes('Deadlock found');
-      if ((!deadlock && !lockTimeout) || attempt >= 10) throw err;
-      await new Promise((resolve) => setTimeout(resolve, attempt * 25 + Math.floor(Math.random() * 25)));
+        if ((!deadlock && !lockTimeout) || attempt >= 10) throw err;
+        await new Promise((resolve) => setTimeout(resolve, attempt * 25 + Math.floor(Math.random() * 25)));
+      }
     }
+  } finally {
+    releasePaymentSlot();
   }
 
   if (result.reused && result.needsVerify) {
@@ -550,7 +593,10 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   }
 
   if (!autoComplete) {
-    try {
+    // Notifications are post-commit side effects. They must never hold the
+    // payment response open or consume a tenant-pool connection while a burst
+    // of payment transactions is finishing.
+    setImmediate(() => Promise.resolve().then(async () => {
       const { Tenant, User } = require('../models/platform');
       const notificationsService = require('./notifications.service');
       const tenant = await Tenant.findByPk(tenantDb.organizationId);
@@ -580,9 +626,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
           metadataJson: { subscriptionId: data.referenceEntityId, branchId: data.branchId },
         });
       }
-    } catch (notifErr) {
+    }).catch((notifErr) => {
       console.warn('[Notification Error] Failed to create staff action pending notification:', notifErr.message);
-    }
+    }));
   }
 
   return { payment: result.payment, invoice: result.invoice, ...(result.reused ? { reused: true } : {}) };
