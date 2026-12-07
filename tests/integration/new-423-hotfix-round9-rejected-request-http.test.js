@@ -16,9 +16,11 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
       durationType: 'MONTHLY', durationValue: 1, price: 100, status: 'ACTIVE', isPublic: true,
     });
     member = await factories.createUser({ role: 'MEMBER', fullName: 'Existing assign member', email: `reject-assign-${uuid()}@gymseratest.com` });
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
     subscription = await h.tenant1.models.MemberSubscription.create({
       id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
-      startDate: '2026-12-01', endDate: '2027-01-01', status: 'ACTIVE', activatedAt: new Date(),
+      startDate: new Date(), endDate: tomorrow, status: 'ACTIVE', activatedAt: new Date(),
       sourceChannel: 'WALK_IN', createdBy: personas.owner.user.id, createdByRole: 'HOST',
     });
   });
