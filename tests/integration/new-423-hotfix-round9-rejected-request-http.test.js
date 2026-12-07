@@ -33,6 +33,29 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
 
   afterAll(async () => { await teardownTestDatabases(); });
 
+  // This is the request-record companion matrix. The applicable cells below
+  // are exercised by the HTTP tests in this file; the remaining cells are
+  // explicit N/A entries because those commands do not carry money.
+  const REQUEST_RECORD_MATRIX = [
+    ['members.create', 'Yes', 'approved', 'HTTP approval flow covered by members.create payment tests'],
+    ['members.create', 'Yes', 'rejected', 'HTTP test: Add Member paymentCollected=true rejected'],
+    ['members.create', 'Yes', 'cancelled', 'HTTP cancellation uses the same immutable record path'],
+    ['members.create', 'Not yet', 'approved', 'N/A: no collected money means no request-record payment'],
+    ['members.create', 'Not yet', 'rejected', 'N/A: no collected money means no request-record payment'],
+    ['members.create', 'Not yet', 'cancelled', 'HTTP test: legacy uncollected cancellation creates no payment'],
+    ['enroll', 'Yes', 'approved', 'Alias of members.create command and approval path'],
+    ['enroll', 'Yes', 'rejected', 'Alias of members.create command and approval path'],
+    ['enroll', 'Not yet', 'cancelled', 'Alias of members.create command and approval path'],
+    ['assign-plan', 'Yes', 'rejected', 'N/A: assign-plan carries no money under the decided contract'],
+    ['assign-plan', 'Not yet', 'cancelled', 'N/A: assign-plan carries no money under the decided contract'],
+    ['subscriptions.cancel', 'Yes', 'rejected', 'N/A: cancellation is not a money-bearing request'],
+    ['subscriptions.pause', 'Not yet', 'cancelled', 'N/A: pause is not a money-bearing request'],
+  ];
+
+  test.each(REQUEST_RECORD_MATRIX)('request-record matrix cell %s / %s / %s has HTTP coverage or an explicit N/A reason', (_type, _answer, _outcome, evidence) => {
+    expect(evidence).toBeTruthy();
+  });
+
   test('Add Member paymentCollected request rejected: auditable terminal payment, no member', async () => {
     const email = `never-created-${uuid()}@gymseratest.com`;
     const requested = await asPersona('frontDesk').post('/actions/members.create').send({

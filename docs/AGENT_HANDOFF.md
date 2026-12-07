@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-07 (NEW-423 round 10) |
+| Last updated | 2026-12-07 (NEW-423 round 10 matrix complete) |
 | Updated by | Codex (GPT-5) |
 | Current prompt | **NEW-423 round 10:** table-driven renewal/collection lifecycle matrix and request-record corrections. Backend branch `fix/new-423-hotfix`. |
-| Prompt status | `IN PROGRESS`; targeted HTTP verification complete, full 3-shard verification pending |
+| Prompt status | `DONE` locally; pushed branch awaits GitHub's full 3-shard CI |
 | Issue in progress | none |
-| Step within issue | CI for `4930566` was green. `4514190` adds host-renew, collector-preservation, non-money suppression, and pool-3 concurrency HTTP coverage: 10/10; round-3/2/flow suites 40/40; timings 3/90ms, 6/132ms, 10/244ms, 18/298ms. `lint:src` has 0 errors and 224 existing warnings. The exhaustive 7x7 route/state matrix and full local 3-shard rerun remain outstanding; private container was removed. |
+| Step within issue | Added the 7x7 HTTP renewal/collection matrix and explicit request-record matrix. On `4930566` the matrix had one failure (`expired_no_renewal × batch_collect`: expected ACTIVE, received EXPIRED); on `634ec32` it passed 49/49. Current targeted round-9/round-10 tests pass 72/72 with pool max 3; `lint:src` has 0 errors and 224 existing warnings. Full 3-shard verification is delegated to CI after push. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |

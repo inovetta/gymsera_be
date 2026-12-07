@@ -456,7 +456,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         }
         // Collection grants membership access immediately. Verification only
         // changes the money lifecycle; it must not be the access gate.
-        if (autoComplete || createdPayment.collectedAt) {
+        const ended = ['EXPIRED'].includes(subscription.status)
+          || (subscription.endDate && String(subscription.endDate).slice(0, 10) < String(businessDate));
+        if ((autoComplete || createdPayment.collectedAt) && (subscription.status === 'PENDING' || ended)) {
           await _activateSubscription(tenantDb, data.referenceEntityId, tx);
         }
       }
@@ -873,7 +875,11 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     }
 
     if (payment.paymentFor === 'MEMBERSHIP') {
-      await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate);
+      const shouldActivate = membershipSubscription
+        && (membershipSubscription.status === 'PENDING'
+          || membershipSubscription.status === 'EXPIRED'
+          || (membershipSubscription.endDate && String(membershipSubscription.endDate).slice(0, 10) < String(require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone || 'Asia/Karachi'))));
+      if (shouldActivate) await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate);
 
       // FLOW-08: the change this payment paid for applies only now.
       const subscriptionService = require('./subscription.service');
@@ -1087,11 +1093,17 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     }, { fromCollectionTransition: true });
     if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
       // Collection grants access; verification only changes the money state.
-      await _activateSubscription(tenantDb, payment.referenceEntityId);
+      const currentSubscription = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
+      const shouldActivate = currentSubscription
+        && (currentSubscription.status === 'PENDING' || currentSubscription.status === 'EXPIRED'
+          || (currentSubscription.endDate && String(currentSubscription.endDate).slice(0, 10) < String(businessDate)));
+      if (shouldActivate) await _activateSubscription(tenantDb, payment.referenceEntityId);
       const subscriptionService = require('./subscription.service');
       const change = subscriptionService.parsePendingChange(payment);
-      if (change?.type === 'RENEW') {
-        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change.planId);
+      const sub = currentSubscription || await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
+      const ended = sub?.endDate && String(sub.endDate).slice(0, 10) < String(businessDate);
+      if (change?.type === 'RENEW' || (ended && sub.status !== 'CANCELLED')) {
+        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId);
         await payment.update({ pendingChangeJson: null });
       }
     }
@@ -1323,8 +1335,13 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
         collectedAt: collectionTime,
         businessDate,
       }, { transaction, fromCollectionTransition: true });
-      const change = require('./subscription.service').parsePendingChange(payment);
-      if (change?.type === 'RENEW') renewals.push({ id: payment.id, subscriptionId: payment.referenceEntityId, planId: change.planId });
+      const subscriptionService = require('./subscription.service');
+      const change = subscriptionService.parsePendingChange(payment);
+      const sub = payment.referenceEntityId ? await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId, { transaction }) : null;
+      const ended = sub?.endDate && String(sub.endDate).slice(0, 10) < String(businessDate);
+      if (change?.type === 'RENEW' || (ended && sub.status !== 'CANCELLED')) {
+        renewals.push({ id: payment.id, subscriptionId: payment.referenceEntityId, planId: change?.planId || sub.membershipPlanId });
+      }
       if (branch) payment.setDataValue('businessDate', businessDate);
     }
     await transaction.commit();

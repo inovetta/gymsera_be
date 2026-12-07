@@ -53,7 +53,7 @@ const createRejectedRequestPayment = async (ctx, request, reason, status) => {
   const collectedAt = collected ? (request.collectedAt || new Date()) : null;
   const collector = collected ? (request.collectedBy || request.requestedBy) : null;
   const amount = payload.amount ?? payload.payment?.amount ?? plan?.price ?? 0;
-  if (Number(amount) <= 0) return null;
+  if (!collected || Number(amount) <= 0) return null;
   const requestedFor = payload.fullName || payload.memberName || payload.name || null;
   const requestNote = JSON.stringify({ approvalRequestId: request.id, requestedFor });
   const payment = await Payment.create({
