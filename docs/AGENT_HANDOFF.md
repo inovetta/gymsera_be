@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-07 (NEW-423 strengthened lifecycle matrix) |
+| Last updated | 2026-12-07 (NEW-423 exact Helper A+B replay) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-423 round 10:** table-driven renewal/collection lifecycle matrix and request-record corrections. Backend branch `fix/new-423-hotfix`. |
+| Current prompt | **NEW-423 round 12:** exact Helper A+B expired-payment regression replay. Backend branch `fix/new-423-hotfix`. |
 | Prompt status | `DONE` locally; pushed branch awaits GitHub's full 3-shard CI |
 | Issue in progress | none |
-| Step within issue | Strengthened the 7x7 matrix with exact dates, pre/post status, check-in result, current-period payment count/amount, business date, and verify-date invariance. On `2b80a8a`: 21/49 failed; on `4930566`: 14/49 failed; current `f542abc`: 49/49 passed. Full 3-shard verification is delegated to CI after push. |
+| Step within issue | Added `new-423-round12-exact-helper-ab-http.test.js`. On detached `3265ef0`, all four exact cases reproduced `2027-01-07..2027-02-07`; on `766d15f`, all four passed with `2026-12-07..2027-01-07`. Related run: 4 suites / 85 tests passed; lint:src: 0 errors, 224 warnings. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
