@@ -69,6 +69,13 @@ The report output also contains `pendingCollected` (the IDs and count of `PENDIN
 
 The report command accepts either `node scripts/report-verified-by-backfill.js ORGANIZATION_CODE` or the explicit `--organization-code ORGANIZATION_CODE` form. Do not run the proposed repair until the owner says “go”.
 
+Round-9 audit note: rejecting or cancelling a pre-approval Add Member or assign-plan request
+creates one immutable terminal payment record linked to the approval request. Explicit
+`paymentCollected: true` retains the requester as collector and the current branch business date;
+legacy requests without the marker remain uncollected. These terminal records are excluded from
+verified revenue and Close Day blocking. Do not edit or delete them; use the approval audit event
+and notification history for review.
+
 Operational hotfix note: approval requests do not imply cash collection. Only an explicit
 `paymentCollected: true` marker (or the documented nested collected marker) creates
 `STAFF_COLLECTED`; released clients that omit it remain uncollected `PENDING`. Collection

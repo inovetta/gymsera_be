@@ -19,6 +19,87 @@ const accessService = require('./access.service');
 const { createError } = require('../utils/response.utils');
 const { assertAtBranch } = require('../utils/branchAccess.utils');
 const { getPermission, directKeyFor } = require('../constants/permissions');
+const { PaymentStatus, PaymentMethod } = require('../constants/payment-status');
+
+/**
+ * Keep money auditable when a request is rejected before its command can run.
+ * There is deliberately no member/subscription yet on this path, so the
+ * requester's platform id is the required Payment.userId and referenceEntityId
+ * points at the approval request. Terminal rows are excluded by the ledger and
+ * are never eligible for verification or close-day blocking.
+ */
+const createRejectedRequestPayment = async (ctx, request, reason, status) => {
+  const { Payment, MembershipPlan } = ctx.tenantDb.models;
+  const payload = request.payload || {};
+  const already = await Payment.findOne({
+    where: { referenceEntityId: request.id, notes: { [Op.like]: 'approval_request:%' } },
+  });
+  if (already) return already;
+
+  const branchId = request.branchId || payload.branchId || null;
+  const businessDate = branchId
+    ? await require('./ledger.service').stampBusinessDate(ctx.tenantDb, branchId, new Date())
+    : null;
+  const plan = payload.planId && MembershipPlan
+    ? await MembershipPlan.findByPk(payload.planId, { attributes: ['price'] })
+    : null;
+  const collected = payload.paymentCollected === true
+    || payload.collected === true
+    || payload.payment?.collected === true;
+  const collectionMethod = payload.collectionMethod || payload.paymentMethod || payload.method || PaymentMethod.CASH;
+  const collectedAt = collected ? new Date() : null;
+  const collector = collected ? request.requestedBy : null;
+  const amount = payload.amount ?? payload.payment?.amount ?? plan?.price ?? 0;
+  const payment = await Payment.create({
+    userId: request.requestedBy,
+    paymentFor: 'MEMBERSHIP',
+    referenceEntityId: request.id,
+    method: Object.values(PaymentMethod).includes(collectionMethod) ? collectionMethod : PaymentMethod.CASH,
+    amount,
+    status,
+    branchId,
+    createdBy: request.requestedBy,
+    createdByRole: 'STAFF',
+    collectedBy: collector,
+    staffCollectedBy: collector,
+    collectedAt,
+    businessDate,
+    rejectedReason: reason || 'Request rejected',
+    notes: `approval_request:${request.id}`,
+  });
+
+  await auditService.record(ctx, {
+    action: 'payments.request_rejected',
+    branchId,
+    targetType: 'Payment',
+    targetId: payment.id,
+    after: {
+      requestId: request.id,
+      status,
+      amount: String(amount),
+      collectedBy: collector,
+      collectedAt,
+      businessDate,
+      rejectedReason: reason || 'Request rejected',
+    },
+  });
+
+  const { Tenant } = require('../models/platform');
+  const notificationsService = require('./notifications.service');
+  const tenant = await Tenant.findByPk(ctx.organizationId, { attributes: ['ownerUserId'] });
+  const recipients = new Set([tenant?.ownerUserId, ctx.userId].filter(Boolean));
+  for (const userId of recipients) {
+    await notificationsService.createNotification({
+      userId,
+      role: 'host',
+      type: 'approval_payment_rejected',
+      title: status === PaymentStatus.CANCELLED ? 'Payment request cancelled' : 'Payment request rejected',
+      message: `Payment request ${request.id} was ${status === PaymentStatus.CANCELLED ? 'cancelled' : 'rejected'}.${reason ? ` Reason: ${reason}` : ''}`,
+      metadataJson: { event: 'approval_payment_rejected', requestId: request.id, paymentId: payment.id },
+    }).catch(() => {});
+  }
+  return payment;
+};
 
 /** Fallback policy when a tenant has configured none for an action. */
 const DEFAULT_POLICY = {
@@ -237,6 +318,7 @@ const decide = async (ctx, requestId, decision, reason = null) => {
   await request.reload();
 
   if (decision === 'REJECT') {
+    await createRejectedRequestPayment(ctx, request, reason, 'FAILED');
     await auditService.record(ctx, {
       action: 'approvals.reject',
       branchId: request.branchId,
@@ -326,7 +408,6 @@ const decide = async (ctx, requestId, decision, reason = null) => {
  * inferred, so a future action doesn't silently become "collectible" by
  * accident. */
 const COLLECTIBLE_ACTION_KEYS = new Set(['members.create']);
-const { PaymentMethod } = require('../constants/payment-status');
 
 /**
  * Mark a still-PENDING request as collected — cash (or a transfer) is already
@@ -408,6 +489,7 @@ const cancel = async (ctx, requestId) => {
   );
   if (affected === 0) throw createError('This request is no longer pending', 409);
   await request.reload();
+  await createRejectedRequestPayment(ctx, request, 'Request cancelled', 'CANCELLED');
   return request;
 };
 

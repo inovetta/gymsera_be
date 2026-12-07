@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-07 (NEW-423 round 8) |
+| Last updated | 2026-12-07 (NEW-423 round 9) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-423 round 8:** current-period duplicate guards, one-shot renewal collection, current-day reuse stamping, notification role resolution, subscription lookup, and verify status. Backend branch `fix/new-423-hotfix`. |
-| Prompt status | `DONE` locally; full 3-shard verification complete |
+| Current prompt | **NEW-423 round 9 bug 7:** immutable request-linked payment records for rejected/cancelled pre-approval Add Member and assign-plan requests. Backend branch `fix/new-423-hotfix`. |
+| Prompt status | `IN PROGRESS`; targeted HTTP verification complete, full 3-shard verification pending |
 | Issue in progress | none |
-| Step within issue | Round-8 fixes are committed through `bd87bf0`. Targeted HTTP suites are 65/65; full CI shards are 150/1393, 150/1276, and 149/1570. Bug 7 remains proposal-only pending owner choice. Never apply a report repair or deploy migration 035 without approval. |
+| Step within issue | Baseline `a7d5ccd` fails the new 4-test HTTP suite because rejection/cancellation creates no payment row; fixed worktree passes 4/4. Test commit `b03fbff`; implementation/docs uncommitted. Next: commit, run affected suites and full 3-shard CI split, push, remove private MySQL container. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |

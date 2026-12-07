@@ -252,6 +252,13 @@ module.exports = (sequelize) => {
       return;
     }
 
+    // Rejected/cancelled request records are the immutable audit ledger for
+    // money attached to an approval that never created a member. They must not
+    // be repurposed as a later charge or have their collector/reason rewritten.
+    if ([PaymentStatus.FAILED, PaymentStatus.CANCELLED].includes(instance.previous('status'))) {
+      throw new Error('Rejected or cancelled payments are immutable audit records.');
+    }
+
     const previousBDate = instance.previous('businessDate');
     const currentBDate = (instance.getDataValue && instance.getDataValue('businessDate')) || instance.businessDate;
 

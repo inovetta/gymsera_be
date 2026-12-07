@@ -1989,6 +1989,11 @@ requires `members.create.direct`; request-tier callers use action requests.
 - `GET /host/branches/:branchId/members/lookup` returns eligible branch subscriptions with `id`, `status`, `plan`, `startDate`, and `endDate`. A membership payment may omit `referenceEntityId` only when one unique branch subscription resolves it; ambiguous choices return `422 membership_ambiguous` with IDs.
 - `POST /payments/:id/verify` returns `403 permission_denied` when the caller lacks `payments.verify`.
 
+### 21.3 Amendment A12.3 — rejected pre-approval payment records (NEW-423, 2026-12-07)
+
+- Rejecting or cancelling an approval request with membership payment intent creates one immutable terminal payment linked by `referenceEntityId` to the approval request. It retains amount, method, branch business date, collector/timestamp when `paymentCollected: true`, and rejection reason; legacy payloads without that marker remain uncollected.
+- The record is audited as `payments.request_rejected`, notified to the owner and rejecting actor, excluded from verified revenue and Close Day blocking, and remains visible in audit history. A request rejected before approval creates no member or subscription.
+
 ## 9. Change log
 
 | Date | Change | By |

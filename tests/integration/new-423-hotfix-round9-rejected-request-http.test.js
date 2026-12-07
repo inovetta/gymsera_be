@@ -78,4 +78,16 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
     await subscription.reload();
     expect(subscription.status).toBe('ACTIVE');
   });
+
+  test('assign-plan legacy request cancelled: no claimed collection and no new subscription', async () => {
+    const requested = await asPersona('frontDesk').post('/actions/subscriptions.plan.change').send({
+      branchId: branch.id,
+      payload: { branchId: branch.id, subscriptionId: subscription.id, newPlanId: plan.id, paymentMethod: 'CASH', amount: 100 },
+    });
+    expect(requested.status).toBe(202);
+    const cancelled = await asPersona('frontDesk').post(`/approvals/${requested.body.data.requestId}/cancel`).send({});
+    expect(cancelled.status).toBe(200);
+    const payment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: requested.body.data.requestId } });
+    expect(payment).toMatchObject({ status: 'CANCELLED', collectedBy: null, collectedAt: null, rejectedReason: 'Request cancelled' });
+  });
 });
