@@ -5018,6 +5018,21 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-423b app round six: retest against server `4930566` (2026-12-07)
+
+- **Issue:** final retest of the 9 cases, 10 extras, 8 round-six checks and the round 7/8 checks; show how the app
+  displays the payment record a rejected or cancelled member request now keeps.
+- **Root cause (app):** `host_payments_tab.dart` and `WorkspacePayment.fromJson` (`workspace_models.dart`) name the
+  payment after `user`, which on a request record is the staff member who sent the request; the detail printed the
+  `approval_request:<id>` note.
+- **Pattern reused:** `payment_labels.dart` (shared payment wording); the replay fixture and `membership_replay.dart`.
+- **Fix:** `isMemberRequestRecord`, `kRequestRecordName`, `requestedByText`; both lists and the detail use them.
+- **Regression test:** `test/regression/new_423_request_record_test.dart`; fixture `server_4930566.json`.
+- **Result:** app `900105d`, 978 pass, analyzer 143. **Server still fails:** Renew screen `409` after a renewal
+  (free period); action `collect` on an expired renewal sets a period a month ahead; simultaneous payments on
+  different memberships `408` (pool of 3); rejected/cancelled request records lose the collector from
+  `/approvals/:id/collect`; rejecting a non-money request creates a payment. Details: `docs/changes/NEW-423b-app.md`.
+
 ### NEW-423b app: round five against `2b80a8a` (2026-12-06)
 
 - **Issue:** with no collected marker the server leaves at-once adds uncollected, and rejected cash keeps access without saying so.

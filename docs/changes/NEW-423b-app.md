@@ -3,6 +3,77 @@
 App branch `feat/new-423b-app` (`02553b0`, from `master` `7e0f73c`). Tested against `gymsera_be` `5ff1dbc`
 (`485b65b` adds documents only) on a local server with fake users.
 
+## Round six: retest against `4930566` (2026-12-07)
+
+App `feat/new-423b-app` `900105d`. Server `fix/new-423-hotfix` `4930566`, **unpatched**, local server, own temporary
+MySQL 5.7 on port 3327 (removed), fake users. 978 app tests pass; analyzer 143 (unchanged).
+**Do not deploy `4930566`:** failure 1 stops staff renewing from the Renew screen, and failure 3 drops payments when
+several are taken at once.
+
+### Results
+
+| # | Check | Result | Evidence |
+|---|---|---|---|
+| 1-9 | Original cases | Pass, except 3 | Case 3: the host Renew screen still cannot record the money (failure 1) |
+| X1-X10 | Extras | Pass, except 2 and 3 | 2: failure 1. 3: different memberships at once answer `408` (failure 3) |
+| R1-R8 | Round-six checks | Pass, except R3 (action `collect`, failure 2) and R4 (different memberships, failure 3) | |
+| 7.1 | Expired member, desk collects | Pass for `POST /payments` and batch collect; **fail** for the Renew screen | `201`, period `2026-12-07..2027-01-07`, check-in `201`. Renew screen: failure 1 |
+| 7.2 | End date moves once | Pass for `POST /payments`, batch collect, early renewal; **fail** for action `collect` on an expired member | Failure 2 |
+| 7.3 | Yesterday's closed day, owner retry | Pass | `201`, then `409 pending_payment_exists`; one `COMPLETED` row dated `2026-12-07` |
+| 7.4 | Rejected cash notifies owner, manager, branch admin | Pass | All three got the rejection |
+| 7.5 | CMS renews an expired member | Pass | Lookup `200` with `subscriptions` (`EXPIRED`, Monthly, end date); `POST /payments` without `referenceEntityId` `201`, `ACTIVE` to `2027-01-07` |
+| 7.6 | Front desk verify | Pass | `POST /payments/:id/verify` and `action verify`: `403 permission_denied`; unknown id `404` |
+| 8.7 | Request rejected after "Yes" | **Partial** | `FAILED` record, 3000, `2026-12-07`, reason kept; no member or subscription; owner notified; Close Day `200`; not in verified revenue. **Collector missing** (failure 4) |
+| 8.8 | Request cancelled at "Not yet" | Pass | `CANCELLED` record, no collector, reason `Request cancelled` |
+| 8.7/8.8 | Assign-plan as a request | Not applicable | No such request exists: `/actions/subscriptions.create` is a renewal and answers `400 "A subscription is required"` without `subscriptionId`. The app's assign-plan is direct `POST /subscriptions/staff` |
+| 8.9 | How the UIs show the records | Fixed in app `900105d` | See below |
+
+### Server failures (not patched)
+
+1. **The host Renew screen still cannot take the money.** Owner, expired member:
+   `POST /actions/subscriptions.create {"branchId":B,"payload":{"subscriptionId":S,"memberUserId":U,"planId":P,"startDate":"2026-12-07"}}`
+   `200 EXECUTED`; the membership is now `ACTIVE 2026-12-07..2027-01-07` with no new payment. Then
+   `POST /payments {"userId":U,"branchId":B,"paymentFor":"MEMBERSHIP","referenceEntityId":S,"method":"CASH","amount":3000}`
+   `409 {"code":"pending_payment_exists","message":"A verified payment already exists for this membership","details":{"paymentId":<400-day-old payment>}}`.
+   The renewal makes the period current, so the guard (`payment.service.js` `currentPeriod`) counts last year's
+   payment. Result: a free month. Same for paid and nearly-ended members, as owner, manager and branch admin.
+2. **Action `collect` on an expired member's renewal sets a period a month ahead.** Member
+   `POST /subscriptions/S/renew` `200`; desk `POST /payments/{id}/action {"action":"collect","method":"CASH"}` `200`;
+   membership `ACTIVE 2027-01-07..2027-02-07` (expected `2026-12-07..2027-01-07`). Verify leaves it. Cause:
+   `payment.service.js:849` activates from today, then `:857` `applyRenewal` adds a second period. Batch
+   `/payments/collection-action` and `POST /payments` are correct.
+3. **Simultaneous payments on different memberships time out.** 6 members, one desk `POST /payments` each, at
+   once: all six `408 {"code":"request_timeout","message":"Request timed out after 15 seconds"}`; 3x3 and 6x3 the
+   same. Server log: `SequelizeConnectionAcquireTimeoutError`. Some writes commit after the `408` (all three
+   memberships `STAFF_COLLECTED` after nine `408`s), so staff are told it failed when it did not. Likely cause:
+   `_assertOpenMembershipPaymentAmount` (`payment.service.js:203`) queries without the transaction, inside the
+   transaction at `:339`, on a tenant pool of 3 (`TenantDbManager.js:43`). Round five took 14.7 s, just under the
+   limit.
+4. **A rejected or cancelled request loses who collected the money.** Desk `POST /actions/members.create` `202`;
+   "Yes": `POST /approvals/R/collect {"method":"CASH"}` `200` (request `collectedBy` desk, `collectedAt` set); owner
+   `POST /approvals/R/reject {"reason":"Plan not available"}` `200`. Record: `FAILED`, `collectedBy` null,
+   `collectedAt` null. Same after "Yes" then cancel: `CANCELLED`, no collector. `approval.service.js:46` reads only
+   payload markers (`paymentCollected`), not the request's own `collectedBy`/`collectedAt`. With
+   `paymentCollected:true` in the payload the collector is kept.
+5. **Rejecting a request with no money creates a payment.** Desk `POST /actions/subscriptions.cancel` `202`; owner
+   `POST /approvals/R/reject {"reason":"stay"}` `200`: a `FAILED` MEMBERSHIP payment of `0.00` for the desk user, and
+   a "Payment request rejected" notification. `approval.service.js:321` runs for every action key.
+
+### Observations
+
+- A request record's `user` is the staff member who sent it (no member exists); the member's name is not on it.
+- Rejection notifies the owner and the person who decided (`approval.service.js:90`), not the desk user who sent the
+  request; cancel notifies the owner and the canceller.
+- Member payment history (`GET /payments?userId=<member>`) never shows a record: its `userId` is the staff member.
+  The ledger leaves them out.
+
+### App changes
+
+- `900105d`: the owner Payments tab and the team Payments screen showed the desk user as the member who paid, and
+  the detail showed `approval_request:<id>`. They now read "Member request, not added" and "Requested by <staff>",
+  the badge says Rejected or Cancelled, no verify or reprint, and the detail shows the reason. Fixture recaptured
+  from `4930566` with a rejected (collected first) and a cancelled request.
+
 ## Round five: retest against `2b80a8a` (2026-12-06)
 
 App `feat/new-423b-app` `31673d7` (`f8fffcb`, `31673d7`). Server `fix/new-423-hotfix` `2b80a8a`, **unpatched**, local
