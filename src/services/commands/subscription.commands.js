@@ -46,7 +46,9 @@ register({
     // member's own renewal waits for its payment.
     // Host Renew creates the next period's pending payment. It must not grant a
     // free period; collection activates it and applies the dates exactly once.
-    return subscriptionService.renew(payload.memberUserId, payload.subscriptionId, payload.planId || null, payload.startDate || null, { approvedByHost: false });
+    // NEW-40: a host-approved staff renewal is an immediate entitlement change.
+    // Member self-renewal remains payment-gated in subscription.service.js.
+    return subscriptionService.renew(payload.memberUserId, payload.subscriptionId, payload.planId || null, payload.startDate || null, { approvedByHost: true });
   },
 });
 

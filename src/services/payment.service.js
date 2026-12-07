@@ -370,11 +370,17 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       const currentPeriod = lockedSubscription
         && !['EXPIRED', 'CANCELLED', 'REJECTED', 'FAILED'].includes(lockedSubscription.status)
         && (!subscriptionEndDate || subscriptionEndDate >= String(businessDate));
+      const periodStartDate = lockedSubscription?.startDate
+        ? (lockedSubscription.startDate instanceof Date
+          ? lockedSubscription.startDate.toISOString().slice(0, 10)
+          : String(lockedSubscription.startDate).slice(0, 10))
+        : null;
       const completed = currentPeriod ? await Payment.findOne({
         where: {
           referenceEntityId: data.referenceEntityId,
           paymentFor: 'MEMBERSHIP',
           status: PaymentStatus.COMPLETED,
+          ...(periodStartDate ? { businessDate: { [Op.gte]: periodStartDate } } : {}),
           // A host renewal updates the subscription row before the new
           // period's payment is recorded.  Completed money from an earlier
           // period must not block that new period.

@@ -102,7 +102,11 @@ describe('NEW-423 round 10 subscription/payment HTTP matrix', () => {
       const renewed = await asPersona('owner').post('/actions/subscriptions.create').send({ branchId: branch.id, payload: { branchId: branch.id, subscriptionId: f.sub.id, memberUserId: f.user.id } });
       expect([200, 201]).toContain(renewed.status);
       await f.sub.reload();
-      expect(f.sub.status).toBe(beforeStatus);
+      expect(f.sub.status).toBe('ACTIVE');
+      const hostStart = ['expired_no_renewal', 'expired_with_renewal', 'ended_paid'].includes(state) ? today() : beforeEnd;
+      expect(day(f.sub.startDate)).toBe(hostStart);
+      expect(day(f.sub.endDate)).toBe(plusOneMonth(hostStart));
+      expect(await checkInResult(f)).toBe(201);
       response = await asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send(body);
     } else {
       const requestBody = route === 'payments_ref' ? body : { ...body, referenceEntityId: undefined };
