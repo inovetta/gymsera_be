@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-07 (NEW-423 exact Helper A+B replay) |
+| Last updated | 2026-12-07 (NEW-423 immutable payment periods) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-423 round 12:** exact Helper A+B expired-payment regression replay. Backend branch `fix/new-423-hotfix`. |
+| Current prompt | **NEW-423 round 13:** immutable payment-period duplicate guard. Backend branch `fix/new-423-hotfix`. |
 | Prompt status | `DONE` locally; pushed branch awaits GitHub's full 3-shard CI |
 | Issue in progress | none |
-| Step within issue | Added `new-423-round12-exact-helper-ab-http.test.js`. On detached `3265ef0`, all four exact cases reproduced `2027-01-07..2027-02-07`; on `766d15f`, all four passed with `2026-12-07..2027-01-07`. Related run: 4 suites / 85 tests passed; lint:src: 0 errors, 224 warnings. |
+| Step within issue | Added migration-035 period columns and `new-423-round13-period-identity-http.test.js`. On `b11e5e0`, B-1, B-2 and C-G all failed with 409/201 duplicate-guard errors; current code passes 3/3, including ten 0ms/1.5s repetitions. Individual round9/10/11/12 and NEW-40 suites passed; migration tests 9/9 passed; lint:src 0 errors. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
@@ -1116,3 +1116,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 203 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 hotfix from main `3c7f146` | Fixed status collision, caller-scoped capability semantics, ledger permissions/PII, duplicate pending payments, member status, and report CLI; updated A12.1/runbook/spec; focused 47/47; isolated MySQL run removed; branch not yet pushed | task complete; owner review/push remains | yes |
 | 204 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 items 7/8 completion | Added 044f6fc compatibility fixtures and real-route HTTP matrix (`a6f7603`); matrix 6/6, NEW-244 clean-main comparison 14/14, deliberate old-bug proof runs failed as expected; docs updated | task complete; push remains | yes |
 | 205 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 hotfix round 2 | Staff cash collection/ledger visibility, duplicate-payment lock, action permissions, recursive PII removal, legacy status mapping, report extensions, and real-route regression coverage committed as `ca9a6d5`; round 2 5/5, compatibility matrix 6/6, report 2/2, PAY-04 5/5, lint 0 errors; clean `044f6fc` front-desk case fails with `PENDING` | task complete; branch push pending | yes |
+| 206 | 2026-12-07 | Codex (Codex API + GPT-5) | NEW-423 round 13 immutable payment-period guard | Added nullable period columns in tenant migration 035 and populated membership payment paths; removed updatedAt/timestamp inference. Exact HTTP cases fail 3/3 on `b11e5e0` and pass 3/3 on the fix; round9/10/11/12 and NEW-40 individual suites pass; migration tests 9/9; lint 0 errors | task complete; push pending | yes |

@@ -356,6 +356,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
   }
 
   let implicitRenewalPlanId = null;
+  let targetPeriod = { startDate: null, endDate: null };
   const runTransaction = () => tenantDb.sequelize.transaction(async (tx) => {
     implicitRenewalPlanId = null;
     waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data, tx);
@@ -372,6 +373,9 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         if (!alreadyCollected && pending.status === PaymentStatus.PENDING) {
           await _assertOpenMembershipPaymentAmount(tenantDb, lockedSubscription, data.amount, tx);
           const collectedAt = pending.collectedAt || new Date();
+          const pendingPeriod = await require('./subscription.service').paymentPeriodFor(
+            tenantDb.models, lockedSubscription, null, tx
+          );
           await pending.update({
             method: data.method || pending.method,
             notes: data.notes || pending.notes,
@@ -380,6 +384,10 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
             collectedBy: staffUserId,
             staffCollectedBy: staffUserId,
             businessDate,
+            ...(pending.periodStartDate ? {} : {
+              periodStartDate: pendingPeriod.startDate,
+              periodEndDate: pendingPeriod.endDate,
+            }),
           }, { transaction: tx, fromPaymentServiceTransition: true });
           if (lockedSubscription.status === 'PENDING') {
             await _activateSubscription(tenantDb, data.referenceEntityId, tx);
@@ -390,6 +398,15 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         err.details = { paymentId: pending.id };
         throw err;
       }
+      const ended = lockedSubscription && lockedSubscription.endDate
+        && String(lockedSubscription.endDate).slice(0, 10) < String(businessDate);
+      if (lockedSubscription && ended && !['CANCELLED', 'REJECTED', 'FAILED'].includes(lockedSubscription.status)) {
+        implicitRenewalPlanId = lockedSubscription.membershipPlanId;
+      }
+      const subscriptionService = require('./subscription.service');
+      targetPeriod = lockedSubscription
+        ? await subscriptionService.paymentPeriodFor(tenantDb.models, lockedSubscription, implicitRenewalPlanId, tx)
+        : { startDate: null, endDate: null };
       // A completed membership payment also belongs to this billing request's
       // locked subscription.  Check it after the lock so a concurrent direct
       // submission cannot create a second completed row after the first one
@@ -402,26 +419,24 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       const currentPeriod = lockedSubscription
         && !['EXPIRED', 'CANCELLED', 'REJECTED', 'FAILED'].includes(lockedSubscription.status)
         && (!subscriptionEndDate || subscriptionEndDate >= String(businessDate));
-      const periodStartDate = lockedSubscription?.startDate
-        ? (lockedSubscription.startDate instanceof Date
-          ? lockedSubscription.startDate.toISOString().slice(0, 10)
-          : String(lockedSubscription.startDate).slice(0, 10))
-        : null;
       const completed = currentPeriod ? await Payment.findOne({
         where: {
           referenceEntityId: data.referenceEntityId,
           paymentFor: 'MEMBERSHIP',
           status: PaymentStatus.COMPLETED,
-          ...(periodStartDate ? {
+          ...(targetPeriod.startDate ? {
             [Op.or]: [
-              { businessDate: { [Op.gte]: periodStartDate } },
-              // Host-approved early renewals start in the future. Their first
-              // payment is recorded today, before that start date, so the
-              // subscription update timestamp identifies this current period.
-              ...(lockedSubscription.updatedAt ? [
-                { verifiedAt: { [Op.gte]: lockedSubscription.updatedAt } },
-                { collectedAt: { [Op.gte]: lockedSubscription.updatedAt } },
-              ] : []),
+              // New rows carry their immutable period identity.  The end date
+              // is retained for audit; the start date is the stable identity
+              // when a freeze extends the same period's end date.
+              { periodStartDate: targetPeriod.startDate },
+              // Legacy rows have no period columns.  Their only safe fallback
+              // is the business-date range of the period being paid.
+              {
+                periodStartDate: null,
+                periodEndDate: null,
+                businessDate: { [Op.between]: [targetPeriod.startDate, targetPeriod.endDate] },
+              },
             ],
           } : {}),
           // A host renewal updates the subscription row before the new
@@ -437,14 +452,6 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         const err = createError('A verified payment already exists for this membership', 409, 'pending_payment_exists');
         err.details = { paymentId: completed.id };
         throw err;
-      }
-      // An ended/expired membership with no renewal request starts a new
-      // period with this collection. Store the one-shot marker on the payment;
-      // the common post-transaction collection path applies it exactly once.
-      const ended = lockedSubscription && lockedSubscription.endDate
-        && String(lockedSubscription.endDate).slice(0, 10) < String(businessDate);
-      if (lockedSubscription && ended && !['CANCELLED', 'REJECTED', 'FAILED'].includes(lockedSubscription.status)) {
-        implicitRenewalPlanId = lockedSubscription.membershipPlanId;
       }
     }
     const createdPayment = await Payment.create(
@@ -473,6 +480,8 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         createdBy: staffUserId || null,
         createdByRole: resolvedRole,
         businessDate,
+        periodStartDate: targetPeriod.startDate || null,
+        periodEndDate: targetPeriod.endDate || null,
         idempotencyKey: data.idempotencyKey || null,
         pendingChangeJson: implicitRenewalPlanId
           ? JSON.stringify({ type: 'RENEW', planId: implicitRenewalPlanId })
@@ -1148,6 +1157,21 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       }
     }
     const requestedMethod = payment.method;
+    let periodForCollection = null;
+    if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+      const periodSub = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
+      if (periodSub) {
+        const periodChange = require('./subscription.service').parsePendingChange(payment);
+        const periodBusinessDate = businessDate;
+        const periodEnded = periodSub.endDate && String(periodSub.endDate).slice(0, 10) < String(periodBusinessDate);
+        const periodPlanId = periodChange?.type === 'RENEW' || (periodEnded && periodSub.status !== 'CANCELLED')
+          ? (periodChange?.planId || periodSub.membershipPlanId)
+          : null;
+        periodForCollection = await require('./subscription.service').paymentPeriodFor(
+          tenantDb.models, periodSub, periodPlanId
+        );
+      }
+    }
     await payment.update({
       status: PaymentStatus.STAFF_COLLECTED,
       method: collectionMethod,
@@ -1158,6 +1182,10 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       collectedAt: collectionTime,
       businessDate,
       notes: notes || payment.notes,
+      ...(payment.periodStartDate ? {} : {
+        periodStartDate: periodForCollection?.startDate || null,
+        periodEndDate: periodForCollection?.endDate || null,
+      }),
     }, { fromCollectionTransition: true });
     if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
       // Collection grants access; verification only changes the money state.

@@ -1748,6 +1748,11 @@ const MIGRATIONS = [
       if (!table) return null;
       const qi = sequelize.getQueryInterface();
       const cols = await qi.describeTable('payments').catch(() => ({}));
+      // NEW-423 round 13: store the immutable period paid by each payment.
+      // Nullable keeps pre-035 rows readable; application reads fall back to
+      // their stored business_date when both period columns are absent.
+      if (!cols.period_start_date) await sequelize.query('ALTER TABLE `payments` ADD COLUMN `period_start_date` DATE NULL');
+      if (!cols.period_end_date) await sequelize.query('ALTER TABLE `payments` ADD COLUMN `period_end_date` DATE NULL');
       if (!cols.verified_by) await sequelize.query('ALTER TABLE `payments` ADD COLUMN `verified_by` CHAR(36) NULL');
       if (!cols.verified_at) await sequelize.query('ALTER TABLE `payments` ADD COLUMN `verified_at` DATETIME NULL');
       const backfill = async () => {

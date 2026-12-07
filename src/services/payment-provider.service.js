@@ -22,7 +22,10 @@ const recordProviderConfirmation = async (tenantDb, {
     payment = paymentId ? await Payment.findByPk(paymentId) : null;
     if (!payment) {
       if (!userId || !branchId || amount == null) throw new Error('succeeded provider confirmation needs paymentId or userId, branchId and amount');
-      payment = await Payment.create({ userId, branchId, referenceEntityId, paymentFor: 'MEMBERSHIP', method, currency, amount, status: PaymentStatus.COMPLETED, source: 'PROVIDER', provider, providerReference, providerStatus: status, paidAt: new Date(), verifiedAt: new Date() });
+      const subscription = referenceEntityId
+        ? await tenantDb.models.MemberSubscription.findByPk(referenceEntityId, { attributes: ['startDate', 'endDate'] })
+        : null;
+      payment = await Payment.create({ userId, branchId, referenceEntityId, paymentFor: 'MEMBERSHIP', method, currency, amount, status: PaymentStatus.COMPLETED, source: 'PROVIDER', provider, providerReference, providerStatus: status, paidAt: new Date(), verifiedAt: new Date(), periodStartDate: subscription?.startDate || null, periodEndDate: subscription?.endDate || null });
     } else {
       await payment.update({ status: PaymentStatus.COMPLETED, source: 'PROVIDER', provider, providerReference, providerStatus: status, paidAt: payment.paidAt || new Date(), verifiedAt: payment.verifiedAt || new Date() });
     }

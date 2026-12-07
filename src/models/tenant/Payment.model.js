@@ -139,6 +139,18 @@ module.exports = (sequelize) => {
         type: DataTypes.DATEONLY,
         allowNull: true,
       },
+      // Immutable billing-period identity.  This is deliberately independent
+      // of payment/subscription updatedAt timestamps: edits such as freeze,
+      // notes, check-in and verification must not move a payment to another
+      // period.
+      periodStartDate: {
+        type: DataTypes.DATEONLY,
+        allowNull: true,
+      },
+      periodEndDate: {
+        type: DataTypes.DATEONLY,
+        allowNull: true,
+      },
       // Optional client-supplied key so a retried/double-tapped "record payment"
       // can't create the same collection twice.
       idempotencyKey: {

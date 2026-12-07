@@ -355,6 +355,8 @@ const submitPaymentRequest = async (userId, { subscriptionId, method, notes }) =
       status: 'PENDING',
       notes: notes || null,
       businessDate,
+      periodStartDate: subscription.startDate,
+      periodEndDate: subscription.endDate,
       expiresAt: require('./payment.service').memberPaymentExpiresAt(),
     });
   }

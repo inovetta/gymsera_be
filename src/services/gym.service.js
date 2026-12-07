@@ -2031,6 +2031,8 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     collectedBy: preCollected ? collection.collectedBy : (verifiesPayment ? enrollerId : null),
     source: 'STAFF',
     collectedAt: preCollected ? collection.collectedAt : null,
+    periodStartDate: subscription.startDate,
+    periodEndDate: subscription.endDate,
     notes: preCollected ? 'Collected prior to member approval' : null,
     businessDate,
   });

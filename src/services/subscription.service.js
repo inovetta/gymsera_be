@@ -24,6 +24,27 @@ const emailService = require('./email.service');
 const { addPlanDuration } = require('../utils/business-date.utils');
 const _calcEndDate = addPlanDuration;
 
+/**
+ * Return the immutable period a payment is intended to settle.  For a renewal
+ * request, calculate the next period without changing the subscription.  This
+ * is intentionally date-based and never uses updatedAt.
+ */
+const paymentPeriodFor = async (models, subscription, planId = null, transaction = null) => {
+  if (!subscription) return { startDate: null, endDate: null };
+  const opts = transaction ? { transaction } : {};
+  const plan = await models.MembershipPlan.findByPk(planId || subscription.membershipPlanId, opts);
+  if (!plan) return { startDate: subscription.startDate, endDate: subscription.endDate };
+  if (!planId) return { startDate: subscription.startDate, endDate: subscription.endDate };
+  const branch = subscription.branchId
+    ? await models.Branch.findByPk(subscription.branchId, { ...opts, attributes: ['id', 'timezone'] })
+    : null;
+  const today = require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+  const startDate = subscription.endDate && String(subscription.endDate) > today
+    ? String(subscription.endDate).slice(0, 10)
+    : today;
+  return { startDate, endDate: _calcEndDate(startDate, plan.durationType, plan.durationValue) };
+};
+
 const { getNextInvoiceNumber } = require('./invoice-sequence.service');
 
 // Payments a member has started for a subscription that nobody has settled yet.
@@ -333,6 +354,8 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
     currency: branch.currency || 'PKR',
     status: PaymentStatus.PENDING,
     businessDate,
+    periodStartDate: startDate,
+    periodEndDate: endDate,
     expiresAt: require('./payment.service').memberPaymentExpiresAt(),
   });
 
@@ -759,6 +782,7 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
   // out when the payment is verified, so a member-chosen start date is ignored.
   const amount = fromMinorUnits(toMinorUnits(plan.price));
   const businessDate = await require('./ledger.service').stampBusinessDate({ models }, sub.branchId);
+  const paymentPeriod = await paymentPeriodFor(models, sub, plan.id);
   const payment = await Payment.create({
     userId: sub.userId,
     paymentFor: 'MEMBERSHIP',
@@ -770,6 +794,8 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
     status: PaymentStatus.PENDING,
     notes: `Renewal: ${plan.name}`,
     businessDate,
+    periodStartDate: paymentPeriod.startDate,
+    periodEndDate: paymentPeriod.endDate,
     pendingChangeJson: JSON.stringify({ type: 'RENEW', planId: plan.id }),
     expiresAt: require('./payment.service').memberPaymentExpiresAt(),
   });
@@ -1369,6 +1395,8 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
     notes: `Upgrade to ${newPlan.name}`,
     businessDate,
     pendingChangeJson: approvedByHost ? null : JSON.stringify({ type: 'UPGRADE', planId: newPlan.id }),
+    periodStartDate: sub.startDate,
+    periodEndDate: sub.endDate,
     expiresAt: approvedByHost ? null : require('./payment.service').memberPaymentExpiresAt(),
   });
 
@@ -1420,7 +1448,7 @@ module.exports = {
   listForStaff, getForStaff, previewSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
   getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeSubscription,
-  getSubscriptionQrToken, applyUpgrade, applyRenewal, parsePendingChange: _parsePendingChange, priceFirstPayment,
+  getSubscriptionQrToken, applyUpgrade, applyRenewal, paymentPeriodFor, parsePendingChange: _parsePendingChange, priceFirstPayment,
   quoteFirstPayment, datesOnApproval,
   staffFreeze, staffCancel, assertFreezable, assertCancellable,
   // NEW-253: the member's own subscription (the NEW-08 ownership lookup) with its tenant connection.
