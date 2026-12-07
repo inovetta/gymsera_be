@@ -22,7 +22,7 @@ next agent won't know it.
 | Current prompt | **NEW-423 round 10:** table-driven renewal/collection lifecycle matrix and request-record corrections. Backend branch `fix/new-423-hotfix`. |
 | Prompt status | `IN PROGRESS`; targeted HTTP verification complete, full 3-shard verification pending |
 | Issue in progress | none |
-| Step within issue | CI for `4930566` is green. Private round-10 MySQL is on port 3345. Host Renew now queues a pending payment; ended direct collection marks one renewal; request records use approval collector fields and skip non-money actions. Targeted round-9 HTTP is 6/6 and round-3/2/flow suites are 40/40. Next: finish matrix/concurrency coverage, lint/full shards, commit/push, remove container. |
+| Step within issue | CI for `4930566` was green. `4514190` adds host-renew, collector-preservation, non-money suppression, and pool-3 concurrency HTTP coverage: 10/10; round-3/2/flow suites 40/40; timings 3/90ms, 6/132ms, 10/244ms, 18/298ms. `lint:src` has 0 errors and 224 existing warnings. The exhaustive 7x7 route/state matrix and full local 3-shard rerun remain outstanding; private container was removed. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
