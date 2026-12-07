@@ -24,6 +24,8 @@ next agent won't know it.
 | Issue in progress | none |
 | Step within issue | **Next action (owner):** open the app PR (description: `docs/changes/NEW-420-app.md`) and the docs PR, run the phone test list, and decide the seven server points there (first: `collect` into a CLOSED day). No version bump, no build, no upload. |
 
+**NEW-423b app round nine on `4295624` (2026-12-07): app side PASSES, no server failures found.** App `a69274b` unchanged (981 pass, also against a fresh `4295624` capture). Old-period verify after a host renewal now pays `201` (10/10 same-second runs too); bugs 1 to 3 and the expired bursts pass; regression subset clean. **Next action:** owner decides on merge/release of `fix/new-423-hotfix` and `feat/new-423b-app`. Details: `docs/changes/NEW-423b-app.md` round nine.
+
 **NEW-423b app round eight on `b11e5e0` (2026-12-07): bugs 1 to 5 fixed, one new SERVER failure.** App `a69274b` unchanged (981 pass, analyzer 143). After a host renewal, verifying the previous period's payment makes `POST /payments` for the renewed period `409` (`payment.service.js:421-423` compares `verifiedAt`/`collectedAt` with the subscription's `updatedAt`). **Next action:** server agent fixes that; then retest. Details: `docs/changes/NEW-423b-app.md` round eight.
 
 **NEW-423b app round seven on `3265ef0` (2026-12-07), app pushed, SERVER BLOCKED.** App `feat/new-423b-app` `a69274b`, no PR, not merged, no build. Host renewal and its payment pass. Server must fix: expired walk-in cash (and action `collect` on an expired member's own renewal) gives `2027-01-07..2027-02-07` instead of a period from today (`payment.service.js:404/468/507`, `:1106/1112`); simultaneous `POST /payments` on different new members all `408` (query outside the transaction, pool of 3); renewal request records have `requestedFor: null`; requester notices use role `traveler`, invisible to `BRANCH_MANAGER` accounts. **Next action:** server agent fixes these; then retest. Details: `docs/changes/NEW-423b-app.md`.
@@ -1125,3 +1127,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 210 | 2026-12-07 | Claude Code (Sonnet 5.5) | NEW-423b app round six on `4930566` | App pushed `900105d`; server still blocked | task complete |
 | 211 | 2026-12-07 | Claude Code (Sonnet 5.5) | NEW-423b app round seven on `3265ef0` | App pushed `3184a72`, `a69274b`; server still blocked | task complete |
 | 212 | 2026-12-07 | Claude Code (Sonnet 5.5) | NEW-423b app round eight on `b11e5e0` | No app change; bugs 1 to 5 fixed; new failure: old-period verify blocks renewal money | task complete |
+| 213 | 2026-12-07 | Claude Code (Sonnet 5.5) | NEW-423b app round nine on `4295624` | No app change; all cases pass | task complete |

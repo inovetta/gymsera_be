@@ -3,6 +3,28 @@
 App branch `feat/new-423b-app` (`02553b0`, from `master` `7e0f73c`). Tested against `gymsera_be` `5ff1dbc`
 (`485b65b` adds documents only) on a local server with fake users.
 
+## Round nine: retest against `4295624` (2026-12-07)
+
+App `a69274b`, unchanged. Server `4295624`, **unpatched**, fresh MySQL on port 3327 (removed); the server created
+`payments.period_start_date` / `period_end_date` itself. **No failures.** 981 app tests pass against the current fixture
+and against a fresh `4295624` capture (the server only adds `periodStartDate` / `periodEndDate`).
+
+| Case | Result | Evidence |
+|---|---|---|
+| Old period verified 1.2 s after a host renewal, then pay the renewed period | Pass | Old payment `STAFF_COLLECTED`, period `2026-11-10..2026-12-10`. Renew `200` (`2026-12-07..2027-01-07`), old verify `200`, desk `POST /payments` `201`, second `409` with `paymentId`. Rows: old `2026-11-10..2026-12-10`, new `2026-12-07..2027-01-07` |
+| Same, old verified in the same second as the renewal, x10 | Pass 10/10 | `updated_at` equals `verified_at` in 10/10; `201` 10/10, second `409` 10/10 |
+| Old verified then renew in the same second (expired member), x10 | Pass 10/10 | Same second in 7/10; `201` 10/10, second `409` 10/10 |
+| Both of the above with pre-035 rows (period columns NULL) | Pass 10/10 + 10/10 | Old row keeps NULL; new row stamped `2026-12-07..2027-01-07` |
+| Bug 1 (371 and 309 days, desk and CMS) | Pass | `201`; `ACTIVE 2026-12-07..2027-01-07`; verify unchanged; second `409`; tenant DB and platform copy agree |
+| Bug 2 (action collect, 371 and 309 days) and controls | Pass | Collect `2026-12-07..2027-01-07`, verify unchanged, verify again `409`; `POST /payments` and batch collect same; early renewal `2027-01-02..2027-02-02` |
+| Bug 3: R1 to R5 | Pass | One `201` per member (+ `409`s), slowest 0.2 to 0.5 s, all members correct with one collected payment and matching platform copy at 0 s, +2 s, +20 s |
+| Expired bursts 6x1, 18x1, 6x3 | Pass | All `201` (6x3: `1x201 + 2x409`), slowest 0.3 / 0.8 / 0.6 s; 18/18 `ACTIVE 2026-12-07..2027-01-07`, one new payment, platform copy matches |
+| Regression subset (25 scripts: originals, extras, rounds 6 to 8) | Pass | No `408` / `5xx` / pool or header errors in any server log. Versus round eight: host-renewal money now `201` on every route (21/21 in `r9`, `c3` 3/3); other differences are ordering only |
+
+**Fixture note.** `4295624` stamps a payment's period when it is created. My fixtures make a payment "old" by moving
+`business_date` back, which left it claiming today's period (correctly refused with `409`). The fixtures now move the
+stored period as well (or set it from the membership's old dates); a NULL-period run covers rows written before 035.
+
 ## Round eight: retest against `b11e5e0` (2026-12-07)
 
 App `feat/new-423b-app` `a69274b`, unchanged. Server `fix/new-423-hotfix` `b11e5e0`, **unpatched**, local server, own

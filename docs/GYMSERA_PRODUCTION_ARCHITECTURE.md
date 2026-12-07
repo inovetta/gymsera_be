@@ -5018,6 +5018,16 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-423b app round nine: retest against server `4295624` (2026-12-07)
+
+- **Issue:** retest of the old-period-verified-after-renewal failure (incl. 10 same-second runs), bugs 1 to 3, expired
+  bursts, and a regression subset.
+- **Root cause (app):** none; `4295624` only adds `periodStartDate` / `periodEndDate` to payment objects.
+- **Pattern reused:** round-eight scripts; fixtures now move a payment's stored period with its business date.
+- **Fix:** none in the app.
+- **Regression test:** existing suite (981), also run against a fresh `4295624` capture.
+- **Result:** all cases pass; no `408` / `5xx`. Details: `docs/changes/NEW-423b-app.md` round nine.
+
 ### NEW-423b app round eight: retest against server `b11e5e0` (2026-12-07)
 
 - **Issue:** retest of B's repro (bugs 1 to 3), the expired no-renewal burst, and the full previous matrix.
