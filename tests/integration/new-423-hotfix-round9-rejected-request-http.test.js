@@ -59,7 +59,7 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
     expect(await Notification.count({ where: { userId: personas.owner.user.id, type: 'approval_payment_rejected' } })).toBeGreaterThan(0);
   });
 
-  test('Add Member legacy uncollected request cancelled: terminal record has no collector', async () => {
+  test('Add Member legacy uncollected request cancelled: no payment record', async () => {
     const email = `cancelled-never-created-${uuid()}@gymseratest.com`;
     const requested = await asPersona('frontDesk').post('/actions/members.create').send({
       branchId: branch.id,
@@ -69,7 +69,7 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
     const cancelled = await asPersona('frontDesk').post(`/approvals/${requested.body.data.requestId}/cancel`).send({});
     expect(cancelled.status).toBe(200);
     const payment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: requested.body.data.requestId } });
-    expect(payment).toMatchObject({ status: 'CANCELLED', collectedBy: null, collectedAt: null, rejectedReason: 'Request cancelled' });
+    expect(payment).toBeNull();
     expect(await User.findOne({ where: { email } })).toBeNull();
   });
 
