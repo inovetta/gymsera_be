@@ -22,7 +22,7 @@ next agent won't know it.
 | Current prompt | **NEW-423 round 9 bug 7:** immutable request-linked payment records for rejected/cancelled pre-approval Add Member and assign-plan requests. Backend branch `fix/new-423-hotfix`. |
 | Prompt status | `IN PROGRESS`; targeted HTTP verification complete, full 3-shard verification pending |
 | Issue in progress | none |
-| Step within issue | Baseline `a7d5ccd` fails the new 4-test HTTP suite because rejection/cancellation creates no payment row; fixed worktree passes 4/4. Test commit `b03fbff`; implementation/docs uncommitted. Next: commit, run affected suites and full 3-shard CI split, push, remove private MySQL container. |
+| Step within issue | Baseline `a7d5ccd` fails all 4 new HTTP assertions because rejection/cancellation creates no payment row; `9ca68a9` passes the targeted 4/4 and affected 3-suite 22/22. Branch is pushed. Full shard 1 rerun was interrupted after the fixture correction; shards 2/3 were not run locally. Private container was removed. |
 | Last updated | 2026-12-04 (NEW-420 app) |
 | Updated by | Claude Code (Sonnet 5.5) |
 | Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
