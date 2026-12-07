@@ -3,6 +3,73 @@
 App branch `feat/new-423b-app` (`02553b0`, from `master` `7e0f73c`). Tested against `gymsera_be` `5ff1dbc`
 (`485b65b` adds documents only) on a local server with fake users.
 
+## Round seven: retest against `3265ef0` (2026-12-07)
+
+App `feat/new-423b-app` `a69274b` (`3184a72`, `a69274b`). Server `fix/new-423-hotfix` `3265ef0`, **unpatched**, local
+server, own temporary MySQL 5.7 on port 3327 (removed), fake users. Rules as corrected by the owner: a host-approved
+staff renewal applies at once; a member's own renewal waits for its payment. 981 app tests pass; analyzer 143.
+**Do not deploy `3265ef0`:** failures 1 and 2 give a walk-in or renewing expired member a period that starts a month
+from now, and failure 3 drops payments taken at the same moment.
+
+### Results
+
+| # | Check | Result | Evidence |
+|---|---|---|---|
+| A | Host renewal, then the money | Pass | Paid, nearly ended and expired members; owner, manager, branch admin renew: `ACTIVE 2026-12-07..2027-01-07` at once. Then desk `POST /payments` `201` (verify leaves the dates), CMS `POST /payments` without `referenceEntityId` `201`, manager `POST /payments` `201`: one new payment, 3000, dates unchanged at collection and verify; second `POST /payments` `409` with `paymentId`; check-in `201` |
+| A | Action collect / batch collect after a host renewal | Not applicable | The renewal leaves no open payment, so there is nothing to collect; staff record the money with `POST /payments` |
+| B | Expired, no renewal request, desk cash | **Fail** | Failure 1 |
+| C | Member's own renewal | Pass, except action `collect` on an expired member | `POST /payments` and batch collect: `2026-12-07..2027-01-07`; early renewal: next period `2027-01-02..2027-02-02`; verify twice `409`, dates unchanged. Action `collect`: failure 2. Dates apply at collection (access on collection), not at verify |
+| 1-9 | Original cases | Pass | Case 3 now passes (A) |
+| X1-X10 | Extras | Pass, except 3 | Different memberships at once: failure 3 |
+| R1-R8 | Round-six checks | Pass, except R3 (failures 1, 2) and R4 (failure 3) | |
+| 7.1-7.6 | Round-seven checks | Pass, except 7.1/7.5 for a walk-in (failure 1) and 7.2 action `collect` (failure 2) | Batch collect once; owner retry on yesterday's closed day: one `COMPLETED` row today; rejection reaches owner, manager, branch admin; lookup returns `subscriptions`; desk verify `403` |
+| 8.7 | "Yes", then rejected | Pass | `FAILED` record, 3000, `2026-12-07`, reason, `collectedBy` the desk user, `requestedFor` the member; no member or subscription; Close Day `200`; not in verified revenue |
+| 8.8 | "Not yet", then cancelled | Pass (changed) | No record at all now; "Yes" then cancel: `CANCELLED` record with the collector |
+| 8.x | No record for `subscriptions.cancel`; assign-plan | Pass | Rejected cancel request: no payment. Assign-plan is direct `POST /subscriptions/staff` (no request) |
+| 8.x | Member name on records | **Partial** | `members.create`: `requestedFor` set. Renewal request (`subscriptions.create` with `paymentCollected`): `requestedFor: null` (failure 4) |
+| 8.x | Requester notified | **Partial** | Written for reject and cancel, but with role `traveler`; a staff account whose own role is `BRANCH_MANAGER` never sees it in `GET /notifications` (failure 5) |
+| 9 | Member Payments tab, non-owner, real payments | Pass | Member with 2 payments: manager, branch admin, desk, no-pii user all `200`, 2 rows; no-pii rows carry no email |
+| 6/18 at once | Different memberships | **Fail** | Failure 3 |
+
+### Server failures (not patched)
+
+1. **Expired walk-in gets a period a month ahead (regression from `4930566`).** Expired member (`2026-01-01..2026-02-01`),
+   no renewal request. Desk `POST /payments {"userId":U,"branchId":B,"paymentFor":"MEMBERSHIP","referenceEntityId":S,"method":"CASH","amount":3000}`
+   `201 "Payment recorded"`; membership `ACTIVE 2027-01-07..2027-02-07` (expected `2026-12-07..2027-01-07`). Same from
+   the CMS (`POST /payments` without `referenceEntityId`). Cause: `payment.service.js:404` stores a RENEW marker,
+   `:468` activates from today, then `:507`/`:519` `applyRenewal` adds a second period.
+2. **Action `collect` on an expired member's own renewal: period a month ahead.** Member `POST /subscriptions/S/renew`
+   `200`; desk `POST /payments/{id}/action {"action":"collect","method":"CASH"}` `200`; `ACTIVE 2027-01-07..2027-02-07`.
+   Manager collect then verify: same. `payment.service.js:1106` activates, `:1112` renews again.
+3. **Simultaneous payments on different memberships time out.** Six new members, one desk `POST /payments` each at
+   once: all six `408 {"code":"request_timeout","message":"Request timed out after 15 seconds"}`, five repetitions
+   (6x1, 6x3, 3x3); 37 `SequelizeConnectionAcquireTimeoutError` in the server log. Some payments are written after
+   the `408` (members later `STAFF_COLLECTED`). Unchanged cause: `_assertOpenMembershipPaymentAmount`
+   (`payment.service.js:202`) queries outside the transaction at `:341`, tenant pool of 3. Members without an open
+   payment (`r6_b`) did not time out.
+4. **Renewal request records have no member name.** Desk `POST /actions/subscriptions.create {"branchId":B,"payload":{"subscriptionId":S,"memberUserId":U,"planId":P,"startDate":"2026-12-07","paymentMethod":"CASH","paymentCollected":true}}`
+   `202`; owner `POST /approvals/R/reject {"reason":"not now"}` `200`; record `requestedFor: null` (the request summary
+   reads "Renew — Test n8"). `approval.service.js` takes the name from `payload.fullName` only.
+5. **The requester cannot read the rejection notice.** `notifyRequester` writes `role: 'traveler'`;
+   `readableRoles` (`notifications.service.js:23`) gives a `BRANCH_MANAGER` account `staff` and `host` only. Desk
+   `GET /notifications` lists the "Payment request cancelled" row but not `approval_rejected` / `approval_cancelled`.
+   An invited team member whose account role is MEMBER would see them.
+
+### Observations
+
+- Host renewal with `startDate` today on a paid member replaces the period from today (`2026-12-02..2027-01-02` becomes
+  `2026-12-07..2027-01-07`); the app's Renew screen chooses that date.
+- A host renewal of a member whose current payment is dated inside the new period still answers `409` for a second
+  payment (`r6_a` R3e, `r4_exp` L): the period guard counts it.
+
+### App changes
+
+- `3184a72`: request records are titled with `requestedFor` (the member), under "Request not carried out ·
+  Requested by <staff>"; without a name the title is "Request not carried out". Fixture recaptured from `3265ef0`;
+  the test Dio decodes on its own isolate (the captured payment list passed Dio's 50 KB background threshold).
+- `a69274b`: the approvals card no longer says "Payment collected and verified" for a rejected or cancelled
+  request collected first (it says to return the money) or for an approved one still awaiting verification.
+
 ## Round six: retest against `4930566` (2026-12-07)
 
 App `feat/new-423b-app` `900105d`. Server `fix/new-423-hotfix` `4930566`, **unpatched**, local server, own temporary

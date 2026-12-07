@@ -5018,6 +5018,22 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-423b app round seven: retest against server `3265ef0` (2026-12-07)
+
+- **Issue:** final retest with the corrected renewal rules; the approvals card said "Payment collected and verified" for
+  rejected or cancelled requests; request records should name the member.
+- **Root cause (app):** `approvals_inbox_screen.dart:425-426` chose the text from `status == 'PENDING'` alone;
+  `payment_labels.dart` titled every request record generically although `3265ef0` sends `requestedFor`.
+- **Pattern reused:** `ApprovalRequestModel` (`team_models.dart`), `payment_labels.dart`, the replay fixture.
+- **Fix:** `ApprovalRequestModel.preCollectedLabel`; `requestRecordTitle` / `requestRecordSubtitle`. Test Dio uses
+  `FusedTransformer` (no isolate) so large captured bodies decode under the fake clock.
+- **Regression test:** `new_423_approvals_collected_label_test.dart`, `new_423_request_record_test.dart`; fixture
+  `server_3265ef0.json`.
+- **Result:** app `a69274b`, 981 pass, analyzer 143. Host renewal and its payment now pass on every route. **Server
+  still fails:** expired walk-in and action-collect renewal get a period a month ahead; simultaneous payments on
+  different memberships `408`; renewal request records lack the member name; requester notices invisible to
+  `BRANCH_MANAGER` accounts. Details: `docs/changes/NEW-423b-app.md`.
+
 ### NEW-423b app round six: retest against server `4930566` (2026-12-07)
 
 - **Issue:** final retest of the 9 cases, 10 extras, 8 round-six checks and the round 7/8 checks; show how the app
