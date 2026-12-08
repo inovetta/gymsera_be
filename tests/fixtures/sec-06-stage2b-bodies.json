@@ -509,11 +509,17 @@
    "path": "/api/v1/payments/collection-action",
    "allowed": [
     "method",
-    "paymentIds"
+    "paymentIds",
+    "reason",
+    "startDate",
+    "waiveJoiningFee"
    ],
    "clientKeys": [
     "method",
-    "paymentIds"
+    "paymentIds",
+    "reason",
+    "startDate",
+    "waiveJoiningFee"
    ]
   },
   {
