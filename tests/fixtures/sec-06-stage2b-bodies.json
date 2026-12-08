@@ -470,6 +470,7 @@
     "action",
     "method",
     "notes",
+    "reason",
     "rejectedReason",
     "shift",
     "startDate",

@@ -372,7 +372,7 @@ router.post('/staff/:id/collection-preview', tenantContext, authorize(...staffRo
  *       409:
  *         description: Already active or cancelled
  */
-router.post('/staff/:id/activate', tenantContext, authorize(...staffRoles), validate.strict(validators.activate), controller.activateSubscription);
+router.post('/staff/:id/activate', tenantContext, authorize(...staffRoles), validate.strict(validators.activate, { stage: 2 }), controller.activateSubscription);
 router.post('/staff', tenantContext, authorize(...staffRoles), validate.strict(validators.staffCreate, { allow: ['branchId', 'notes', 'reason', 'paymentMethod', 'planId', 'startDate', 'userId', 'waiveJoiningFee', 'paymentCollected', 'collected', 'collectionMethod', 'payment'], stage: 2 }), controller.createStaffSubscription);
 
 /**

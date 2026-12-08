@@ -478,8 +478,8 @@
   {
    "method": "DELETE",
    "path": "/api/v1/host/branches/:p/announcements/:p",
-   "allowed": ["reason", "startDate"],
-   "clientKeys": ["reason", "startDate"]
+   "allowed": [],
+   "clientKeys": []
   },
   {
    "method": "POST",
@@ -502,8 +502,8 @@
   {
    "method": "PATCH",
    "path": "/api/v1/host/branches/:p/resubmit-visibility",
-   "allowed": [],
-   "clientKeys": []
+   "allowed": ["reason", "startDate"],
+   "clientKeys": ["reason", "startDate"]
   },
   {
    "method": "POST",
@@ -575,8 +575,8 @@
   {
    "method": "POST",
    "path": "/api/v1/subscriptions/staff/:p/activate",
-   "allowed": [],
-   "clientKeys": []
+   "allowed": ["reason", "startDate"],
+   "clientKeys": ["reason", "startDate"]
   },
   {
    "method": "POST",
