@@ -802,9 +802,8 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
   // NEW-369: before the host path too, or a renewal would activate a membership nobody has paid for.
   assertNotAwaitingFirstPayment(sub);
 
-  if (customStartDate) await validateRenewalStartDate(models, sub, customStartDate, reason);
-
   if (approvedByHost) {
+    if (customStartDate) await validateRenewalStartDate(models, sub, customStartDate, reason);
     return applyRenewal(models, sub.id, plan.id, customStartDate, null, reason);
   }
 
@@ -820,7 +819,9 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
   // that verification will later apply.
   const amount = fromMinorUnits(toMinorUnits(plan.price));
   const businessDate = await require('./ledger.service').stampBusinessDate({ models }, sub.branchId);
-  const paymentPeriod = await paymentPeriodFor(models, sub, plan.id, null, customStartDate);
+  // The member self-renew endpoint historically ignored startDate. Keep that
+  // compatibility contract; only staff/host approval paths consume it.
+  const paymentPeriod = await paymentPeriodFor(models, sub, plan.id);
   const payment = await Payment.create({
     userId: sub.userId,
     paymentFor: 'MEMBERSHIP',
@@ -834,7 +835,7 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
     businessDate,
     periodStartDate: paymentPeriod.startDate,
     periodEndDate: paymentPeriod.endDate,
-    pendingChangeJson: JSON.stringify({ type: 'RENEW', planId: plan.id, ...(customStartDate ? { startDate: customStartDate, reason } : {}) }),
+    pendingChangeJson: JSON.stringify({ type: 'RENEW', planId: plan.id }),
     expiresAt: require('./payment.service').memberPaymentExpiresAt(),
   });
 
@@ -1297,10 +1298,33 @@ const activateSubscription = async (tenantDb, subscriptionId, { startDate = null
   // helper silently replaced it with branch-local today.
   const preservesStoredStaffDate = ['STAFF', 'HOST'].includes(String(sub.createdByRole || '').toUpperCase())
     || ['WALK_IN', 'STAFF'].includes(String(sub.sourceChannel || '').toUpperCase());
-  const requestedStartDate = startDate || (preservesStoredStaffDate ? sub.startDate : null);
-  const dates = sub.status === SubscriptionStatus.PENDING
-    ? await datesOnApproval(tenantDb.models, sub, null, requestedStartDate, reason)
-    : null;
+  let dates = null;
+  if (sub.status === SubscriptionStatus.PENDING) {
+    if (startDate) {
+      // A date supplied by this activation request is a new decision and must
+      // satisfy the normal back-date validation, including its reason.
+      dates = await datesOnApproval(tenantDb.models, sub, null, startDate, reason);
+    } else if (preservesStoredStaffDate && sub.startDate) {
+      // Old app/CMS clients send an empty body. Their staff-entered date was
+      // already accepted when the pending row was created, so do not ask for
+      // a second reason during activation.
+      const branch = sub.branchId && tenantDb.models.Branch
+        ? await tenantDb.models.Branch.findByPk(sub.branchId, { attributes: ['id', 'timezone'] })
+        : null;
+      const today = require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+      const { addDays } = require('../utils/business-date.utils');
+      const storedStart = String(sub.startDate).slice(0, 10);
+      if (storedStart >= addDays(today, -30)) {
+        dates = { startDate: sub.startDate, endDate: sub.endDate };
+      } else {
+        // Preserve the old no-body behavior for stale pending rows: activate
+        // from today and make that fallback visible in the audit after-state.
+        dates = await datesOnApproval(tenantDb.models, sub, null, null, null);
+      }
+    } else {
+      dates = await datesOnApproval(tenantDb.models, sub, null, null, null);
+    }
+  }
   await sub.update({ status: SubscriptionStatus.ACTIVE, qrCode, activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) });
   await UserGymMembership.update({ status: SubscriptionStatus.ACTIVE, ...(dates || {}) }, { where: { subscriptionId } });
 

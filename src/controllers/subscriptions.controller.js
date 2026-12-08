@@ -264,7 +264,7 @@ const activateSubscription = async (req, res, next) => {
     });
     await require('../services/audit.service').record(
       { tenantDb: req.tenantDb, userId: req.user.id || req.user.sub, roleKey: req.user.roleKey || req.user.role, branchId: existing.branchId, req },
-      { action: 'subscriptions.activate_without_payment', targetType: 'MemberSubscription', targetId: existing.id, after: { status: subscription.status, startDate: req.body.startDate || null, reason: req.body.reason || null } }
+      { action: 'subscriptions.activate_without_payment', targetType: 'MemberSubscription', targetId: existing.id, after: { status: subscription.status, startDate: subscription.startDate, requestedStartDate: req.body.startDate || null, reason: req.body.reason || null } }
     );
     return sendSuccess(res, { subscription }, 'Subscription activated');
   } catch (err) {
