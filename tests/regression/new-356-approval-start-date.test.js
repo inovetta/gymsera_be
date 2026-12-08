@@ -104,13 +104,36 @@ describe('NEW-356: permissioned traveller approval start date', () => {
     expect(String((await subscription.reload()).startDate)).toBe(today);
   });
 
-  test('a date before branch-local today is rejected without completing payment', async () => {
+  test('a past date within 30 days is accepted with permission and a reason', async () => {
+    const { subscription, payment } = await pendingTraveller();
+    const branch = await dbHarness.tenant1.models.Branch.findByPk(team.branchA.id);
+    const today = computeBusinessDate(new Date(), branch.timezone);
+    const startDate = addDays(today, -1);
+    const res = await approve(team.ownerToken, payment.id, { startDate, reason: 'Member arrived one day late' });
+    expect(res.status).toBe(200);
+    expect(String((await subscription.reload()).startDate)).toBe(startDate);
+  });
+
+  test('a past date without a reason changes nothing', async () => {
     const { subscription, payment } = await pendingTraveller();
     const branch = await dbHarness.tenant1.models.Branch.findByPk(team.branchA.id);
     const today = computeBusinessDate(new Date(), branch.timezone);
     const res = await approve(team.ownerToken, payment.id, { startDate: addDays(today, -1) });
     expect(res.status).toBe(422);
-    expect(res.body.code || res.body.error?.code).toBe('start_date_out_of_range');
+    expect(res.body.code || res.body.error?.code).toBe('reason_required');
+    expect((await payment.reload()).status).toBe('PENDING');
+    expect((await subscription.reload()).status).toBe('PENDING');
+  });
+
+  test('a date 31 days back changes nothing', async () => {
+    const { subscription, payment } = await pendingTraveller();
+    const branch = await dbHarness.tenant1.models.Branch.findByPk(team.branchA.id);
+    const today = computeBusinessDate(new Date(), branch.timezone);
+    const res = await approve(team.ownerToken, payment.id, {
+      startDate: addDays(today, -31), reason: 'Member requested an old start date',
+    });
+    expect(res.status).toBe(422);
+    expect(res.body.code || res.body.error?.code).toBe('start_date_too_old');
     expect((await payment.reload()).status).toBe('PENDING');
     expect((await subscription.reload()).status).toBe('PENDING');
   });
