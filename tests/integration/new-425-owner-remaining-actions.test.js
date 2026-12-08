@@ -159,6 +159,19 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
     expect(stored.periodEndDate).toBe(addPlanDuration(requested, 'MONTHLY', 1));
   });
 
+  test('batch collection applies the requested payment period before recording', async () => {
+    const f = await fixture('batch-period-propagation');
+    const requested = addDays(today(), -1);
+    const payment = await pendingPayment(f, today());
+    const response = await asPersona('owner').post('/payments/collection-action').send({
+      paymentIds: [payment.id], method: 'CASH', startDate: requested, reason,
+    });
+    expect(response.status).toBe(200);
+    const stored = await payment.reload();
+    expect(stored.periodStartDate).toBe(requested);
+    expect(stored.periodEndDate).toBe(addPlanDuration(requested, 'MONTHLY', 1));
+  });
+
   test('collection preview uses an existing payment breakdown, including joining fee', async () => {
     const f = await fixture('preview-recorded-amount');
     await h.tenant1.models.MemberSubscription.create({
