@@ -149,13 +149,13 @@ describe('Phase 7 P7a: booking and payment', () => {
     test('a membership staff entered with a chosen start date keeps it', async () => {
       const { createUser } = require('../harness/factories');
       const walkIn = await createUser({ role: 'MEMBER', email: 'p7a.t3@gymsera.test', fullName: 'P7a Three' });
-      const chosen = addDays(today(), 10);
+      const chosen = addDays(today(), -3);
       const staffSub = await ctx.tenant1Db.models.MemberSubscription.create({
         userId: walkIn.id, branchId: ctx.branch1.id, membershipPlanId: plan.id,
         startDate: chosen, endDate: addPlanDuration(chosen, 'MONTHLY', 1), status: 'PENDING',
         subscribedAt: new Date(), sourceChannel: 'WALK_IN', createdBy: personas.frontDesk.user.id, createdByRole: 'STAFF',
       });
-      const sub = await subscriptionService.activateSubscription(ctx.tenant1Db, staffSub.id);
+      const sub = await subscriptionService.activateSubscription(ctx.tenant1Db, staffSub.id, { reason: 'Staff recorded delayed start date' });
       expect(sub.startDate).toBe(chosen);
     });
   });

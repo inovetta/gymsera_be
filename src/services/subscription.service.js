@@ -1292,7 +1292,13 @@ const activateSubscription = async (tenantDb, subscriptionId, { startDate = null
   }
 
   const qrCode = sub.qrCode || `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
-  const dates = sub.status === SubscriptionStatus.PENDING ? await datesOnApproval(tenantDb.models, sub, null, startDate, reason) : null;
+  // A staff-created pending walk-in already has an intentional start date.
+  // Activation without an override must preserve it; otherwise the approval
+  // helper silently replaced it with branch-local today.
+  const requestedStartDate = startDate || sub.startDate;
+  const dates = sub.status === SubscriptionStatus.PENDING
+    ? await datesOnApproval(tenantDb.models, sub, null, requestedStartDate, reason)
+    : null;
   await sub.update({ status: SubscriptionStatus.ACTIVE, qrCode, activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) });
   await UserGymMembership.update({ status: SubscriptionStatus.ACTIVE, ...(dates || {}) }, { where: { subscriptionId } });
 
