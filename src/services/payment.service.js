@@ -88,14 +88,14 @@ const _createInvoice = async (
  * Transactional: updates MemberSubscription inside transaction, and syncs platform
  * UserGymMembership after transaction commit.
  */
-const _activateSubscription = async (tenantDb, subscriptionId, transaction = null, requestedStartDate = null) => {
+const _activateSubscription = async (tenantDb, subscriptionId, transaction = null, requestedStartDate = null, startDateReason = null) => {
   const { MemberSubscription } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId, transaction ? { transaction } : {});
   if (sub && ['PENDING', 'EXPIRED'].includes(sub.status)) {
     const qrCode = sub.qrCode || `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
     // BUG-31: a traveller's request starts on the day it is approved.
     const dates = await require('./subscription.service').datesOnApproval(
-      tenantDb.models, sub, transaction, requestedStartDate
+      tenantDb.models, sub, transaction, requestedStartDate, startDateReason
     );
     const activated = { status: 'ACTIVE', activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) };
     await sub.update({ ...activated, qrCode }, transaction ? { transaction } : {});
@@ -596,7 +596,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         action: 'payments.waive_joining_fee',
         targetType: 'Payment',
         targetId: result.payment.id,
-        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(result.payment.amount)) },
+        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(result.payment.amount)), reason: data.reason || 'Legacy client waiver' },
       }
     );
   }
@@ -838,7 +838,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
       throw createError('The membership for this payment was not found', 422, 'start_date_not_allowed');
     }
     await require('./subscription.service').datesOnApproval(
-      tenantDb.models, membershipSubscription, null, requestedStartDate
+      tenantDb.models, membershipSubscription, null, requestedStartDate, auditContext.reason
     );
   }
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP' && (waiveJoiningFee === true || waiveJoiningFee === 'true')) {
@@ -958,7 +958,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
           || (membershipSubscription.endDate && String(membershipSubscription.endDate).slice(0, 10) < String(require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone || 'Asia/Karachi'))));
       // A renewal marker is applied exactly once below. Activation first would
       // alter the dates and make the renewal extend the new period again.
-      if (shouldActivate && change?.type !== 'RENEW') await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate);
+      if (shouldActivate && change?.type !== 'RENEW') await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate, auditContext.reason);
 
       // FLOW-08: the change this payment paid for applies only now.
       if (change && change.type === 'UPGRADE') {
@@ -1116,11 +1116,16 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
  *  verify   → (PENDING | STAFF_COLLECTED) → COMPLETED (step 2)
  *  reject   → (PENDING | STAFF_COLLECTED) → FAILED
  */
-const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, startDate, shift, method }) => {
+const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, startDate, reason, shift, method }) => {
   const { Payment, Invoice } = tenantDb.models;
 
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
+
+  if (action === 'collectAndVerify') {
+    await verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, { action: 'collect', notes, startDate, reason, shift, method });
+    return verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, { action: 'verify', notes, waiveJoiningFee, reason });
+  }
 
   if (action === 'collect') {
     const branch = await _paymentBranch(tenantDb, payment);
@@ -1131,6 +1136,16 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     }
     if (payment.status !== PaymentStatus.PENDING) {
       throw createError(`Cannot collect a payment that is already ${payment.status.toLowerCase()}`, 409);
+    }
+    let waivedJoiningMinor = 0;
+    if (waiveJoiningFee === true && payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+      const subForWaiver = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
+      const planForWaiver = subForWaiver && await tenantDb.models.MembershipPlan.findByPk(subForWaiver.membershipPlanId);
+      if (planForWaiver) {
+        const joining = toMinorUnits(planForWaiver.joiningFee || 0);
+        const included = Math.max(0, toMinorUnits(payment.amount) - toMinorUnits(planForWaiver.price) - toMinorUnits(planForWaiver.securityFee || 0));
+        waivedJoiningMinor = Math.min(joining, included);
+      }
     }
     const collectionMethod = method || payment.method;
     const allowedCollectionMethods = Object.values(require('../constants/payment-status').PaymentMethod)
@@ -1182,11 +1197,20 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       collectedAt: collectionTime,
       businessDate,
       notes: notes || payment.notes,
+      ...(waivedJoiningMinor > 0 ? { amount: fromMinorUnits(toMinorUnits(payment.amount) - waivedJoiningMinor) } : {}),
       ...(payment.periodStartDate ? {} : {
         periodStartDate: periodForCollection?.startDate || null,
         periodEndDate: periodForCollection?.endDate || null,
       }),
     }, { fromCollectionTransition: true });
+    if (waivedJoiningMinor > 0) {
+      const invoice = await Invoice.findOne({ where: { referenceEntityId: payment.referenceEntityId }, order: [['createdAt', 'DESC']] });
+      if (invoice) await invoice.update({ totalAmount: payment.amount, discountAmount: fromMinorUnits(waivedJoiningMinor) });
+      await require('./audit.service').record(
+        { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: effectiveBranchId },
+        { action: 'payments.waive_joining_fee', targetType: 'Payment', targetId: payment.id, after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: payment.amount, reason: reason || 'Legacy client waiver' } }
+      );
+    }
     if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
       // Collection grants access; verification only changes the money state.
       const currentSubscription = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
@@ -1200,7 +1224,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
           || (currentSubscription.endDate && String(currentSubscription.endDate).slice(0, 10) < String(businessDate)));
       // Renewal dates are applied exactly once below. Calling activation first
       // would make a member-created renewal start today and then extend again.
-      if (shouldActivate && !appliesRenewal) await _activateSubscription(tenantDb, payment.referenceEntityId);
+      if (shouldActivate && !appliesRenewal) await _activateSubscription(tenantDb, payment.referenceEntityId, null, startDate, reason);
       if (appliesRenewal) {
         await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId);
         await payment.update({ pendingChangeJson: null });
@@ -1223,7 +1247,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     // Permission already checked by the controller (payments.verify on this
     // payment's own branch) — it needs the branch to resolve that, which is why
     // the check lives there instead of here.
-    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate });
+    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate, reason });
 
   } else if (action === 'reject') {
     const rejectableStatuses = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];

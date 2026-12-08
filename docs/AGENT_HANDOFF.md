@@ -17,18 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-07 (NEW-423 immutable payment periods) |
+| Last updated | 2026-12-08 (NEW-425) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-423 round 13:** immutable payment-period duplicate guard. Backend branch `fix/new-423-hotfix`. |
-| Prompt status | `DONE` locally; pushed branch awaits GitHub's full 3-shard CI |
-| Issue in progress | none |
-| Step within issue | Added migration-035 period columns and `new-423-round13-period-identity-http.test.js`. On `b11e5e0`, B-1, B-2 and C-G all failed with 409/201 duplicate-guard errors; current code passes 3/3, including ten 0ms/1.5s repetitions. Individual round9/10/11/12 and NEW-40 suites passed; migration tests 9/9 passed; lint:src 0 errors. |
-| Last updated | 2026-12-04 (NEW-420 app) |
-| Updated by | Claude Code (Sonnet 5.5) |
-| Current prompt | **NEW-420 app:** members, new member requests, ledger groups, close-day dialog. gyms_era `feat/new-420-app` from `master` `8fd1aa1`; docs `docs/new-420-app`. |
-| Prompt status | `DONE` (pushed, PRs not opened: no `gh`) |
-| Issue in progress | none |
-| Step within issue | **Next action (owner):** open the app PR (description: `docs/changes/NEW-420-app.md`) and the docs PR, run the phone test list, and decide the seven server points there (first: `collect` into a CLOSED day). No version bump, no build, no upload. |
+| Current prompt | **NEW-425:** action parity, waiver permission, back-dated start. Backend branch `feat/new-425-parity` from `c393ff4`. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-425 implementation and HTTP matrix |
+| Step within issue | Focused regression is green. Added caller-scoped `allowedActions`, collection preview, combined collection/verification, waiver/start-date guards and docs. Next: complete the HTTP role/action matrix, run isolated MySQL tests and full 3-shard suite, then commit and set this prompt DONE. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -1117,3 +1111,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 204 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 items 7/8 completion | Added 044f6fc compatibility fixtures and real-route HTTP matrix (`a6f7603`); matrix 6/6, NEW-244 clean-main comparison 14/14, deliberate old-bug proof runs failed as expected; docs updated | task complete; push remains | yes |
 | 205 | 2026-12-04 | Codex (Codex API + GPT-5) | NEW-423 hotfix round 2 | Staff cash collection/ledger visibility, duplicate-payment lock, action permissions, recursive PII removal, legacy status mapping, report extensions, and real-route regression coverage committed as `ca9a6d5`; round 2 5/5, compatibility matrix 6/6, report 2/2, PAY-04 5/5, lint 0 errors; clean `044f6fc` front-desk case fails with `PENDING` | task complete; branch push pending | yes |
 | 206 | 2026-12-07 | Codex (Codex API + GPT-5) | NEW-423 round 13 immutable payment-period guard | Added nullable period columns in tenant migration 035 and populated membership payment paths; removed updatedAt/timestamp inference. Exact HTTP cases fail 3/3 on `b11e5e0` and pass 3/3 on the fix; round9/10/11/12 and NEW-40 individual suites pass; migration tests 9/9; lint 0 errors | task complete; push pending | yes |
+| 207 | 2026-12-08 | Codex (GPT-5) | NEW-425 action parity, waiver permission, back-dated start | Read-only Step 0 audit; added additive action contract, collection preview, combined collection/verification, back-date rules, waiver/start-date reason guards, report waived total, API/runbook/change docs; focused regression 2/2; lint 0 errors (existing warnings only) | implementation in progress; full matrix and 3 shards pending | no |

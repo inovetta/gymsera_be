@@ -41,6 +41,7 @@ const recordPayment = [
     .isString().isLength({ max: 500 }),
   // NEW-364: lets a pending membership be paid without its joining fee.
   body('waiveJoiningFee').optional().isBoolean({ strict: true }).withMessage('waiveJoiningFee must be true or false'),
+  body('reason').optional({ nullable: true }).isString().isLength({ min: 10, max: 500 }).withMessage('reason must be at least 10 characters'),
 ];
 
 // ── GET /payments ──────────────────────────────────────────────────────────────
@@ -87,6 +88,8 @@ const paymentAction = [
     .matches(/^\d{4}-\d{2}-\d{2}$/)
     .isISO8601({ strict: true, strictSeparator: true })
     .withMessage('startDate must be an ISO date (YYYY-MM-DD)'),
+  body('reason').optional({ nullable: true }).isString().isLength({ min: 10, max: 500 })
+    .withMessage('reason must be at least 10 characters'),
 ];
 
 const collectionAction = [

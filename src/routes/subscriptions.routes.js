@@ -351,6 +351,7 @@ router.post('/staff/refund-requests/:requestId/decide', tenantContext, authorize
 router.get('/staff/refund-policy', tenantContext, authorize(...staffRoles), controller.getRefundPolicy);
 router.put('/staff/refund-policy', tenantContext, authorize(...staffRoles), validate.strict(validators.refundPolicy), controller.updateRefundPolicy);
 router.get('/staff/:id', tenantContext, authorize(...staffRoles), controller.getForStaff);
+router.post('/staff/:id/collection-preview', tenantContext, authorize(...staffRoles), validate.allowBody(['waiveJoiningFee', 'startDate', 'reason']), controller.collectionPreview);
 
 /**
  * @swagger
@@ -371,8 +372,8 @@ router.get('/staff/:id', tenantContext, authorize(...staffRoles), controller.get
  *       409:
  *         description: Already active or cancelled
  */
-router.post('/staff/:id/activate', tenantContext, authorize(...staffRoles), validate.allowBody([]), controller.activateSubscription);
-router.post('/staff', tenantContext, authorize(...staffRoles), validate.strict(validators.staffCreate, { allow: ['branchId', 'notes', 'paymentMethod', 'planId', 'startDate', 'userId', 'waiveJoiningFee', 'paymentCollected', 'collected', 'collectionMethod', 'payment'], stage: 2 }), controller.createStaffSubscription);
+router.post('/staff/:id/activate', tenantContext, authorize(...staffRoles), validate.allowBody(['startDate', 'reason']), controller.activateSubscription);
+router.post('/staff', tenantContext, authorize(...staffRoles), validate.strict(validators.staffCreate, { allow: ['branchId', 'notes', 'reason', 'paymentMethod', 'planId', 'startDate', 'userId', 'waiveJoiningFee', 'paymentCollected', 'collected', 'collectionMethod', 'payment'], stage: 2 }), controller.createStaffSubscription);
 
 /**
  * @swagger

@@ -129,6 +129,7 @@ const staffCreate = [
   body('planId').notEmpty().isUUID(4).withMessage('planId must be a valid UUID'),
   body('branchId').notEmpty().isUUID(4).withMessage('branchId must be a valid UUID'),
   body('startDate').optional().isISO8601({ strict: true }).withMessage('startDate must be a valid ISO date'),
+  body('reason').optional({ nullable: true }).isString().isLength({ min: 10, max: 500 }).withMessage('reason must be at least 10 characters'),
   ...manualJoiningFeeFields,
 ];
 

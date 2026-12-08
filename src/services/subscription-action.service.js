@@ -1,0 +1,50 @@
+/* NEW-425: one caller-aware description of the actions available for a
+ * membership.  This is deliberately additive: old clients can ignore it. */
+const { addDays } = require('../utils/business-date.utils');
+const { computeBusinessDate } = require('./ledger.service');
+
+const ACTIONS = [
+  'recordCollection', 'collectAndVerify', 'verify', 'reject',
+  'activateWithoutPayment', 'cancel', 'waiveJoiningFee', 'setStartDate',
+];
+
+const action = (allowed, reason) => (allowed ? { allowed: true } : { allowed: false, ...(reason ? { reason } : {}) });
+
+const paymentState = (payment) => {
+  const status = payment?.status || payment?.paymentStatus;
+  const collected = Boolean(payment && (status === 'STAFF_COLLECTED' || payment.collectedBy || payment.staffCollectedBy || payment.collectedAt));
+  return { status, collected, pending: status === 'PENDING' && !collected, verifiable: collected && !['COMPLETED', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'].includes(status) };
+};
+
+const allowedActionsFor = async ({ tenantDb, subscription, payment, permissions = {}, today = null }) => {
+  const branch = subscription.branch || (subscription.branchId && tenantDb.models.Branch
+    ? await tenantDb.models.Branch.findByPk(subscription.branchId, { attributes: ['id', 'timezone'] }) : null);
+  const businessToday = today || computeBusinessDate(new Date(), branch?.timezone);
+  const state = paymentState(payment);
+  const cancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(subscription.status || '').toUpperCase());
+  const pending = subscription.status === 'PENDING';
+  const canRecord = permissions.record === true;
+  const canVerify = permissions.verify === true;
+  const canCancel = permissions.cancel === true;
+  const canWaive = permissions.waiveJoiningFee === true;
+  const canSetStart = permissions.setStartDate === true;
+  const canActivate = permissions.activateWithoutPayment === true;
+  const collectionState = state.pending || state.verifiable;
+  const allowedActions = {
+    recordCollection: action(state.pending && !cancelled && canRecord, !canRecord ? 'permission_denied' : (!state.pending ? 'invalid_state' : undefined)),
+    collectAndVerify: action(collectionState && !cancelled && canRecord && canVerify, !(canRecord && canVerify) ? 'permission_denied' : (!collectionState ? 'invalid_state' : undefined)),
+    verify: action(state.verifiable && !cancelled && canVerify, !canVerify ? 'permission_denied' : (!state.verifiable ? 'invalid_state' : undefined)),
+    reject: action(collectionState && !cancelled && canVerify, !canVerify ? 'permission_denied' : (!collectionState ? 'invalid_state' : undefined)),
+    activateWithoutPayment: action(pending && canActivate && !cancelled, !canActivate ? 'permission_denied' : (!pending || cancelled ? 'invalid_state' : undefined)),
+    cancel: action(!cancelled && canCancel, !canCancel ? 'permission_denied' : (cancelled ? 'invalid_state' : undefined)),
+    waiveJoiningFee: action(collectionState && canWaive && !cancelled, !canWaive ? 'permission_denied' : (!collectionState || cancelled ? 'invalid_state' : undefined)),
+    setStartDate: {
+      ...action(pending && canSetStart && !cancelled, !canSetStart ? 'permission_denied' : (!pending || cancelled ? 'invalid_state' : undefined)),
+      minStartDate: addDays(businessToday, -30),
+      maxStartDate: businessToday,
+    },
+  };
+  return allowedActions;
+};
+
+module.exports = { ACTIONS, allowedActionsFor, paymentState };
