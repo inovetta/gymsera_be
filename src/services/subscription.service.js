@@ -60,7 +60,7 @@ const paymentPeriodFor = async (models, subscription, planId = null, transaction
   const opts = transaction ? { transaction } : {};
   const plan = await models.MembershipPlan.findByPk(planId || subscription.membershipPlanId, opts);
   if (!plan) return { startDate: subscription.startDate, endDate: subscription.endDate };
-  if (!planId) return { startDate: subscription.startDate, endDate: subscription.endDate };
+  if (!planId && !requestedStartDate) return { startDate: subscription.startDate, endDate: subscription.endDate };
   const branch = subscription.branchId
     ? await models.Branch.findByPk(subscription.branchId, { ...opts, attributes: ['id', 'timezone'] })
     : null;
