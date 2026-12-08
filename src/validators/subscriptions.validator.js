@@ -126,6 +126,7 @@ const gymGender = body('gymGender').optional({ nullable: true }).custom((value) 
 
 const activate = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
+  gymGender,
   body('startDate').optional({ nullable: true }).matches(/^\d{4}-\d{2}-\d{2}$/).isISO8601({ strict: true, strictSeparator: true }).withMessage('startDate must be an ISO date (YYYY-MM-DD)'),
   body('reason').optional({ nullable: true }).isString().isLength({ min: 10, max: 500 }).withMessage('reason must be at least 10 characters'),
 ];

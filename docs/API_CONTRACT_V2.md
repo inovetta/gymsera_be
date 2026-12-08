@@ -2013,8 +2013,14 @@ values `MALE`, `FEMALE`, or `null`. This is separate from personal profile
 
 `POST /organizations/me/members/enroll` and
 `POST /host/branches/:branchId/members` accept optional `gymGender`. Approval
-requests may be given it by the approver on `POST /approvals/:id/approve`; member
+requests may be given it by the approver on `POST /approvals/:id/approve`, on
+`POST /payments/:id/action` for `collect`, `recordCollection`,
+`collectAndVerify`, or first-approval `verify`, and on
+`POST /subscriptions/staff/:id/activate`. The request field is `gymGender` on
+each route; it is optional and accepts `MALE`, `FEMALE`, or `null`. Member
 profile requests do not carry it. Rejected and cancelled requests never store it.
+These approval/activation routes require `members.gender.manage` when the field
+is present, and validate it before any payment or member mutation.
 `PATCH /host/branches/:branchId/members/:memberUserId/gender` sets, changes, or
 clears it with `null` and audits old/new values and actor.
 

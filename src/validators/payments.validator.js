@@ -80,6 +80,10 @@ const verifyPayment = [
 ];
 
 const paymentAction = [
+  body('gymGender').optional({ nullable: true }).custom((value) => {
+    if (value !== null && value !== 'MALE' && value !== 'FEMALE') throw new Error('gymGender must be MALE, FEMALE, or null');
+    return true;
+  }).withMessage({ message: 'gymGender must be MALE, FEMALE, or null', code: 'invalid_gender' }),
   body('method')
     .optional()
     .isIn(PAYMENT_METHODS.filter((method) => method !== 'TEST'))

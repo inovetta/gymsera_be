@@ -1306,7 +1306,7 @@ const uploadSubscriptionProof = async (userId, subscriptionId, file) => {
 };
 
 // ── Staff: POST /subscriptions/staff/:id/activate ─────────────────────────────
-const activateSubscription = async (tenantDb, subscriptionId, { startDate = null, reason = null } = {}) => {
+const activateSubscription = async (tenantDb, subscriptionId, { startDate = null, reason = null, gymGender, actorUserId = null, actorRole = null, req = null } = {}) => {
   const { MemberSubscription } = tenantDb.models;
 
   const sub = await MemberSubscription.findByPk(subscriptionId);
@@ -1357,6 +1357,15 @@ const activateSubscription = async (tenantDb, subscriptionId, { startDate = null
   }
   await sub.update({ status: SubscriptionStatus.ACTIVE, qrCode, activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) });
   await UserGymMembership.update({ status: SubscriptionStatus.ACTIVE, ...(dates || {}) }, { where: { subscriptionId } });
+
+  if (gymGender !== undefined) {
+    await require('./gym.service').updateMemberGymGender(tenantDb, sub.userId, sub.branchId, gymGender, {
+      id: actorUserId,
+      roleKey: actorRole,
+      branchId: sub.branchId,
+      req,
+    });
+  }
 
   return sub.reload();
 };

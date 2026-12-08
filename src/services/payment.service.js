@@ -116,6 +116,19 @@ const _activateSubscription = async (tenantDb, subscriptionId, transaction = nul
   }
 };
 
+const _applyGymGender = async (tenantDb, subscriptionId, gymGender, actorUserId, actorRole, req = null) => {
+  if (gymGender === undefined) return;
+  const { MemberSubscription } = tenantDb.models;
+  const subscription = await MemberSubscription.findByPk(subscriptionId, { attributes: ['userId', 'branchId'] });
+  if (!subscription) throw createError('The membership for this payment was not found', 422, 'member_not_found');
+  await require('./gym.service').updateMemberGymGender(tenantDb, subscription.userId, subscription.branchId, gymGender, {
+    id: actorUserId,
+    roleKey: actorRole,
+    branchId: subscription.branchId,
+    req,
+  });
+};
+
 // ── Member pending payments: deadline and expiry (PAY-08) ─────────────────────
 const DEFAULT_MEMBER_PAYMENT_TTL_HOURS = 168; // 7 days, the invoice due date
 
@@ -973,7 +986,12 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
           || (membershipSubscription.endDate && String(membershipSubscription.endDate).slice(0, 10) < String(require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone || 'Asia/Karachi'))));
       // A renewal marker is applied exactly once below. Activation first would
       // alter the dates and make the renewal extend the new period again.
-      if (shouldActivate && change?.type !== 'RENEW') await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate, auditContext.reason);
+      if (shouldActivate && change?.type !== 'RENEW') {
+        await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate, auditContext.reason);
+        await _applyGymGender(tenantDb, payment.referenceEntityId, auditContext.gymGender, verifiedByUserId, auditContext.actorRole, auditContext.req);
+      } else if (auditContext.gymGender !== undefined) {
+        await _applyGymGender(tenantDb, payment.referenceEntityId, auditContext.gymGender, verifiedByUserId, auditContext.actorRole, auditContext.req);
+      }
 
       // FLOW-08: the change this payment paid for applies only now.
       if (change && change.type === 'UPGRADE') {
@@ -1132,12 +1150,22 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
  *  reject   → (PENDING | STAFF_COLLECTED) → FAILED
  */
 const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, {
-  action, notes, rejectedReason, waiveJoiningFee, startDate, reason, shift, method, deferActivation = false,
+  action, notes, rejectedReason, waiveJoiningFee, startDate, reason, shift, method, gymGender, req, deferActivation = false,
 }) => {
   const { Payment, Invoice } = tenantDb.models;
 
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
+
+  // Keep invalid gender and a missing target ahead of every payment mutation,
+  // including the first half of collectAndVerify.
+  if (gymGender !== undefined && gymGender !== null && !['MALE', 'FEMALE'].includes(gymGender)) {
+    throw createError('gymGender must be MALE, FEMALE, or null', 422, 'invalid_gender');
+  }
+  if (gymGender !== undefined && payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId) {
+    const memberTarget = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId, { attributes: ['id'] });
+    if (!memberTarget) throw createError('The membership for this payment was not found', 422, 'member_not_found');
+  }
 
   // Validate a requested membership period before any collection transition.
   // In particular, collectAndVerify used to collect first and let verify reject
@@ -1151,13 +1179,14 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     );
   };
 
+  if (action === 'recordCollection') action = 'collect';
   if (action === 'collectAndVerify') {
     await validateRequestedMembershipStart();
     await verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
-      action: 'collect', notes, startDate, reason, shift, method, deferActivation: true,
+      action: 'collect', notes, startDate, reason, shift, method, gymGender, req, deferActivation: true,
     });
     return verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
-      action: 'verify', notes, waiveJoiningFee, startDate, reason,
+      action: 'verify', notes, waiveJoiningFee, startDate, reason, gymGender, req,
     });
   }
 
@@ -1262,7 +1291,11 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
           || (currentSubscription.endDate && String(currentSubscription.endDate).slice(0, 10) < String(businessDate)));
       // Renewal dates are applied exactly once below. Calling activation first
       // would make a member-created renewal start today and then extend again.
-      if (shouldActivate && !appliesRenewal && !deferActivation) await _activateSubscription(tenantDb, payment.referenceEntityId, null, startDate, reason);
+      if (shouldActivate && !appliesRenewal && !deferActivation) {
+        await _activateSubscription(tenantDb, payment.referenceEntityId, null, startDate, reason);
+        await _applyGymGender(tenantDb, payment.referenceEntityId, gymGender, actorUserId, actorRole, req);
+      }
+      if (!shouldActivate && gymGender !== undefined) await _applyGymGender(tenantDb, payment.referenceEntityId, gymGender, actorUserId, actorRole, req);
       if (appliesRenewal) {
         await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId, change?.startDate || null, null, change?.reason || null);
         await payment.update({ pendingChangeJson: null });
@@ -1285,7 +1318,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     // Permission already checked by the controller (payments.verify on this
     // payment's own branch) — it needs the branch to resolve that, which is why
     // the check lives there instead of here.
-    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate, reason });
+    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate, reason, gymGender, req });
 
   } else if (action === 'reject') {
     const rejectableStatuses = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];

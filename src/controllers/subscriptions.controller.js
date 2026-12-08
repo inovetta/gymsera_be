@@ -258,9 +258,17 @@ const activateSubscription = async (req, res, next) => {
     if (req.body.startDate && !(await hasBranchAccess(req, existing.branchId, 'subscriptions.set_start_date'))) {
       throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
     }
+    if (Object.prototype.hasOwnProperty.call(req.body, 'gymGender')
+      && !(await hasBranchAccess(req, existing.branchId, 'members.gender.manage'))) {
+      throw createError('You do not have permission to manage gym gender at this branch', 403, 'permission_denied');
+    }
     const subscription = await subscriptionService.activateSubscription(req.tenantDb, req.params.id, {
       startDate: req.body.startDate || null,
       reason: req.body.reason || null,
+      gymGender: Object.prototype.hasOwnProperty.call(req.body, 'gymGender') ? req.body.gymGender : undefined,
+      actorUserId: req.user.id || req.user.sub,
+      actorRole: req.user.roleKey || req.user.role,
+      req,
     });
     await require('../services/audit.service').record(
       { tenantDb: req.tenantDb, userId: req.user.id || req.user.sub, roleKey: req.user.roleKey || req.user.role, branchId: existing.branchId, req },

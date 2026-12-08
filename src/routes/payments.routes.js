@@ -265,7 +265,7 @@ router.post('/:id/verify', validate.strict(validators.verifyPayment, { stage: 2 
  */
 router.post(
   '/:id/action',
-  validate.allowBody(['action', 'notes', 'rejectedReason', 'waiveJoiningFee', 'startDate', 'reason', 'shift', 'method']),
+  validate.allowBody(['action', 'notes', 'rejectedReason', 'waiveJoiningFee', 'startDate', 'reason', 'shift', 'method', 'gymGender']),
   validate(validators.paymentAction),
   controller.verifyOrReject
 );
