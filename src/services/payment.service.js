@@ -1226,7 +1226,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       // would make a member-created renewal start today and then extend again.
       if (shouldActivate && !appliesRenewal) await _activateSubscription(tenantDb, payment.referenceEntityId, null, startDate, reason);
       if (appliesRenewal) {
-        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId);
+        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId, change?.startDate || null, null, change?.reason || null);
         await payment.update({ pendingChangeJson: null });
       }
     }

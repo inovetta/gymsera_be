@@ -1900,6 +1900,25 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     branchId,
     { waiveJoiningFee }
   );
+  // A historical period still blocks an overlapping back-dated approval even
+  // after its row has transitioned to EXPIRED. Do not limit this guard to the
+  // currently active/pending states used by the entitlement guard below.
+  const previousPeriod = startDate && startDate < today
+    ? await MemberSubscription.findOne({
+      where: {
+        userId: user.id,
+        branchId,
+        status: { [Op.notIn]: [SubscriptionStatus.CANCELLED, SubscriptionStatus.REJECTED, SubscriptionStatus.FAILED] },
+        endDate: { [Op.ne]: null },
+      },
+      order: [['endDate', 'DESC']],
+      attributes: ['endDate'],
+    })
+    : null;
+  if (startDate && previousPeriod?.endDate && startDate < String(previousPeriod.endDate).slice(0, 10)) {
+    throw createError('The start date overlaps the member’s previous period', 422, 'start_date_overlaps_previous_period');
+  }
+
   const existing = await MemberSubscription.findOne({
     where: { userId: user.id, branchId, status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.PENDING] },
     order: [['createdAt', 'DESC']],
