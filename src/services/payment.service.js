@@ -226,8 +226,11 @@ const _assertPendingMembershipAmount = async (tenantDb, data, transaction = null
     };
     throw err;
   }
-  const fullMinor = priced.totalAmountMinor + priced.waivedJoiningMinor;
-  return Math.min(priced.waivedJoiningMinor, Math.max(0, fullMinor - amountMinor));
+  // NEW-425: the preview is authoritative. Preserve the old lower-bound
+  // guard, then replace the client amount with the server-priced total so a
+  // stale or inflated client amount cannot change the invoice or payment.
+  data.amount = fromMinorUnits(priced.totalAmountMinor);
+  return priced.waivedJoiningMinor;
 };
 
 const _assertOpenMembershipPaymentAmount = async (tenantDb, subscription, amount, transaction = null) => {
