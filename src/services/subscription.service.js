@@ -1126,13 +1126,40 @@ const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, bra
 // NEW-425: quote the exact amount and period for an existing membership
 // collection. The request's amount is never used as a pricing input.
 const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = false, startDate = null, reason = null } = {}) => {
-  const { MemberSubscription, MembershipPlan, Branch } = tenantDb.models;
+  const { MemberSubscription, MembershipPlan, Branch, Payment } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId);
   if (!sub) throw createError('Subscription not found', 404);
+  if (['CANCELLED', 'REJECTED', 'FAILED'].includes(String(sub.status || '').toUpperCase())) {
+    throw createError('This membership cannot be collected', 409, 'subscription_not_collectable');
+  }
   const plan = await MembershipPlan.findByPk(sub.membershipPlanId);
   if (!plan) throw createError('Membership plan not found', 404);
   const branch = sub.branchId ? await Branch.findByPk(sub.branchId, { attributes: ['timezone', 'currency'] }) : null;
   const dates = await datesOnApproval(tenantDb.models, sub, null, startDate, reason);
+  const recordedPayment = Payment && await Payment.findOne({
+    where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP' },
+    order: [['createdAt', 'DESC']],
+  });
+  if (recordedPayment) {
+    const recordedTotalMinor = toMinorUnits(recordedPayment.amount || 0);
+    const planMinor = toMinorUnits(plan.price || 0);
+    const securityMinor = toMinorUnits(plan.securityFee || 0);
+    const joiningMinor = Math.min(
+      toMinorUnits(plan.joiningFee || 0),
+      Math.max(0, recordedTotalMinor - planMinor - securityMinor)
+    );
+    const waivedMinor = toMinorUnits(recordedPayment.discountAmount || 0);
+    return {
+      planAmount: toMajorUnitsNumber(planMinor),
+      joiningFee: toMajorUnitsNumber(joiningMinor),
+      securityFee: toMajorUnitsNumber(securityMinor),
+      waivedAmount: toMajorUnitsNumber(waivedMinor),
+      total: toMajorUnitsNumber(recordedTotalMinor),
+      startDate: dates?.startDate || sub.startDate,
+      endDate: dates?.endDate || sub.endDate,
+      currency: recordedPayment.currency || branch?.currency || 'PKR',
+    };
+  }
   const priced = await priceFirstPayment(tenantDb.models, plan, sub.userId, sub.branchId, { waiveJoiningFee });
   return {
     planAmount: toMajorUnitsNumber(priced.subtotalMinor),
