@@ -124,7 +124,7 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
     expect(subscription.endDate).toBe(addPlanDuration(requested, 'MONTHLY', 1));
   });
 
-  test('collected payment offers verify/reject only and has a stable duplicate code', async () => {
+  test('matrix regression: collected payment offers verify/reject only and has a stable duplicate code', async () => {
     const f = await fixture('already-collected');
     const payment = await pendingPayment(f, today());
     const collected = await asPersona('owner').post(`/payments/${payment.id}/action`).send({
@@ -146,7 +146,7 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
     expect(duplicate.body.error.code).toBe('payment_already_collected');
   });
 
-  test.each(['collect', 'collectAndVerify'])('back-dated %s rewrites an existing payment period', async (action) => {
+  test.each(['collect', 'collectAndVerify'])('matrix regression: back-dated %s rewrites an existing payment period', async (action) => {
     const f = await fixture(`period-${action}`);
     const requested = addDays(today(), -1);
     const payment = await pendingPayment(f, today());
@@ -159,7 +159,7 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
     expect(stored.periodEndDate).toBe(addPlanDuration(requested, 'MONTHLY', 1));
   });
 
-  test('batch collection applies the requested payment period before recording', async () => {
+  test('matrix regression: batch collection applies the requested payment period before recording', async () => {
     const f = await fixture('batch-period-propagation');
     const requested = addDays(today(), -1);
     const payment = await pendingPayment(f, today());
@@ -172,7 +172,7 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
     expect(stored.periodEndDate).toBe(addPlanDuration(requested, 'MONTHLY', 1));
   });
 
-  test('collection preview uses an existing payment breakdown, including joining fee', async () => {
+  test('matrix regression: collection preview uses an existing payment breakdown, including joining fee', async () => {
     const f = await fixture('preview-recorded-amount');
     await h.tenant1.models.MemberSubscription.create({
       id: uuid(), userId: f.member.id, branchId: branch.id, membershipPlanId: plan.id,
@@ -188,7 +188,7 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
     expect(response.body.data.total).toBe(130);
   });
 
-  test('collection preview refuses a cancelled membership with a stable code', async () => {
+  test('matrix regression: collection preview refuses a cancelled membership with a stable code', async () => {
     const f = await fixture('preview-cancelled', 'CANCELLED');
     const response = await asPersona('owner').post(`/subscriptions/staff/${f.sub.id}/collection-preview`).send({});
     expect([409, 422]).toContain(response.status);
@@ -198,7 +198,7 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
   test.each([
     ['missing_reason', -7, 'reason_required', null],
     ['too_old', -31, 'start_date_too_old', reason],
-  ])('refused collect-and-verify is atomic: %s', async (name, offset, code, suppliedReason) => {
+  ])('matrix regression: refused collect-and-verify is atomic: %s', async (name, offset, code, suppliedReason) => {
     const f = await fixture(`atomic-${name}`);
     const requested = addDays(today(), offset);
     const payment = await pendingPayment(f, today());
