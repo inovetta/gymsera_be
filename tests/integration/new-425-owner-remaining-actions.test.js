@@ -159,6 +159,29 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
     expect(stored.periodEndDate).toBe(addPlanDuration(requested, 'MONTHLY', 1));
   });
 
+  test('collection preview uses an existing payment breakdown, including joining fee', async () => {
+    const f = await fixture('preview-recorded-amount');
+    await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: f.member.id, branchId: branch.id, membershipPlanId: plan.id,
+      startDate: addDays(today(), -60), endDate: addDays(today(), -30), status: 'EXPIRED',
+      sourceChannel: 'WALK_IN',
+    });
+    await pendingPayment(f, today());
+    const response = await asPersona('owner').post(`/subscriptions/staff/${f.sub.id}/collection-preview`).send({});
+    expect(response.status).toBe(200);
+    expect(response.body.data.planAmount).toBe(100);
+    expect(response.body.data.joiningFee).toBe(20);
+    expect(response.body.data.securityFee).toBe(10);
+    expect(response.body.data.total).toBe(130);
+  });
+
+  test('collection preview refuses a cancelled membership with a stable code', async () => {
+    const f = await fixture('preview-cancelled', 'CANCELLED');
+    const response = await asPersona('owner').post(`/subscriptions/staff/${f.sub.id}/collection-preview`).send({});
+    expect([409, 422]).toContain(response.status);
+    expect(response.body.error.code).toBe('subscription_not_collectable');
+  });
+
   test.each([
     ['missing_reason', -7, 'reason_required', null],
     ['too_old', -31, 'start_date_too_old', reason],
