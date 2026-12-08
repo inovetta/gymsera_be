@@ -179,7 +179,8 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
       startDate: addDays(today(), -60), endDate: addDays(today(), -30), status: 'EXPIRED',
       sourceChannel: 'WALK_IN',
     });
-    await pendingPayment(f, today());
+    const recorded = await pendingPayment(f, today());
+    await recorded.update({ status: 'STAFF_COLLECTED', collectedAt: new Date(), collectedBy: personas.owner.user.id });
     const response = await asPersona('owner').post(`/subscriptions/staff/${f.sub.id}/collection-preview`).send({});
     expect(response.status).toBe(200);
     expect(response.body.data.planAmount).toBe(100);

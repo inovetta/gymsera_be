@@ -1140,7 +1140,10 @@ const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = f
     where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP' },
     order: [['createdAt', 'DESC']],
   });
-  if (recordedPayment) {
+  // A PENDING row is only a payment intent and has not recorded a collection.
+  // It must still be repriced for the requested waiver. Once staff has
+  // collected it (or it is verified), the recorded breakdown is immutable.
+  if (recordedPayment && ['STAFF_COLLECTED', 'COMPLETED'].includes(String(recordedPayment.status || '').toUpperCase())) {
     const recordedTotalMinor = toMinorUnits(recordedPayment.amount || 0);
     const planMinor = toMinorUnits(plan.price || 0);
     const securityMinor = toMinorUnits(plan.securityFee || 0);

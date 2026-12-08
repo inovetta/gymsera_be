@@ -32,6 +32,8 @@ describe('NEW-425 exhaustive HTTP permission/date matrix', () => {
       startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'PENDING',
       newMemberRequest: true, sourceChannel: 'WALK_IN',
     });
+    // An uncollected payment intent is still repriced for a requested waiver.
+    // Only STAFF_COLLECTED/COMPLETED payments use recorded pricing.
     await h.tenant1.models.Payment.create({
       id: uuid(), userId: member.id, branchId: branch.id, referenceEntityId: sub.id,
       paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 130, status: 'PENDING', businessDate: today(),
@@ -80,10 +82,8 @@ describe('NEW-425 exhaustive HTTP permission/date matrix', () => {
     }
     expect(preview.status).toBe(200);
     const value = preview.body.data;
-    // This fixture already has a recorded payment. Preview must reflect that
-    // payment's immutable breakdown; a new waiver cannot reprice it.
-    expect(value.total).toBe(130);
-    expect(value.waivedAmount).toBe(0);
+    expect(value.total).toBe(waive ? 110 : 130);
+    expect(value.waivedAmount).toBe(waive ? 20 : 0);
     expect(value.endDate).toBe(addPlanDuration(value.startDate, 'MONTHLY', 1));
     expect(value.currency).toBeTruthy();
   });
@@ -99,5 +99,35 @@ describe('NEW-425 exhaustive HTTP permission/date matrix', () => {
     })));
     expect(responses.filter((r) => [200, 201].includes(r.status)).length).toBe(1);
     expect(responses.filter((r) => r.status === 409 || r.status === 422).length).toBe(2);
+  });
+
+  test('PENDING collection preview and record apply the joining-fee waiver', async () => {
+    const member = await factories.createUser({ role: 'MEMBER', email: `new425-waiver-${uuid()}@gymseratest.com` });
+    const pendingSub = await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
+      startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'PENDING',
+      newMemberRequest: true, sourceChannel: 'WALK_IN',
+    });
+    const noWaiver = await asPersona('owner').post(`/subscriptions/staff/${pendingSub.id}/collection-preview`)
+      .send({ waiveJoiningFee: false });
+    const withWaiver = await asPersona('owner').post(`/subscriptions/staff/${pendingSub.id}/collection-preview`)
+      .send({ waiveJoiningFee: true, reason });
+    expect(noWaiver.status).toBe(200);
+    expect(withWaiver.status).toBe(200);
+    expect(noWaiver.body.data.total).toBe(130);
+    expect(withWaiver.body.data.total).toBe(110);
+    expect(noWaiver.body.data.total - withWaiver.body.data.total).toBe(20);
+    expect(withWaiver.body.data.waivedAmount).toBe(20);
+
+    const recorded = await asPersona('owner').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: member.id, branchId: branch.id, paymentFor: 'MEMBERSHIP', referenceEntityId: pendingSub.id,
+      method: 'CASH', amount: 9999, waiveJoiningFee: true, reason,
+    });
+    expect(recorded.status).toBe(201);
+    const payment = await h.tenant1.models.Payment.findOne({ where: { referenceEntityId: pendingSub.id } });
+    const invoice = await h.tenant1.models.Invoice.findOne({ where: { referenceEntityId: pendingSub.id } });
+    expect(Number(payment.amount)).toBe(110);
+    expect(Number(invoice.totalAmount)).toBe(110);
+    expect(Number(invoice.discountAmount)).toBe(20);
   });
 });
