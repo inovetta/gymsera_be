@@ -32,12 +32,9 @@ describe('NEW-425 exhaustive HTTP permission/date matrix', () => {
       startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'PENDING',
       newMemberRequest: true, sourceChannel: 'WALK_IN',
     });
-    // The historical period is used by the overlap cells. It is EXPIRED on
-    // purpose: approval must still consider it, not only active rows.
-    await h.tenant1.models.MemberSubscription.create({
-      id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
-      startDate: addDays(today(), -40), endDate: addDays(today(), -10), status: 'EXPIRED',
-      sourceChannel: 'WALK_IN',
+    await h.tenant1.models.Payment.create({
+      id: uuid(), userId: member.id, branchId: branch.id, referenceEntityId: sub.id,
+      paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 130, status: 'PENDING', businessDate: today(),
     });
     h.tenant1.sequelize.connectionManager.pool.max = 3;
   });
@@ -49,9 +46,16 @@ describe('NEW-425 exhaustive HTTP permission/date matrix', () => {
   ]))))('%s × %s × waive=%s × %s', async (role, action, waive, dateName, offset) => {
     const requested = addDays(today(), offset);
     const actor = asPersona(role);
+    let historical = null;
+    if (offset === -11) {
+      historical = await h.tenant1.models.MemberSubscription.create({
+        id: uuid(), userId: sub.userId, branchId: branch.id, membershipPlanId: plan.id,
+        startDate: addDays(today(), -40), endDate: addDays(today(), -10), status: 'EXPIRED', sourceChannel: 'WALK_IN',
+      });
+    }
     const detail = await actor.get(`/subscriptions/staff/${sub.id}`);
     expect(detail.status).toBe(200);
-    const allowed = detail.body.data.subscription.allowedActions;
+    const allowed = detail.body.data.allowedActions;
     for (const key of ['recordCollection', 'collectAndVerify', 'verify', 'reject', 'activateWithoutPayment', 'cancel', 'waiveJoiningFee', 'setStartDate']) {
       expect(allowed[key]).toEqual(expect.objectContaining({ allowed: expect.any(Boolean) }));
     }
@@ -59,7 +63,10 @@ describe('NEW-425 exhaustive HTTP permission/date matrix', () => {
     const preview = await actor.post(`/subscriptions/staff/${sub.id}/collection-preview`).send({
       waiveJoiningFee: waive, startDate: requested, reason,
     });
-    const shouldPermissionDeny = (waive || offset !== 0) && !['owner', 'orgAdmin'].includes(role);
+    if (historical) await historical.destroy();
+    // Every matrix cell sends an explicit startDate. Only the default-on
+    // owner/org-admin personas hold subscriptions.set_start_date.
+    const shouldPermissionDeny = !['owner', 'orgAdmin'].includes(role);
     if (shouldPermissionDeny) {
       expect(preview.status).toBe(403);
       expect(preview.body.error.code).toBe('permission_denied');
@@ -79,8 +86,13 @@ describe('NEW-425 exhaustive HTTP permission/date matrix', () => {
   });
 
   test('pool-3 same-period collection burst has one winner', async () => {
-    const responses = await Promise.all([0, 1, 2].map(() => asPersona('frontDesk').post('/payments').send({
-      userId: sub.userId, branchId: branch.id, referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 999,
+    const burstMember = await factories.createUser({ role: 'MEMBER', email: `new425-burst-${uuid()}@gymseratest.com` });
+    const burstSub = await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: burstMember.id, branchId: branch.id, membershipPlanId: plan.id,
+      startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'PENDING', sourceChannel: 'WALK_IN',
+    });
+    const responses = await Promise.all([0, 1, 2].map(() => asPersona('frontDesk').post('/payments').set('Idempotency-Key', uuid()).send({
+      userId: burstMember.id, branchId: branch.id, referenceEntityId: burstSub.id, paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 999, currency: 'PKR',
     })));
     expect(responses.filter((r) => [200, 201].includes(r.status)).length).toBe(1);
     expect(responses.filter((r) => r.status === 409 || r.status === 422).length).toBe(2);
