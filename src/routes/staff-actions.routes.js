@@ -347,7 +347,7 @@ router.post('/host/action-requests/:requestId/approve', validate.allowBody([]), 
         payload.subscriptionId,
         payload.planId,
         payload.startDate,
-        { approvedByHost: true }
+        { approvedByHost: true, reason: payload.reason || null }
       );
     } else if (request.actionType === 'change_plan') {
       actionResult = await subscriptionService.changePlan(
