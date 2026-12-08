@@ -115,6 +115,12 @@ describe('Direct Member Notifications (Option B - Redis/Bull removed for member 
     });
 
     await UserGymMembership.create({
+      id: uuidv4(), userId: member.id, organizationId: tenant.id, branchId: branch.id,
+      businessId: gymListing.id, subscriptionId: sub.id, businessName: 'Iron Fitness',
+      planName: plan.name, status: SubscriptionStatus.ACTIVE, startDate: priorStart, endDate: priorEnd,
+    });
+
+    await UserGymMembership.create({
       id: uuidv4(),
       userId: member.id,
       organizationId: tenant.id,
