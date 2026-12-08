@@ -75,4 +75,17 @@ describe('NEW-426 gym-managed member gender contract', () => {
     expect(subscriptionRoutes).toMatch(/router\.post\('\/staff\/:id\/activate', tenantContext, validate/);
     expect(read('controllers/host.controller.js')).toMatch(/hasBranchAccess\(req, branchId, 'members\.gender\.manage'\)/);
   });
+
+  test('denied-view serializers omit gymGender and approvals expose branch flags', () => {
+    const subscriptionService = fs.readFileSync(path.join(__dirname, '../../src/services/subscription.service.js'), 'utf8');
+    const approvalController = fs.readFileSync(path.join(__dirname, '../../src/controllers/approvals.controller.js'), 'utf8');
+    const userService = fs.readFileSync(path.join(__dirname, '../../src/services/user.service.js'), 'utf8');
+    const meService = fs.readFileSync(path.join(__dirname, '../../src/services/me.service.js'), 'utf8');
+    expect(subscriptionService).toMatch(/if \(permissionsFor\(s\.branchId\)\?\.genderView !== true\) delete shaped\.gymGender/);
+    expect(subscriptionService).toMatch(/if \(permissions\.genderView !== true\) delete staffDetail\.subscription\.gymGender/);
+    expect(userService).toMatch(/subscriptions\.forEach\(\(subscription\) => delete subscription\.gymGender\)/);
+    expect(meService).toMatch(/subscriptions\.forEach\(\(subscription\) => delete subscription\.gymGender\)/);
+    expect(approvalController).toMatch(/canViewGender: Boolean\(branchId && await hasBranchAccess/);
+    expect(approvalController).toMatch(/canEditGender: Boolean\(branchId && await hasBranchAccess/);
+  });
 });

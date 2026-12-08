@@ -243,6 +243,7 @@ const getMyAccountStatement = async (userId, { page, limit, offset, from, to }) 
           order: [['createdAt', 'DESC']],
         }),
       ]);
+      subscriptions.forEach((subscription) => delete subscription.gymGender);
       return { subscriptions, payments };
     })
   );

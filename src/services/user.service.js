@@ -323,6 +323,7 @@ const getAccountStatement = async (userId, tenantDb, { page, limit, offset, from
     }),
   ]);
 
+  subscriptions.forEach((subscription) => delete subscription.gymGender);
   return { subscriptions, payments };
 };
 

@@ -2030,7 +2030,12 @@ detail carries boolean `canViewGender` and `canEditGender`, resolved against
 that row's branch. List responses also carry caller-level
 `callerCapabilities: { canViewGender, canEditGender }` for the requested branch
 scope. Creation responses and pending new-member-request review responses use
-the same `callerCapabilities` or `allowedActions` flag names. Lists accept
+the same `callerCapabilities` or `allowedActions` flag names. Approval inbox
+rows for `members.create` also carry `canViewGender` and `canEditGender`,
+resolved against the request branch. Staff subscription list/detail serializers,
+approval rows, account statements and exports omit `gymGender` when view is
+not granted (and member self-statements never expose the gym-managed field).
+Lists accept
 `gymGender=male|female|unset` only when the caller has view permission.
 `/organizations/me/members/summary` and
 `/host/branches/:branchId/members/summary` expose `byGender` only with that

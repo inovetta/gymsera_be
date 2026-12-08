@@ -122,6 +122,8 @@ const listForStaff = async (req, res, next) => {
       record: await hasBranchAccess(req, id, 'payments.record'),
       verify: await hasBranchAccess(req, id, 'payments.verify'),
       pii: await hasBranchAccess(req, id, 'members.pii.view'),
+      genderView: await hasBranchAccess(req, id, 'members.gender.view'),
+      genderManage: await hasBranchAccess(req, id, 'members.gender.manage'),
     }]));
     const permissionsByBranch = Object.fromEntries(permissionRows);
 
@@ -134,7 +136,7 @@ const listForStaff = async (req, res, next) => {
       page,
       limit,
       offset,
-      permissions: ownerOrOrg ? { record: true, verify: true, pii: true } : { permissionsByBranch },
+      permissions: ownerOrOrg ? { record: true, verify: true, pii: true, genderView: true, genderManage: true } : { permissionsByBranch },
     });
 
     const response = ownerOrOrg

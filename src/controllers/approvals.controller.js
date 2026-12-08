@@ -10,6 +10,7 @@ const approvalService = require('../services/approval.service');
 const { sendSuccess, createError, parsePagination } = require('../utils/response.utils');
 const { getPermission } = require('../constants/permissions');
 const { buildCtx } = require('./team.controller');
+const { hasBranchAccess } = require('../utils/branchAccess.utils');
 
 /**
  * Branches this caller can decide for.
@@ -36,6 +37,9 @@ const decidableBranchIds = async (req) => {
 /** Shape a request for the inbox card. */
 const serialize = (r) => {
   const perm = getPermission(r.actionKey);
+  const payload = r.actionKey === 'members.create' && r.payload
+    ? (() => { const copy = { ...r.payload }; delete copy.gymGender; return copy; })()
+    : r.payload;
   return {
     id: r.id,
     actionKey: r.actionKey,
@@ -43,7 +47,7 @@ const serialize = (r) => {
     module: perm ? perm.module : null,
     dangerous: perm ? perm.dangerous : false,
     summary: r.summary,
-    payload: r.payload,
+    payload,
     status: r.status,
     branch: r.branch ? { id: r.branch.id, name: r.branch.branchName } : null,
     requestedBy: r.requestedBy,
@@ -58,6 +62,16 @@ const serialize = (r) => {
     collectionMethod: r.collectionMethod,
   };
 };
+
+const attachGenderFlags = async (items, req) => Promise.all(items.map(async (item, index) => {
+  const row = items[index];
+  const branchId = row.branch?.id || row.branchId;
+  return {
+    ...item,
+    canViewGender: Boolean(branchId && await hasBranchAccess(req, branchId, 'members.gender.view')),
+    canEditGender: Boolean(branchId && await hasBranchAccess(req, branchId, 'members.gender.manage')),
+  };
+}));
 
 /**
  * Attach requester names, and — for an approved `members.create` request —
@@ -122,7 +136,7 @@ const list = async (req, res, next) => {
       offset,
     });
 
-    const items = await withRequesterNames(rows, req.tenantDb);
+    const items = await attachGenderFlags(await withRequesterNames(rows, req.tenantDb), req);
     return sendSuccess(res, items, 'Approvals retrieved', 200, {
       total: count,
       page,
@@ -146,7 +160,7 @@ const listMine = async (req, res, next) => {
       limit,
       offset,
     });
-    const items = await withRequesterNames(rows, req.tenantDb);
+    const items = await attachGenderFlags(await withRequesterNames(rows, req.tenantDb), req);
     return sendSuccess(res, items, 'Your requests retrieved', 200, {
       total: count,
       page,
