@@ -22,7 +22,7 @@ next agent won't know it.
 | Current prompt | **NEW-425:** action parity, waiver permission, back-dated start. Backend branch `feat/new-425-parity` from `c393ff4`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | NEW-425 implementation and HTTP matrix |
-| Step within issue | WIP commits `971d98b`, `00331f7`; focused regression 2/2; isolated MySQL NEW-423 rounds 9–13 plus NEW-364 138/138; lint 0 errors. Renewal/request-approval back-date validation is now implemented. Remaining: exhaustive NEW-425 HTTP role/action matrix, migration dry-run capture, full 3-shard suite, then fold WIP into the final issue commit. |
+| Step within issue | Commits `971d98b`, `00331f7`, `ca65a42`, `b06d1cb`, `20553f8`; focused NEW-425 2/2 and NEW-423 rounds 9–13 plus NEW-364 138/138 were green before the final server-priced-total change; lint 0 errors/224 existing warnings. Feature branches `feat/new-425-parity` and CI-only `feature/new-425-parity` are pushed at `20553f8`. Remaining: exhaustive HTTP matrix, fresh post-amount-normalization integration run, CI Backend CI run/shards, migration dry-run capture, then mark complete. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
