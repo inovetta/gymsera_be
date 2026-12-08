@@ -1139,7 +1139,20 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
 
+  // Validate a requested membership period before any collection transition.
+  // In particular, collectAndVerify used to collect first and let verify reject
+  // the date afterwards, leaving money in STAFF_COLLECTED on a refused request.
+  const validateRequestedMembershipStart = async () => {
+    if (!startDate || payment.paymentFor !== 'MEMBERSHIP' || !payment.referenceEntityId) return;
+    const subscription = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
+    if (!subscription) throw createError('The membership for this payment was not found', 422, 'start_date_not_allowed');
+    await require('./subscription.service').datesOnApproval(
+      tenantDb.models, subscription, null, startDate, reason
+    );
+  };
+
   if (action === 'collectAndVerify') {
+    await validateRequestedMembershipStart();
     await verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
       action: 'collect', notes, startDate, reason, shift, method, deferActivation: true,
     });
@@ -1149,6 +1162,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
   }
 
   if (action === 'collect') {
+    await validateRequestedMembershipStart();
     const branch = await _paymentBranch(tenantDb, payment);
     _assertBranchTakesPayments(branch);
     if (branch) {
