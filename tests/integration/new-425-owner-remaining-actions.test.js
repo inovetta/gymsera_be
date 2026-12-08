@@ -124,6 +124,28 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
     expect(subscription.endDate).toBe(addPlanDuration(requested, 'MONTHLY', 1));
   });
 
+  test('collected payment offers verify/reject only and has a stable duplicate code', async () => {
+    const f = await fixture('already-collected');
+    const payment = await pendingPayment(f, today());
+    const collected = await asPersona('owner').post(`/payments/${payment.id}/action`).send({
+      action: 'collect', method: 'CASH',
+    });
+    expect(collected.status).toBe(200);
+
+    const detail = await asPersona('owner').get(`/subscriptions/staff/${f.sub.id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.allowedActions.recordCollection).toEqual({ allowed: false, reason: 'already_collected' });
+    expect(detail.body.data.allowedActions.collectAndVerify).toEqual({ allowed: false, reason: 'already_collected' });
+    expect(detail.body.data.allowedActions.verify.allowed).toBe(true);
+    expect(detail.body.data.allowedActions.reject.allowed).toBe(true);
+
+    const duplicate = await asPersona('owner').post(`/payments/${payment.id}/action`).send({
+      action: 'collectAndVerify', method: 'CASH',
+    });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.error.code).toBe('payment_already_collected');
+  });
+
   test.each([
     ['missing_reason', -7, 'reason_required', null],
     ['too_old', -31, 'start_date_too_old', reason],
