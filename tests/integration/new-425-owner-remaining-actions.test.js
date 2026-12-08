@@ -124,6 +124,36 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
     expect(subscription.endDate).toBe(addPlanDuration(requested, 'MONTHLY', 1));
   });
 
+  test.each([
+    ['missing_reason', -7, 'reason_required', null],
+    ['too_old', -31, 'start_date_too_old', reason],
+  ])('refused collect-and-verify is atomic: %s', async (name, offset, code, suppliedReason) => {
+    const f = await fixture(`atomic-${name}`);
+    const requested = addDays(today(), offset);
+    const payment = await pendingPayment(f, today());
+    const before = {
+      payment: (await payment.reload()).toJSON(),
+      invoice: (await h.tenant1.models.Invoice.findOne({ where: { referenceEntityId: f.sub.id } })).toJSON(),
+      subscription: (await f.sub.reload()).toJSON(),
+      audits: await h.tenant1.models.AuditLog.count({ where: { targetId: [f.sub.id, payment.id] } }),
+      ledgerDays: await h.tenant1.models.LedgerDay.count({ where: { branchId: branch.id, businessDate: today() } }),
+    };
+    const response = await asPersona('owner').post(`/payments/${payment.id}/action`).send({
+      action: 'collectAndVerify', method: 'CASH', startDate: requested, ...(suppliedReason ? { reason: suppliedReason } : {}),
+    });
+    expect(response.status).toBe(422);
+    expect(response.body.error.code).toBe(code);
+    expect((await payment.reload()).toJSON()).toEqual(expect.objectContaining({
+      status: before.payment.status, collectedAt: before.payment.collectedAt, businessDate: before.payment.businessDate,
+    }));
+    expect((await h.tenant1.models.Invoice.findOne({ where: { referenceEntityId: f.sub.id } })).toJSON()).toEqual(before.invoice);
+    expect((await f.sub.reload()).toJSON()).toEqual(expect.objectContaining({
+      status: before.subscription.status, startDate: before.subscription.startDate, endDate: before.subscription.endDate,
+    }));
+    expect(await h.tenant1.models.AuditLog.count({ where: { targetId: [f.sub.id, payment.id] } })).toBe(before.audits);
+    expect(await h.tenant1.models.LedgerDay.count({ where: { branchId: branch.id, businessDate: today() } })).toBe(before.ledgerDays);
+  });
+
   test.each(cells)('host renewal: %s × waive=%s', async (name, offset, expectedError, waive) => {
     const f = await fixture(`renew-${name}-${waive}`, 'EXPIRED');
     const requested = requestedDate(offset);
