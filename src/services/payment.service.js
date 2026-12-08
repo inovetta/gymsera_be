@@ -88,14 +88,14 @@ const _createInvoice = async (
  * Transactional: updates MemberSubscription inside transaction, and syncs platform
  * UserGymMembership after transaction commit.
  */
-const _activateSubscription = async (tenantDb, subscriptionId, transaction = null, requestedStartDate = null) => {
+const _activateSubscription = async (tenantDb, subscriptionId, transaction = null, requestedStartDate = null, startDateReason = null) => {
   const { MemberSubscription } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId, transaction ? { transaction } : {});
   if (sub && ['PENDING', 'EXPIRED'].includes(sub.status)) {
     const qrCode = sub.qrCode || `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
     // BUG-31: a traveller's request starts on the day it is approved.
     const dates = await require('./subscription.service').datesOnApproval(
-      tenantDb.models, sub, transaction, requestedStartDate
+      tenantDb.models, sub, transaction, requestedStartDate, startDateReason
     );
     const activated = { status: 'ACTIVE', activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) };
     await sub.update({ ...activated, qrCode }, transaction ? { transaction } : {});
@@ -226,8 +226,11 @@ const _assertPendingMembershipAmount = async (tenantDb, data, transaction = null
     };
     throw err;
   }
-  const fullMinor = priced.totalAmountMinor + priced.waivedJoiningMinor;
-  return Math.min(priced.waivedJoiningMinor, Math.max(0, fullMinor - amountMinor));
+  // NEW-425: the preview is authoritative. Preserve the old lower-bound
+  // guard, then replace the client amount with the server-priced total so a
+  // stale or inflated client amount cannot change the invoice or payment.
+  data.amount = fromMinorUnits(priced.totalAmountMinor);
+  return priced.waivedJoiningMinor;
 };
 
 const _assertOpenMembershipPaymentAmount = async (tenantDb, subscription, amount, transaction = null) => {
@@ -374,7 +377,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
           await _assertOpenMembershipPaymentAmount(tenantDb, lockedSubscription, data.amount, tx);
           const collectedAt = pending.collectedAt || new Date();
           const pendingPeriod = await require('./subscription.service').paymentPeriodFor(
-            tenantDb.models, lockedSubscription, null, tx
+            tenantDb.models, lockedSubscription, null, tx, data.startDate || null
           );
           await pending.update({
             method: data.method || pending.method,
@@ -384,13 +387,13 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
             collectedBy: staffUserId,
             staffCollectedBy: staffUserId,
             businessDate,
-            ...(pending.periodStartDate ? {} : {
+            ...(data.startDate || !pending.periodStartDate ? {
               periodStartDate: pendingPeriod.startDate,
               periodEndDate: pendingPeriod.endDate,
-            }),
+            } : {}),
           }, { transaction: tx, fromPaymentServiceTransition: true });
           if (lockedSubscription.status === 'PENDING') {
-            await _activateSubscription(tenantDb, data.referenceEntityId, tx);
+            await _activateSubscription(tenantDb, data.referenceEntityId, tx, data.startDate || null, data.reason || null);
           }
           return { payment: pending, invoice: null, reused: true, needsVerify: data.canVerify === true };
         }
@@ -405,7 +408,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       }
       const subscriptionService = require('./subscription.service');
       targetPeriod = lockedSubscription
-        ? await subscriptionService.paymentPeriodFor(tenantDb.models, lockedSubscription, implicitRenewalPlanId, tx)
+        ? await subscriptionService.paymentPeriodFor(tenantDb.models, lockedSubscription, implicitRenewalPlanId, tx, data.startDate || null)
         : { startDate: null, endDate: null };
       // A completed membership payment also belongs to this billing request's
       // locked subscription.  Check it after the lock so a concurrent direct
@@ -520,7 +523,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         // Activating first would make datesOnApproval choose today and then
         // applyRenewal extend that newly-created period a second time.
         if ((autoComplete || createdPayment.collectedAt) && (subscription.status === 'PENDING' || ended) && !implicitRenewalPlanId) {
-          await _activateSubscription(tenantDb, data.referenceEntityId, tx);
+          await _activateSubscription(tenantDb, data.referenceEntityId, tx, data.startDate || null, data.reason || null);
         }
         if (implicitRenewalPlanId && createdPayment.collectedAt) {
           await require('./subscription.service').applyRenewal(
@@ -596,7 +599,19 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         action: 'payments.waive_joining_fee',
         targetType: 'Payment',
         targetId: result.payment.id,
-        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(result.payment.amount)) },
+        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: fromMinorUnits(toMinorUnits(result.payment.amount)), reason: data.reason || 'Legacy client waiver' },
+      }
+    );
+  }
+
+  if (data.startDate) {
+    await require('./audit.service').record(
+      { tenantDb, userId: staffUserId, roleKey: resolvedRole, branchId: data.branchId },
+      {
+        action: 'subscriptions.set_start_date',
+        targetType: 'MemberSubscription',
+        targetId: data.referenceEntityId,
+        after: { startDate: data.startDate, reason: data.reason || null },
       }
     );
   }
@@ -838,7 +853,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
       throw createError('The membership for this payment was not found', 422, 'start_date_not_allowed');
     }
     await require('./subscription.service').datesOnApproval(
-      tenantDb.models, membershipSubscription, null, requestedStartDate
+      tenantDb.models, membershipSubscription, null, requestedStartDate, auditContext.reason
     );
   }
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP' && (waiveJoiningFee === true || waiveJoiningFee === 'true')) {
@@ -958,7 +973,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
           || (membershipSubscription.endDate && String(membershipSubscription.endDate).slice(0, 10) < String(require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone || 'Asia/Karachi'))));
       // A renewal marker is applied exactly once below. Activation first would
       // alter the dates and make the renewal extend the new period again.
-      if (shouldActivate && change?.type !== 'RENEW') await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate);
+      if (shouldActivate && change?.type !== 'RENEW') await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate, auditContext.reason);
 
       // FLOW-08: the change this payment paid for applies only now.
       if (change && change.type === 'UPGRADE') {
@@ -1001,7 +1016,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         action: 'subscriptions.set_start_date',
         targetType: 'MemberSubscription',
         targetId: payment.referenceEntityId,
-        after: { startDate: requestedStartDate },
+        after: { startDate: requestedStartDate, reason: auditContext.reason || null },
       }
     );
   }
@@ -1116,13 +1131,38 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
  *  verify   → (PENDING | STAFF_COLLECTED) → COMPLETED (step 2)
  *  reject   → (PENDING | STAFF_COLLECTED) → FAILED
  */
-const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, { action, notes, rejectedReason, waiveJoiningFee, startDate, shift, method }) => {
+const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, {
+  action, notes, rejectedReason, waiveJoiningFee, startDate, reason, shift, method, deferActivation = false,
+}) => {
   const { Payment, Invoice } = tenantDb.models;
 
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
 
+  // Validate a requested membership period before any collection transition.
+  // In particular, collectAndVerify used to collect first and let verify reject
+  // the date afterwards, leaving money in STAFF_COLLECTED on a refused request.
+  const validateRequestedMembershipStart = async () => {
+    if (!startDate || payment.paymentFor !== 'MEMBERSHIP' || !payment.referenceEntityId) return;
+    const subscription = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
+    if (!subscription) throw createError('The membership for this payment was not found', 422, 'start_date_not_allowed');
+    await require('./subscription.service').datesOnApproval(
+      tenantDb.models, subscription, null, startDate, reason
+    );
+  };
+
+  if (action === 'collectAndVerify') {
+    await validateRequestedMembershipStart();
+    await verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
+      action: 'collect', notes, startDate, reason, shift, method, deferActivation: true,
+    });
+    return verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
+      action: 'verify', notes, waiveJoiningFee, startDate, reason,
+    });
+  }
+
   if (action === 'collect') {
+    await validateRequestedMembershipStart();
     const branch = await _paymentBranch(tenantDb, payment);
     _assertBranchTakesPayments(branch);
     if (branch) {
@@ -1130,7 +1170,20 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       assertBranchNotBillingLocked(branch);
     }
     if (payment.status !== PaymentStatus.PENDING) {
-      throw createError(`Cannot collect a payment that is already ${payment.status.toLowerCase()}`, 409);
+      const code = payment.status === PaymentStatus.STAFF_COLLECTED || payment.collectedAt || payment.collectedBy || payment.staffCollectedBy
+        ? 'payment_already_collected'
+        : undefined;
+      throw createError(`Cannot collect a payment that is already ${payment.status.toLowerCase()}`, 409, code);
+    }
+    let waivedJoiningMinor = 0;
+    if (waiveJoiningFee === true && payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
+      const subForWaiver = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
+      const planForWaiver = subForWaiver && await tenantDb.models.MembershipPlan.findByPk(subForWaiver.membershipPlanId);
+      if (planForWaiver) {
+        const joining = toMinorUnits(planForWaiver.joiningFee || 0);
+        const included = Math.max(0, toMinorUnits(payment.amount) - toMinorUnits(planForWaiver.price) - toMinorUnits(planForWaiver.securityFee || 0));
+        waivedJoiningMinor = Math.min(joining, included);
+      }
     }
     const collectionMethod = method || payment.method;
     const allowedCollectionMethods = Object.values(require('../constants/payment-status').PaymentMethod)
@@ -1168,7 +1221,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
           ? (periodChange?.planId || periodSub.membershipPlanId)
           : null;
         periodForCollection = await require('./subscription.service').paymentPeriodFor(
-          tenantDb.models, periodSub, periodPlanId
+          tenantDb.models, periodSub, periodPlanId, null, startDate || null
         );
       }
     }
@@ -1182,11 +1235,20 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       collectedAt: collectionTime,
       businessDate,
       notes: notes || payment.notes,
-      ...(payment.periodStartDate ? {} : {
+      ...(waivedJoiningMinor > 0 ? { amount: fromMinorUnits(toMinorUnits(payment.amount) - waivedJoiningMinor) } : {}),
+      ...(startDate || !payment.periodStartDate ? {
         periodStartDate: periodForCollection?.startDate || null,
         periodEndDate: periodForCollection?.endDate || null,
-      }),
+      } : {}),
     }, { fromCollectionTransition: true });
+    if (waivedJoiningMinor > 0) {
+      const invoice = await Invoice.findOne({ where: { referenceEntityId: payment.referenceEntityId }, order: [['createdAt', 'DESC']] });
+      if (invoice) await invoice.update({ totalAmount: payment.amount, discountAmount: fromMinorUnits(waivedJoiningMinor) });
+      await require('./audit.service').record(
+        { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: effectiveBranchId },
+        { action: 'payments.waive_joining_fee', targetType: 'Payment', targetId: payment.id, after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: payment.amount, reason: reason || 'Legacy client waiver' } }
+      );
+    }
     if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
       // Collection grants access; verification only changes the money state.
       const currentSubscription = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
@@ -1200,9 +1262,9 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
           || (currentSubscription.endDate && String(currentSubscription.endDate).slice(0, 10) < String(businessDate)));
       // Renewal dates are applied exactly once below. Calling activation first
       // would make a member-created renewal start today and then extend again.
-      if (shouldActivate && !appliesRenewal) await _activateSubscription(tenantDb, payment.referenceEntityId);
+      if (shouldActivate && !appliesRenewal && !deferActivation) await _activateSubscription(tenantDb, payment.referenceEntityId, null, startDate, reason);
       if (appliesRenewal) {
-        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId);
+        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId, change?.startDate || null, null, change?.reason || null);
         await payment.update({ pendingChangeJson: null });
       }
     }
@@ -1223,7 +1285,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     // Permission already checked by the controller (payments.verify on this
     // payment's own branch) — it needs the branch to resolve that, which is why
     // the check lives there instead of here.
-    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate });
+    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate, reason });
 
   } else if (action === 'reject') {
     const rejectableStatuses = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];
@@ -1387,7 +1449,7 @@ const uploadPaymentProof = async (tenantDb, paymentId, file, organizationId = te
  * Staff marks multiple PENDING payments as STAFF_COLLECTED in one action.
  * The tenant (GYM_HOST) still needs to give final approval for each payment.
  */
-const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMethod = null) => {
+const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMethod = null, options = {}) => {
   const { Payment, Branch, LedgerDay } = tenantDb.models;
   const method = requestedMethod || PaymentMethod.CASH;
   const allowedMethods = Object.values(PaymentMethod).filter((value) => value !== PaymentMethod.TEST);
@@ -1409,6 +1471,17 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
     const branchById = new Map(branches.map((branch) => [branch.id, branch]));
     const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
     for (const branch of branches) assertBranchNotBillingLocked(branch);
+
+    if (options.startDate) {
+      for (const payment of payments) {
+        if (payment.paymentFor !== 'MEMBERSHIP' || !payment.referenceEntityId) continue;
+        const sub = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId, { transaction });
+        if (!sub) throw createError('The membership for this payment was not found', 422, 'start_date_not_allowed');
+        await require('./subscription.service').datesOnApproval(
+          tenantDb.models, sub, transaction, options.startDate, options.reason
+        );
+      }
+    }
 
     const renewals = [];
     for (const payment of payments) {
@@ -1433,6 +1506,15 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
         source: 'STAFF',
         collectedAt: collectionTime,
         businessDate,
+        ...(options.startDate ? {
+          periodStartDate: options.startDate,
+          periodEndDate: await (async () => {
+            const sub = payment.referenceEntityId
+              ? await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId, { transaction }) : null;
+            const plan = sub ? await tenantDb.models.MembershipPlan.findByPk(sub.membershipPlanId, { transaction }) : null;
+            return sub && plan ? require('./subscription.service').paymentPeriodFor(tenantDb.models, sub, plan.id, transaction, options.startDate).then((period) => period.endDate) : null;
+          })(),
+        } : {}),
       }, { transaction, fromCollectionTransition: true });
       const subscriptionService = require('./subscription.service');
       const change = subscriptionService.parsePendingChange(payment);

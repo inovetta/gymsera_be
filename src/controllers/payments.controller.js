@@ -25,6 +25,9 @@ const recordPayment = async (req, res, next) => {
     if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
+    if (req.body.startDate && !(await hasBranchAccess(req, branchId, 'subscriptions.set_start_date'))) {
+      throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
+    }
     const canVerify = await hasBranchAccess(req, branchId, 'payments.verify');
 
     // The resolved branchId (subscription fallback included) must actually reach
@@ -150,7 +153,7 @@ const verifyPayment = async (req, res, next) => {
 };
 
 // action → the permission it needs, resolved on the payment's own branch.
-const ACTION_PERMISSION = { collect: 'payments.record', verify: 'payments.verify', reject: 'payments.verify' };
+const ACTION_PERMISSION = { collect: 'payments.record', collectAndVerify: 'payments.record', verify: 'payments.verify', reject: 'payments.verify' };
 
 // ── POST /payments/:id/action — collect / verify / reject ─────────────────────
 const verifyOrReject = async (req, res, next) => {
@@ -161,8 +164,8 @@ const verifyOrReject = async (req, res, next) => {
 
     const permissionKey = ACTION_PERMISSION[req.body.action];
     if (!permissionKey) throw createError('Unknown action', 400);
-    if (req.body.startDate && req.body.action !== 'verify') {
-      throw createError('startDate is only accepted for the verify action', 422, 'start_date_not_allowed');
+    if (req.body.startDate && !['verify', 'collect', 'collectAndVerify'].includes(req.body.action)) {
+      throw createError('startDate is not accepted for this payment action', 422, 'start_date_not_allowed');
     }
 
     const allowed = await hasBranchAccess(req, existing.branchId, permissionKey);
@@ -175,9 +178,20 @@ const verifyOrReject = async (req, res, next) => {
       && !(await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
+    if (req.body.waiveJoiningFee === true && !['verify'].includes(req.body.action)
+      && !(await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'))) {
+      throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+    }
     if (req.body.action === 'verify' && req.body.startDate
       && !(await hasBranchAccess(req, existing.branchId, 'subscriptions.set_start_date'))) {
       throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
+    }
+    if (['collect', 'collectAndVerify'].includes(req.body.action) && req.body.startDate
+      && !(await hasBranchAccess(req, existing.branchId, 'subscriptions.set_start_date'))) {
+      throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
+    }
+    if (req.body.action === 'collectAndVerify' && !(await hasBranchAccess(req, existing.branchId, 'payments.verify'))) {
+      throw createError('You do not have permission to verify this payment', 403, 'permission_denied');
     }
 
     const payment = await paymentService.verifyOrRejectPayment(
@@ -187,7 +201,7 @@ const verifyOrReject = async (req, res, next) => {
       req.user.role,
       req.body
     );
-    const msgs = { collect: 'Payment marked as collected', verify: 'Payment verified', reject: 'Payment rejected' };
+    const msgs = { collect: 'Payment marked as collected', collectAndVerify: 'Payment collected and verified', verify: 'Payment verified', reject: 'Payment rejected' };
     return sendSuccess(res, { payment }, msgs[req.body.action] || 'OK');
   } catch (err) {
     next(err);
@@ -291,13 +305,20 @@ const collectionAction = async (req, res, next) => {
       if (!(await hasBranchAccess(req, branchId, 'payments.record'))) {
         throw createError('You do not have permission to collect payments at one or more of these branches', 403);
       }
+      if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
+        throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+      }
+      if (req.body.startDate && !(await hasBranchAccess(req, branchId, 'subscriptions.set_start_date'))) {
+        throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
+      }
     }
 
     const result = await paymentService.collectionAction(
       req.tenantDb,
       req.body.paymentIds,
       req.user.id,
-      req.body.method
+      req.body.method,
+      { startDate: req.body.startDate || null, reason: req.body.reason || null, waiveJoiningFee: req.body.waiveJoiningFee === true }
     );
     return sendSuccess(res, result, `${result.collected} payment(s) marked as collected`);
   } catch (err) {

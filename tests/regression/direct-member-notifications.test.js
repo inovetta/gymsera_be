@@ -11,6 +11,8 @@ const { runExpiryCheck } = require('../../src/jobs/subscription-expiry.cron');
 const { SubscriptionStatus } = require('../../src/constants/subscription-status');
 const { PaymentStatus } = require('../../src/constants/payment-status');
 const { v4: uuidv4 } = require('uuid');
+const { computeBusinessDate } = require('../../src/services/ledger.service');
+const { addDays } = require('../../src/utils/business-date.utils');
 
 describe('Direct Member Notifications (Option B - Redis/Bull removed for member events)', () => {
   let dbHarness;
@@ -98,14 +100,17 @@ describe('Direct Member Notifications (Option B - Redis/Bull removed for member 
       status: 'ACTIVE',
     });
 
+    const today = computeBusinessDate(new Date(), branch.timezone);
+    const priorStart = addDays(today, -31);
+    const priorEnd = addDays(today, -1);
     const sub = await tenantDb.models.MemberSubscription.create({
       id: uuidv4(),
       userId: member.id,
       branchId: branch.id,
       membershipPlanId: plan.id,
       status: SubscriptionStatus.ACTIVE,
-      startDate: '2026-08-01',
-      endDate: '2026-09-01',
+      startDate: priorStart,
+      endDate: priorEnd,
       qrCode: 'GE-OLD-TOKEN-123',
     });
 
@@ -119,12 +124,12 @@ describe('Direct Member Notifications (Option B - Redis/Bull removed for member 
       businessName: 'Iron Fitness',
       planName: plan.name,
       status: SubscriptionStatus.ACTIVE,
-      startDate: '2026-08-01',
-      endDate: '2026-09-01',
+      startDate: priorStart,
+      endDate: priorEnd,
     });
 
     // NEW-40: the member's renewal applies (and notifies) once its payment is verified.
-    await subscriptionService.renew(member.id, sub.id, null, '2026-09-01');
+    await subscriptionService.renew(member.id, sub.id, null, priorEnd, { reason: 'Member requested delayed renewal' });
     const renewalPayment = await tenantDb.models.Payment.findOne({ where: { referenceEntityId: sub.id, status: 'PENDING' } });
     await paymentService.verifyPayment(tenantDb, renewalPayment.id, member.id, null);
 
@@ -142,6 +147,31 @@ describe('Direct Member Notifications (Option B - Redis/Bull removed for member 
     const email = mailFake.sent.find((m) => m.to === member.email);
     expect(email).toBeTruthy();
     expect(email.subject).toContain('Subscription Renewed');
+  });
+
+  test('member self-renew ignores a stale start date and succeeds without start-date errors', async () => {
+    const member = await factories.createUser({ fullName: 'Old Renewal', email: 'old.renew@gymseratest.com', role: 'MEMBER' });
+    const plan = await tenantDb.models.MembershipPlan.create({
+      id: uuidv4(), businessId: branch.businessId, branchId: branch.id, name: 'Old Renewal Plan',
+      durationType: 'MONTHLY', durationValue: 1, price: 6000, currency: 'PKR', status: 'ACTIVE',
+    });
+    const today = computeBusinessDate(new Date(), branch.timezone);
+    const sub = await tenantDb.models.MemberSubscription.create({
+      id: uuidv4(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
+      status: SubscriptionStatus.ACTIVE, startDate: addDays(today, -31), endDate: today,
+    });
+    await UserGymMembership.create({
+      id: uuidv4(), userId: member.id, organizationId: tenant.id, branchId: branch.id,
+      businessId: gymListing.id, subscriptionId: sub.id, businessName: 'Iron Fitness',
+      planName: plan.name, status: SubscriptionStatus.ACTIVE, startDate: addDays(today, -31), endDate: today,
+    });
+    const staleStartDate = addDays(today, -31);
+    await expect(subscriptionService.renew(member.id, sub.id, null, staleStartDate)).resolves.toBeTruthy();
+    const payment = await tenantDb.models.Payment.findOne({ where: { referenceEntityId: sub.id, status: PaymentStatus.PENDING } });
+    expect(payment).toBeTruthy();
+    expect(payment.periodStartDate).toBe(today);
+    expect(payment.periodStartDate).not.toBe(staleStartDate);
+    expect(JSON.parse(payment.pendingChangeJson)).toEqual({ type: 'RENEW', planId: plan.id });
   });
 
   test('Path 3: subscription-expiry cron directly dispatches in-app notification and email to member without Bull/Redis', async () => {

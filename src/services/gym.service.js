@@ -1846,7 +1846,7 @@ const searchMember = async (email) => {
  *   the member. The subscription likewise stays PENDING until that verify,
  *   the same as any other collected-not-yet-verified payment in this app.
  */
-const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, notes, paymentMethod, waiveJoiningFee = false }, enroller = { role: 'GYM_HOST' }, collection = null) => {
+const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee = false }, enroller = { role: 'GYM_HOST' }, collection = null) => {
   const { MemberSubscription, MembershipPlan, MemberProfile } = tenantDb.models;
   const requestedPaymentMethod = collection?.collectionMethod || paymentMethod;
   if (requestedPaymentMethod === 'TEST' && process.env.NODE_ENV === 'production') {
@@ -1883,6 +1883,13 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   // GLB-01: "today" is the branch's today, not the server's.
   const { computeBusinessDate } = require('./ledger.service');
   const today = computeBusinessDate(new Date(), branch.timezone);
+  if (startDate && startDate < today) {
+    const { addDays, addPlanDuration } = require('../utils/business-date.utils');
+    if (!reason || String(reason).trim().length < 10) throw createError('A reason of at least 10 characters is required for a custom start date', 422, 'reason_required');
+    if (startDate < addDays(today, -30)) throw createError('The start date is more than 30 days old', 422, 'start_date_too_old');
+    const requestedEnd = addPlanDuration(startDate, plan.durationType, plan.durationValue);
+    if (requestedEnd < today) throw createError('The resulting period has already ended', 422, 'period_already_ended');
+  }
   // NEW-355: the traveller and manual paths share exactly one rule. Price this
   // before a superseded PENDING row is cancelled below; pending never counts as
   // an earlier membership merely because this request cancels it.
@@ -1893,10 +1900,32 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     branchId,
     { waiveJoiningFee }
   );
+  // A historical period still blocks an overlapping back-dated approval even
+  // after its row has transitioned to EXPIRED. Do not limit this guard to the
+  // currently active/pending states used by the entitlement guard below.
+  const previousPeriod = startDate && startDate < today
+    ? (await MemberSubscription.findAll({
+      where: {
+        userId: user.id,
+        branchId,
+        endDate: { [Op.ne]: null },
+      },
+      order: [['endDate', 'DESC']],
+      attributes: ['endDate', 'status'],
+    })).find((row) => ![SubscriptionStatus.CANCELLED, SubscriptionStatus.REJECTED, SubscriptionStatus.FAILED].includes(row.status))
+    : null;
+  if (startDate && previousPeriod?.endDate && startDate < String(previousPeriod.endDate).slice(0, 10)) {
+    throw createError('The start date overlaps the member’s previous period', 422, 'start_date_overlaps_previous_period');
+  }
+
   const existing = await MemberSubscription.findOne({
     where: { userId: user.id, branchId, status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.PENDING] },
     order: [['createdAt', 'DESC']],
   });
+
+  if (startDate && existing?.endDate && startDate < String(existing.endDate).slice(0, 10)) {
+    throw createError('The start date overlaps the member’s previous period', 422, 'start_date_overlaps_previous_period');
+  }
 
   if (existing) {
     if (existing.status === SubscriptionStatus.ACTIVE && existing.endDate && existing.endDate < today) {

@@ -146,10 +146,10 @@ describe('Phase 7 P7a: booking and payment', () => {
       expect(index.startDate).toBe(today());
     });
 
-    test('a membership staff entered with a chosen start date keeps it', async () => {
+    test('a membership staff entered with a future start date keeps it', async () => {
       const { createUser } = require('../harness/factories');
       const walkIn = await createUser({ role: 'MEMBER', email: 'p7a.t3@gymsera.test', fullName: 'P7a Three' });
-      const chosen = addDays(today(), 10);
+      const chosen = addDays(today(), 3);
       const staffSub = await ctx.tenant1Db.models.MemberSubscription.create({
         userId: walkIn.id, branchId: ctx.branch1.id, membershipPlanId: plan.id,
         startDate: chosen, endDate: addPlanDuration(chosen, 'MONTHLY', 1), status: 'PENDING',
@@ -157,6 +157,34 @@ describe('Phase 7 P7a: booking and payment', () => {
       });
       const sub = await subscriptionService.activateSubscription(ctx.tenant1Db, staffSub.id);
       expect(sub.startDate).toBe(chosen);
+    });
+
+    test('a staff-entered start date three days back is preserved by empty-body activation', async () => {
+      const { createUser } = require('../harness/factories');
+      const walkIn = await createUser({ role: 'MEMBER', email: 'p7a.activation.backdated@gymsera.test', fullName: 'P7a Backdated' });
+      const chosen = addDays(today(), -3);
+      const staffSub = await ctx.tenant1Db.models.MemberSubscription.create({
+        userId: walkIn.id, branchId: ctx.branch1.id, membershipPlanId: plan.id,
+        startDate: chosen, endDate: addPlanDuration(chosen, 'MONTHLY', 1), status: 'PENDING',
+        subscribedAt: new Date(), sourceChannel: 'WALK_IN', createdBy: personas.frontDesk.user.id, createdByRole: 'STAFF',
+      });
+      const sub = await subscriptionService.activateSubscription(ctx.tenant1Db, staffSub.id);
+      expect(sub.startDate).toBe(chosen);
+      expect(sub.endDate).toBe(addPlanDuration(chosen, 'MONTHLY', 1));
+    });
+
+    test('an older stored staff date falls back to today on empty-body activation', async () => {
+      const { createUser } = require('../harness/factories');
+      const walkIn = await createUser({ role: 'MEMBER', email: 'p7a.activation.stale@gymsera.test', fullName: 'P7a Stale' });
+      const chosen = addDays(today(), -31);
+      const staffSub = await ctx.tenant1Db.models.MemberSubscription.create({
+        userId: walkIn.id, branchId: ctx.branch1.id, membershipPlanId: plan.id,
+        startDate: chosen, endDate: addPlanDuration(chosen, 'MONTHLY', 1), status: 'PENDING',
+        subscribedAt: new Date(), sourceChannel: 'WALK_IN', createdBy: personas.frontDesk.user.id, createdByRole: 'STAFF',
+      });
+      const sub = await subscriptionService.activateSubscription(ctx.tenant1Db, staffSub.id);
+      expect(sub.startDate).toBe(today());
+      expect(sub.endDate).toBe(addPlanDuration(today(), 'MONTHLY', 1));
     });
   });
 

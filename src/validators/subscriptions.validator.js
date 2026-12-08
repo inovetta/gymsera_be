@@ -113,6 +113,14 @@ const refundPolicy = [
 
 const manualJoiningFeeFields = [
   body('waiveJoiningFee').optional().isBoolean({ strict: true }).withMessage('waiveJoiningFee must be true or false'),
+  body('startDate').optional({ nullable: true }).matches(/^\d{4}-\d{2}-\d{2}$/).isISO8601({ strict: true, strictSeparator: true }).withMessage('startDate must be an ISO date (YYYY-MM-DD)'),
+  body('reason').optional({ nullable: true }).isString().isLength({ min: 10, max: 500 }).withMessage('reason must be at least 10 characters'),
+];
+
+const activate = [
+  param('id').isUUID(4).withMessage('id must be a valid UUID'),
+  body('startDate').optional({ nullable: true }).matches(/^\d{4}-\d{2}-\d{2}$/).isISO8601({ strict: true, strictSeparator: true }).withMessage('startDate must be an ISO date (YYYY-MM-DD)'),
+  body('reason').optional({ nullable: true }).isString().isLength({ min: 10, max: 500 }).withMessage('reason must be at least 10 characters'),
 ];
 
 const staffPreview = [
@@ -129,7 +137,8 @@ const staffCreate = [
   body('planId').notEmpty().isUUID(4).withMessage('planId must be a valid UUID'),
   body('branchId').notEmpty().isUUID(4).withMessage('branchId must be a valid UUID'),
   body('startDate').optional().isISO8601({ strict: true }).withMessage('startDate must be a valid ISO date'),
+  body('reason').optional({ nullable: true }).isString().isLength({ min: 10, max: 500 }).withMessage('reason must be at least 10 characters'),
   ...manualJoiningFeeFields,
 ];
 
-module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, changePlan, staffCancel, refundRequest, decideRefund, refundPolicy, manualJoiningFeeFields, staffPreview, staffCreate };
+module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, changePlan, staffCancel, refundRequest, decideRefund, refundPolicy, manualJoiningFeeFields, staffPreview, staffCreate, activate };

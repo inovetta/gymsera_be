@@ -440,8 +440,10 @@
     "method",
     "notes",
     "paymentFor",
+    "reason",
     "referenceEntityId",
     "shift",
+    "startDate",
     "userId",
     "waiveJoiningFee"
    ],
@@ -455,7 +457,9 @@
     "notes",
     "paymentFor",
     "referenceEntityId",
+    "reason",
     "shift",
+    "startDate",
     "userId"
    ]
   },
@@ -466,6 +470,7 @@
     "action",
     "method",
     "notes",
+    "reason",
     "rejectedReason",
     "shift",
     "startDate",
@@ -504,11 +509,17 @@
    "path": "/api/v1/payments/collection-action",
    "allowed": [
     "method",
-    "paymentIds"
+    "paymentIds",
+    "reason",
+    "startDate",
+    "waiveJoiningFee"
    ],
    "clientKeys": [
     "method",
-    "paymentIds"
+    "paymentIds",
+    "reason",
+    "startDate",
+    "waiveJoiningFee"
    ]
   },
   {

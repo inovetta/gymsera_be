@@ -174,7 +174,7 @@ const platformSummary = async () => {
  * query filters for drill-down reporting.
  */
 const hostDashboardFiltered = async (tenantDb, { year, month, packageId, paymentMethod, paymentStatus, branchIds = null }) => {
-  const { MemberSubscription, AttendanceLog, Payment, MembershipPlan } = tenantDb.models;
+  const { MemberSubscription, AttendanceLog, Payment, MembershipPlan, Invoice } = tenantDb.models;
   // NEW-44: null = every branch; otherwise only these.
   const scope = branchIds ? { branchId: { [Op.in]: branchIds } } : {};
 
@@ -193,7 +193,7 @@ const hostDashboardFiltered = async (tenantDb, { year, month, packageId, payment
   if (paymentStatus) payWhere.status = paymentStatus;
   else payWhere.status = { [Op.in]: revenueService.COLLECTED_REVENUE_STATUSES };
 
-  const [newSubscriptions, periodRevenue, activeMembers, checkIns] = await Promise.all([
+  const [newSubscriptions, periodRevenue, activeMembers, checkIns, periodWaived] = await Promise.all([
     MemberSubscription.count({ where: subWhere }),
     Payment.sum('amount', { where: payWhere }),
     MemberSubscription.count({ where: { ...scope, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } } }),
@@ -204,6 +204,7 @@ const hostDashboardFiltered = async (tenantDb, { year, month, packageId, payment
         attendanceType: 'CHECK_IN',
       },
     }),
+    Invoice ? Invoice.sum('discountAmount', { where: { ...scope, dueDate: { [Op.between]: [periodStart.toISOString().slice(0, 10), periodEnd.toISOString().slice(0, 10)] } } }) : 0,
   ]);
 
   // NEW-252: without a status filter this is revenue, so refunds recorded in the period come off once.
@@ -220,6 +221,7 @@ const hostDashboardFiltered = async (tenantDb, { year, month, packageId, payment
     period: { year: y, month: m + 1 },
     newSubscriptions: newSubscriptions || 0,
     periodRevenue: toMajorUnitsNumber(periodRevenueMinor),
+    totalWaived: toMajorUnitsNumber(toMinorUnits(periodWaived || 0)),
     activeMembers: activeMembers || 0,
     checkIns: checkIns || 0,
   };

@@ -153,7 +153,7 @@ router.post(
     }
     next();
   },
-  validate.strict(validators.recordPayment, { stage: 2 }),
+  validate.strict(validators.recordPayment, { stage: 2, allow: ['startDate', 'reason', 'waiveJoiningFee'] }),
   controller.recordPayment
 );
 
@@ -265,7 +265,7 @@ router.post('/:id/verify', validate.strict(validators.verifyPayment, { stage: 2 
  */
 router.post(
   '/:id/action',
-  validate.allowBody(['action', 'notes', 'rejectedReason', 'waiveJoiningFee', 'startDate', 'shift', 'method']),
+  validate.allowBody(['action', 'notes', 'rejectedReason', 'waiveJoiningFee', 'startDate', 'reason', 'shift', 'method']),
   validate(validators.paymentAction),
   controller.verifyOrReject
 );
@@ -331,7 +331,7 @@ router.post('/:id/printed', validate.allowBody([]), controller.markPrinted);
  *       200:
  *         description: Payments marked as collected
  */
-router.post('/collection-action', validate.allowBody(['paymentIds', 'method']), validate(validators.collectionAction), controller.collectionAction);
+router.post('/collection-action', validate.allowBody(['paymentIds', 'method', 'startDate', 'reason', 'waiveJoiningFee']), validate(validators.collectionAction), controller.collectionAction);
 
 router.post(
   '/:id/refund',

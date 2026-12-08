@@ -24,24 +24,50 @@ const emailService = require('./email.service');
 const { addPlanDuration } = require('../utils/business-date.utils');
 const _calcEndDate = addPlanDuration;
 
+// Validate an explicitly requested renewal start before mutating the current
+// entitlement. A renewal may begin on/after the current period end (or today
+// once that period has ended), never inside an already settled period.
+const validateRenewalStartDate = async (models, sub, requestedStartDate, reason = null, transaction = null) => {
+  if (!requestedStartDate) return null;
+  const opts = transaction ? { transaction } : {};
+  const branch = sub.branchId ? await models.Branch.findByPk(sub.branchId, { ...opts, attributes: ['id', 'timezone'] }) : null;
+  const today = require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+  const { addDays } = require('../utils/business-date.utils');
+  const value = String(requestedStartDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw createError('startDate must be an ISO date (YYYY-MM-DD)', 422, 'validation_failed');
+  if (value < today) {
+    if (!reason || String(reason).trim().length < 10) throw createError('A reason of at least 10 characters is required for a custom start date', 422, 'reason_required');
+    if (value < addDays(today, -30)) throw createError('The start date is more than 30 days old', 422, 'start_date_too_old');
+  }
+  if (value > addDays(today, 30)) throw createError('A start date is more than 30 days in the future', 422, 'start_date_out_of_range');
+  if (sub.endDate && value < String(sub.endDate).slice(0, 10)) {
+    throw createError('The start date overlaps the member’s previous period', 422, 'start_date_overlaps_previous_period');
+  }
+  const plan = await models.MembershipPlan.findByPk(sub.membershipPlanId, opts);
+  if (!plan) return null;
+  const endDate = _calcEndDate(value, plan.durationType, plan.durationValue);
+  if (value < today && endDate < today) throw createError('The resulting period has already ended', 422, 'period_already_ended');
+  return { startDate: value, endDate };
+};
+
 /**
  * Return the immutable period a payment is intended to settle.  For a renewal
  * request, calculate the next period without changing the subscription.  This
  * is intentionally date-based and never uses updatedAt.
  */
-const paymentPeriodFor = async (models, subscription, planId = null, transaction = null) => {
+const paymentPeriodFor = async (models, subscription, planId = null, transaction = null, requestedStartDate = null) => {
   if (!subscription) return { startDate: null, endDate: null };
   const opts = transaction ? { transaction } : {};
   const plan = await models.MembershipPlan.findByPk(planId || subscription.membershipPlanId, opts);
   if (!plan) return { startDate: subscription.startDate, endDate: subscription.endDate };
-  if (!planId) return { startDate: subscription.startDate, endDate: subscription.endDate };
+  if (!planId && !requestedStartDate) return { startDate: subscription.startDate, endDate: subscription.endDate };
   const branch = subscription.branchId
     ? await models.Branch.findByPk(subscription.branchId, { ...opts, attributes: ['id', 'timezone'] })
     : null;
   const today = require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone);
-  const startDate = subscription.endDate && String(subscription.endDate) > today
+  const startDate = requestedStartDate || (subscription.endDate && String(subscription.endDate) > today
     ? String(subscription.endDate).slice(0, 10)
-    : today;
+    : today);
   return { startDate, endDate: _calcEndDate(startDate, plan.durationType, plan.durationValue) };
 };
 
@@ -233,13 +259,9 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId }) => {
  * it, in the branch's timezone; the dates written when it was sent were only an estimate.
  * A membership staff entered keeps the start date they chose (null = keep the dates).
  */
-const datesOnApproval = async (models, sub, transaction = null, requestedStartDate = null) => {
+const datesOnApproval = async (models, sub, transaction = null, requestedStartDate = null, reason = null) => {
   if (requestedStartDate && sub.status !== 'PENDING') {
     throw createError('A start date can only be set for a pending membership', 422, 'start_date_not_allowed');
-  }
-  if (sub.createdByRole !== 'MEMBER') {
-    if (requestedStartDate) throw createError('A start date can only be set for a traveller pending membership', 422, 'start_date_not_allowed');
-    return null;
   }
   const opts = transaction ? { transaction } : {};
   const plan = await models.MembershipPlan.findByPk(sub.membershipPlanId, opts);
@@ -256,12 +278,23 @@ const datesOnApproval = async (models, sub, transaction = null, requestedStartDa
       throw createError('startDate must be an ISO date (YYYY-MM-DD)', 422, 'validation_failed');
     }
     const { addDays } = require('../utils/business-date.utils');
-    if (requestedStartDate < today || requestedStartDate > addDays(today, 30)) {
-      throw createError('startDate must be from today through 30 days ahead in the branch timezone', 422, 'start_date_out_of_range');
+    if (requestedStartDate < today && (!reason || String(reason).trim().length < 10)) {
+      throw createError('A reason of at least 10 characters is required for a custom start date', 422, 'reason_required');
+    }
+    if (requestedStartDate < addDays(today, -30)) throw createError('The start date is more than 30 days old', 422, 'start_date_too_old');
+    if (requestedStartDate > addDays(today, 30)) throw createError('A start date is more than 30 days in the future', 422, 'start_date_out_of_range');
+    const previous = await models.MemberSubscription.findOne({
+      where: { userId: sub.userId, branchId: sub.branchId, id: { [Op.ne]: sub.id }, endDate: { [Op.ne]: null } },
+      order: [['endDate', 'DESC']], attributes: ['endDate'], ...opts,
+    });
+    if (previous?.endDate && requestedStartDate < String(previous.endDate).slice(0, 10)) {
+      throw createError('The start date overlaps the member’s previous period', 422, 'start_date_overlaps_previous_period');
     }
     startDate = requestedStartDate;
   }
-  return { startDate, endDate: _calcEndDate(startDate, plan.durationType, plan.durationValue) };
+  const endDate = _calcEndDate(startDate, plan.durationType, plan.durationValue);
+  if (requestedStartDate && endDate < today) throw createError('The resulting period has already ended', 422, 'period_already_ended');
+  return { startDate, endDate };
 };
 
 // ── POST /subscriptions ───────────────────────────────────────────────────────
@@ -621,7 +654,7 @@ const cancel = async (userId, subscriptionId) => {
  * timezone). Runs only once the renewal is paid for — from verifyPayment, or
  * from the host-approved staff renewal. A cancelled subscription is left alone.
  */
-const applyRenewal = async (models, subscriptionId, planId, customStartDate = null, transaction = null) => {
+const applyRenewal = async (models, subscriptionId, planId, customStartDate = null, transaction = null, startDateReason = null) => {
   const { MemberSubscription } = models;
   const dbOptions = transaction ? { transaction } : {};
   const sub = await MemberSubscription.findByPk(subscriptionId, dbOptions);
@@ -640,6 +673,8 @@ const applyRenewal = async (models, subscriptionId, planId, customStartDate = nu
 
   const { computeBusinessDate } = require('./ledger.service');
   const todayInBranchTz = computeBusinessDate(new Date(), branchTimezone);
+
+  if (customStartDate) await validateRenewalStartDate(models, sub, customStartDate, startDateReason, transaction);
 
   let defaultBaseDate = todayInBranchTz;
   if (sub.endDate && sub.endDate > todayInBranchTz) {
@@ -729,7 +764,7 @@ const assertNotAwaitingFirstPayment = (subscription) => {
 // Member path (NEW-40): records a PENDING renewal payment at the server price;
 // the extension applies only when that payment is verified. `approvedByHost`
 // is the host approving a staff renewal request, which applies at once.
-const renew = async (userId, subscriptionId, targetPlanId = null, customStartDate = null, { approvedByHost = false } = {}) => {
+const renew = async (userId, subscriptionId, targetPlanId = null, customStartDate = null, { approvedByHost = false, reason = null } = {}) => {
   const { models, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
   const { MemberSubscription, Payment, Invoice } = models;
 
@@ -768,7 +803,8 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
   assertNotAwaitingFirstPayment(sub);
 
   if (approvedByHost) {
-    return applyRenewal(models, sub.id, plan.id, customStartDate);
+    if (customStartDate) await validateRenewalStartDate(models, sub, customStartDate, reason);
+    return applyRenewal(models, sub.id, plan.id, customStartDate, null, reason);
   }
 
   const openPayment = await Payment.findOne({
@@ -778,10 +814,13 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
     throw createError('This membership already has a payment awaiting verification', 409);
   }
 
-  // One period of the plan, integer minor units (PAY-02). Dates are worked
-  // out when the payment is verified, so a member-chosen start date is ignored.
+  // One period of the plan, integer minor units (PAY-02). The period is fixed
+  // at request time so duplicate-payment protection uses the same identity
+  // that verification will later apply.
   const amount = fromMinorUnits(toMinorUnits(plan.price));
   const businessDate = await require('./ledger.service').stampBusinessDate({ models }, sub.branchId);
+  // The member self-renew endpoint historically ignored startDate. Keep that
+  // compatibility contract; only staff/host approval paths consume it.
   const paymentPeriod = await paymentPeriodFor(models, sub, plan.id);
   const payment = await Payment.create({
     userId: sub.userId,
@@ -1028,6 +1067,12 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
   const invoiceWithPaymentStatus = enrichedInvoice
     ? { ...enrichedInvoice, paymentStatus: paymentsWithFlags[0]?.paymentStatus || paymentsWithFlags[0]?.status || null }
     : null;
+  const allowedActions = await require('./subscription-action.service').allowedActionsFor({
+    tenantDb,
+    subscription: sub,
+    payment: paymentsWithFlags[0] || null,
+    permissions,
+  });
   return {
     requestStatus: paymentsWithFlags[0]?.status === 'FAILED' ? 'REJECTED' : String(sub.status || 'PENDING').toUpperCase(),
     subscription: {
@@ -1043,6 +1088,7 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     },
     payments: paymentsWithFlags,
     invoice: invoiceWithPaymentStatus,
+    allowedActions,
   };
 };
 
@@ -1074,6 +1120,59 @@ const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, bra
     isNewMember: priced.isNewMember,
     joiningFeeWaived: priced.joiningFeeWaived,
     autoRenew: autoRenew ?? false,
+  };
+};
+
+// NEW-425: quote the exact amount and period for an existing membership
+// collection. The request's amount is never used as a pricing input.
+const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = false, startDate = null, reason = null } = {}) => {
+  const { MemberSubscription, MembershipPlan, Branch, Payment } = tenantDb.models;
+  const sub = await MemberSubscription.findByPk(subscriptionId);
+  if (!sub) throw createError('Subscription not found', 404);
+  if (['CANCELLED', 'REJECTED', 'FAILED'].includes(String(sub.status || '').toUpperCase())) {
+    throw createError('This membership cannot be collected', 409, 'subscription_not_collectable');
+  }
+  const plan = await MembershipPlan.findByPk(sub.membershipPlanId);
+  if (!plan) throw createError('Membership plan not found', 404);
+  const branch = sub.branchId ? await Branch.findByPk(sub.branchId, { attributes: ['timezone', 'currency'] }) : null;
+  const dates = await datesOnApproval(tenantDb.models, sub, null, startDate, reason);
+  const recordedPayment = Payment && await Payment.findOne({
+    where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP' },
+    order: [['createdAt', 'DESC']],
+  });
+  // A PENDING row is only a payment intent and has not recorded a collection.
+  // It must still be repriced for the requested waiver. Once staff has
+  // collected it (or it is verified), the recorded breakdown is immutable.
+  if (recordedPayment && ['STAFF_COLLECTED', 'COMPLETED'].includes(String(recordedPayment.status || '').toUpperCase())) {
+    const recordedTotalMinor = toMinorUnits(recordedPayment.amount || 0);
+    const planMinor = toMinorUnits(plan.price || 0);
+    const securityMinor = toMinorUnits(plan.securityFee || 0);
+    const joiningMinor = Math.min(
+      toMinorUnits(plan.joiningFee || 0),
+      Math.max(0, recordedTotalMinor - planMinor - securityMinor)
+    );
+    const waivedMinor = toMinorUnits(recordedPayment.discountAmount || 0);
+    return {
+      planAmount: toMajorUnitsNumber(planMinor),
+      joiningFee: toMajorUnitsNumber(joiningMinor),
+      securityFee: toMajorUnitsNumber(securityMinor),
+      waivedAmount: toMajorUnitsNumber(waivedMinor),
+      total: toMajorUnitsNumber(recordedTotalMinor),
+      startDate: dates?.startDate || sub.startDate,
+      endDate: dates?.endDate || sub.endDate,
+      currency: recordedPayment.currency || branch?.currency || 'PKR',
+    };
+  }
+  const priced = await priceFirstPayment(tenantDb.models, plan, sub.userId, sub.branchId, { waiveJoiningFee });
+  return {
+    planAmount: toMajorUnitsNumber(priced.subtotalMinor),
+    joiningFee: toMajorUnitsNumber(priced.joiningMinor),
+    securityFee: toMajorUnitsNumber(priced.securityMinor),
+    waivedAmount: toMajorUnitsNumber(priced.waivedJoiningMinor || 0),
+    total: toMajorUnitsNumber(priced.totalAmountMinor),
+    startDate: dates?.startDate || sub.startDate,
+    endDate: dates?.endDate || sub.endDate,
+    currency: branch?.currency || 'PKR',
   };
 };
 
@@ -1207,7 +1306,7 @@ const uploadSubscriptionProof = async (userId, subscriptionId, file) => {
 };
 
 // ── Staff: POST /subscriptions/staff/:id/activate ─────────────────────────────
-const activateSubscription = async (tenantDb, subscriptionId) => {
+const activateSubscription = async (tenantDb, subscriptionId, { startDate = null, reason = null } = {}) => {
   const { MemberSubscription } = tenantDb.models;
 
   const sub = await MemberSubscription.findByPk(subscriptionId);
@@ -1224,7 +1323,38 @@ const activateSubscription = async (tenantDb, subscriptionId) => {
   }
 
   const qrCode = sub.qrCode || `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
-  const dates = sub.status === SubscriptionStatus.PENDING ? await datesOnApproval(tenantDb.models, sub) : null;
+  // A staff-created pending walk-in already has an intentional start date.
+  // Activation without an override must preserve it; otherwise the approval
+  // helper silently replaced it with branch-local today.
+  const preservesStoredStaffDate = ['STAFF', 'HOST'].includes(String(sub.createdByRole || '').toUpperCase())
+    || ['WALK_IN', 'STAFF'].includes(String(sub.sourceChannel || '').toUpperCase());
+  let dates = null;
+  if (sub.status === SubscriptionStatus.PENDING) {
+    if (startDate) {
+      // A date supplied by this activation request is a new decision and must
+      // satisfy the normal back-date validation, including its reason.
+      dates = await datesOnApproval(tenantDb.models, sub, null, startDate, reason);
+    } else if (preservesStoredStaffDate && sub.startDate) {
+      // Old app/CMS clients send an empty body. Their staff-entered date was
+      // already accepted when the pending row was created, so do not ask for
+      // a second reason during activation.
+      const branch = sub.branchId && tenantDb.models.Branch
+        ? await tenantDb.models.Branch.findByPk(sub.branchId, { attributes: ['id', 'timezone'] })
+        : null;
+      const today = require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+      const { addDays } = require('../utils/business-date.utils');
+      const storedStart = String(sub.startDate).slice(0, 10);
+      if (storedStart >= addDays(today, -30)) {
+        dates = { startDate: sub.startDate, endDate: sub.endDate };
+      } else {
+        // Preserve the old no-body behavior for stale pending rows: activate
+        // from today and make that fallback visible in the audit after-state.
+        dates = await datesOnApproval(tenantDb.models, sub, null, null, null);
+      }
+    } else {
+      dates = await datesOnApproval(tenantDb.models, sub, null, null, null);
+    }
+  }
   await sub.update({ status: SubscriptionStatus.ACTIVE, qrCode, activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) });
   await UserGymMembership.update({ status: SubscriptionStatus.ACTIVE, ...(dates || {}) }, { where: { subscriptionId } });
 
@@ -1448,8 +1578,8 @@ module.exports = {
   listForStaff, getForStaff, previewSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
   getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeSubscription,
-  getSubscriptionQrToken, applyUpgrade, applyRenewal, paymentPeriodFor, parsePendingChange: _parsePendingChange, priceFirstPayment,
-  quoteFirstPayment, datesOnApproval,
+  getSubscriptionQrToken, applyUpgrade, applyRenewal, paymentPeriodFor, validateRenewalStartDate, parsePendingChange: _parsePendingChange, priceFirstPayment,
+  quoteFirstPayment, datesOnApproval, previewCollection,
   staffFreeze, staffCancel, assertFreezable, assertCancellable,
   // NEW-253: the member's own subscription (the NEW-08 ownership lookup) with its tenant connection.
   resolveOwnSubscription: _resolveBySubscriptionId,

@@ -41,6 +41,8 @@ const recordPayment = [
     .isString().isLength({ max: 500 }),
   // NEW-364: lets a pending membership be paid without its joining fee.
   body('waiveJoiningFee').optional().isBoolean({ strict: true }).withMessage('waiveJoiningFee must be true or false'),
+  body('startDate').optional({ nullable: true }).matches(/^\d{4}-\d{2}-\d{2}$/).isISO8601({ strict: true, strictSeparator: true }).withMessage('startDate must be an ISO date (YYYY-MM-DD)'),
+  body('reason').optional({ nullable: true }).isString().isLength({ min: 10, max: 500 }).withMessage('reason must be at least 10 characters'),
 ];
 
 // ── GET /payments ──────────────────────────────────────────────────────────────
@@ -87,12 +89,17 @@ const paymentAction = [
     .matches(/^\d{4}-\d{2}-\d{2}$/)
     .isISO8601({ strict: true, strictSeparator: true })
     .withMessage('startDate must be an ISO date (YYYY-MM-DD)'),
+  body('reason').optional({ nullable: true }).isString().isLength({ min: 10, max: 500 })
+    .withMessage('reason must be at least 10 characters'),
 ];
 
 const collectionAction = [
   body('paymentIds').isArray({ min: 1 }).withMessage('paymentIds must be a non-empty array'),
   body('method').optional().isIn(PAYMENT_METHODS.filter((method) => method !== 'TEST'))
     .withMessage(`method must be one of: ${PAYMENT_METHODS.filter((method) => method !== 'TEST').join(', ')}`),
+  body('startDate').optional().isISO8601({ strict: true, strictSeparator: true }).withMessage('startDate must be an ISO date (YYYY-MM-DD)'),
+  body('reason').optional().isString().isLength({ min: 10, max: 500 }).withMessage('reason must be at least 10 characters'),
+  body('waiveJoiningFee').optional().isBoolean().withMessage('waiveJoiningFee must be boolean'),
 ];
 
 // ── GET /invoices/:id ──────────────────────────────────────────────────────────

@@ -164,6 +164,10 @@ const getForStaff = async (req, res, next) => {
     const permissions = {
       record: await hasBranchAccess(req, target.branchId, 'payments.record'),
       verify: await hasBranchAccess(req, target.branchId, 'payments.verify'),
+      cancel: await hasBranchAccess(req, target.branchId, 'subscriptions.cancel'),
+      waiveJoiningFee: await hasBranchAccess(req, target.branchId, 'payments.waive_joining_fee'),
+      setStartDate: await hasBranchAccess(req, target.branchId, 'subscriptions.set_start_date'),
+      activateWithoutPayment: await hasBranchAccess(req, target.branchId, 'payments.verify'),
       pii: await hasBranchAccess(req, target.branchId, 'members.pii.view'),
     };
     const result = await subscriptionService.getForStaff(req.tenantDb, req.params.id, permissions);
@@ -171,6 +175,22 @@ const getForStaff = async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+};
+
+// NEW-425: server-priced collection quote for an existing membership.
+const collectionPreview = async (req, res, next) => {
+  try {
+    const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
+    if (!sub || !(await hasBranchAccess(req, sub.branchId, 'subscriptions.view'))) throw createError('Subscription not found', 404);
+    if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, sub.branchId, 'payments.waive_joining_fee'))) {
+      throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+    }
+    if (req.body.startDate && !(await hasBranchAccess(req, sub.branchId, 'subscriptions.set_start_date'))) {
+      throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
+    }
+    const result = await subscriptionService.previewCollection(req.tenantDb, req.params.id, req.body);
+    return sendSuccess(res, result, 'Collection preview calculated');
+  } catch (err) { next(err); }
 };
 
 // ── POST /subscriptions/preview — dry-run calculation ─────────────────────────
@@ -235,10 +255,16 @@ const activateSubscription = async (req, res, next) => {
       }
       throw createError('You do not have permission to activate a membership without payment here', 403, 'permission_denied');
     }
-    const subscription = await subscriptionService.activateSubscription(req.tenantDb, req.params.id);
+    if (req.body.startDate && !(await hasBranchAccess(req, existing.branchId, 'subscriptions.set_start_date'))) {
+      throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
+    }
+    const subscription = await subscriptionService.activateSubscription(req.tenantDb, req.params.id, {
+      startDate: req.body.startDate || null,
+      reason: req.body.reason || null,
+    });
     await require('../services/audit.service').record(
       { tenantDb: req.tenantDb, userId: req.user.id || req.user.sub, roleKey: req.user.roleKey || req.user.role, branchId: existing.branchId, req },
-      { action: 'subscriptions.activate_without_payment', targetType: 'MemberSubscription', targetId: existing.id, after: { status: subscription.status } }
+      { action: 'subscriptions.activate_without_payment', targetType: 'MemberSubscription', targetId: existing.id, after: { status: subscription.status, startDate: subscription.startDate, requestedStartDate: req.body.startDate || null, reason: req.body.reason || null } }
     );
     return sendSuccess(res, { subscription }, 'Subscription activated');
   } catch (err) {
@@ -604,7 +630,7 @@ module.exports = {
   staffFreeze, staffCancel,
   staffRefundQuote, myRefundStatus, requestMyRefund, listRefundRequests, decideRefundRequest, getRefundPolicy, updateRefundPolicy,
   subscribe, quote, listMySubscriptions, freeze, cancel, cancelPreview, renew, changePlan,
-  listForStaff, getForStaff, preview, createStaffSubscription,
+  listForStaff, getForStaff, collectionPreview, preview, createStaffSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
   getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeSubscription,
   getSubscriptionQrToken,
