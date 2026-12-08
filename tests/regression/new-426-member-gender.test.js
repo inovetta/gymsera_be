@@ -62,4 +62,17 @@ describe('NEW-426 gym-managed member gender contract', () => {
       'edit', 'list', 'filter', 'detail', 'summary',
     ] }).toEqual(expect.objectContaining({ role, grant, routes: expect.arrayContaining(['filter', 'summary']) }));
   });
+
+  test('gender routes do not pre-empt branch permissions with legacy account roles', () => {
+    const read = (file) => fs.readFileSync(path.join(__dirname, '../../src', file), 'utf8');
+    const hostRoutes = read('routes/host.routes.js');
+    const gymRoutes = read('routes/gyms.routes.js');
+    const subscriptionRoutes = read('routes/subscriptions.routes.js');
+    expect(hostRoutes).toMatch(/members\/.*gender.*authenticate, tenantContext, validate/);
+    expect(hostRoutes).not.toMatch(/members\/:memberUserId\/gender.*authorize/);
+    expect(gymRoutes).toMatch(/req\.path === '\/members'/);
+    expect(subscriptionRoutes).toMatch(/router\.get\('\/staff\/:id', tenantContext, controller\.getForStaff\)/);
+    expect(subscriptionRoutes).toMatch(/router\.post\('\/staff\/:id\/activate', tenantContext, validate/);
+    expect(read('controllers/host.controller.js')).toMatch(/hasBranchAccess\(req, branchId, 'members\.gender\.manage'\)/);
+  });
 });

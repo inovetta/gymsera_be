@@ -12,8 +12,12 @@ const subscriptionsValidators = require('../validators/subscriptions.validator')
 const idempotency = require('../middleware/idempotency');
 const router = Router();
 
-// All /gyms routes require a logged-in GYM_HOST (or BRANCH_MANAGER) + tenant DB
-router.use(authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'));
+// Member routes use branch-scoped permissions below; all other legacy gym
+// routes retain the account-role guard.
+router.use(authenticate, tenantContext, (req, res, next) => {
+  if (req.path === '/members' || req.path.startsWith('/members/')) return next();
+  return authorize('GYM_HOST', 'BRANCH_MANAGER')(req, res, next);
+});
 
 /**
  * @swagger
