@@ -1449,7 +1449,7 @@ const uploadPaymentProof = async (tenantDb, paymentId, file, organizationId = te
  * Staff marks multiple PENDING payments as STAFF_COLLECTED in one action.
  * The tenant (GYM_HOST) still needs to give final approval for each payment.
  */
-const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMethod = null) => {
+const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMethod = null, options = {}) => {
   const { Payment, Branch, LedgerDay } = tenantDb.models;
   const method = requestedMethod || PaymentMethod.CASH;
   const allowedMethods = Object.values(PaymentMethod).filter((value) => value !== PaymentMethod.TEST);
@@ -1471,6 +1471,17 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
     const branchById = new Map(branches.map((branch) => [branch.id, branch]));
     const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
     for (const branch of branches) assertBranchNotBillingLocked(branch);
+
+    if (options.startDate) {
+      for (const payment of payments) {
+        if (payment.paymentFor !== 'MEMBERSHIP' || !payment.referenceEntityId) continue;
+        const sub = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId, { transaction });
+        if (!sub) throw createError('The membership for this payment was not found', 422, 'start_date_not_allowed');
+        await require('./subscription.service').datesOnApproval(
+          tenantDb.models, sub, transaction, options.startDate, options.reason
+        );
+      }
+    }
 
     const renewals = [];
     for (const payment of payments) {
@@ -1495,6 +1506,15 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
         source: 'STAFF',
         collectedAt: collectionTime,
         businessDate,
+        ...(options.startDate ? {
+          periodStartDate: options.startDate,
+          periodEndDate: await (async () => {
+            const sub = payment.referenceEntityId
+              ? await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId, { transaction }) : null;
+            const plan = sub ? await tenantDb.models.MembershipPlan.findByPk(sub.membershipPlanId, { transaction }) : null;
+            return sub && plan ? require('./subscription.service').paymentPeriodFor(tenantDb.models, sub, plan.id, transaction, options.startDate).then((period) => period.endDate) : null;
+          })(),
+        } : {}),
       }, { transaction, fromCollectionTransition: true });
       const subscriptionService = require('./subscription.service');
       const change = subscriptionService.parsePendingChange(payment);

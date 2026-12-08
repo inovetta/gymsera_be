@@ -305,13 +305,20 @@ const collectionAction = async (req, res, next) => {
       if (!(await hasBranchAccess(req, branchId, 'payments.record'))) {
         throw createError('You do not have permission to collect payments at one or more of these branches', 403);
       }
+      if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
+        throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+      }
+      if (req.body.startDate && !(await hasBranchAccess(req, branchId, 'subscriptions.set_start_date'))) {
+        throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
+      }
     }
 
     const result = await paymentService.collectionAction(
       req.tenantDb,
       req.body.paymentIds,
       req.user.id,
-      req.body.method
+      req.body.method,
+      { startDate: req.body.startDate || null, reason: req.body.reason || null, waiveJoiningFee: req.body.waiveJoiningFee === true }
     );
     return sendSuccess(res, result, `${result.collected} payment(s) marked as collected`);
   } catch (err) {
