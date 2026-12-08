@@ -80,7 +80,10 @@ describe('NEW-425 exhaustive HTTP permission/date matrix', () => {
     }
     expect(preview.status).toBe(200);
     const value = preview.body.data;
-    expect(value.total).toBe(waive ? 110 : 130);
+    // This fixture already has a recorded payment. Preview must reflect that
+    // payment's immutable breakdown; a new waiver cannot reprice it.
+    expect(value.total).toBe(130);
+    expect(value.waivedAmount).toBe(0);
     expect(value.endDate).toBe(addPlanDuration(value.startDate, 'MONTHLY', 1));
     expect(value.currency).toBeTruthy();
   });
