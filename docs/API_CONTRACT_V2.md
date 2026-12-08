@@ -2012,7 +2012,9 @@ activation without payment, cancellation, joining-fee waiver, and start-date
 selection. `setStartDate` includes branch-local `minStartDate` and
 `maxStartDate`. `POST /subscriptions/staff/:id/collection-preview` returns
 the server-priced plan, joining, security, waived and total amounts plus the
-period and currency. The confirmed total is recalculated server-side.
+period and currency. The confirmed total is recalculated server-side. The
+server records that recalculated total even when a client submits a stale or
+inflated amount; the client amount is never used to increase the invoice.
 
 The existing permissions `payments.waive_joining_fee` and
 `subscriptions.set_start_date` gate every applicable route. A custom start
