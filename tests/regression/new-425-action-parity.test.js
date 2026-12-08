@@ -31,8 +31,8 @@ describe('NEW-425 action parity', () => {
       today: '2026-12-08',
     });
     expect(actions).toEqual(expect.objectContaining({
-      recordCollection: { allowed: false, reason: 'invalid_state' },
-      collectAndVerify: { allowed: true },
+      recordCollection: { allowed: false, reason: 'already_collected' },
+      collectAndVerify: { allowed: false, reason: 'already_collected' },
       verify: { allowed: true },
       reject: { allowed: true },
       activateWithoutPayment: { allowed: true },
