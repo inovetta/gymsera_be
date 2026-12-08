@@ -1170,7 +1170,10 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       assertBranchNotBillingLocked(branch);
     }
     if (payment.status !== PaymentStatus.PENDING) {
-      throw createError(`Cannot collect a payment that is already ${payment.status.toLowerCase()}`, 409);
+      const code = payment.status === PaymentStatus.STAFF_COLLECTED || payment.collectedAt || payment.collectedBy || payment.staffCollectedBy
+        ? 'payment_already_collected'
+        : undefined;
+      throw createError(`Cannot collect a payment that is already ${payment.status.toLowerCase()}`, 409, code);
     }
     let waivedJoiningMinor = 0;
     if (waiveJoiningFee === true && payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {

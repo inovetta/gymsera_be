@@ -30,9 +30,12 @@ const allowedActionsFor = async ({ tenantDb, subscription, payment, permissions 
   const canSetStart = permissions.setStartDate === true;
   const canActivate = permissions.activateWithoutPayment === true;
   const collectionState = state.pending || state.verifiable;
+  const collectionUnavailableReason = !state.pending && state.verifiable
+    ? 'already_collected'
+    : (!collectionState ? 'invalid_state' : undefined);
   const allowedActions = {
-    recordCollection: action(state.pending && !cancelled && canRecord, !canRecord ? 'permission_denied' : (!state.pending ? 'invalid_state' : undefined)),
-    collectAndVerify: action(collectionState && !cancelled && canRecord && canVerify, !(canRecord && canVerify) ? 'permission_denied' : (!collectionState ? 'invalid_state' : undefined)),
+    recordCollection: action(state.pending && !cancelled && canRecord, !canRecord ? 'permission_denied' : (cancelled ? 'invalid_state' : collectionUnavailableReason)),
+    collectAndVerify: action(state.pending && !cancelled && canRecord && canVerify, !(canRecord && canVerify) ? 'permission_denied' : (cancelled ? 'invalid_state' : collectionUnavailableReason)),
     verify: action(state.verifiable && !cancelled && canVerify, !canVerify ? 'permission_denied' : (!state.verifiable ? 'invalid_state' : undefined)),
     reject: action(collectionState && !cancelled && canVerify, !canVerify ? 'permission_denied' : (!collectionState ? 'invalid_state' : undefined)),
     activateWithoutPayment: action(pending && canActivate && !cancelled, !canActivate ? 'permission_denied' : (!pending || cancelled ? 'invalid_state' : undefined)),
