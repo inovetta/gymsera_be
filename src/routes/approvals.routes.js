@@ -67,7 +67,7 @@ router.put('/policies/:actionKey', can('roles.manage', { orgWide: true }), valid
  *       200: { description: Approved and executed }
  *       409: { description: Already decided by someone else }
  */
-router.post('/:id/approve', can('approvals.decide', { orgWide: true }), validate.allowBody(['reason']), controller.approve);
+router.post('/:id/approve', can('approvals.decide', { orgWide: true }), validate.allowBody(['reason', 'gymGender']), controller.approve);
 
 /**
  * @swagger

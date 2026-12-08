@@ -96,6 +96,12 @@ module.exports = (sequelize) => {
       },
       activatedAt: { type: DataTypes.DATE, allowNull: true },
       newMemberRequest: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      // Gym-managed member classification. Deliberately separate from the
+      // platform user's personal profile gender.
+      gymGender: {
+        type: DataTypes.ENUM('MALE', 'FEMALE'),
+        allowNull: true,
+      },
     },
     {
       tableName: 'member_subscriptions',

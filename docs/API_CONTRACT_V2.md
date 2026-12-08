@@ -2004,6 +2004,32 @@ marker applies exactly one period, and a second payment for the same period retu
 
 ## 9. Change log
 
+### NEW-426 — gym-managed member gender
+
+Tenant member records (`member_subscriptions`) now have nullable `gymGender` with
+values `MALE`, `FEMALE`, or `null`. This is separate from personal profile
+`gender`; no endpoint reads or writes one from the other. Existing members remain
+`null` after tenant migration 036.
+
+`POST /organizations/me/members/enroll` and
+`POST /host/branches/:branchId/members` accept optional `gymGender`. Approval
+requests may be given it by the approver on `POST /approvals/:id/approve`; member
+profile requests do not carry it. Rejected and cancelled requests never store it.
+`PATCH /host/branches/:branchId/members/:memberUserId/gender` sets, changes, or
+clears it with `null` and audits old/new values and actor.
+
+Member list/detail responses include `gymGender` only with
+`members.gender.view`; without it the key is absent. Lists accept
+`gymGender=male|female|unset`. `/organizations/me/members/summary` and
+`/host/branches/:branchId/members/summary` expose `byGender` only with that
+permission: `{ male, female, notSet, total }`. “Registered” uses the existing
+member-count definition: distinct users with `activatedAt IS NOT NULL` in the
+caller's allowed branch scope; `total` equals the three buckets.
+
+Defaults are view for Owner, Org Admin, Manager, Branch Admin and Front Desk;
+manage for Owner, Org Admin, Manager and Branch Admin. Denied writes are
+`403 permission_denied`; invalid values are `422 invalid_gender`.
+
 ### Amendment A13 — NEW-425 action parity
 
 Staff subscription detail responses add caller-scoped `allowedActions` for

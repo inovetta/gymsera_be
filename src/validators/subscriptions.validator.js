@@ -117,6 +117,13 @@ const manualJoiningFeeFields = [
   body('reason').optional({ nullable: true }).isString().isLength({ min: 10, max: 500 }).withMessage('reason must be at least 10 characters'),
 ];
 
+const gymGender = body('gymGender').optional({ nullable: true }).custom((value) => {
+  if (value !== null && value !== 'MALE' && value !== 'FEMALE') {
+    throw new Error('gymGender must be MALE, FEMALE, or null');
+  }
+  return true;
+}).withMessage({ message: 'gymGender must be MALE, FEMALE, or null', code: 'invalid_gender' });
+
 const activate = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
   body('startDate').optional({ nullable: true }).matches(/^\d{4}-\d{2}-\d{2}$/).isISO8601({ strict: true, strictSeparator: true }).withMessage('startDate must be an ISO date (YYYY-MM-DD)'),
@@ -141,4 +148,4 @@ const staffCreate = [
   ...manualJoiningFeeFields,
 ];
 
-module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, changePlan, staffCancel, refundRequest, decideRefund, refundPolicy, manualJoiningFeeFields, staffPreview, staffCreate, activate };
+module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, changePlan, staffCancel, refundRequest, decideRefund, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate };

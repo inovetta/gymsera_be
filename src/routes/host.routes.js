@@ -252,8 +252,10 @@ router.delete(
 // Branch-scoped endpoints for Branch Detail screen tabs
 router.get('/branches/:branchId/dashboard', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('dashboard.view'), hostController.getBranchDashboard);
 router.get('/branches/:branchId/members/lookup', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.view'), hostController.lookupBranchMember);
-router.post('/branches/:branchId/members', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.create'), validate.strict(subscriptionsValidators.manualJoiningFeeFields, { allow: ['email', 'fullName', 'phone', 'planId', 'startDate', 'reason', 'notes', 'paymentMethod', 'waiveJoiningFee', 'paymentCollected', 'collected', 'collectionMethod', 'payment'], stage: 2 }), hostController.createBranchMember);
+router.post('/branches/:branchId/members', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.create'), validate.strict([...subscriptionsValidators.manualJoiningFeeFields, subscriptionsValidators.gymGender], { allow: ['email', 'fullName', 'phone', 'planId', 'startDate', 'reason', 'notes', 'paymentMethod', 'waiveJoiningFee', 'paymentCollected', 'collected', 'collectionMethod', 'payment'], stage: 2 }), hostController.createBranchMember);
+router.get('/branches/:branchId/members/summary', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.view'), hostController.getMemberGenderSummary);
 router.get('/branches/:branchId/members', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('members.view'), hostController.getBranchMembers);
+router.patch('/branches/:branchId/members/:memberUserId/gender', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), validate.strict([subscriptionsValidators.gymGender], { allow: [], stage: 1 }), hostController.updateBranchMemberGender);
 router.post(
   '/branches/:branchId/members/:memberUserId/photo',
   authenticate,

@@ -168,7 +168,8 @@ const approve = async (req, res, next) => {
       ctx,
       req.params.id,
       'APPROVE',
-      req.body.reason || null
+      req.body.reason || null,
+      Object.prototype.hasOwnProperty.call(req.body, 'gymGender') ? { gymGender: req.body.gymGender } : {}
     );
     return sendSuccess(
       res,

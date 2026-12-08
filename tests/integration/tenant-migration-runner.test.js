@@ -49,6 +49,10 @@ describe('Tenant Migration Runner (spec §6.5)', () => {
     expect(rows.length).toBe(TARGET_SCHEMA_VERSION);
     expect(rows[rows.length - 1].version).toBe(TARGET_SCHEMA_VERSION);
 
+    const [genderColumn] = await seq.query("SHOW COLUMNS FROM member_subscriptions LIKE 'gym_gender'", { type: QueryTypes.SELECT });
+    expect(genderColumn.Type).toContain("enum('MALE','FEMALE')");
+    expect(genderColumn.Null).toBe('YES');
+
     const [statusColumn] = await seq.query("SHOW COLUMNS FROM payments LIKE 'status'", { type: QueryTypes.SELECT });
     expect(statusColumn.Type).toContain('CANCELLED');
     const verifierColumns = await seq.query("SHOW COLUMNS FROM payments WHERE Field IN ('verified_by', 'verified_at')", { type: QueryTypes.SELECT });

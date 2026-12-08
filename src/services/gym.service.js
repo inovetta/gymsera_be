@@ -12,6 +12,7 @@ const { normalizeCurrency, isSupportedCurrency } = require('../utils/currency.ut
 const { assertAreaInCity } = require('./places.service');
 const areaRequests = require('./area-requests.service');
 const branchHours = require('./branch-hours.service');
+const { activatedWhere } = require('./membership-eligibility.service');
 
 /** A valid IANA timezone, or a 400. Intl throws on an unknown zone, which would break every date in the branch. */
 const _assertTimezone = (timezone) => {
@@ -29,6 +30,16 @@ const _assertCurrency = (currency) => {
 };
 
 const { addPlanDuration: _calcEndDate } = require('../utils/business-date.utils');
+
+const normalizeGymGender = (value) => {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const normalized = String(value).toUpperCase();
+  if (!['MALE', 'FEMALE'].includes(normalized)) {
+    throw createError('gymGender must be MALE, FEMALE, or null', 422, 'invalid_gender');
+  }
+  return normalized;
+};
 
 // ── Private helpers ───────────────────────────────────────────────────────────
 
@@ -1721,7 +1732,7 @@ const removeBranchImage = async (tenantDb, branchId, imageUrl) => {
 // with the plan status the app shows (`membershipStatus`, utils/membership-status.utils.js).
 // `status` stays the platform account status; `?status=` filters on it, `?membershipStatus=` on
 // the plan status.
-const listMembers = async (tenantDb, organizationId, { q, status, membershipStatus, branchId, branchIds, page, limit, offset }) => {
+const listMembers = async (tenantDb, organizationId, { q, status, membershipStatus, gymGender, branchId, branchIds, genderBranchIds, page, limit, offset }) => {
   const { MemberSubscription, Branch, MembershipPlan } = tenantDb.models;
   const { MembershipDisplayStatus, membershipDisplayStatus, isBetterMembership } = require('../utils/membership-status.utils');
   const { computeBusinessDate } = require('./ledger.service');
@@ -1743,6 +1754,8 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
 
   const { activatedWhere } = require('./membership-eligibility.service');
   const subWhere = activatedWhere();
+  const normalizedGender = normalizeGymGender(gymGender);
+  if (normalizedGender !== undefined) subWhere.gymGender = normalizedGender;
   if (branchId) {
     if (!activeBranchIds.includes(branchId)) {
       return { members: [], pagination: buildPagination(0, page, limit) };
@@ -1760,7 +1773,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
 
   const subscriptions = await MemberSubscription.findAll({
     where: subWhere,
-    attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt'],
+    attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'gymGender'],
     raw: true,
   });
 
@@ -1820,6 +1833,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
       planName: planName.get(s.membershipPlanId) || null, // NEW-187: never an invented plan
       endDate: s.endDate || null,
       branchName: branchById.get(s.branchId)?.branchName || null,
+      ...(genderBranchIds === null || genderBranchIds === undefined || genderBranchIds.includes(s.branchId) ? { gymGender: s.gymGender } : {}),
     };
   });
 
@@ -1846,8 +1860,9 @@ const searchMember = async (email) => {
  *   the member. The subscription likewise stays PENDING until that verify,
  *   the same as any other collected-not-yet-verified payment in this app.
  */
-const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee = false }, enroller = { role: 'GYM_HOST' }, collection = null) => {
+const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee = false, gymGender }, enroller = { role: 'GYM_HOST' }, collection = null) => {
   const { MemberSubscription, MembershipPlan, MemberProfile } = tenantDb.models;
+  const normalizedGymGender = normalizeGymGender(gymGender);
   const requestedPaymentMethod = collection?.collectionMethod || paymentMethod;
   if (requestedPaymentMethod === 'TEST' && process.env.NODE_ENV === 'production') {
     throw createError('TEST payment method is not allowed in production', 403, 'test_payment_forbidden');
@@ -1977,8 +1992,20 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     createdBy: recordCreatedBy,
     createdByRole: recordCreatedByRole,
     newMemberRequest: false,
+    gymGender: normalizedGymGender === undefined ? null : normalizedGymGender,
     activatedAt: activatesMembership ? new Date() : null,
   });
+
+  if (normalizedGymGender !== undefined && normalizedGymGender !== null) {
+    await require('./audit.service').record({ tenantDb, userId: enrollerId, roleKey: creatorRole, branchId }, {
+      action: 'members.gender.updated',
+      branchId,
+      targetType: 'member_subscription',
+      targetId: subscription.id,
+      before: { gymGender: null },
+      after: { gymGender: normalizedGymGender },
+    });
+  }
 
   // Create unified Host notification for staff action pending approval
   if (!activatesMembership) {
@@ -2147,6 +2174,44 @@ const updateMemberProfile = async (tenantDb, memberUserId, { fullName, email, ph
   }
 
   return user.reload();
+};
+
+const updateMemberGymGender = async (tenantDb, memberUserId, branchId, gymGender, actor = {}) => {
+  const normalized = normalizeGymGender(gymGender);
+  const { MemberSubscription } = tenantDb.models;
+  const subscription = await MemberSubscription.findOne({
+    where: { userId: memberUserId, branchId, status: { [Op.notIn]: [SubscriptionStatus.CANCELLED, SubscriptionStatus.REJECTED, SubscriptionStatus.FAILED] } },
+    order: [['updatedAt', 'DESC']],
+  });
+  if (!subscription) throw createError('Member not found at this branch', 404);
+  const oldValue = subscription.gymGender || null;
+  if (oldValue !== normalized) {
+    await subscription.update({ gymGender: normalized });
+    await require('./audit.service').record({ tenantDb, userId: actor.id || actor.sub, roleKey: actor.roleKey, branchId, req: actor.req }, {
+      action: 'members.gender.updated',
+      branchId,
+      targetType: 'member_subscription',
+      targetId: subscription.id,
+      before: { gymGender: oldValue },
+      after: { gymGender: normalized },
+    });
+  }
+  return subscription;
+};
+
+const memberGenderSummary = async (tenantDb, { branchId, branchIds } = {}) => {
+  const { MemberSubscription } = tenantDb.models;
+  const where = activatedWhere({ branchId, branchIds });
+  const rows = await MemberSubscription.findAll({ where, attributes: ['userId', 'gymGender', 'updatedAt'], order: [['updatedAt', 'DESC']], raw: true });
+  const latest = new Map();
+  for (const row of rows) if (!latest.has(row.userId)) latest.set(row.userId, row.gymGender || null);
+  const byGender = { male: 0, female: 0, notSet: 0, total: latest.size };
+  for (const value of latest.values()) {
+    if (value === 'MALE') byGender.male++;
+    else if (value === 'FEMALE') byGender.female++;
+    else byGender.notSet++;
+  }
+  return byGender;
 };
 
 // ── Gym-wide staff management (GYM_HOST) ─────────────────────────────────────
@@ -2440,6 +2505,8 @@ module.exports = {
   searchMember,
   enrollMember,
   updateMemberProfile,
+  updateMemberGymGender,
+  memberGenderSummary,
   listAllStaff,
   createStaffUser,
   removeStaffUser,

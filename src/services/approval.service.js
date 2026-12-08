@@ -277,7 +277,7 @@ const perform = async (ctx, actionKey, payload, opts = {}) => {
  * @param {'APPROVE'|'REJECT'} decision
  * @param {string} [reason]
  */
-const decide = async (ctx, requestId, decision, reason = null) => {
+const decide = async (ctx, requestId, decision, reason = null, overrides = {}) => {
   const { ApprovalRequest } = ctx.tenantDb.models;
 
   const request = await ApprovalRequest.findByPk(requestId);
@@ -297,6 +297,11 @@ const decide = async (ctx, requestId, decision, reason = null) => {
   );
 
   const policy = await policyFor(ctx.tenantDb, request.branchId, request.actionKey);
+
+  if (request.actionKey === 'members.create' && Object.prototype.hasOwnProperty.call(overrides, 'gymGender')
+      && !approverGrants.isOwner && !approverGrants.has('members.gender.manage')) {
+    throw createError('You do not have permission to manage gym gender at this branch', 403, 'permission_denied');
+  }
 
   if (!approverGrants.isOwner) {
     if (!approverGrants.has(policy.approverPermission)) {
@@ -337,6 +342,9 @@ const decide = async (ctx, requestId, decision, reason = null) => {
     }
   }
 
+  if (Object.prototype.hasOwnProperty.call(overrides, 'gymGender') && overrides.gymGender !== null && !['MALE', 'FEMALE'].includes(String(overrides.gymGender).toUpperCase())) {
+    throw createError('gymGender must be MALE, FEMALE, or null', 422, 'invalid_gender');
+  }
   const decidedAt = new Date();
   const nextStatus = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
 
@@ -374,6 +382,9 @@ const decide = async (ctx, requestId, decision, reason = null) => {
 
   // ── Execute ───────────────────────────────────────────────────────────────
   const command = commands.getOrThrow(request.actionKey);
+  const executionPayload = request.actionKey === 'members.create' && Object.prototype.hasOwnProperty.call(overrides, 'gymGender')
+    ? { ...request.payload, gymGender: overrides.gymGender }
+    : request.payload;
   const execCtx = {
     ...ctx,
     branchId: request.branchId,
@@ -395,8 +406,8 @@ const decide = async (ctx, requestId, decision, reason = null) => {
     // Re-validate. Between request and decision the member may already exist, the
     // plan may have been archived, the branch may have hit capacity.
     assertAtBranch(execCtx.branchId, request.payload && request.payload.branchId, 'The branch in this request');
-    await command.validate(execCtx, request.payload);
-    result = await command.execute(execCtx, request.payload);
+    await command.validate(execCtx, executionPayload);
+    result = await command.execute(execCtx, executionPayload);
   } catch (err) {
     // The command failed after we claimed the row. Return it to PENDING so the
     // approver can retry once the underlying problem is fixed, rather than

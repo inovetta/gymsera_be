@@ -314,7 +314,7 @@ const deleteBranchImage = async (req, res, next) => {
 const listMembers = async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
-    const { q, status, membershipStatus } = req.query;
+    const { q, status, membershipStatus, gymGender } = req.query;
     const branchId = req.query.branchId || null;
     let branchIds = null;
 
@@ -328,10 +328,14 @@ const listMembers = async (req, res, next) => {
         : await branchIdsWithPermission(req, 'members.view');
     }
 
+    const genderBranches = branchId ? null : await branchIdsWithPermission(req, 'members.gender.view');
+    const canViewGender = branchId ? await hasBranchAccess(req, branchId, 'members.gender.view') : (genderBranches === null || genderBranches.length !== 0);
     const result = await gymService.listMembers(req.tenantDb, req.user.organizationId, {
       q,
       status,
       membershipStatus,
+      gymGender: gymGender === 'unset' ? null : gymGender,
+      genderBranchIds: branchId ? (canViewGender ? null : []) : genderBranches,
       branchId,
       branchIds,
       page,
@@ -339,10 +343,29 @@ const listMembers = async (req, res, next) => {
       offset,
     });
     const pii = await canViewMemberPii(req, branchId);
-    return sendSuccess(res, { members: pii ? result.members : stripPrivateContactFields(result.members) }, 'OK', 200, result.pagination);
+    const members = pii ? result.members : stripPrivateContactFields(result.members);
+    if (!canViewGender) members.forEach((m) => delete m.gymGender);
+    return sendSuccess(res, { members }, 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
+};
+
+const getMemberGenderSummary = async (req, res, next) => {
+  try {
+    const branchId = req.query.branchId || null;
+    let branchIds = null;
+    if (branchId) {
+      if (!(await hasBranchAccess(req, branchId, 'members.view'))) throw createError('You do not have permission to view members at this branch', 403, 'permission_denied');
+      if (!(await hasBranchAccess(req, branchId, 'members.gender.view'))) return sendSuccess(res, {}, 'OK');
+    } else {
+      branchIds = await branchIdsWithPermission(req, 'members.view');
+      const genderBranches = await branchIdsWithPermission(req, 'members.gender.view');
+      if (genderBranches !== null && genderBranches.length === 0) return sendSuccess(res, {}, 'OK');
+      if (branchIds !== null) branchIds = branchIds.filter((id) => genderBranches === null || genderBranches.includes(id));
+    }
+    return sendSuccess(res, { byGender: await gymService.memberGenderSummary(req.tenantDb, { branchId, branchIds }) });
+  } catch (err) { next(err); }
 };
 
 // ── GET /gyms/members/search?email=... ────────────────────────────────────────
@@ -369,6 +392,9 @@ const enrollMember = async (req, res, next) => {
     // before); REQUEST tier files an approval request (202); no tier is a 403.
     const { branchId } = req.body;
     if (!branchId) throw createError('A branch is required to enrol a member', 400);
+    if (Object.prototype.hasOwnProperty.call(req.body, 'gymGender') && !(await hasBranchAccess(req, branchId, 'members.gender.manage'))) {
+      throw createError('You do not have permission to manage gym gender at this branch', 403, 'permission_denied');
+    }
     if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
@@ -540,6 +566,7 @@ module.exports = {
   listMembers,
   searchMember,
   enrollMember,
+  getMemberGenderSummary,
   listAllStaff,
   createStaffUser,
   removeStaffUser,
