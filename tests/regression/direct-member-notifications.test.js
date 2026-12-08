@@ -115,12 +115,6 @@ describe('Direct Member Notifications (Option B - Redis/Bull removed for member 
     });
 
     await UserGymMembership.create({
-      id: uuidv4(), userId: member.id, organizationId: tenant.id, branchId: branch.id,
-      businessId: gymListing.id, subscriptionId: sub.id, businessName: 'Iron Fitness',
-      planName: plan.name, status: SubscriptionStatus.ACTIVE, startDate: priorStart, endDate: priorEnd,
-    });
-
-    await UserGymMembership.create({
       id: uuidv4(),
       userId: member.id,
       organizationId: tenant.id,
@@ -165,6 +159,11 @@ describe('Direct Member Notifications (Option B - Redis/Bull removed for member 
     const sub = await tenantDb.models.MemberSubscription.create({
       id: uuidv4(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
       status: SubscriptionStatus.ACTIVE, startDate: addDays(today, -31), endDate: today,
+    });
+    await UserGymMembership.create({
+      id: uuidv4(), userId: member.id, organizationId: tenant.id, branchId: branch.id,
+      businessId: gymListing.id, subscriptionId: sub.id, businessName: 'Iron Fitness',
+      planName: plan.name, status: SubscriptionStatus.ACTIVE, startDate: addDays(today, -31), endDate: today,
     });
     await expect(subscriptionService.renew(member.id, sub.id, null, addDays(today, -31), {
       reason: 'Member requested a historical renewal',
