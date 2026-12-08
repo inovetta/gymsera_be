@@ -387,10 +387,10 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
             collectedBy: staffUserId,
             staffCollectedBy: staffUserId,
             businessDate,
-            ...(pending.periodStartDate ? {} : {
+            ...(data.startDate || !pending.periodStartDate ? {
               periodStartDate: pendingPeriod.startDate,
               periodEndDate: pendingPeriod.endDate,
-            }),
+            } : {}),
           }, { transaction: tx, fromPaymentServiceTransition: true });
           if (lockedSubscription.status === 'PENDING') {
             await _activateSubscription(tenantDb, data.referenceEntityId, tx, data.startDate || null, data.reason || null);
@@ -1236,10 +1236,10 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       businessDate,
       notes: notes || payment.notes,
       ...(waivedJoiningMinor > 0 ? { amount: fromMinorUnits(toMinorUnits(payment.amount) - waivedJoiningMinor) } : {}),
-      ...(payment.periodStartDate ? {} : {
+      ...(startDate || !payment.periodStartDate ? {
         periodStartDate: periodForCollection?.startDate || null,
         periodEndDate: periodForCollection?.endDate || null,
-      }),
+      } : {}),
     }, { fromCollectionTransition: true });
     if (waivedJoiningMinor > 0) {
       const invoice = await Invoice.findOne({ where: { referenceEntityId: payment.referenceEntityId }, order: [['createdAt', 'DESC']] });
