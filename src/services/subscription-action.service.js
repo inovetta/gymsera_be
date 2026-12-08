@@ -34,8 +34,11 @@ const allowedActionsFor = async ({ tenantDb, subscription, payment, permissions 
     ? 'already_collected'
     : (!collectionState ? 'invalid_state' : undefined);
   const allowedActions = {
-    recordCollection: action(state.pending && !cancelled && canRecord, !canRecord ? 'permission_denied' : (cancelled ? 'invalid_state' : collectionUnavailableReason)),
-    collectAndVerify: action(state.pending && !cancelled && canRecord && canVerify, !(canRecord && canVerify) ? 'permission_denied' : (cancelled ? 'invalid_state' : collectionUnavailableReason)),
+    // Once money is already collected, expose the state conflict before caller
+    // grants. This keeps the action contract stable for every caller: a
+    // STAFF_COLLECTED payment offers verify/reject, never another collection.
+    recordCollection: action(state.pending && !cancelled && canRecord, !state.pending && state.verifiable ? 'already_collected' : (!canRecord ? 'permission_denied' : (cancelled ? 'invalid_state' : collectionUnavailableReason))),
+    collectAndVerify: action(state.pending && !cancelled && canRecord && canVerify, !state.pending && state.verifiable ? 'already_collected' : (!(canRecord && canVerify) ? 'permission_denied' : (cancelled ? 'invalid_state' : collectionUnavailableReason))),
     verify: action(state.verifiable && !cancelled && canVerify, !canVerify ? 'permission_denied' : (!state.verifiable ? 'invalid_state' : undefined)),
     reject: action(collectionState && !cancelled && canVerify, !canVerify ? 'permission_denied' : (!collectionState ? 'invalid_state' : undefined)),
     activateWithoutPayment: action(pending && canActivate && !cancelled, !canActivate ? 'permission_denied' : (!pending || cancelled ? 'invalid_state' : undefined)),
