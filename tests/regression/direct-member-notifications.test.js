@@ -149,7 +149,7 @@ describe('Direct Member Notifications (Option B - Redis/Bull removed for member 
     expect(email.subject).toContain('Subscription Renewed');
   });
 
-  test('a renewal start older than 30 days is rejected without creating a payment', async () => {
+  test('member self-renew ignores a stale start date and succeeds without start-date errors', async () => {
     const member = await factories.createUser({ fullName: 'Old Renewal', email: 'old.renew@gymseratest.com', role: 'MEMBER' });
     const plan = await tenantDb.models.MembershipPlan.create({
       id: uuidv4(), businessId: branch.businessId, branchId: branch.id, name: 'Old Renewal Plan',
@@ -165,10 +165,13 @@ describe('Direct Member Notifications (Option B - Redis/Bull removed for member 
       businessId: gymListing.id, subscriptionId: sub.id, businessName: 'Iron Fitness',
       planName: plan.name, status: SubscriptionStatus.ACTIVE, startDate: addDays(today, -31), endDate: today,
     });
-    await expect(subscriptionService.renew(member.id, sub.id, null, addDays(today, -31), {
-      reason: 'Member requested a historical renewal',
-    })).rejects.toMatchObject({ code: 'start_date_too_old' });
-    expect(await tenantDb.models.Payment.count({ where: { referenceEntityId: sub.id } })).toBe(0);
+    const staleStartDate = addDays(today, -31);
+    await expect(subscriptionService.renew(member.id, sub.id, null, staleStartDate)).resolves.toBeTruthy();
+    const payment = await tenantDb.models.Payment.findOne({ where: { referenceEntityId: sub.id, status: PaymentStatus.PENDING } });
+    expect(payment).toBeTruthy();
+    expect(payment.periodStartDate).toBe(today);
+    expect(payment.periodStartDate).not.toBe(staleStartDate);
+    expect(JSON.parse(payment.pendingChangeJson)).toEqual({ type: 'RENEW', planId: plan.id });
   });
 
   test('Path 3: subscription-expiry cron directly dispatches in-app notification and email to member without Bull/Redis', async () => {
