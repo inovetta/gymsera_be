@@ -1904,16 +1904,15 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   // after its row has transitioned to EXPIRED. Do not limit this guard to the
   // currently active/pending states used by the entitlement guard below.
   const previousPeriod = startDate && startDate < today
-    ? await MemberSubscription.findOne({
+    ? (await MemberSubscription.findAll({
       where: {
         userId: user.id,
         branchId,
-        status: { [Op.notIn]: [SubscriptionStatus.CANCELLED, SubscriptionStatus.REJECTED, SubscriptionStatus.FAILED] },
         endDate: { [Op.ne]: null },
       },
       order: [['endDate', 'DESC']],
-      attributes: ['endDate'],
-    })
+      attributes: ['endDate', 'status'],
+    })).find((row) => ![SubscriptionStatus.CANCELLED, SubscriptionStatus.REJECTED, SubscriptionStatus.FAILED].includes(row.status))
     : null;
   if (startDate && previousPeriod?.endDate && startDate < String(previousPeriod.endDate).slice(0, 10)) {
     throw createError('The start date overlaps the member’s previous period', 422, 'start_date_overlaps_previous_period');

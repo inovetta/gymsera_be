@@ -2016,6 +2016,14 @@ period and currency. The confirmed total is recalculated server-side. The
 server records that recalculated total even when a client submits a stale or
 inflated amount; the client amount is never used to increase the invoice.
 
+`POST /payments/:id/action` with `action: "collectAndVerify"` retains its
+existing response shape after deferred activation: HTTP 200 with `data.payment`
+only. The payment is `COMPLETED` and carries the immutable
+`periodStartDate`/`periodEndDate`; the subscription is not added to the
+response. The related subscription is activated and its dates are committed
+before the response is sent, so existing app and CMS clients continue to read
+the same response keys.
+
 The existing permissions `payments.waive_joining_fee` and
 `subscriptions.set_start_date` gate every applicable route. A custom start
 date may be today or up to 30 days in the past, cannot overlap a previous
