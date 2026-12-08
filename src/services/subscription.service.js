@@ -1295,7 +1295,9 @@ const activateSubscription = async (tenantDb, subscriptionId, { startDate = null
   // A staff-created pending walk-in already has an intentional start date.
   // Activation without an override must preserve it; otherwise the approval
   // helper silently replaced it with branch-local today.
-  const requestedStartDate = startDate || sub.startDate;
+  const preservesStoredStaffDate = ['STAFF', 'HOST'].includes(String(sub.createdByRole || '').toUpperCase())
+    || ['WALK_IN', 'STAFF'].includes(String(sub.sourceChannel || '').toUpperCase());
+  const requestedStartDate = startDate || (preservesStoredStaffDate ? sub.startDate : null);
   const dates = sub.status === SubscriptionStatus.PENDING
     ? await datesOnApproval(tenantDb.models, sub, null, requestedStartDate, reason)
     : null;
