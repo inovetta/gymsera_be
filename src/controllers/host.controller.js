@@ -1182,6 +1182,10 @@ const getBranchMembers = async (req, res, next) => {
       throw createError('Branch not found or has been deleted', 404);
     }
 
+    const canViewGender = await hasBranchAccess(req, branchId, 'members.gender.view');
+    const canEditGender = await hasBranchAccess(req, branchId, 'members.gender.manage');
+    if (gymGender !== undefined && !canViewGender) throw createError('You do not have permission to view member gender at this branch', 403, 'permission_denied');
+
     const membershipToday = computeBusinessDate(new Date(), branch.timezone);
     const subWhere = { branchId, ...activatedWhere() };
     if (status) {
@@ -1254,11 +1258,12 @@ const getBranchMembers = async (req, res, next) => {
     }
 
     const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
-    const canViewGender = await hasBranchAccess(req, branchId, 'members.gender.view');
     const memberUsers = pii ? usersList : stripPrivateContactFields(usersList);
     if (!canViewGender) memberUsers.forEach((u) => delete u.gymGender);
+    memberUsers.forEach((u) => { u.canViewGender = canViewGender; u.canEditGender = canEditGender; });
     return sendSuccess(res, {
       users: memberUsers,
+      callerCapabilities: { canViewGender, canEditGender },
       pagination: buildPagination(count, page, limit)
     });
   } catch (err) {
@@ -1615,7 +1620,10 @@ const createBranchMember = async (req, res, next) => {
         : null
     );
     const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
-    return sendSuccess(res, pii ? result : stripPrivateContactFields(result), 'Member enrolled successfully', 201);
+    return sendSuccess(res, { ...(pii ? result : stripPrivateContactFields(result)), callerCapabilities: {
+      canViewGender: await hasBranchAccess(req, branchId, 'members.gender.view'),
+      canEditGender: await hasBranchAccess(req, branchId, 'members.gender.manage'),
+    } }, 'Member enrolled successfully', 201);
   } catch (err) {
     next(err);
   }

@@ -1732,7 +1732,7 @@ const removeBranchImage = async (tenantDb, branchId, imageUrl) => {
 // with the plan status the app shows (`membershipStatus`, utils/membership-status.utils.js).
 // `status` stays the platform account status; `?status=` filters on it, `?membershipStatus=` on
 // the plan status.
-const listMembers = async (tenantDb, organizationId, { q, status, membershipStatus, gymGender, branchId, branchIds, genderBranchIds, page, limit, offset }) => {
+const listMembers = async (tenantDb, organizationId, { q, status, membershipStatus, gymGender, branchId, branchIds, genderBranchIds, genderManageBranchIds, page, limit, offset }) => {
   const { MemberSubscription, Branch, MembershipPlan } = tenantDb.models;
   const { MembershipDisplayStatus, membershipDisplayStatus, isBetterMembership } = require('../utils/membership-status.utils');
   const { computeBusinessDate } = require('./ledger.service');
@@ -1834,6 +1834,8 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
       endDate: s.endDate || null,
       branchName: branchById.get(s.branchId)?.branchName || null,
       ...(genderBranchIds === null || genderBranchIds === undefined || genderBranchIds.includes(s.branchId) ? { gymGender: s.gymGender } : {}),
+      canViewGender: genderBranchIds === null || genderBranchIds === undefined || genderBranchIds.includes(s.branchId),
+      canEditGender: genderManageBranchIds === null || genderManageBranchIds === undefined || genderManageBranchIds.includes(s.branchId),
     };
   });
 

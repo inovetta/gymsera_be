@@ -2025,8 +2025,14 @@ is present, and validate it before any payment or member mutation.
 clears it with `null` and audits old/new values and actor.
 
 Member list/detail responses include `gymGender` only with
-`members.gender.view`; without it the key is absent. Lists accept
-`gymGender=male|female|unset`. `/organizations/me/members/summary` and
+`members.gender.view`; without it the key is absent. Every list row and member
+detail carries boolean `canViewGender` and `canEditGender`, resolved against
+that row's branch. List responses also carry caller-level
+`callerCapabilities: { canViewGender, canEditGender }` for the requested branch
+scope. Creation responses and pending new-member-request review responses use
+the same `callerCapabilities` or `allowedActions` flag names. Lists accept
+`gymGender=male|female|unset` only when the caller has view permission.
+`/organizations/me/members/summary` and
 `/host/branches/:branchId/members/summary` expose `byGender` only with that
 permission: `{ male, female, notSet, total }`. “Registered” uses the existing
 member-count definition: distinct users with `activatedAt IS NOT NULL` in the

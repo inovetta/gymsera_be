@@ -29,11 +29,15 @@ const allowedActionsFor = async ({ tenantDb, subscription, payment, permissions 
   const canWaive = permissions.waiveJoiningFee === true;
   const canSetStart = permissions.setStartDate === true;
   const canActivate = permissions.activateWithoutPayment === true;
+  const canViewGender = permissions.genderView === true;
+  const canEditGender = permissions.genderManage === true;
   const collectionState = state.pending || state.verifiable;
   const collectionUnavailableReason = !state.pending && state.verifiable
     ? 'already_collected'
     : (!collectionState ? 'invalid_state' : undefined);
   const allowedActions = {
+    canViewGender,
+    canEditGender,
     // Once money is already collected, expose the state conflict before caller
     // grants. This keeps the action contract stable for every caller: a
     // STAFF_COLLECTED payment offers verify/reject, never another collection.

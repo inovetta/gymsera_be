@@ -169,6 +169,8 @@ const getForStaff = async (req, res, next) => {
       setStartDate: await hasBranchAccess(req, target.branchId, 'subscriptions.set_start_date'),
       activateWithoutPayment: await hasBranchAccess(req, target.branchId, 'payments.verify'),
       pii: await hasBranchAccess(req, target.branchId, 'members.pii.view'),
+      genderView: await hasBranchAccess(req, target.branchId, 'members.gender.view'),
+      genderManage: await hasBranchAccess(req, target.branchId, 'members.gender.manage'),
     };
     const result = await subscriptionService.getForStaff(req.tenantDb, req.params.id, permissions);
     return sendSuccess(res, permissions.pii ? result : stripPrivateContactFields(result), 'Subscription retrieved');

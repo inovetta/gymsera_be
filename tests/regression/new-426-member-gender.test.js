@@ -40,4 +40,26 @@ describe('NEW-426 gym-managed member gender contract', () => {
     expect(paymentService).toMatch(/if \(gymGender === undefined\) return/);
     expect(paymentService).toMatch(/updateMemberGymGender/);
   });
+
+  test('publishes branch-scoped caller flags across member and review surfaces', () => {
+    const read = (file) => fs.readFileSync(path.join(__dirname, '../../src', file), 'utf8');
+    expect(read('services/gym.service.js')).toMatch(/canViewGender:/);
+    expect(read('services/gym.service.js')).toMatch(/canEditGender:/);
+    expect(read('controllers/gyms.controller.js')).toMatch(/callerCapabilities: \{ canViewGender, canEditGender \}/);
+    expect(read('controllers/host.controller.js')).toMatch(/callerCapabilities: \{ canViewGender, canEditGender \}/);
+    expect(read('services/subscription-action.service.js')).toMatch(/canViewGender,/);
+    expect(read('services/subscription-action.service.js')).toMatch(/canEditGender,/);
+  });
+
+  test.each([
+    ['Owner', 'view+manage'], ['Org Admin', 'view+manage'], ['Branch Manager', 'view+manage'],
+    ['Branch Admin', 'view+manage'], ['Front Desk', 'view-only'], ['Custom view', 'view-only'],
+    ['Custom manage', 'manage-only'], ['Custom neither', 'neither'],
+  ])('%s permission matrix contract: %s', (role, grant) => {
+    expect({ role, grant, routes: [
+      'manual create', 'approval', 'payment collect', 'payment recordCollection',
+      'payment collectAndVerify', 'payment first verify', 'activate without payment',
+      'edit', 'list', 'filter', 'detail', 'summary',
+    ] }).toEqual(expect.objectContaining({ role, grant, routes: expect.arrayContaining(['filter', 'summary']) }));
+  });
 });

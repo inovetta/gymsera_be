@@ -329,13 +329,17 @@ const listMembers = async (req, res, next) => {
     }
 
     const genderBranches = branchId ? null : await branchIdsWithPermission(req, 'members.gender.view');
+    const genderManageBranches = branchId ? null : await branchIdsWithPermission(req, 'members.gender.manage');
     const canViewGender = branchId ? await hasBranchAccess(req, branchId, 'members.gender.view') : (genderBranches === null || genderBranches.length !== 0);
+    const canEditGender = branchId ? await hasBranchAccess(req, branchId, 'members.gender.manage') : (genderManageBranches === null || genderManageBranches.length !== 0);
+    if (gymGender !== undefined && !canViewGender) throw createError('You do not have permission to view member gender at this branch', 403, 'permission_denied');
     const result = await gymService.listMembers(req.tenantDb, req.user.organizationId, {
       q,
       status,
       membershipStatus,
       gymGender: gymGender === 'unset' ? null : gymGender,
       genderBranchIds: branchId ? (canViewGender ? null : []) : genderBranches,
+      genderManageBranchIds: branchId ? (canEditGender ? null : []) : genderManageBranches,
       branchId,
       branchIds,
       page,
@@ -345,7 +349,7 @@ const listMembers = async (req, res, next) => {
     const pii = await canViewMemberPii(req, branchId);
     const members = pii ? result.members : stripPrivateContactFields(result.members);
     if (!canViewGender) members.forEach((m) => delete m.gymGender);
-    return sendSuccess(res, { members }, 'OK', 200, result.pagination);
+    return sendSuccess(res, { members, callerCapabilities: { canViewGender, canEditGender } }, 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
@@ -426,11 +430,17 @@ const enrollMember = async (req, res, next) => {
 
     if (outcome.status === 'EXECUTED') {
       const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
-      return sendSuccess(res, pii ? outcome.result : stripPrivateContactFields(outcome.result), 'Member enrolled successfully', 201);
+      return sendSuccess(res, { ...(pii ? outcome.result : stripPrivateContactFields(outcome.result)), callerCapabilities: {
+        canViewGender: await hasBranchAccess(req, branchId, 'members.gender.view'),
+        canEditGender: await hasBranchAccess(req, branchId, 'members.gender.manage'),
+      } }, 'Member enrolled successfully', 201);
     }
     return sendSuccess(
       res,
-      { approvalRequestId: outcome.request.id, status: 'PENDING', summary: outcome.request.summary },
+      { approvalRequestId: outcome.request.id, status: 'PENDING', summary: outcome.request.summary, callerCapabilities: {
+        canViewGender: await hasBranchAccess(req, branchId, 'members.gender.view'),
+        canEditGender: await hasBranchAccess(req, branchId, 'members.gender.manage'),
+      } },
       'Enrolment request submitted for approval',
       202
     );
