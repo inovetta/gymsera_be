@@ -25,6 +25,9 @@ const recordPayment = async (req, res, next) => {
     if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
+    if (req.body.startDate && !(await hasBranchAccess(req, branchId, 'subscriptions.set_start_date'))) {
+      throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
+    }
     const canVerify = await hasBranchAccess(req, branchId, 'payments.verify');
 
     // The resolved branchId (subscription fallback included) must actually reach

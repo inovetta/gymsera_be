@@ -441,7 +441,9 @@
     "notes",
     "paymentFor",
     "referenceEntityId",
+    "reason",
     "shift",
+    "startDate",
     "userId",
     "waiveJoiningFee"
    ],
@@ -455,7 +457,9 @@
     "notes",
     "paymentFor",
     "referenceEntityId",
+    "reason",
     "shift",
+    "startDate",
     "userId"
    ]
   },

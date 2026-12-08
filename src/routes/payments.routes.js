@@ -153,7 +153,7 @@ router.post(
     }
     next();
   },
-  validate.strict(validators.recordPayment, { stage: 2 }),
+  validate.strict(validators.recordPayment, { stage: 2, allow: ['startDate', 'reason', 'waiveJoiningFee'] }),
   controller.recordPayment
 );
 

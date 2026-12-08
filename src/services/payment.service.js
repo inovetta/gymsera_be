@@ -393,7 +393,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
             }),
           }, { transaction: tx, fromPaymentServiceTransition: true });
           if (lockedSubscription.status === 'PENDING') {
-            await _activateSubscription(tenantDb, data.referenceEntityId, tx);
+            await _activateSubscription(tenantDb, data.referenceEntityId, tx, data.startDate || null, data.reason || null);
           }
           return { payment: pending, invoice: null, reused: true, needsVerify: data.canVerify === true };
         }
@@ -523,7 +523,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         // Activating first would make datesOnApproval choose today and then
         // applyRenewal extend that newly-created period a second time.
         if ((autoComplete || createdPayment.collectedAt) && (subscription.status === 'PENDING' || ended) && !implicitRenewalPlanId) {
-          await _activateSubscription(tenantDb, data.referenceEntityId, tx);
+          await _activateSubscription(tenantDb, data.referenceEntityId, tx, data.startDate || null, data.reason || null);
         }
         if (implicitRenewalPlanId && createdPayment.collectedAt) {
           await require('./subscription.service').applyRenewal(
