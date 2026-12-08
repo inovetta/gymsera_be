@@ -146,6 +146,19 @@ describe('NEW-425 mutating matrix — Owner remaining actions', () => {
     expect(duplicate.body.error.code).toBe('payment_already_collected');
   });
 
+  test.each(['collect', 'collectAndVerify'])('back-dated %s rewrites an existing payment period', async (action) => {
+    const f = await fixture(`period-${action}`);
+    const requested = addDays(today(), -1);
+    const payment = await pendingPayment(f, today());
+    const response = await asPersona('owner').post(`/payments/${payment.id}/action`).send({
+      action, method: 'CASH', startDate: requested, reason,
+    });
+    expect(response.status).toBe(200);
+    const stored = await payment.reload();
+    expect(stored.periodStartDate).toBe(requested);
+    expect(stored.periodEndDate).toBe(addPlanDuration(requested, 'MONTHLY', 1));
+  });
+
   test.each([
     ['missing_reason', -7, 'reason_required', null],
     ['too_old', -31, 'start_date_too_old', reason],
