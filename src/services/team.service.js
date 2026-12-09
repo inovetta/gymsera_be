@@ -146,10 +146,6 @@ const getAssignment = async (tenantDb, organizationId, assignmentId) => {
     ],
   });
   if (!assignment) throw createError('Team member not found', 404);
-  if (['OWNER', 'ORG_ADMIN'].includes(assignment.roleKey)) {
-    throw createError('Owner and Org Admin members are always BOTH', 403, 'gender_scope_immutable');
-  }
-
   const decorations = await loadDecorations(tenantDb, [assignment]);
   const base = await serializeAssignment(assignment, decorations);
 
@@ -552,6 +548,9 @@ const setGenderScope = async (ctx, assignmentId, branchId, genderScope) => {
   if (!branchId) throw createError('branchId is required', 422, 'validation_error');
   const assignment = await RoleAssignment.findByPk(assignmentId);
   if (!assignment) throw createError('Team member not found', 404);
+  if (['OWNER', 'ORG_ADMIN'].includes(assignment.roleKey)) {
+    throw createError('Owner and Org Admin members are always BOTH', 403, 'gender_scope_immutable');
+  }
   accessService.assertNotSelf(actorId, assignment.userId);
   accessService.assertCanManageAssignment(actorGrants, assignment);
   const [link] = await RoleAssignmentBranch.findOrCreate({ where: { assignmentId, branchId }, defaults: { genderScope: 'BOTH' } });

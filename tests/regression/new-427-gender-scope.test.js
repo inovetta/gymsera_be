@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const genderScope = require('../../src/services/member-gender-scope.service');
 const memberRouteRegistry = require('../../src/guards/member-gender-scope.registry');
+const teamService = require('../../src/services/team.service');
 
 describe('NEW-427 staff member gender scope contract', () => {
   test('adds migration 037 for a per-assignment branch scope with BOTH default', () => {
@@ -45,5 +46,10 @@ describe('NEW-427 staff member gender scope contract', () => {
     expect(memberRouteRegistry).toEqual(expect.arrayContaining([
       'gyms.members.list', 'host.members.list', 'users.member.detail', 'attendance.member.history',
     ]));
+  });
+
+  test('does not make ordinary assignment reads reject Org Admins', () => {
+    expect(teamService.getAssignment.toString()).not.toContain('gender_scope_immutable');
+    expect(teamService.setGenderScope.toString()).toContain('gender_scope_immutable');
   });
 });
