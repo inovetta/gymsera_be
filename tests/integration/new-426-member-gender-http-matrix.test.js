@@ -8,7 +8,7 @@ const { teamMember } = require('../harness/two-branch-team');
 const { signToken } = require('../../src/utils/jwt.utils');
 const { computeBusinessDate } = require('../../src/services/ledger.service');
 const { addPlanDuration } = require('../../src/utils/business-date.utils');
-const { GymListing, User } = require('../../src/models/platform');
+const { GymListing, User, UserGymMembership } = require('../../src/models/platform');
 
 describe('NEW-426 real HTTP permission matrix', () => {
   let h; let app; let personas; let branchA; let branchB; let plan;
@@ -249,6 +249,74 @@ describe('NEW-426 real HTTP permission matrix', () => {
     expect(rejected.status).toBe(200);
     expect(JSON.stringify(rejected.body)).not.toContain('gymGender');
     expect(await User.findOne({ where: { email: rejectedEmail } })).toBeNull();
+  });
+
+  test('subscription approval commands execute and reject through HTTP without leaking gymGender', async () => {
+    await plan.update({ freezeLimitDays: 60 });
+    const makeActiveSubscription = async (suffix) => {
+      const created = await makeMember(branchA.id, `cmd-${suffix}-${uuid().replaceAll('-', '').slice(0, 8)}`);
+      await created.sub.update({ status: 'ACTIVE', newMemberRequest: false, gymGender: 'FEMALE' });
+      await UserGymMembership.create({
+        userId: created.user.id, organizationId: personas.owner.organizationId, businessId: branchA.businessId,
+        branchId: branchA.id, subscriptionId: created.sub.id, businessName: 'Gender Matrix', planName: plan.name,
+        startDate: created.sub.startDate, endDate: created.sub.endDate, status: 'ACTIVE',
+      });
+      return created;
+    };
+    const planChangePlan = await h.tenant1.models.MembershipPlan.create({
+      id: uuid(), businessId: branchA.businessId || branchA.businessId, branchId: branchA.id,
+      name: 'Approval Command Change Plan', durationType: 'MONTHLY', durationValue: 1,
+      price: 120, joiningFee: 0, securityFee: 0, status: 'ACTIVE', isPublic: true,
+    });
+    const cases = [
+      {
+        key: 'subscriptions.create',
+        payload: async () => {
+          const row = await makeActiveSubscription('renew');
+          return { branchId: branchA.id, subscriptionId: row.sub.id, memberUserId: row.user.id };
+        },
+        approveWith: approvalViewToken,
+      },
+      {
+        key: 'subscriptions.plan.change',
+        payload: async () => {
+          const row = await makeActiveSubscription('plan');
+          return { branchId: branchA.id, subscriptionId: row.sub.id, memberUserId: row.user.id, newPlanId: planChangePlan.id, isUpgrade: false };
+        },
+        approveWith: personas.owner.token,
+      },
+      {
+        key: 'subscriptions.pause',
+        payload: async () => {
+          const row = await makeActiveSubscription('pause');
+          return { branchId: branchA.id, subscriptionId: row.sub.id, memberUserId: row.user.id, freezeFrom: today(), freezeTo: addPlanDuration(today(), 'MONTHLY', 1) };
+        },
+        approveWith: personas.owner.token,
+      },
+      {
+        key: 'subscriptions.cancel',
+        payload: async () => {
+          const row = await makeActiveSubscription('cancel');
+          return { branchId: branchA.id, subscriptionId: row.sub.id, memberUserId: row.user.id };
+        },
+        approveWith: personas.owner.token,
+      },
+    ];
+
+    for (const item of cases) {
+      const payload = await item.payload();
+      const submitted = await auth(personas.frontDesk.token, 'post', `/actions/${item.key}`).send({ branchId: branchA.id, payload });
+      expect(submitted.status).toBe(202);
+      const approved = await auth(item.approveWith, 'post', `/approvals/${submitted.body.data.requestId}/approve`).send({});
+      expect(approved.status).toBe(200);
+
+      const rejectedPayload = await item.payload();
+      const rejectedRequest = await auth(personas.frontDesk.token, 'post', `/actions/${item.key}`).send({ branchId: branchA.id, payload: rejectedPayload });
+      expect(rejectedRequest.status).toBe(202);
+      const rejected = await auth(approvalViewToken, 'post', `/approvals/${rejectedRequest.body.data.requestId}/reject`).send({ reason: 'Gender redaction control' });
+      expect(rejected.status).toBe(200);
+      expect(JSON.stringify(rejected.body)).not.toContain('gymGender');
+    }
   });
 
   test('members.create approval preserves legacy notes, with and without gymGender, and rejects invalid gender before execution', async () => {
