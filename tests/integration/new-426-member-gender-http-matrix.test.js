@@ -70,12 +70,20 @@ describe('NEW-426 real HTTP permission matrix', () => {
         allow: ['members.view', 'members.create', 'members.create.direct', 'payments.record', 'payments.verify', 'subscriptions.view'],
       })).token,
     };
-    approvalViewToken = (await teamMember({
+    const approvalView = await teamMember({
       tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
-      email: `gender-approval-view-${uuid()}@gymseratest.com`, roleKey: 'CLEANER',
+      email: `gender-approval-view-${uuid()}@gymseratest.com`, roleKey: 'MANAGER',
       scopeType: 'ORGANIZATION',
-      allow: ['approvals.decide', 'members.gender.view'],
-    })).token;
+      // The approve route requires decide; the approval inbox and the command
+      // execution fixture also need view/create. Deliberately omit both gender
+      // permissions: this is the no-view approver control.
+      allow: ['approvals.view', 'approvals.decide', 'members.create'],
+    });
+    await h.tenant1.models.AssignmentOverride.bulkCreate([
+      { assignmentId: approvalView.assignment.id, permissionKey: 'members.gender.view', effect: 'DENY', createdBy: approvalView.user.id },
+      { assignmentId: approvalView.assignment.id, permissionKey: 'members.gender.manage', effect: 'DENY', createdBy: approvalView.user.id },
+    ]);
+    approvalViewToken = approvalView.token;
     app = await startTestServer();
   });
 
@@ -219,6 +227,28 @@ describe('NEW-426 real HTTP permission matrix', () => {
     expect(denied.status).toBe(403);
     expect(denied.body.error?.code || denied.body.code).toBe('permission_denied');
     expect(await User.findOne({ where: { email: deniedEmail } })).toBeNull();
+  });
+
+  test('members.create approve and reject work for the exact no-view approver grant set', async () => {
+    const makeRequest = async (email) => {
+      const response = await auth(personas.frontDesk.token, 'post', '/actions/members.create')
+        .send({ branchId: branchA.id, payload: { branchId: branchA.id, fullName: 'No View Approver', email, planId: plan.id, paymentMethod: 'CASH' } });
+      expect(response.status).toBe(202);
+      return response.body.data.requestId;
+    };
+
+    const approvedRequestId = await makeRequest(`no-view-approve-${uuid()}@gymseratest.com`);
+    const approved = await auth(approvalViewToken, 'post', `/approvals/${approvedRequestId}/approve`).send({});
+    expect(approved.status).toBe(200);
+    expect(JSON.stringify(approved.body)).not.toContain('gymGender');
+
+    const rejectedEmail = `no-view-reject-${uuid()}@gymseratest.com`;
+    const rejectedRequestId = await makeRequest(rejectedEmail);
+    const rejected = await auth(approvalViewToken, 'post', `/approvals/${rejectedRequestId}/reject`)
+      .send({ reason: 'No-view approval regression' });
+    expect(rejected.status).toBe(200);
+    expect(JSON.stringify(rejected.body)).not.toContain('gymGender');
+    expect(await User.findOne({ where: { email: rejectedEmail } })).toBeNull();
   });
 
   test('members.create approval preserves legacy notes, with and without gymGender, and rejects invalid gender before execution', async () => {

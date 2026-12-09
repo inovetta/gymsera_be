@@ -7,11 +7,11 @@ const { factories } = require('./index');
 const { signToken } = require('../../src/utils/jwt.utils');
 const membershipService = require('../../src/services/membership.service');
 
-const teamMember = async ({ tenantDb, organizationId, email, roleKey, scopeType, branchIds = [], allow = [] }) => {
+const teamMember = async ({ tenantDb, organizationId, email, roleKey, scopeType, branchIds = [], allow = [], roleLevel }) => {
   const user = await factories.createUser({ email, role: 'MEMBER', fullName: email.split('@')[0] });
   const assignment = await factories.createRoleAssignment(
     { ...tenantDb, organizationId },
-    { userId: user.id, roleKey, scopeType, branchIds, overrides: { organizationId } }
+    { userId: user.id, roleKey, scopeType, branchIds, overrides: { organizationId, ...(roleLevel !== undefined ? { roleLevel } : {}) } }
   );
   for (const permissionKey of allow) {
     await tenantDb.models.AssignmentOverride.create({
