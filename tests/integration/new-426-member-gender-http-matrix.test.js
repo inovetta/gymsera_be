@@ -195,6 +195,34 @@ describe('NEW-426 real HTTP permission matrix', () => {
     expect(await User.findOne({ where: { email: deniedEmail } })).toBeNull();
   });
 
+  test('members.create approval preserves legacy notes, with and without gymGender, and rejects invalid gender before execution', async () => {
+    const approve = async (email, body) => {
+      const requested = await auth(personas.frontDesk.token, 'post', '/actions/members.create')
+        .send({ branchId: branchA.id, payload: { branchId: branchA.id, fullName: 'Legacy Approval', email, planId: plan.id, paymentMethod: 'CASH' } });
+      expect(requested.status).toBe(202);
+      return auth(personas.owner.token, 'post', `/approvals/${requested.body.data.requestId}/approve`).send(body);
+    };
+    const withoutGender = await approve(`approval-no-gender-${uuid()}@gymseratest.com`, { notes: 'Legacy review note' });
+    expect(withoutGender.status).toBe(200);
+    expect(withoutGender.body).toEqual(expect.objectContaining({ success: true, data: expect.any(Object) }));
+    const withGender = await approve(`approval-with-gender-${uuid()}@gymseratest.com`, { notes: 'Legacy review note', gymGender: 'MALE' });
+    expect(withGender.status).toBe(200);
+    expect(withGender.body).toEqual(expect.objectContaining({ success: true, data: expect.any(Object) }));
+
+    const invalidEmail = `approval-invalid-gender-${uuid()}@gymseratest.com`;
+    const requested = await auth(personas.frontDesk.token, 'post', '/actions/members.create')
+      .send({ branchId: branchA.id, payload: { branchId: branchA.id, fullName: 'Invalid Approval', email: invalidEmail, planId: plan.id, paymentMethod: 'CASH' } });
+    expect(requested.status).toBe(202);
+    const invalid = await auth(personas.owner.token, 'post', `/approvals/${requested.body.data.requestId}/approve`)
+      .send({ notes: 'Legacy review note', gymGender: 'UNKNOWN' });
+    expect(invalid.status).toBe(422);
+    expect(invalid.body.error.code).toBe('validation_error');
+    expect(invalid.body.error.details).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: 'gymGender', code: 'invalid_gender' }),
+    ]));
+    expect(await User.findOne({ where: { email: invalidEmail } })).toBeNull();
+  });
+
   test('staff list/detail, lookup and statements omit gymGender without view', async () => {
     await subA.update({ status: 'ACTIVE', gymGender: 'MALE' });
     for (const token of [custom.neither, custom.manage]) {
