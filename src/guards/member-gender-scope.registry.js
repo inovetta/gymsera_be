@@ -4,4 +4,5 @@ module.exports = Object.freeze([
   'host.members.lookup', 'host.members.list', 'host.members.summary', 'host.members.gender.update',
   'users.member.detail', 'users.member.history', 'users.member.statement',
   'attendance.member.history', 'reports.member.exports', 'devices.member.push',
+  'approvals.list',
 ]);

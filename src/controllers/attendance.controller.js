@@ -1,4 +1,6 @@
 const attendanceService = require('../services/attendance.service');
+const accessService = require('../services/access.service');
+const genderScope = require('../services/member-gender-scope.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const { resolveBranchScope, hasBranchAccess, branchIdsWithPermission } = require('../utils/branchAccess.utils');
 
@@ -110,6 +112,26 @@ const memberHistory = async (req, res, next) => {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const { branchId } = req.query;
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
+    const candidateBranches = scope.branchId ? [scope.branchId] : (scope.branchIds || []);
+    const subscriptions = await req.tenantDb.models.MemberSubscription.findAll({
+      where: { userId: req.params.userId, ...(candidateBranches.length ? { branchId: candidateBranches } : {}) },
+      attributes: ['branchId', 'gymGender'],
+      paranoid: false,
+    });
+    let inGenderScope = false;
+    for (const subscription of subscriptions) {
+      const grants = req.grants || await accessService.resolve(
+        req.tenantDb,
+        req.user.organizationId || req.tenantDb.organizationId,
+        req.user.id || req.user.sub,
+        subscription.branchId,
+      );
+      if (genderScope.allows(grants.genderScope, subscription.gymGender)) {
+        inGenderScope = true;
+        break;
+      }
+    }
+    if (!inGenderScope) throw createError('Member not found', 404, 'not_found');
     const result = await attendanceService.memberHistory(req.tenantDb, req.params.userId, {
       piiBranchIds: await piiBranches(req),
       branchId: scope.branchId,
