@@ -324,6 +324,7 @@ const PROBES = {
     if (linked.state !== 'present') return linked;
     return columnOfType(s, 'access_device_details', 'alerts_json', (c) => TEXT_TYPES.includes(type(c)));
   },
+  37: async (s) => columnOfType(s, 'role_assignment_branches', 'gender_scope', (c) => type(c) === 'enum'),
   // 025 creates four tables, then adds columns; the last step is member_biometrics.import_hold.
   25: async (s) => {
     for (const [table, column] of [

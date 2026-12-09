@@ -133,6 +133,8 @@ router.patch('/:assignmentId', can('team.role.assign', { orgWide: true }), valid
  */
 router.put('/:assignmentId/permissions', can('team.permission.override', { orgWide: true }), validate.allowBody(['overrides', 'expectedVersion']), controller.setPermissions);
 
+router.patch('/:assignmentId/gender-scope', can('members.gender_scope.manage', { orgWide: true }), validate.allowBody(['branchId', 'genderScope']), controller.setGenderScope);
+
 /**
  * @swagger
  * /team/{assignmentId}:

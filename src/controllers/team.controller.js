@@ -140,6 +140,16 @@ const setPermissions = async (req, res, next) => {
   }
 };
 
+const setGenderScope = async (req, res, next) => {
+  try {
+    const ctx = buildCtx(req);
+    const result = await teamService.setGenderScope(ctx, req.params.assignmentId, req.body.branchId, req.body.genderScope);
+    return sendSuccess(res, result, 'Member gender scope updated');
+  } catch (err) {
+    return next(err);
+  }
+};
+
 /**
  * DELETE /team/:assignmentId
  * Revokes. Never deletes — the row is load-bearing for the audit trail.
@@ -229,6 +239,7 @@ module.exports = {
   invite,
   update,
   setPermissions,
+  setGenderScope,
   revoke,
   listRoles,
   listPermissions,

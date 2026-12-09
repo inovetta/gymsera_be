@@ -1185,6 +1185,7 @@ const getBranchMembers = async (req, res, next) => {
 
     const canViewGender = await hasBranchAccess(req, branchId, 'members.gender.view');
     const canEditGender = await hasBranchAccess(req, branchId, 'members.gender.manage');
+    const genderScope = req.grants?.genderScope || (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope;
     if (gymGender !== undefined && !canViewGender) throw createError('You do not have permission to view member gender at this branch', 403, 'permission_denied');
 
     const membershipToday = computeBusinessDate(new Date(), branch.timezone);
@@ -1220,7 +1221,7 @@ const getBranchMembers = async (req, res, next) => {
 
     const offset = (page - 1) * limit;
 
-    const { count, rows: subs } = await MemberSubscription.findAndCountAll({
+    let { count, rows: subs } = await MemberSubscription.findAndCountAll({
       where: subWhere,
       include: [{ model: MembershipPlan, as: 'plan', attributes: ['id', 'name'] }],
       order: [['updatedAt', 'DESC']],
@@ -1228,6 +1229,8 @@ const getBranchMembers = async (req, res, next) => {
       offset: parseInt(offset),
       distinct: true
     });
+    subs = require('../services/member-gender-scope.service').filterSubscriptions(subs, genderScope);
+    count = subs.length;
 
     const userIds = [...new Set(subs.map(s => s.userId))];
     const users = userIds.length
@@ -1264,7 +1267,7 @@ const getBranchMembers = async (req, res, next) => {
     memberUsers.forEach((u) => { u.canViewGender = canViewGender; u.canEditGender = canEditGender; });
     return sendSuccess(res, {
       users: memberUsers,
-      callerCapabilities: { canViewGender, canEditGender },
+      callerCapabilities: { canViewGender, canEditGender, genderScope },
       pagination: buildPagination(count, page, limit)
     });
   } catch (err) {

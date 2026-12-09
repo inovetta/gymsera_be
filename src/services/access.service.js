@@ -46,12 +46,13 @@ class Grants {
    * @param {string[]} opts.roleKeys    every role held in scope
    * @param {Record<string, {scope: string, constraints: object|null}>} opts.map
    */
-  constructor({ isOwner = false, level = 0, roleKeys = [], map = {}, assignmentIds = [] }) {
+  constructor({ isOwner = false, level = 0, roleKeys = [], map = {}, assignmentIds = [], genderScope = 'BOTH' }) {
     this.isOwner = isOwner;
     this.level = level;
     this.roleKeys = roleKeys;
     this.assignmentIds = assignmentIds;
     this.map = map;
+    this.genderScope = genderScope;
   }
 
   /** Does the holder have this permission at all? */
@@ -100,6 +101,7 @@ class Grants {
       roleKeys: this.roleKeys,
       assignmentIds: this.assignmentIds,
       map: this.map,
+      genderScope: this.genderScope,
     };
   }
 
@@ -110,10 +112,27 @@ class Grants {
 
 /** Grants for a tenant owner: everything, unconditionally. */
 const ownerGrants = () =>
-  new Grants({ isOwner: true, level: ROLE_META.OWNER.level, roleKeys: ['OWNER'], map: {} });
+  new Grants({ isOwner: true, level: ROLE_META.OWNER.level, roleKeys: ['OWNER'], map: {}, genderScope: 'BOTH' });
 
 /** Grants for someone with no assignment: nothing. Deny by default. */
 const emptyGrants = () => new Grants({});
+
+/**
+ * Union the per-branch assignment scopes. NULL-gender members are always visible;
+ * this value only controls MALE/FEMALE rows. Owners and Org Admins are immune to
+ * restrictions by product rule, so their effective scope is always BOTH.
+ */
+const genderScopeFor = (assignments) => {
+  if (assignments.some((a) => ['OWNER', 'ORG_ADMIN'].includes(a.roleKey))) return 'BOTH';
+  const scopes = new Set();
+  for (const assignment of assignments) {
+    const links = assignment.branchLinks || [];
+    const link = links.find((item) => item.genderScope || item.gender_scope);
+    scopes.add(String(link?.genderScope || link?.gender_scope || 'BOTH').toUpperCase());
+  }
+  if (scopes.has('BOTH') || (scopes.has('MALE_ONLY') && scopes.has('FEMALE_ONLY')) || scopes.size === 0) return 'BOTH';
+  return scopes.has('MALE_ONLY') ? 'MALE_ONLY' : 'FEMALE_ONLY';
+};
 
 // ── Entitlements ─────────────────────────────────────────────────────────────
 
@@ -303,6 +322,7 @@ const resolve = async (tenantDb, organizationId, userId, branchId = null, opts =
     roleKeys: [...new Set(roleKeys)],
     assignmentIds: assignments.map((a) => a.id),
     map,
+    genderScope: genderScopeFor(assignments),
   });
 
   if (cacheKey) await safeRedisSetex(cacheKey, CACHE_TTL_SECONDS, JSON.stringify(grants.toJSON()));

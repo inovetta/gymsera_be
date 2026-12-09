@@ -538,6 +538,30 @@ const setOverrides = async (ctx, assignmentId, overrides = [], expectedVersion =
   return getAssignment(tenantDb, organizationId, assignmentId);
 };
 
+/** Set one assignment's member-gender scope for one branch. */
+const setGenderScope = async (ctx, assignmentId, branchId, genderScope) => {
+  const { tenantDb, organizationId, grants: actorGrants, userId: actorId } = ctx;
+  const { RoleAssignment, RoleAssignmentBranch } = tenantDb.models;
+  const normalized = String(genderScope || '').toUpperCase();
+  if (!['BOTH', 'MALE_ONLY', 'FEMALE_ONLY'].includes(normalized)) {
+    throw createError('genderScope must be BOTH, MALE_ONLY, or FEMALE_ONLY', 422, 'validation_error');
+  }
+  if (!branchId) throw createError('branchId is required', 422, 'validation_error');
+  const assignment = await RoleAssignment.findByPk(assignmentId);
+  if (!assignment) throw createError('Team member not found', 404);
+  accessService.assertNotSelf(actorId, assignment.userId);
+  accessService.assertCanManageAssignment(actorGrants, assignment);
+  const [link] = await RoleAssignmentBranch.findOrCreate({ where: { assignmentId, branchId }, defaults: { genderScope: 'BOTH' } });
+  const before = { genderScope: link.genderScope || 'BOTH', branchId };
+  await link.update({ genderScope: normalized });
+  await accessService.bumpUserPermissionVersion(assignment.userId);
+  await auditService.record(ctx, {
+    action: 'team.gender_scope.update', targetType: 'role_assignment', targetId: assignmentId,
+    before, after: { genderScope: normalized, branchId },
+  });
+  return { assignmentId, branchId, genderScope: normalized };
+};
+
 /**
  * Withdraw access.
  *
@@ -763,6 +787,7 @@ module.exports = {
   inviteMember,
   updateAssignment,
   setOverrides,
+  setGenderScope,
   revokeAssignment,
   revokeUserAccess,
   revokeBranchAssignments,

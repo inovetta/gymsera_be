@@ -1732,7 +1732,7 @@ const removeBranchImage = async (tenantDb, branchId, imageUrl) => {
 // with the plan status the app shows (`membershipStatus`, utils/membership-status.utils.js).
 // `status` stays the platform account status; `?status=` filters on it, `?membershipStatus=` on
 // the plan status.
-const listMembers = async (tenantDb, organizationId, { q, status, membershipStatus, gymGender, branchId, branchIds, genderBranchIds, genderManageBranchIds, page, limit, offset }) => {
+const listMembers = async (tenantDb, organizationId, { q, status, membershipStatus, gymGender, branchId, branchIds, genderBranchIds, genderManageBranchIds, genderScope = 'BOTH', page, limit, offset }) => {
   const { MemberSubscription, Branch, MembershipPlan } = tenantDb.models;
   const { MembershipDisplayStatus, membershipDisplayStatus, isBetterMembership } = require('../utils/membership-status.utils');
   const { computeBusinessDate } = require('./ledger.service');
@@ -1771,11 +1771,12 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     subWhere.branchId = { [Op.in]: activeBranchIds };
   }
 
-  const subscriptions = await MemberSubscription.findAll({
+  let subscriptions = await MemberSubscription.findAll({
     where: subWhere,
     attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'gymGender'],
     raw: true,
   });
+  subscriptions = require('./member-gender-scope.service').filterSubscriptions(subscriptions, genderScope);
 
   // One subscription speaks for each member: the best current one at a permitted branch.
   const branchById = new Map(activeBranches.map((b) => [b.id, b]));

@@ -1,0 +1,35 @@
+const { createError } = require('../utils/response.utils');
+
+const SCOPES = Object.freeze(['BOTH', 'MALE_ONLY', 'FEMALE_ONLY']);
+
+const normalizeScope = (scope) => {
+  const value = String(scope || 'BOTH').toUpperCase();
+  return SCOPES.includes(value) ? value : 'BOTH';
+};
+
+const allows = (scope, gender) => {
+  const value = gender == null ? null : String(gender).toUpperCase();
+  const normalized = normalizeScope(scope);
+  return value == null || normalized === 'BOTH' || (normalized === 'MALE_ONLY' && value === 'MALE') || (normalized === 'FEMALE_ONLY' && value === 'FEMALE');
+};
+
+const assertInScope = async (tenantDb, { memberId, branchId, genderScope }) => {
+  if (!memberId || !branchId || normalizeScope(genderScope) === 'BOTH') return true;
+  const { MemberSubscription } = tenantDb.models;
+  const subscription = await MemberSubscription.findOne({
+    where: { userId: memberId, branchId },
+    attributes: ['gymGender'],
+    order: [['updatedAt', 'DESC']],
+    paranoid: false,
+  });
+  if (!subscription || !allows(genderScope, subscription.gymGender)) throw createError('Member not found', 404, 'not_found');
+  return true;
+};
+
+const filterSubscriptions = (rows, genderScope) => rows.filter((row) => allows(genderScope, row.gymGender));
+
+const callerCapabilities = (grants) => ({
+  genderScope: normalizeScope(grants?.genderScope),
+});
+
+module.exports = { SCOPES, normalizeScope, allows, assertInScope, filterSubscriptions, callerCapabilities };
