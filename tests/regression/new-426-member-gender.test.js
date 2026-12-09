@@ -90,6 +90,13 @@ describe('NEW-426 gym-managed member gender contract', () => {
     expect(approvalController).toMatch(/canEditGender: Boolean\(branchId && await hasBranchAccess/);
   });
 
+  test('every registered approval command is classified in the NEW-426 review table', () => {
+    const docs = fs.readFileSync(path.join(__dirname, '../../docs/changes/NEW-426.md'), 'utf8');
+    const registered = require('../../src/services/commands').registeredKeys();
+    const documented = [...docs.matchAll(/\| [AB] \| `([^`]+)` \|/g)].map((match) => match[1]);
+    expect([...documented].sort()).toEqual([...registered].sort());
+  });
+
   test('gender validation keeps the shared validation_error envelope', () => {
     const read = (file) => fs.readFileSync(path.join(__dirname, '../../src', file), 'utf8');
     const validate = read('middleware/validate.js');
