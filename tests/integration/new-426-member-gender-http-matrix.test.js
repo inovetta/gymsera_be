@@ -1,7 +1,7 @@
 const request = require('supertest');
 const { v4: uuid } = require('uuid');
 const {
-  setupTestDatabases, teardownTestDatabases, setupPersonas, factories, asPersona,
+  setupTestDatabases, teardownTestDatabases, setupPersonas, factories,
 } = require('../harness');
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { teamMember } = require('../harness/two-branch-team');
