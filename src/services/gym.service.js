@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { v4: uuidv4 } = require('uuid');
 const { GymListing, Tenant, User, UserGymMembership, sequelize } = require('../models/platform');
 const { Op } = require('sequelize');
 const { createError, buildPagination } = require('../utils/response.utils');
@@ -1804,7 +1805,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
   if (q) {
     where[Op.or] = [
       { fullName: { [Op.like]: likeContains(q) } },
-      { email: { [Op.like]: likeContains(q) } },
+      { [Op.and]: [{ contactless: false }, { email: { [Op.like]: likeContains(q) } }] },
       { phone: { [Op.like]: likeContains(q) } },
     ];
   }
@@ -1812,7 +1813,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
   const { count, rows } = await User.findAndCountAll({
     where,
     // NEW-404: isVerified too, the same column GET /users/:id reports (the list's Verified column).
-    attributes: ['id', 'fullName', 'email', 'phone', 'status', 'isVerified', 'profileImageUrl', 'createdAt'],
+    attributes: ['id', 'fullName', 'email', 'phone', 'status', 'isVerified', 'profileImageUrl', 'createdAt', 'contactless'],
     order: [['createdAt', 'DESC']],
     limit,
     offset,
@@ -1828,6 +1829,8 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     const s = shown.get(u.id);
     return {
       ...u.toJSON(),
+      email: u.contactless ? null : u.email,
+      noContact: !!u.contactless,
       membershipStatus: s.displayStatus,
       subscriptionStatus: s.status,
       planName: planName.get(s.membershipPlanId) || null, // NEW-187: never an invented plan
@@ -1845,7 +1848,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
 // ── Member search (by email) ──────────────────────────────────────────────────
 const searchMember = async (email) => {
   const user = await User.findOne({
-    where: { email: email.toLowerCase().trim() },
+    where: { email: email.toLowerCase().trim(), contactless: false },
     attributes: ['id', 'fullName', 'email', 'phone', 'status', 'profileImageUrl', 'isVerified'],
   });
   return { user: user || null };
@@ -1862,7 +1865,7 @@ const searchMember = async (email) => {
  *   the member. The subscription likewise stays PENDING until that verify,
  *   the same as any other collected-not-yet-verified payment in this app.
  */
-const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee = false, gymGender }, enroller = { role: 'GYM_HOST' }, collection = null) => {
+const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee = false, gymGender, noContact = false, dateOfBirth }, enroller = { role: 'GYM_HOST' }, collection = null) => {
   const { MemberSubscription, MembershipPlan, MemberProfile } = tenantDb.models;
   const normalizedGymGender = normalizeGymGender(gymGender);
   const requestedPaymentMethod = collection?.collectionMethod || paymentMethod;
@@ -1875,21 +1878,48 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     : null;
   const preCollected = !!(collection && collection.collectedBy);
 
-  // Find or create platform user
+  const contactless = Boolean(noContact || !email);
+  if (contactless && (!fullName || !String(fullName).trim())) throw createError('Full name is required for a no-contact member', 422, 'name_required');
+  const memberId = uuidv4();
+  const tenantShort = String(organizationId || 'tenant').replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'tenant';
+  const storedEmail = contactless ? `m-${tenantShort}-${memberId}@no-contact.gymsera.invalid` : String(email).trim().toLowerCase();
+
+  // Find or create platform user. Contactless accounts have an explicit flag;
+  // no behavior depends on recognizing the reserved address.
   const [user, userCreated] = await User.findOrCreate({
-    where: { email: email.toLowerCase().trim() },
+    where: { email: storedEmail },
     defaults: {
-      fullName: fullName || email.split('@')[0],
+      id: memberId,
+      fullName: fullName || storedEmail.split('@')[0],
       phone: phone || null,
       status: 'ACTIVE',
       isVerified: true,
       role: 'MEMBER',
+      contactless,
+      loginDisabled: contactless,
+      claimedAt: null,
     },
   });
 
   const branch = await tenantDb.models.Branch.findOne({ where: { id: branchId } });
   if (!branch) throw createError('Branch not found', 404);
   if (branch.status !== 'ACTIVE') throw createError(`Branch is not active (current status: ${branch.status})`, 404);
+
+  const normalizedName = String(fullName || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  let duplicateWarning = false;
+  if (normalizedName) {
+    const existingSubs = await MemberSubscription.findAll({ where: { branchId }, attributes: ['userId'], raw: true });
+    const existingIds = existingSubs.map((row) => row.userId).filter(Boolean);
+    if (existingIds.length) {
+      const sameNames = await User.findAll({ where: { id: { [Op.in]: existingIds } }, attributes: ['id', 'fullName'], raw: true });
+      const nameIds = sameNames.filter((row) => String(row.fullName || '').trim().replace(/\s+/g, ' ').toLowerCase() === normalizedName).map((row) => row.id);
+      if (nameIds.length && !dateOfBirth) duplicateWarning = true;
+      if (nameIds.length && dateOfBirth) {
+        const matchingDob = await MemberProfile.findAll({ where: { userId: { [Op.in]: nameIds }, dateOfBirth }, attributes: ['id'], raw: true });
+        duplicateWarning = matchingDob.length > 0;
+      }
+    }
+  }
 
   const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
   assertBranchNotBillingLocked(branch);
@@ -1966,7 +1996,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const activatesMembership = (enrollerRole === 'GYM_HOST' && !preCollected) || preCollected;
   const qrCode = activatesMembership ? `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}` : null;
 
-  await MemberProfile.findOrCreate({ where: { userId: user.id }, defaults: { userId: user.id } });
+  await MemberProfile.findOrCreate({ where: { userId: user.id }, defaults: { userId: user.id, dateOfBirth: dateOfBirth || null } });
 
   const { resolveCreatorRole } = require('../utils/audit.utils');
   const creatorRole = await resolveCreatorRole(tenantDb, enrollerId, enrollerRole, branchId);
@@ -2114,6 +2144,11 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     createdByRole: recordCreatedByRole,
   });
 
+  let devicePin = null;
+  if (contactless) {
+    devicePin = await require('./devices/device-identity.service').ensurePin(tenantDb, user.id);
+  }
+
   if (priced.joiningFeeWaived) {
     await require('./audit.service').record(
       { tenantDb, userId: enrollerId, roleKey: recordCreatedByRole, branchId },
@@ -2138,6 +2173,8 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     total: require('../utils/money.utils').toMajorUnitsNumber(priced.totalAmountMinor),
     isNewMember: priced.isNewMember,
     joiningFeeWaived: priced.joiningFeeWaived,
+    duplicateWarning,
+    ...(contactless ? { noContact: true, memberCode: `M-${String(devicePin).padStart(6, '0')}`, devicePin } : {}),
   };
 };
 

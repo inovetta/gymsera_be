@@ -1,4 +1,5 @@
 const bcrypt = require('bcrypt');
+const { v4: uuidv4 } = require('uuid');
 const { Op } = require('sequelize');
 const { likeContains } = require('../utils/sql-like');
 
@@ -67,8 +68,8 @@ const searchUsers = async ({ q, role, status, page, limit, offset }, tenantDb = 
   if (q) {
     where[Op.or] = [
       { fullName: { [Op.like]: likeContains(q) } },
-      { email: { [Op.like]: likeContains(q) } },
       { phone: { [Op.like]: likeContains(q) } },
+      { [Op.and]: [{ contactless: false }, { email: { [Op.like]: likeContains(q) } }] },
     ];
   }
 
@@ -77,14 +78,14 @@ const searchUsers = async ({ q, role, status, page, limit, offset }, tenantDb = 
 
   const { count, rows } = await User.findAndCountAll({
     where,
-    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'createdAt', 'lastLoginAt'],
+    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'createdAt', 'lastLoginAt', 'contactless'],
     order: [['createdAt', 'DESC']],
     limit,
     offset,
   });
 
   return {
-    users: rows,
+    users: rows.map((row) => ({ ...row.toJSON(), email: row.contactless ? null : row.email, noContact: !!row.contactless })),
     pagination: buildPagination(count, page, limit),
   };
 };
@@ -94,7 +95,7 @@ const searchUsers = async ({ q, role, status, page, limit, offset }, tenantDb = 
  */
 const getUserById = async (userId, tenantDb = null) => {
   const user = await User.findByPk(userId, {
-    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'googleId', 'appleId', 'passwordHash', 'createdAt', 'lastLoginAt'],
+    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'googleId', 'appleId', 'passwordHash', 'createdAt', 'lastLoginAt', 'contactless', 'loginDisabled', 'claimedAt'],
   });
   if (!user) throw createError('User not found', 404);
 
@@ -104,7 +105,8 @@ const getUserById = async (userId, tenantDb = null) => {
   return {
     id: user.id,
     fullName: user.fullName,
-    email: user.email,
+    email: user.contactless ? null : user.email,
+    noContact: !!user.contactless,
     phone: user.phone || null,
     role: user.role,
     status: user.status,
@@ -135,23 +137,32 @@ const getUserById = async (userId, tenantDb = null) => {
  * Optionally creates the tenant-side MemberProfile if tenantDb is provided.
  */
 const createMember = async (
-  { fullName, email, phone, password, gender, dateOfBirth },
+  { fullName, email, phone, password, gender, dateOfBirth, noContact = false },
   tenantDb = null
 ) => {
-  const existing = await User.findOne({ where: { email } });
+  const contactless = Boolean(noContact || !email);
+  if (contactless && !fullName) throw createError('Full name is required for a no-contact member', 422, 'name_required');
+  const memberId = uuidv4();
+  const tenantShort = String(tenantDb?.organizationId || 'tenant').replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'tenant';
+  const storedEmail = contactless ? `m-${tenantShort}-${memberId}@no-contact.gymsera.invalid` : email.toLowerCase().trim();
+  const existing = await User.findOne({ where: { email: storedEmail } });
   if (existing) throw createError('An account with this email already exists', 409);
 
   const rawPassword = password || generateOtpCode(10); // auto-generate if not provided
-  const passwordHash = await bcrypt.hash(rawPassword, BCRYPT_ROUNDS);
+  const passwordHash = contactless ? null : await bcrypt.hash(rawPassword, BCRYPT_ROUNDS);
 
   const user = await User.create({
     fullName,
-    email,
+    id: memberId,
+    email: storedEmail,
     phone: phone || null,
     passwordHash,
     role: UserRole.MEMBER,
     status: 'ACTIVE',
     isVerified: true, // staff-created accounts bypass OTP
+    contactless,
+    loginDisabled: contactless,
+    claimedAt: null,
   });
 
   // Create tenant profile if we have a tenant DB connection
@@ -162,16 +173,21 @@ const createMember = async (
     });
   }
 
+  let devicePin = null;
+  if (tenantDb && contactless) devicePin = await require('./devices/device-identity.service').ensurePin(tenantDb, user.id);
+
   return {
     id: user.id,
     fullName: user.fullName,
-    email: user.email,
+    email: contactless ? null : user.email,
+    noContact: contactless,
+    ...(contactless ? { memberCode: `M-${String(devicePin).padStart(6, '0')}`, devicePin } : {}),
     phone: user.phone || null,
     role: user.role,
     status: user.status,
     isVerified: user.isVerified,
     // Return temp password in non-production so staff can share it — omit in prod
-    ...(process.env.NODE_ENV !== 'production' && { tempPassword: rawPassword }),
+    ...(!contactless && process.env.NODE_ENV !== 'production' && { tempPassword: rawPassword }),
   };
 };
 

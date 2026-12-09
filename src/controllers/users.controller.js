@@ -2,7 +2,7 @@ const userService = require('../services/user.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const storageService = require('../services/storage.service');
 const { hasBranchAccess, canViewMemberPii } = require('../utils/branchAccess.utils');
-const { stripPrivateContactFields } = require('../utils/pii.utils');
+const { stripPrivateContactFields, redactContactless } = require('../utils/pii.utils');
 
 const mayViewPii = (req) => canViewMemberPii(req, req.query?.branchId || null);
 
@@ -66,7 +66,7 @@ const search = async (req, res, next) => {
       req.user?.role === 'PLATFORM_ADMIN' ? null : req.tenantDb
     );
     const data = { users: result.users };
-    return sendSuccess(res, await mayViewPii(req) ? data : stripPrivateContactFields(data), 'OK', 200, result.pagination);
+    return sendSuccess(res, redactContactless(await mayViewPii(req) ? data : stripPrivateContactFields(data)), 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
@@ -77,7 +77,7 @@ const getById = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
     const user = await userService.getUserById(req.params.id, req.tenantDb || null);
-    return sendSuccess(res, await mayViewPii(req) ? { user } : stripPrivateContactFields({ user }), 'User retrieved');
+    return sendSuccess(res, redactContactless(await mayViewPii(req) ? { user } : stripPrivateContactFields({ user })), 'User retrieved');
   } catch (err) {
     next(err);
   }
@@ -87,10 +87,24 @@ const getById = async (req, res, next) => {
 const create = async (req, res, next) => {
   try {
     const user = await userService.createMember(req.body, req.tenantDb || null);
-    return sendSuccess(res, { user }, 'Member account created', 201);
+    return sendSuccess(res, redactContactless({ user }), 'Member account created', 201);
   } catch (err) {
     next(err);
   }
+};
+
+const addContact = async (req, res, next) => {
+  try {
+    const result = await require('../services/contactless-member.service').issue({
+      tenantDb: req.tenantDb,
+      organizationId: req.tenantDb.organizationId || req.user.organizationId,
+      memberUserId: req.params.id,
+      email: req.body.email,
+      delivery: req.body.delivery,
+      actorId: req.user.id || req.user.sub,
+    });
+    return sendSuccess(res, result, 'Contact claim issued');
+  } catch (err) { next(err); }
 };
 
 // ── PUT /users/:id ─────────────────────────────────────────────────────────────
@@ -223,6 +237,7 @@ module.exports = {
   search,
   getById,
   create,
+  addContact,
   update,
   setStatus,
   adminResetPassword,

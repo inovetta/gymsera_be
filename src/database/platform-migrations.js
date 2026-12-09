@@ -1650,6 +1650,43 @@ const PLATFORM_MIGRATIONS = [
       return null;
     },
   },
+  {
+    version: 39,
+    name: 'p039_contactless_member_flags',
+    description: 'NEW-424: explicit contactless and login-disabled account flags.',
+    up: async (sequelize, context = {}) => {
+      if (context?.dryRun === true) return;
+      const r = require('./rename-helpers');
+      if (!(await r.tableExists(sequelize, 'users'))) return;
+      for (const [column, definition] of [
+        ['contactless', 'TINYINT(1) NOT NULL DEFAULT 0'],
+        ['login_disabled', 'TINYINT(1) NOT NULL DEFAULT 0'],
+        ['claimed_at', 'DATETIME NULL'],
+      ]) {
+        if (!(await r.columnInfo(sequelize, 'users', column))) {
+          await sequelize.query(`ALTER TABLE \`users\` ADD COLUMN \`${column}\` ${definition}, ALGORITHM=INPLACE, LOCK=NONE`);
+        }
+      }
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS \`member_contact_claims\` (
+        id CHAR(36) NOT NULL PRIMARY KEY,
+        member_user_id CHAR(36) NOT NULL,
+        organization_id CHAR(36) NOT NULL,
+        target_user_id CHAR(36) NULL,
+        email VARCHAR(150) NOT NULL,
+        code_hash VARCHAR(128) NOT NULL,
+        delivery ENUM('EMAIL','PRINTED','ACCOUNT_CONFIRMATION') NOT NULL,
+        attempts INT NOT NULL DEFAULT 0,
+        max_attempts INT NOT NULL DEFAULT 5,
+        expires_at DATETIME NOT NULL,
+        used_at DATETIME NULL,
+        created_by CHAR(36) NULL,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL,
+        INDEX member_contact_claims_member (member_user_id, organization_id, used_at),
+        INDEX member_contact_claims_email (email, created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    },
+  },
 ];
 
 const PLATFORM_TARGET_VERSION = PLATFORM_MIGRATIONS[PLATFORM_MIGRATIONS.length - 1].version;

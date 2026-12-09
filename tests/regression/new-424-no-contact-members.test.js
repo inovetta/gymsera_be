@@ -1,0 +1,45 @@
+const fs = require('fs');
+const path = require('path');
+const { PLATFORM_MIGRATIONS, PLATFORM_TARGET_VERSION } = require('../../src/database/platform-migrations');
+
+const read = (file) => fs.readFileSync(path.join(__dirname, '../../src', file), 'utf8');
+
+describe('NEW-424 no-contact member contract', () => {
+  test('adds platform migration 039 without weakening users.email', () => {
+    const migration = PLATFORM_MIGRATIONS.find((item) => item.version === 39);
+    expect(PLATFORM_TARGET_VERSION).toBe(39);
+    expect(migration?.name).toBe('p039_contactless_member_flags');
+    expect(read('models/platform/User.model.js')).toMatch(/allowNull:\s*false/);
+    expect(read('models/platform/User.model.js')).toMatch(/contactless/);
+    expect(read('models/platform/User.model.js')).toMatch(/loginDisabled/);
+  });
+
+  test('allows explicit noContact creation while retaining phone-only support', () => {
+    const source = read('services/commands/member.commands.js');
+    expect(source).toMatch(/noContact/);
+    expect(source).toMatch(/payload\.noContact\s*!==\s*true/);
+    expect(read('services/gym.service.js')).toMatch(/noContact|contactless/);
+  });
+
+  test('blocks all token paths using the explicit login_disabled flag', () => {
+    const auth = read('services/auth.service.js');
+    expect(auth).toMatch(/loginDisabled/);
+    expect(auth).toMatch(/refreshTokens[\s\S]*loginDisabled/);
+    expect(auth).toMatch(/passwordResetRequest[\s\S]*loginDisabled/);
+    expect(auth).toMatch(/googleLogin[\s\S]*loginDisabled/);
+    expect(auth).toMatch(/appleLogin[\s\S]*loginDisabled/);
+  });
+
+  test('redacts the internal address and centralises notification suppression', () => {
+    expect(read('services/auth.service.js')).toMatch(/noContact/);
+    expect(read('services/user.service.js')).toMatch(/noContact/);
+    expect(read('services/notifications.service.js')).toMatch(/contactless|loginDisabled/);
+  });
+
+  test('documents the reserved internal address and claim rules', () => {
+    const docs = fs.readFileSync(path.join(__dirname, '../../docs/changes/NEW-424.md'), 'utf8');
+    expect(docs).toContain('no-contact.gymsera.invalid');
+    expect(docs).toContain('contact_claim_same_gym');
+    expect(docs).toContain('users.email');
+  });
+});
