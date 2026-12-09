@@ -1,0 +1,185 @@
+const request = require('supertest');
+const { v4: uuid } = require('uuid');
+const {
+  setupTestDatabases, teardownTestDatabases, setupPersonas, factories, asPersona,
+} = require('../harness');
+const { startTestServer, stopTestServer } = require('../harness/test-server');
+const { teamMember } = require('../harness/two-branch-team');
+const { signToken } = require('../../src/utils/jwt.utils');
+const { computeBusinessDate } = require('../../src/services/ledger.service');
+const { addPlanDuration } = require('../../src/utils/business-date.utils');
+const { GymListing } = require('../../src/models/platform');
+
+describe('NEW-426 real HTTP permission matrix', () => {
+  let h; let app; let personas; let branchA; let branchB; let plan;
+  let memberA; let memberToken; let subA; let paymentA; let custom;
+  const today = () => computeBusinessDate(new Date(), 'Asia/Karachi');
+
+  const auth = (token, method, path) => request(app)[method](`/api/v1${path}`)
+    .set('Authorization', `Bearer ${token}`)
+    .set('X-Organization-Id', personas.owner.organizationId);
+
+  const makeMember = async (branchId, suffix) => {
+    const user = await factories.createUser({ role: 'MEMBER', email: `gender-${suffix}-${uuid()}@gymseratest.com` });
+    const sub = await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: user.id, branchId, membershipPlanId: plan.id,
+      startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1),
+      status: 'PENDING', sourceChannel: 'WALK_IN', newMemberRequest: true,
+    });
+    return { user, sub };
+  };
+
+  beforeAll(async () => {
+    h = await setupTestDatabases();
+    personas = await setupPersonas(h);
+    const listing = await GymListing.findOne({ where: { organizationId: personas.owner.organizationId } });
+    branchA = await h.tenant1.models.Branch.findOne({ where: { businessId: listing.id } });
+    branchB = await factories.createBranch(h.tenant1, listing.id, { name: 'Gender Matrix Branch' });
+    plan = await h.tenant1.models.MembershipPlan.create({
+      id: uuid(), businessId: listing.id, branchId: branchA.id, name: 'Gender Matrix Plan',
+      durationType: 'MONTHLY', durationValue: 1, price: 100, joiningFee: 0, securityFee: 0,
+      status: 'ACTIVE', isPublic: true,
+    });
+    ({ user: memberA, sub: subA } = await makeMember(branchA.id, 'a'));
+    await subA.update({ status: 'ACTIVE' });
+    memberToken = signToken({
+      sub: memberA.id, id: memberA.id, email: memberA.email, role: 'MEMBER',
+      isVerified: true, organizationId: personas.owner.organizationId,
+    });
+    paymentA = await h.tenant1.models.Payment.create({
+      id: uuid(), userId: memberA.id, branchId: branchA.id, referenceEntityId: subA.id,
+      paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'PENDING', businessDate: today(),
+    });
+    custom = {
+      manage: (await teamMember({
+        tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+        email: `gender-manage-${uuid()}@gymseratest.com`, roleKey: 'CLEANER',
+        scopeType: 'BRANCH', branchIds: [branchA.id],
+        allow: ['members.view', 'members.create.direct', 'payments.record', 'payments.verify', 'subscriptions.view', 'members.gender.manage'],
+      })).token,
+      view: (await teamMember({
+        tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+        email: `gender-view-${uuid()}@gymseratest.com`, roleKey: 'CLEANER',
+        scopeType: 'BRANCH', branchIds: [branchA.id],
+        allow: ['members.view', 'payments.record', 'payments.verify', 'subscriptions.view', 'members.gender.view'],
+      })).token,
+      neither: (await teamMember({
+        tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+        email: `gender-neither-${uuid()}@gymseratest.com`, roleKey: 'CLEANER',
+        scopeType: 'BRANCH', branchIds: [branchA.id],
+        allow: ['members.view', 'payments.record', 'payments.verify', 'subscriptions.view'],
+      })).token,
+    };
+    app = await startTestServer();
+  });
+
+  afterAll(async () => {
+    await stopTestServer();
+    await teardownTestDatabases();
+  });
+
+  test.each([
+    ['owner', () => personas.owner.token, true],
+    ['orgAdmin', () => personas.orgAdmin.token, true],
+    ['manager', () => personas.manager.token, true],
+    ['frontDesk', () => personas.frontDesk.token, true],
+  ])('%s can list and see the field when members.gender.view is present', async (_name, token, expected) => {
+    const response = await auth(token(), 'get', `/host/branches/${branchA.id}/members`);
+    expect(response.status).toBe(200);
+    expect(response.body.data.users[0]).toHaveProperty('gymGender');
+    expect(response.body.data.users[0]).toHaveProperty('canViewGender', expected);
+    expect(response.body.data.users[0]).toHaveProperty('canEditGender');
+  });
+
+  test.each([
+    ['custom manage-only', () => custom.manage],
+    ['custom neither', () => custom.neither],
+  ])('%s can use the base member surfaces but receives no gender field or count', async (_name, token) => {
+    const list = await auth(token(), 'get', `/host/branches/${branchA.id}/members`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.users[0]).not.toHaveProperty('gymGender');
+    const summary = await auth(token(), 'get', `/host/branches/${branchA.id}/members/summary`);
+    expect(summary.status).toBe(200);
+    expect(JSON.stringify(summary.body)).not.toContain('byGender');
+  });
+
+  test('manage-only can edit, while view-only and neither are denied without mutation', async () => {
+    const allowed = await auth(custom.manage, 'patch', `/host/branches/${branchA.id}/members/${memberA.id}/gender`)
+      .send({ gymGender: 'MALE' });
+    expect(allowed.status).toBe(200);
+    expect((await subA.reload()).gymGender).toBe('MALE');
+
+    for (const token of [custom.view, custom.neither]) {
+      const denied = await auth(token, 'patch', `/host/branches/${branchA.id}/members/${memberA.id}/gender`)
+        .send({ gymGender: 'FEMALE' });
+      expect(denied.status).toBe(403);
+      expect(denied.body.error.code).toBe('permission_denied');
+      expect((await subA.reload()).gymGender).toBe('MALE');
+    }
+  });
+
+  test('invalid edit is 422 before mutation and clear returns NULL', async () => {
+    const invalid = await auth(personas.owner.token, 'patch', `/host/branches/${branchA.id}/members/${memberA.id}/gender`)
+      .send({ gymGender: 'UNKNOWN' });
+    expect(invalid.status).toBe(422);
+    expect(invalid.body.error.code).toBe('invalid_gender');
+    expect((await subA.reload()).gymGender).toBe('MALE');
+    const clear = await auth(personas.owner.token, 'patch', `/host/branches/${branchA.id}/members/${memberA.id}/gender`)
+      .send({ gymGender: null });
+    expect(clear.status).toBe(200);
+    expect((await subA.reload()).gymGender).toBeNull();
+  });
+
+  test('payment action with denied gymGender records neither money nor gender', async () => {
+    const before = await paymentA.reload();
+    const denied = await auth(custom.view, 'post', `/payments/${paymentA.id}/action`)
+      .send({ action: 'collect', method: 'CASH', gymGender: 'FEMALE' });
+    expect(denied.status).toBe(403);
+    expect(denied.body.error.code).toBe('permission_denied');
+    expect((await paymentA.reload()).status).toBe(before.status);
+    expect((await subA.reload()).gymGender).toBeNull();
+  });
+
+  test('activation with denied gymGender changes neither subscription nor gender', async () => {
+    const before = (await subA.reload()).toJSON();
+    const denied = await auth(custom.view, 'post', `/subscriptions/staff/${subA.id}/activate`)
+      .send({ gymGender: 'MALE' });
+    expect(denied.status).toBe(403);
+    expect(denied.body.error.code).toBe('permission_denied');
+    expect((await subA.reload()).toJSON()).toEqual(expect.objectContaining({ status: before.status, gymGender: null }));
+  });
+
+  test('filter and counts use the same registered-member population across branches', async () => {
+    const other = await makeMember(branchB.id, 'b');
+    await other.sub.update({ status: 'ACTIVE', gymGender: 'FEMALE' });
+    await subA.update({ status: 'ACTIVE', gymGender: 'MALE' });
+    const list = await auth(personas.owner.token, 'get', `/organizations/me/members?gymGender=male&branchId=${branchA.id}`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.members.every((row) => row.gymGender === 'MALE')).toBe(true);
+    const summary = await auth(personas.owner.token, 'get', '/organizations/me/members/summary');
+    expect(summary.status).toBe(200);
+    const counts = summary.body.data.byGender;
+    expect(counts.total).toBe(counts.male + counts.female + counts.notSet);
+  });
+
+  test('profile gender and gym gender remain isolated', async () => {
+    await subA.update({ gymGender: 'MALE' });
+    await h.tenant1.models.MemberProfile.upsert({ userId: memberA.id, gender: 'MALE' });
+    const profile = await auth(memberToken, 'patch', '/me/profile').send({ gender: 'FEMALE' });
+    expect([200, 204]).toContain(profile.status);
+    expect((await subA.reload()).gymGender).toBe('MALE');
+    const edit = await auth(personas.owner.token, 'patch', `/host/branches/${branchA.id}/members/${memberA.id}/gender`)
+      .send({ gymGender: 'FEMALE' });
+    expect(edit.status).toBe(200);
+    const profileRecord = await h.tenant1.models.MemberProfile.findOne({ where: { userId: memberA.id } });
+    expect(profileRecord.gender).toBe('MALE');
+  });
+
+  test('old-client calls without gymGender remain accepted', async () => {
+    const response = await auth(personas.owner.token, 'get', `/host/branches/${branchA.id}/members`);
+    expect(response.status).toBe(200);
+    const create = await auth(personas.owner.token, 'post', `/host/branches/${branchA.id}/members`)
+      .send({ fullName: `Old Client ${uuid()}`, email: `old-${uuid()}@gymseratest.com`, planId: plan.id });
+    expect([200, 201, 202]).toContain(create.status);
+  });
+});

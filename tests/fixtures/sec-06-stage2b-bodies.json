@@ -43,6 +43,7 @@
    "method": "POST",
    "path": "/api/v1/approvals/:p/approve",
    "allowed": [
+    "gymGender",
     "reason"
    ],
    "clientKeys": [
@@ -468,6 +469,7 @@
    "path": "/api/v1/payments/:p/action",
    "allowed": [
     "action",
+    "gymGender",
     "method",
     "notes",
     "reason",

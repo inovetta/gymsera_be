@@ -2182,7 +2182,11 @@ const updateMemberGymGender = async (tenantDb, memberUserId, branchId, gymGender
   const normalized = normalizeGymGender(gymGender);
   const { MemberSubscription } = tenantDb.models;
   const subscription = await MemberSubscription.findOne({
-    where: { userId: memberUserId, branchId, status: { [Op.notIn]: [SubscriptionStatus.CANCELLED, SubscriptionStatus.REJECTED, SubscriptionStatus.FAILED] } },
+    where: {
+      userId: memberUserId,
+      branchId,
+      status: { [Op.notIn]: [SubscriptionStatus.CANCELLED, SubscriptionStatus.REJECTED, SubscriptionStatus.FAILED].filter(Boolean) },
+    },
     order: [['updatedAt', 'DESC']],
   });
   if (!subscription) throw createError('Member not found at this branch', 404);
