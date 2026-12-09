@@ -12,7 +12,7 @@ const { GymListing, User, UserGymMembership } = require('../../src/models/platfo
 
 describe('NEW-426 real HTTP permission matrix', () => {
   let h; let app; let personas; let branchA; let branchB; let plan;
-  let memberA; let memberToken; let subA; let paymentA; let custom; let approvalViewToken;
+  let memberA; let memberToken; let subA; let paymentA; let custom; let approvalViewToken; let branchAdminToken;
   const today = () => computeBusinessDate(new Date(), 'Asia/Karachi');
 
   const auth = (token, method, path) => request(app)[method](`/api/v1${path}`)
@@ -84,6 +84,11 @@ describe('NEW-426 real HTTP permission matrix', () => {
       { assignmentId: approvalView.assignment.id, permissionKey: 'members.gender.manage', effect: 'DENY', createdBy: approvalView.user.id },
     ]);
     approvalViewToken = approvalView.token;
+    branchAdminToken = (await teamMember({
+      tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+      email: `gender-branch-admin-${uuid()}@gymseratest.com`, roleKey: 'BR_ADMIN',
+      scopeType: 'BRANCH', branchIds: [branchA.id], allow: [],
+    })).token;
     app = await startTestServer();
   });
 
@@ -440,5 +445,34 @@ describe('NEW-426 real HTTP permission matrix', () => {
     const create = await auth(personas.owner.token, 'post', `/host/branches/${branchA.id}/members`)
       .send({ fullName: `Old Client ${uuid()}`, email: `old-${uuid()}@gymseratest.com`, planId: plan.id });
     expect([200, 201, 202]).toContain(create.status);
+  });
+
+  test('Branch Admin gender access is allowed only on the assigned branch', async () => {
+    const ownList = await auth(branchAdminToken, 'get', `/host/branches/${branchA.id}/members?gymGender=unset`);
+    expect(ownList.status).toBe(200);
+    expect(ownList.body.data.users).toEqual(expect.any(Array));
+    expect(ownList.body.data.users[0]).toEqual(expect.objectContaining({ canViewGender: true, canEditGender: true }));
+
+    const ownSummary = await auth(branchAdminToken, 'get', `/host/branches/${branchA.id}/members/summary`);
+    expect(ownSummary.status).toBe(200);
+    expect(ownSummary.body.data.byGender).toBeDefined();
+    const ownLookup = await auth(branchAdminToken, 'get', `/host/branches/${branchA.id}/members/lookup?email=${encodeURIComponent(memberA.email)}`);
+    expect(ownLookup.status).toBe(200);
+    expect(ownLookup.body.data.user).toHaveProperty('gymGender');
+    const ownEdit = await auth(branchAdminToken, 'patch', `/host/branches/${branchA.id}/members/${memberA.id}/gender`).send({ gymGender: 'FEMALE' });
+    expect(ownEdit.status).toBe(200);
+
+    for (const [method, path] of [
+      ['get', `/host/branches/${branchB.id}/members`],
+      ['get', `/host/branches/${branchB.id}/members/summary`],
+      ['get', `/host/branches/${branchB.id}/members/lookup?email=${encodeURIComponent(memberA.email)}`],
+      ['patch', `/host/branches/${branchB.id}/members/${memberA.id}/gender`],
+    ]) {
+      const response = method === 'patch'
+        ? await auth(branchAdminToken, method, path).send({ gymGender: 'MALE' })
+        : await auth(branchAdminToken, method, path);
+      expect([403, 404]).toContain(response.status);
+    }
+    expect((await subA.reload()).gymGender).toBe('FEMALE');
   });
 });
