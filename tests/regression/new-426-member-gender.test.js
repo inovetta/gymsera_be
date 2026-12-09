@@ -83,8 +83,8 @@ describe('NEW-426 gym-managed member gender contract', () => {
     const meService = fs.readFileSync(path.join(__dirname, '../../src/services/me.service.js'), 'utf8');
     expect(subscriptionService).toMatch(/if \(permissionsFor\(s\.branchId\)\?\.genderView !== true\) delete shaped\.gymGender/);
     expect(subscriptionService).toMatch(/if \(permissions\.genderView !== true\) delete staffDetail\.subscription\.gymGender/);
-    expect(userService).toMatch(/subscriptions\.forEach\(\(subscription\) => delete subscription\.gymGender\)/);
-    expect(meService).toMatch(/subscriptions\.forEach\(\(subscription\) => delete subscription\.gymGender\)/);
+    expect(userService).toMatch(/subscriptions\.forEach\(\(subscription\) => subscription\.setDataValue\('gymGender', undefined\)\)/);
+    expect(meService).toMatch(/subscriptions\.forEach\(\(subscription\) => subscription\.setDataValue\('gymGender', undefined\)/);
     expect(approvalController).toMatch(/canViewGender: Boolean\(branchId && await hasBranchAccess/);
     expect(approvalController).toMatch(/canEditGender: Boolean\(branchId && await hasBranchAccess/);
   });

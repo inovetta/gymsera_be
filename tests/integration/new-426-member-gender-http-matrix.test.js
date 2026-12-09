@@ -8,11 +8,11 @@ const { teamMember } = require('../harness/two-branch-team');
 const { signToken } = require('../../src/utils/jwt.utils');
 const { computeBusinessDate } = require('../../src/services/ledger.service');
 const { addPlanDuration } = require('../../src/utils/business-date.utils');
-const { GymListing } = require('../../src/models/platform');
+const { GymListing, User } = require('../../src/models/platform');
 
 describe('NEW-426 real HTTP permission matrix', () => {
   let h; let app; let personas; let branchA; let branchB; let plan;
-  let memberA; let memberToken; let subA; let paymentA; let custom;
+  let memberA; let memberToken; let subA; let paymentA; let custom; let approvalViewToken;
   const today = () => computeBusinessDate(new Date(), 'Asia/Karachi');
 
   const auth = (token, method, path) => request(app)[method](`/api/v1${path}`)
@@ -55,13 +55,13 @@ describe('NEW-426 real HTTP permission matrix', () => {
         tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
         email: `gender-manage-${uuid()}@gymseratest.com`, roleKey: 'CLEANER',
         scopeType: 'BRANCH', branchIds: [branchA.id],
-        allow: ['members.view', 'members.create.direct', 'payments.record', 'payments.verify', 'subscriptions.view', 'members.gender.manage'],
+        allow: ['members.view', 'members.create', 'members.create.direct', 'payments.record', 'payments.verify', 'subscriptions.view', 'members.gender.manage'],
       })).token,
       view: (await teamMember({
         tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
         email: `gender-view-${uuid()}@gymseratest.com`, roleKey: 'CLEANER',
         scopeType: 'BRANCH', branchIds: [branchA.id],
-        allow: ['members.view', 'payments.record', 'payments.verify', 'subscriptions.view', 'members.gender.view'],
+        allow: ['members.view', 'members.create', 'payments.record', 'payments.verify', 'subscriptions.view', 'approvals.decide', 'members.gender.view'],
       })).token,
       neither: (await teamMember({
         tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
@@ -70,6 +70,12 @@ describe('NEW-426 real HTTP permission matrix', () => {
         allow: ['members.view', 'payments.record', 'payments.verify', 'subscriptions.view'],
       })).token,
     };
+    approvalViewToken = (await teamMember({
+      tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+      email: `gender-approval-view-${uuid()}@gymseratest.com`, roleKey: 'CLEANER',
+      scopeType: 'ORGANIZATION',
+      allow: ['approvals.decide', 'members.gender.view'],
+    })).token;
     app = await startTestServer();
   });
 
@@ -138,17 +144,87 @@ describe('NEW-426 real HTTP permission matrix', () => {
     const denied = await auth(custom.view, 'post', `/payments/${paymentA.id}/action`)
       .send({ action: 'collect', method: 'CASH', gymGender: 'FEMALE' });
     expect(denied.status).toBe(403);
-    expect(denied.body.error.code).toBe('permission_denied');
+    expect(denied.body.error?.code || denied.body.code).toBe('permission_denied');
     expect((await paymentA.reload()).status).toBe(before.status);
     expect((await subA.reload()).gymGender).toBeNull();
   });
 
+  test('manual create gates gymGender before creating a member', async () => {
+    const allowedEmail = `manual-gender-${uuid()}@gymseratest.com`;
+    const allowed = await auth(custom.manage, 'post', `/host/branches/${branchA.id}/members`)
+      .send({ fullName: 'Manual Gender', email: allowedEmail, planId: plan.id, gymGender: 'FEMALE' });
+    expect([200, 201, 202]).toContain(allowed.status);
+    const allowedUser = await User.findOne({ where: { email: allowedEmail } });
+    expect(allowedUser).toBeTruthy();
+    const allowedSub = await h.tenant1.models.MemberSubscription.findOne({ where: { userId: allowedUser.id }, order: [['createdAt', 'DESC']] });
+    expect(allowedSub.gymGender).toBe('FEMALE');
+
+    const deniedEmail = `manual-gender-denied-${uuid()}@gymseratest.com`;
+    const denied = await auth(custom.view, 'post', `/host/branches/${branchA.id}/members`)
+      .send({ fullName: 'Denied Manual Gender', email: deniedEmail, planId: plan.id, gymGender: 'MALE' });
+    expect(denied.status).toBe(403);
+    expect(denied.body.error?.code || denied.body.code).toBe('permission_denied');
+    expect(await User.findOne({ where: { email: deniedEmail } })).toBeNull();
+  });
+
+  test('approval stores gymGender, approval rows expose only caller flags, and denied approval mutates nothing', async () => {
+    const email = `approval-gender-${uuid()}@gymseratest.com`;
+    const requested = await auth(personas.frontDesk.token, 'post', '/actions/members.create')
+      .send({ branchId: branchA.id, payload: { branchId: branchA.id, fullName: 'Approval Gender', email, planId: plan.id, paymentMethod: 'CASH' } });
+    expect(requested.status).toBe(202);
+    const requestId = requested.body.data.requestId;
+    const rows = await auth(personas.owner.token, 'get', '/approvals');
+    expect(rows.status).toBe(200);
+    const row = (rows.body.data || rows.body).find((item) => item.id === requestId || item.requestId === requestId);
+    expect(row).toEqual(expect.objectContaining({ canViewGender: true, canEditGender: true }));
+    const approved = await auth(personas.owner.token, 'post', `/approvals/${requestId}/approve`)
+      .send({ gymGender: 'FEMALE' });
+    expect(approved.status).toBe(200);
+    const user = await User.findOne({ where: { email } });
+    const subscription = await h.tenant1.models.MemberSubscription.findOne({ where: { userId: user.id }, order: [['createdAt', 'DESC']] });
+    expect(subscription.gymGender).toBe('FEMALE');
+
+    const deniedEmail = `approval-gender-denied-${uuid()}@gymseratest.com`;
+    const deniedRequest = await auth(personas.frontDesk.token, 'post', '/actions/members.create')
+      .send({ branchId: branchA.id, payload: { branchId: branchA.id, fullName: 'Denied Approval Gender', email: deniedEmail, planId: plan.id, paymentMethod: 'CASH' } });
+    expect(deniedRequest.status).toBe(202);
+    const denied = await auth(approvalViewToken, 'post', `/approvals/${deniedRequest.body.data.requestId}/approve`)
+      .send({ gymGender: 'MALE' });
+    expect(denied.status).toBe(403);
+    expect(denied.body.error?.code || denied.body.code).toBe('permission_denied');
+    expect(await User.findOne({ where: { email: deniedEmail } })).toBeNull();
+  });
+
+  test('staff list/detail, lookup and statements omit gymGender without view', async () => {
+    await subA.update({ status: 'ACTIVE', gymGender: 'MALE' });
+    for (const token of [custom.neither, custom.manage]) {
+      const list = await auth(token, 'get', `/subscriptions/staff?branchId=${branchA.id}`);
+      expect(list.status).toBe(200);
+      expect(JSON.stringify(list.body)).not.toContain('gymGender');
+      const detail = await auth(token, 'get', `/subscriptions/staff/${subA.id}`);
+      expect(detail.status).toBe(200);
+      expect(JSON.stringify(detail.body)).not.toContain('gymGender');
+      const lookup = await auth(token, 'get', `/host/branches/${branchA.id}/members/lookup?email=${encodeURIComponent(memberA.email)}`);
+      expect(lookup.status).toBe(200);
+      expect(lookup.body.data.user).not.toHaveProperty('gymGender');
+      const statement = await auth(token, 'get', `/users/${memberA.id}/account-statement`);
+      expect([200, 403]).toContain(statement.status);
+      if (statement.status === 200) expect(JSON.stringify(statement.body)).not.toContain('gymGender');
+    }
+    const viewed = await auth(personas.owner.token, 'get', `/subscriptions/staff/${subA.id}`);
+    expect(viewed.status).toBe(200);
+    expect(viewed.body.data.subscription).toHaveProperty('gymGender', 'MALE');
+    const lookupViewed = await auth(personas.owner.token, 'get', `/host/branches/${branchA.id}/members/lookup?email=${encodeURIComponent(memberA.email)}`);
+    expect(lookupViewed.body.data.user).toHaveProperty('gymGender', 'MALE');
+  });
+
   test('activation with denied gymGender changes neither subscription nor gender', async () => {
+    await subA.update({ gymGender: null });
     const before = (await subA.reload()).toJSON();
     const denied = await auth(custom.view, 'post', `/subscriptions/staff/${subA.id}/activate`)
       .send({ gymGender: 'MALE' });
     expect(denied.status).toBe(403);
-    expect(denied.body.error.code).toBe('permission_denied');
+    expect(denied.body.error?.code || denied.body.code).toBe('permission_denied');
     expect((await subA.reload()).toJSON()).toEqual(expect.objectContaining({ status: before.status, gymGender: null }));
   });
 

@@ -323,7 +323,10 @@ const getAccountStatement = async (userId, tenantDb, { page, limit, offset, from
     }),
   ]);
 
-  subscriptions.forEach((subscription) => delete subscription.gymGender);
+  // Account statements are a financial surface, not a member-gender surface.
+  // Remove the Sequelize data value (delete on the instance does not remove
+  // dataValues and would serialize gymGender to callers without view access).
+  subscriptions.forEach((subscription) => subscription.setDataValue('gymGender', undefined));
   return { subscriptions, payments };
 };
 
