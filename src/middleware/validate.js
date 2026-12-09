@@ -30,8 +30,7 @@ const build = (validations, allowedFields, stage = 1) => async (req, res, next) 
 
   if (errorDetails.length) {
     // NEW-353 (R-124): `error.details` is the list of failed fields, [{ field, message, code? }].
-    const topLevelCode = errorDetails.find((detail) => detail.code)?.code || 'validation_error';
-    return sendError(res, 422, 'Validation failed', topLevelCode, errorDetails);
+    return sendError(res, 422, 'Validation failed', 'validation_error', errorDetails);
   }
 
   next();

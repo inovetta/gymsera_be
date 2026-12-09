@@ -2045,7 +2045,10 @@ caller's allowed branch scope; `total` equals the three buckets.
 
 Defaults are view for Owner, Org Admin, Manager, Branch Admin and Front Desk;
 manage for Owner, Org Admin, Manager and Branch Admin. Denied writes are
-`403 permission_denied`; invalid values are `422 invalid_gender`.
+`403 permission_denied`; invalid values are `422` with the shared top-level
+`validation_error` code and `error.details[].code = invalid_gender`. This keeps
+gender validation compatible with every other validator; clients must inspect
+the detail code rather than expect a route-specific top-level code.
 
 ### Amendment A13 — NEW-425 action parity
 

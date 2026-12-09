@@ -122,7 +122,10 @@ describe('NEW-426 real HTTP permission matrix', () => {
     const invalid = await auth(personas.owner.token, 'patch', `/host/branches/${branchA.id}/members/${memberA.id}/gender`)
       .send({ gymGender: 'UNKNOWN' });
     expect(invalid.status).toBe(422);
-    expect(invalid.body.error.code).toBe('invalid_gender');
+    expect(invalid.body.error.code).toBe('validation_error');
+    expect(invalid.body.error.details).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: 'gymGender', code: 'invalid_gender' }),
+    ]));
     expect((await subA.reload()).gymGender).toBe('MALE');
     const clear = await auth(personas.owner.token, 'patch', `/host/branches/${branchA.id}/members/${memberA.id}/gender`)
       .send({ gymGender: null });

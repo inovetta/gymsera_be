@@ -88,4 +88,12 @@ describe('NEW-426 gym-managed member gender contract', () => {
     expect(approvalController).toMatch(/canViewGender: Boolean\(branchId && await hasBranchAccess/);
     expect(approvalController).toMatch(/canEditGender: Boolean\(branchId && await hasBranchAccess/);
   });
+
+  test('gender validation keeps the shared validation_error envelope', () => {
+    const read = (file) => fs.readFileSync(path.join(__dirname, '../../src', file), 'utf8');
+    const validate = read('middleware/validate.js');
+    const subscriptionsValidator = read('validators/subscriptions.validator.js');
+    expect(validate).toContain("sendError(res, 422, 'Validation failed', 'validation_error', errorDetails)");
+    expect(subscriptionsValidator).toContain("code: 'invalid_gender'");
+  });
 });
