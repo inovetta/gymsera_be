@@ -27,7 +27,8 @@ describe('NEW-426 gym-managed member gender contract', () => {
 
     expect(paymentsRoute).toMatch(/\/:id\/action[\s\S]*allowBody\([^\n]*gymGender/);
     expect(subscriptionsRoute).toMatch(/\/staff\/:id\/activate[\s\S]*validators\.activate/);
-    expect(approvalsRoute).toMatch(/\/:id\/approve[\s\S]*subscriptionsValidators\.gymGender/);
+    expect(approvalsRoute).toMatch(/validate\.strict\(\[subscriptionsValidators\.gymGender\], \{ allow: \['reason'\], stage: 2 \}\)/);
+    expect(approvalsRoute).toMatch(/validate\.allowBody\(\['reason'\]\)/);
     expect(paymentsController).toMatch(/members\.gender\.manage/);
     expect(subscriptionController).toMatch(/members\.gender\.manage/);
     expect(read('services/approval.service.js')).toMatch(/members\.gender\.manage/);

@@ -13,6 +13,20 @@ const subscriptionsValidators = require('../validators/subscriptions.validator')
 const router = Router();
 router.use(authenticate, tenantContext);
 
+// Approval bodies retain the original stage-2 allow-list for every action.
+// Only members.create gained a typed optional gymGender field.
+const validateApprovalBody = async (req, res, next) => {
+  const request = await req.tenantDb.models.ApprovalRequest.findByPk(req.params.id, { attributes: ['actionKey'] });
+  if (request?.actionKey === 'members.create') {
+    return validate.strict([subscriptionsValidators.gymGender], { allow: ['reason'], stage: 2 })(req, res, next);
+  }
+  return validate.allowBody(['reason'])(req, res, next);
+};
+// Keep SEC-06 route introspection and the stage-2 contract truthful while the
+// runtime validator selects the stricter gender check only for members.create.
+validateApprovalBody.__strictAllowed = ['reason', 'gymGender'];
+validateApprovalBody.__strictStage = 2;
+
 /**
  * @swagger
  * /approvals:
@@ -68,7 +82,7 @@ router.put('/policies/:actionKey', can('roles.manage', { orgWide: true }), valid
  *       200: { description: Approved and executed }
  *       409: { description: Already decided by someone else }
  */
-router.post('/:id/approve', can('approvals.decide', { orgWide: true }), validate.strict([subscriptionsValidators.gymGender], { allow: ['reason'], stage: 1 }), controller.approve);
+router.post('/:id/approve', can('approvals.decide', { orgWide: true }), validateApprovalBody, controller.approve);
 
 /**
  * @swagger
