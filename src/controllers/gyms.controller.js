@@ -4,6 +4,7 @@ const { sendSuccess, createError, parsePagination } = require('../utils/response
 const storageService = require('../services/storage.service');
 const { hasBranchAccess, branchIdsWithAnyGrant, branchIdsWithPermission, hasAllBranches, canViewMemberPii } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
+const { redactGymGender } = require('../utils/gym-gender-response.utils');
 
 // NEW-45 / NEW-231: bank details are shown to, and changed by, only someone who may manage them
 // (payouts.bank.manage: the owner). One rule for the GET answer, the PATCH answer and the PATCH write.
@@ -430,7 +431,8 @@ const enrollMember = async (req, res, next) => {
 
     if (outcome.status === 'EXECUTED') {
       const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
-      return sendSuccess(res, { ...(pii ? outcome.result : stripPrivateContactFields(outcome.result)), callerCapabilities: {
+      const responseResult = redactGymGender(pii ? outcome.result : stripPrivateContactFields(outcome.result), await hasBranchAccess(req, branchId, 'members.gender.view'));
+      return sendSuccess(res, { ...responseResult, callerCapabilities: {
         canViewGender: await hasBranchAccess(req, branchId, 'members.gender.view'),
         canEditGender: await hasBranchAccess(req, branchId, 'members.gender.manage'),
       } }, 'Member enrolled successfully', 201);

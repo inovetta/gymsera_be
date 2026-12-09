@@ -63,7 +63,7 @@ const freeze = async (req, res, next) => {
       req.params.id,
       req.body
     );
-    return sendSuccess(res, { subscription }, 'Subscription frozen');
+    return sendSuccess(res, { subscription: await subscriptionForCaller(req, subscription, subscription.branchId) }, 'Subscription frozen');
   } catch (err) {
     next(err);
   }
@@ -73,7 +73,7 @@ const freeze = async (req, res, next) => {
 const cancel = async (req, res, next) => {
   try {
     const subscription = await subscriptionService.cancel(req.user.id, req.params.id);
-    return sendSuccess(res, { subscription }, 'Subscription cancelled');
+    return sendSuccess(res, { subscription: await subscriptionForCaller(req, subscription, subscription.branchId) }, 'Subscription cancelled');
   } catch (err) {
     next(err);
   }
@@ -97,7 +97,7 @@ const renew = async (req, res, next) => {
       req.body.planId,
       req.body.startDate
     );
-    return sendSuccess(res, result, 'Renewal requested — it starts once the payment is verified');
+    return sendSuccess(res, await subscriptionForCaller(req, result, result.branchId), 'Renewal requested — it starts once the payment is verified');
   } catch (err) {
     next(err);
   }
@@ -486,7 +486,7 @@ const staffCancelWithRefund = async (req, res, next) => {
       });
       await auditService.record(ctx, { action: 'subscriptions.cancel', targetType: 'command', targetId: sub.id, after: { payload: { subscriptionId: sub.id }, via: 'DIRECT' } });
       await auditService.record(ctx, { action: 'payments.refund', targetType: 'command', targetId: q.paymentId, after: { payload: refundPayload, via: 'DIRECT' } });
-      return sendSuccess(res, { status: 'EXECUTED', subscription, refund: { ...refund, paymentStatus: refund.status, status: 'EXECUTED' } }, 'Subscription cancelled and payment refunded', 200);
+      return sendSuccess(res, { status: 'EXECUTED', subscription: await subscriptionForCaller(req, subscription, subscription.branchId), refund: { ...refund, paymentStatus: refund.status, status: 'EXECUTED' } }, 'Subscription cancelled and payment refunded', 200);
     }
 
     // REQUEST: cancel now (DIRECT, checked above), refund to the approval inbox.

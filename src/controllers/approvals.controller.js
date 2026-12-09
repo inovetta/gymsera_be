@@ -11,6 +11,7 @@ const { sendSuccess, createError, parsePagination } = require('../utils/response
 const { getPermission } = require('../constants/permissions');
 const { buildCtx } = require('./team.controller');
 const { hasBranchAccess } = require('../utils/branchAccess.utils');
+const { redactGymGender } = require('../utils/gym-gender-response.utils');
 
 /**
  * Branches this caller can decide for.
@@ -187,7 +188,7 @@ const approve = async (req, res, next) => {
     );
     return sendSuccess(
       res,
-      { request: serialize(request), result },
+      { request: serialize(request), result: redactGymGender(result, await hasBranchAccess(req, request.branchId, 'members.gender.view')) },
       'Request approved'
     );
   } catch (err) {
