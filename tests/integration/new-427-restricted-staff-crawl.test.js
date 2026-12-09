@@ -46,7 +46,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     return req;
   };
 
-  const expectHidden = (body, out) => walk(body, (value, path) => {
+  const expectHidden = (body, out) => walk(body, (value, _path) => {
     if (!value || typeof value !== 'object') return;
     expect(value.id).not.toBe(out.id);
     expect(value.userId).not.toBe(out.id);
