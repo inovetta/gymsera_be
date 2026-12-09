@@ -189,7 +189,10 @@ describe('NEW-426 real HTTP permission matrix', () => {
       .send({ fullName: 'Denied Manual Gender', email: deniedEmail, planId: plan.id, gymGender: 'MALE' });
     expect(denied.status).toBe(403);
     expect(denied.body.error?.code || denied.body.code).toBe('permission_denied');
-    expect(await User.findOne({ where: { email: deniedEmail } })).toBeNull();
+    const deniedUser = await User.findOne({ where: { email: deniedEmail } });
+    expect(deniedUser).toBeNull();
+    // The permission check runs before command execution, so there is no
+    // member row on which a refused gymGender could be persisted.
 
     const hiddenEmail = `manual-gender-hidden-${uuid()}@gymseratest.com`;
     const hidden = await auth(custom.neither, 'post', `/host/branches/${branchA.id}/members`)
