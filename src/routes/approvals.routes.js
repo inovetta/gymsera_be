@@ -8,6 +8,7 @@ const tenantContext = require('../middleware/tenantContext');
 const can = require('../middleware/can');
 const { attachGrants } = require('../middleware/can');
 const controller = require('../controllers/approvals.controller');
+const subscriptionsValidators = require('../validators/subscriptions.validator');
 
 const router = Router();
 router.use(authenticate, tenantContext);
@@ -67,7 +68,7 @@ router.put('/policies/:actionKey', can('roles.manage', { orgWide: true }), valid
  *       200: { description: Approved and executed }
  *       409: { description: Already decided by someone else }
  */
-router.post('/:id/approve', can('approvals.decide', { orgWide: true }), validate.allowBody(['reason', 'gymGender']), controller.approve);
+router.post('/:id/approve', can('approvals.decide', { orgWide: true }), validate.strict([subscriptionsValidators.gymGender], { allow: ['reason'], stage: 1 }), controller.approve);
 
 /**
  * @swagger
