@@ -418,8 +418,8 @@ const PROBES = {
     'member_subscriptions',
     'gym_gender',
     (c) => type(c) === 'enum'
-      && String(c.COLUMN_TYPE).includes("'MALE'")
-      && String(c.COLUMN_TYPE).includes("'FEMALE'")
+      && String(c.COLUMN_TYPE).includes('\'MALE\'')
+      && String(c.COLUMN_TYPE).includes('\'FEMALE\'')
       && c.IS_NULLABLE === 'YES'
   ),
 };
