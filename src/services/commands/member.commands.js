@@ -49,6 +49,12 @@ register({
     if (payload.waiveJoiningFee !== undefined && typeof payload.waiveJoiningFee !== 'boolean') {
       throw createError('waiveJoiningFee must be true or false', 422, 'validation_error');
     }
+    if (payload.gymGender !== undefined && payload.gymGender !== null && !['MALE', 'FEMALE'].includes(String(payload.gymGender).toUpperCase())) {
+      throw createError('gymGender must be MALE, FEMALE, or null', 422, 'invalid_gender');
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, 'gymGender') && !ctx.approvalId && !ctx.grants.isOwner && !ctx.grants.has('members.gender.manage')) {
+      throw createError('You do not have permission to manage gym gender at this branch', 403, 'permission_denied');
+    }
     // Sending the request: the caller is the requester. Approving it: an
     // unpermitted requester's waiver is dropped, so the approver needs nothing for it.
     if ((await withRequesterWaiver(ctx, payload)).waiveJoiningFee === true) {

@@ -413,6 +413,15 @@ const PROBES = {
     if (!['enum', 'varchar', 'char'].includes(type(status))) return conflict(`payments.status is ${status.COLUMN_TYPE}`);
     return present();
   },
+  36: async (s) => columnOfType(
+    s,
+    'member_subscriptions',
+    'gym_gender',
+    (c) => type(c) === 'enum'
+      && String(c.COLUMN_TYPE).includes('\'MALE\'')
+      && String(c.COLUMN_TYPE).includes('\'FEMALE\'')
+      && c.IS_NULLABLE === 'YES'
+  ),
 };
 
 /** Tables and columns the tenant models read (Sequelize field names, no VIRTUAL attributes). */

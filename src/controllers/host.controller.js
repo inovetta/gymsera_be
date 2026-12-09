@@ -17,6 +17,7 @@ const storageService = require('../services/storage.service');
 const authService = require('../services/auth.service');
 const { SubscriptionStatus } = require('../constants/subscription-status');
 const { hasBranchAccess } = require('../utils/branchAccess.utils');
+const { redactGymGender } = require('../utils/gym-gender-response.utils');
 const { computeBusinessDate } = require('../services/ledger.service');
 const { activatedWhere } = require('../services/membership-eligibility.service');
 const { businessDayRange, startOfBusinessDay, monthStartOf, addDays } = require('../utils/business-date.utils');
@@ -1174,7 +1175,7 @@ const getBranchDashboard = async (req, res, next) => {
 const getBranchMembers = async (req, res, next) => {
   try {
     const { branchId } = req.params;
-    const { q, status, page = 1, limit = 20 } = req.query;
+    const { q, status, gymGender, page = 1, limit = 20 } = req.query;
     const { Branch, MemberSubscription, MembershipPlan } = req.tenantDb.models;
 
     const branch = await Branch.findOne({ where: { id: branchId, status: 'ACTIVE' } });
@@ -1182,10 +1183,19 @@ const getBranchMembers = async (req, res, next) => {
       throw createError('Branch not found or has been deleted', 404);
     }
 
+    const canViewGender = await hasBranchAccess(req, branchId, 'members.gender.view');
+    const canEditGender = await hasBranchAccess(req, branchId, 'members.gender.manage');
+    if (gymGender !== undefined && !canViewGender) throw createError('You do not have permission to view member gender at this branch', 403, 'permission_denied');
+
     const membershipToday = computeBusinessDate(new Date(), branch.timezone);
     const subWhere = { branchId, ...activatedWhere() };
     if (status) {
       subWhere.status = status;
+    }
+    if (gymGender !== undefined) {
+      if (gymGender === 'unset') subWhere.gymGender = null;
+      else if (!['male', 'female', 'MALE', 'FEMALE'].includes(gymGender)) throw createError('Invalid gymGender filter', 422, 'invalid_gender');
+      else subWhere.gymGender = String(gymGender).toUpperCase();
     }
 
     let matchingUserIds = [];
@@ -1243,13 +1253,18 @@ const getBranchMembers = async (req, res, next) => {
           endDate: sub.endDate,
           subscriptionStatus: sub.status,
           membershipStatus: membershipDisplayStatus(sub, membershipToday),
+          gymGender: sub.gymGender || null,
         });
       }
     }
 
     const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
+    const memberUsers = pii ? usersList : stripPrivateContactFields(usersList);
+    if (!canViewGender) memberUsers.forEach((u) => delete u.gymGender);
+    memberUsers.forEach((u) => { u.canViewGender = canViewGender; u.canEditGender = canEditGender; });
     return sendSuccess(res, {
-      users: pii ? usersList : stripPrivateContactFields(usersList),
+      users: memberUsers,
+      callerCapabilities: { canViewGender, canEditGender },
       pagination: buildPagination(count, page, limit)
     });
   } catch (err) {
@@ -1554,6 +1569,11 @@ const lookupBranchMember = async (req, res, next) => {
           profileImageUrl: user.profileImageUrl || null,
           status: subscription.status,
           membershipStatus: membershipDisplayStatus(subscription, today),
+          gymGender: (await hasBranchAccess(req, branchId, 'members.gender.view')) ? (subscription.gymGender || null) : undefined,
+          allowedActions: {
+            canViewGender: await hasBranchAccess(req, branchId, 'members.gender.view'),
+            canEditGender: await hasBranchAccess(req, branchId, 'members.gender.manage'),
+          },
         },
         subscriptions,
       };
@@ -1587,6 +1607,9 @@ const createBranchMember = async (req, res, next) => {
     if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
+    if (Object.prototype.hasOwnProperty.call(req.body, 'gymGender') && !(await hasBranchAccess(req, branchId, 'members.gender.manage'))) {
+      throw createError('You do not have permission to manage gym gender at this branch', 403, 'permission_denied');
+    }
     const canVerify = await hasBranchAccess(req, branchId, 'payments.verify');
     const result = await gymService.enrollMember(
       req.tenantDb,
@@ -1598,10 +1621,41 @@ const createBranchMember = async (req, res, next) => {
         : null
     );
     const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
-    return sendSuccess(res, pii ? result : stripPrivateContactFields(result), 'Member enrolled successfully', 201);
+    const responseResult = redactGymGender(pii ? result : stripPrivateContactFields(result), await hasBranchAccess(req, branchId, 'members.gender.view'));
+    return sendSuccess(res, { ...responseResult, callerCapabilities: {
+      canViewGender: await hasBranchAccess(req, branchId, 'members.gender.view'),
+      canEditGender: await hasBranchAccess(req, branchId, 'members.gender.manage'),
+    } }, 'Member enrolled successfully', 201);
   } catch (err) {
     next(err);
   }
+};
+
+const updateBranchMemberGender = async (req, res, next) => {
+  try {
+    const { branchId, memberUserId } = req.params;
+    if (!(await hasBranchAccess(req, branchId, 'members.gender.manage'))) {
+      throw createError('You do not have permission to manage gym gender at this branch', 403, 'permission_denied');
+    }
+    if (!Object.prototype.hasOwnProperty.call(req.body, 'gymGender')) {
+      throw createError('gymGender is required (MALE, FEMALE, or null)', 422, 'invalid_gender');
+    }
+    const result = await gymService.updateMemberGymGender(req.tenantDb, memberUserId, branchId, req.body.gymGender, {
+      ...req.user,
+      id: req.user.id || req.user.sub,
+      branchId,
+      req,
+    });
+    return sendSuccess(res, { gymGender: result.gymGender || null }, 'Member gender updated');
+  } catch (err) { next(err); }
+};
+
+const getMemberGenderSummary = async (req, res, next) => {
+  try {
+    const { branchId } = req.params;
+    if (!(await hasBranchAccess(req, branchId, 'members.gender.view'))) return sendSuccess(res, {}, 'OK');
+    return sendSuccess(res, { byGender: await gymService.memberGenderSummary(req.tenantDb, { branchId }) });
+  } catch (err) { next(err); }
 };
 
 const resubmitBranchReview = async (req, res, next) => {
@@ -1735,6 +1789,7 @@ module.exports = {
   upgradeSubscription,
   getBranchDashboard,
   getBranchMembers,
+  getMemberGenderSummary,
   getBranchCheckins,
   updateBranchMemberPhoto,
   getBranchAnnouncements,
@@ -1744,6 +1799,7 @@ module.exports = {
   createBranchSchedule,
   lookupBranchMember,
   createBranchMember,
+  updateBranchMemberGender,
   resubmitBranchReview,
   listInquiries,
   getInquiryDetail,

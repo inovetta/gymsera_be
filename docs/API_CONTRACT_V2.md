@@ -2004,6 +2004,52 @@ marker applies exactly one period, and a second payment for the same period retu
 
 ## 9. Change log
 
+### NEW-426 — gym-managed member gender
+
+Tenant member records (`member_subscriptions`) now have nullable `gymGender` with
+values `MALE`, `FEMALE`, or `null`. This is separate from personal profile
+`gender`; no endpoint reads or writes one from the other. Existing members remain
+`null` after tenant migration 036.
+
+`POST /organizations/me/members/enroll` and
+`POST /host/branches/:branchId/members` accept optional `gymGender`. Approval
+requests may be given it by the approver on `POST /approvals/:id/approve`, on
+`POST /payments/:id/action` for `collect`, `recordCollection`,
+`collectAndVerify`, or first-approval `verify`, and on
+`POST /subscriptions/staff/:id/activate`. The request field is `gymGender` on
+each route; it is optional and accepts `MALE`, `FEMALE`, or `null`. Member
+profile requests do not carry it. Rejected and cancelled requests never store it.
+These approval/activation routes require `members.gender.manage` when the field
+is present, and validate it before any payment or member mutation.
+`PATCH /host/branches/:branchId/members/:memberUserId/gender` sets, changes, or
+clears it with `null` and audits old/new values and actor.
+
+Member list/detail responses include `gymGender` only with
+`members.gender.view`; without it the key is absent. Every list row and member
+detail carries boolean `canViewGender` and `canEditGender`, resolved against
+that row's branch. List responses also carry caller-level
+`callerCapabilities: { canViewGender, canEditGender }` for the requested branch
+scope. Creation responses and pending new-member-request review responses use
+the same `callerCapabilities` or `allowedActions` flag names. Approval inbox
+rows for `members.create` also carry `canViewGender` and `canEditGender`,
+resolved against the request branch. Staff subscription list/detail serializers,
+approval rows, account statements and exports omit `gymGender` when view is
+not granted (and member self-statements never expose the gym-managed field).
+Lists accept
+`gymGender=male|female|unset` only when the caller has view permission.
+`/organizations/me/members/summary` and
+`/host/branches/:branchId/members/summary` expose `byGender` only with that
+permission: `{ male, female, notSet, total }`. “Registered” uses the existing
+member-count definition: distinct users with `activatedAt IS NOT NULL` in the
+caller's allowed branch scope; `total` equals the three buckets.
+
+Defaults are view for Owner, Org Admin, Manager, Branch Admin and Front Desk;
+manage for Owner, Org Admin, Manager and Branch Admin. Denied writes are
+`403 permission_denied`; invalid values are `422` with the shared top-level
+`validation_error` code and `error.details[].code = invalid_gender`. This keeps
+gender validation compatible with every other validator; clients must inspect
+the detail code rather than expect a route-specific top-level code.
+
 ### Amendment A13 — NEW-425 action parity
 
 Staff subscription detail responses add caller-scoped `allowedActions` for

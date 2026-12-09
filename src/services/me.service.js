@@ -243,6 +243,8 @@ const getMyAccountStatement = async (userId, { page, limit, offset, from, to }) 
           order: [['createdAt', 'DESC']],
         }),
       ]);
+      // Account statements are a financial surface, not a member-gender surface.
+      subscriptions.forEach((subscription) => subscription.setDataValue('gymGender', undefined));
       return { subscriptions, payments };
     })
   );

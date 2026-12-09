@@ -1783,6 +1783,22 @@ const MIGRATIONS = [
       return null;
     },
   },
+  {
+    // NEW-426: gym-managed gender belongs to the tenant membership record.
+    // Nullable and intentionally not backfilled: profile gender is personal
+    // data and is never copied into this gym-owned field.
+    version: 36,
+    name: '036_add_member_gym_gender',
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      if (!(await hasTable(sequelize, 'member_subscriptions'))) return null;
+      const qi = sequelize.getQueryInterface();
+      const cols = await qi.describeTable('member_subscriptions').catch(() => ({}));
+      if (cols.gym_gender) return null;
+      await sequelize.query('ALTER TABLE `member_subscriptions` ADD COLUMN `gym_gender` ENUM(\'MALE\',\'FEMALE\') NULL');
+      return null;
+    },
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

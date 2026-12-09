@@ -153,7 +153,7 @@ const verifyPayment = async (req, res, next) => {
 };
 
 // action → the permission it needs, resolved on the payment's own branch.
-const ACTION_PERMISSION = { collect: 'payments.record', collectAndVerify: 'payments.record', verify: 'payments.verify', reject: 'payments.verify' };
+const ACTION_PERMISSION = { collect: 'payments.record', recordCollection: 'payments.record', collectAndVerify: 'payments.record', verify: 'payments.verify', reject: 'payments.verify' };
 
 // ── POST /payments/:id/action — collect / verify / reject ─────────────────────
 const verifyOrReject = async (req, res, next) => {
@@ -162,9 +162,14 @@ const verifyOrReject = async (req, res, next) => {
     const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'referenceEntityId'] });
     if (!existing) throw createError('Payment not found', 404);
 
+    if (Object.prototype.hasOwnProperty.call(req.body, 'gymGender')
+      && !(await hasBranchAccess(req, existing.branchId, 'members.gender.manage'))) {
+      throw createError('You do not have permission to manage gym gender at this branch', 403, 'permission_denied');
+    }
+
     const permissionKey = ACTION_PERMISSION[req.body.action];
     if (!permissionKey) throw createError('Unknown action', 400);
-    if (req.body.startDate && !['verify', 'collect', 'collectAndVerify'].includes(req.body.action)) {
+    if (req.body.startDate && !['verify', 'collect', 'recordCollection', 'collectAndVerify'].includes(req.body.action)) {
       throw createError('startDate is not accepted for this payment action', 422, 'start_date_not_allowed');
     }
 
@@ -186,7 +191,7 @@ const verifyOrReject = async (req, res, next) => {
       && !(await hasBranchAccess(req, existing.branchId, 'subscriptions.set_start_date'))) {
       throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
     }
-    if (['collect', 'collectAndVerify'].includes(req.body.action) && req.body.startDate
+    if (['collect', 'recordCollection', 'collectAndVerify'].includes(req.body.action) && req.body.startDate
       && !(await hasBranchAccess(req, existing.branchId, 'subscriptions.set_start_date'))) {
       throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
     }
@@ -199,9 +204,9 @@ const verifyOrReject = async (req, res, next) => {
       req.params.id,
       req.user.id,
       req.user.role,
-      req.body
+      { ...req.body, req }
     );
-    const msgs = { collect: 'Payment marked as collected', collectAndVerify: 'Payment collected and verified', verify: 'Payment verified', reject: 'Payment rejected' };
+    const msgs = { collect: 'Payment marked as collected', recordCollection: 'Payment marked as collected', collectAndVerify: 'Payment collected and verified', verify: 'Payment verified', reject: 'Payment rejected' };
     return sendSuccess(res, { payment }, msgs[req.body.action] || 'OK');
   } catch (err) {
     next(err);

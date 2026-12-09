@@ -4,6 +4,10 @@ const { hasBranchAccess, resolveBranchScope } = require('../utils/branchAccess.u
 const { stripPrivateContactFields } = require('../utils/pii.utils');
 const refundService = require('../services/subscription-refund.service');
 const { refundPaymentInTransaction } = require('../services/commands/payment.commands');
+const { redactGymGender } = require('../utils/gym-gender-response.utils');
+
+const subscriptionForCaller = async (req, subscription, branchId) =>
+  redactGymGender(subscription, await hasBranchAccess(req, branchId, 'members.gender.view'));
 
 // ── POST /subscriptions ───────────────────────────────────────────────────────
 const subscribe = async (req, res, next) => {
@@ -59,7 +63,7 @@ const freeze = async (req, res, next) => {
       req.params.id,
       req.body
     );
-    return sendSuccess(res, { subscription }, 'Subscription frozen');
+    return sendSuccess(res, { subscription: await subscriptionForCaller(req, subscription, subscription.branchId) }, 'Subscription frozen');
   } catch (err) {
     next(err);
   }
@@ -69,7 +73,7 @@ const freeze = async (req, res, next) => {
 const cancel = async (req, res, next) => {
   try {
     const subscription = await subscriptionService.cancel(req.user.id, req.params.id);
-    return sendSuccess(res, { subscription }, 'Subscription cancelled');
+    return sendSuccess(res, { subscription: await subscriptionForCaller(req, subscription, subscription.branchId) }, 'Subscription cancelled');
   } catch (err) {
     next(err);
   }
@@ -93,7 +97,7 @@ const renew = async (req, res, next) => {
       req.body.planId,
       req.body.startDate
     );
-    return sendSuccess(res, result, 'Renewal requested — it starts once the payment is verified');
+    return sendSuccess(res, await subscriptionForCaller(req, result, result.branchId), 'Renewal requested — it starts once the payment is verified');
   } catch (err) {
     next(err);
   }
@@ -122,6 +126,8 @@ const listForStaff = async (req, res, next) => {
       record: await hasBranchAccess(req, id, 'payments.record'),
       verify: await hasBranchAccess(req, id, 'payments.verify'),
       pii: await hasBranchAccess(req, id, 'members.pii.view'),
+      genderView: await hasBranchAccess(req, id, 'members.gender.view'),
+      genderManage: await hasBranchAccess(req, id, 'members.gender.manage'),
     }]));
     const permissionsByBranch = Object.fromEntries(permissionRows);
 
@@ -134,7 +140,7 @@ const listForStaff = async (req, res, next) => {
       page,
       limit,
       offset,
-      permissions: ownerOrOrg ? { record: true, verify: true, pii: true } : { permissionsByBranch },
+      permissions: ownerOrOrg ? { record: true, verify: true, pii: true, genderView: true, genderManage: true } : { permissionsByBranch },
     });
 
     const response = ownerOrOrg
@@ -169,6 +175,8 @@ const getForStaff = async (req, res, next) => {
       setStartDate: await hasBranchAccess(req, target.branchId, 'subscriptions.set_start_date'),
       activateWithoutPayment: await hasBranchAccess(req, target.branchId, 'payments.verify'),
       pii: await hasBranchAccess(req, target.branchId, 'members.pii.view'),
+      genderView: await hasBranchAccess(req, target.branchId, 'members.gender.view'),
+      genderManage: await hasBranchAccess(req, target.branchId, 'members.gender.manage'),
     };
     const result = await subscriptionService.getForStaff(req.tenantDb, req.params.id, permissions);
     return sendSuccess(res, permissions.pii ? result : stripPrivateContactFields(result), 'Subscription retrieved');
@@ -258,15 +266,23 @@ const activateSubscription = async (req, res, next) => {
     if (req.body.startDate && !(await hasBranchAccess(req, existing.branchId, 'subscriptions.set_start_date'))) {
       throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
     }
+    if (Object.prototype.hasOwnProperty.call(req.body, 'gymGender')
+      && !(await hasBranchAccess(req, existing.branchId, 'members.gender.manage'))) {
+      throw createError('You do not have permission to manage gym gender at this branch', 403, 'permission_denied');
+    }
     const subscription = await subscriptionService.activateSubscription(req.tenantDb, req.params.id, {
       startDate: req.body.startDate || null,
       reason: req.body.reason || null,
+      gymGender: Object.prototype.hasOwnProperty.call(req.body, 'gymGender') ? req.body.gymGender : undefined,
+      actorUserId: req.user.id || req.user.sub,
+      actorRole: req.user.roleKey || req.user.role,
+      req,
     });
     await require('../services/audit.service').record(
       { tenantDb: req.tenantDb, userId: req.user.id || req.user.sub, roleKey: req.user.roleKey || req.user.role, branchId: existing.branchId, req },
       { action: 'subscriptions.activate_without_payment', targetType: 'MemberSubscription', targetId: existing.id, after: { status: subscription.status, startDate: subscription.startDate, requestedStartDate: req.body.startDate || null, reason: req.body.reason || null } }
     );
-    return sendSuccess(res, { subscription }, 'Subscription activated');
+    return sendSuccess(res, { subscription: await subscriptionForCaller(req, subscription, existing.branchId) }, 'Subscription activated');
   } catch (err) {
     next(err);
   }
@@ -386,7 +402,7 @@ const staffSubscriptionAction = (actionKey, doneMessage, bodyFields = []) => asy
     );
 
     if (outcome.status === 'EXECUTED') {
-      return sendSuccess(res, { status: 'EXECUTED', subscription: outcome.result }, doneMessage, 200);
+      return sendSuccess(res, { status: 'EXECUTED', subscription: await subscriptionForCaller(req, outcome.result, sub.branchId) }, doneMessage, 200);
     }
     return sendSuccess(
       res,
@@ -470,7 +486,7 @@ const staffCancelWithRefund = async (req, res, next) => {
       });
       await auditService.record(ctx, { action: 'subscriptions.cancel', targetType: 'command', targetId: sub.id, after: { payload: { subscriptionId: sub.id }, via: 'DIRECT' } });
       await auditService.record(ctx, { action: 'payments.refund', targetType: 'command', targetId: q.paymentId, after: { payload: refundPayload, via: 'DIRECT' } });
-      return sendSuccess(res, { status: 'EXECUTED', subscription, refund: { ...refund, paymentStatus: refund.status, status: 'EXECUTED' } }, 'Subscription cancelled and payment refunded', 200);
+      return sendSuccess(res, { status: 'EXECUTED', subscription: await subscriptionForCaller(req, subscription, subscription.branchId), refund: { ...refund, paymentStatus: refund.status, status: 'EXECUTED' } }, 'Subscription cancelled and payment refunded', 200);
     }
 
     // REQUEST: cancel now (DIRECT, checked above), refund to the approval inbox.

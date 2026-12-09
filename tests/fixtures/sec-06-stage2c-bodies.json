@@ -103,6 +103,7 @@
     "collectionMethod",
     "email",
     "fullName",
+    "gymGender",
     "idempotencyKey",
     "notes",
     "payment",
@@ -438,6 +439,7 @@
     "collectionMethod",
     "email",
     "fullName",
+    "gymGender",
     "notes",
     "payment",
     "paymentCollected",
@@ -576,8 +578,8 @@
   {
    "method": "POST",
    "path": "/api/v1/subscriptions/staff/:p/activate",
-   "allowed": ["reason", "startDate"],
-   "clientKeys": ["reason", "startDate"]
+   "allowed": ["gymGender", "reason", "startDate"],
+   "clientKeys": ["gymGender", "reason", "startDate"]
   },
   {
    "method": "POST",

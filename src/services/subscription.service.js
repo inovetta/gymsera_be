@@ -989,8 +989,9 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     delete flags.status;
     return flags;
   };
-  const subscriptions = enrichedSubs.map((s) => ({
-    ...s,
+  const subscriptions = enrichedSubs.map((s) => {
+    const shaped = {
+      ...s,
     user: (() => {
       const user = userMap.get(s.userId);
       if (!user) return null;
@@ -1001,15 +1002,19 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     requestStatus: paymentMap[s.id]?.status === 'FAILED' ? 'REJECTED' : String(s.status || 'PENDING').toUpperCase(),
     paymentRejected: paymentMap[s.id]?.status === 'FAILED',
     paymentStatus: paymentMap[s.id] ? (paymentMap[s.id].status || null) : null,
-    ...flagsOnly(paymentMap[s.id], s.status, s.branchId),
-  }));
+      ...flagsOnly(paymentMap[s.id], s.status, s.branchId),
+    };
+    if (permissionsFor(s.branchId)?.genderView !== true) delete shaped.gymGender;
+    return shaped;
+  });
 
   const pendingNewMemberRequests = await MemberSubscription.count({ where: { ...where, newMemberRequest: true, status: 'PENDING' } });
-  return {
+  const staffSubscription = {
     subscriptions,
     pagination: buildPagination(count, page, limit),
     meta: { pendingNewMemberRequests },
   };
+  return staffSubscription;
 };
 
 // ── Staff: get single subscription ───────────────────────────────────────────
@@ -1073,7 +1078,7 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     payment: paymentsWithFlags[0] || null,
     permissions,
   });
-  return {
+  const staffDetail = {
     requestStatus: paymentsWithFlags[0]?.status === 'FAILED' ? 'REJECTED' : String(sub.status || 'PENDING').toUpperCase(),
     subscription: {
       ...enrichedSub,
@@ -1090,6 +1095,8 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     invoice: invoiceWithPaymentStatus,
     allowedActions,
   };
+  if (permissions.genderView !== true) delete staffDetail.subscription.gymGender;
+  return staffDetail;
 };
 
 // ── Preview: dry-run date + price calculation without DB commit ───────────────
@@ -1306,7 +1313,7 @@ const uploadSubscriptionProof = async (userId, subscriptionId, file) => {
 };
 
 // ── Staff: POST /subscriptions/staff/:id/activate ─────────────────────────────
-const activateSubscription = async (tenantDb, subscriptionId, { startDate = null, reason = null } = {}) => {
+const activateSubscription = async (tenantDb, subscriptionId, { startDate = null, reason = null, gymGender, actorUserId = null, actorRole = null, req = null } = {}) => {
   const { MemberSubscription } = tenantDb.models;
 
   const sub = await MemberSubscription.findByPk(subscriptionId);
@@ -1357,6 +1364,15 @@ const activateSubscription = async (tenantDb, subscriptionId, { startDate = null
   }
   await sub.update({ status: SubscriptionStatus.ACTIVE, qrCode, activatedAt: sub.activatedAt || new Date(), newMemberRequest: false, ...(dates || {}) });
   await UserGymMembership.update({ status: SubscriptionStatus.ACTIVE, ...(dates || {}) }, { where: { subscriptionId } });
+
+  if (gymGender !== undefined) {
+    await require('./gym.service').updateMemberGymGender(tenantDb, sub.userId, sub.branchId, gymGender, {
+      id: actorUserId,
+      roleKey: actorRole,
+      branchId: sub.branchId,
+      req,
+    });
+  }
 
   return sub.reload();
 };

@@ -60,6 +60,8 @@ Every permission follows a 3-choice or 5-tier evaluation model:
 |---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | **View members** | `members.view` | Full | Full | Full | Full | View | View | — | No |
 | **See contact details** | `members.pii.view` | Full | Full | Full | Full | View | — | — | No |
+| **View gym-managed member gender** | `members.gender.view` | Full | Full | Full | Full | View | — | — | No |
+| **Manage gym-managed member gender** | `members.gender.manage` | Full | Full | Full | Full | — | — | — | No |
 | **Add member** | `members.create` | Direct | Direct | Direct | Direct | Request | — | — | Yes |
 | **Edit member** | `members.update` | Direct | Direct | Direct | Direct | Request | — | — | Yes |
 | **Delete member** | `members.delete` | Direct | Direct | Request | Request | — | — | — | Yes |

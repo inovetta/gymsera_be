@@ -112,6 +112,8 @@ const CATALOGUE = [
       },
       { key: 'members.create', label: 'Add member', approvable: true, tiers: ['D', 'D', 'D', 'D', 'R', 'x', 'x'] },
       { key: 'members.update', label: 'Edit member', approvable: true, tiers: ['D', 'D', 'D', 'D', 'R', 'x', 'x'] },
+      { key: 'members.gender.view', label: 'View gym-managed member gender', tiers: ['F', 'F', 'F', 'F', 'V', 'x', 'x'] },
+      { key: 'members.gender.manage', label: 'Manage gym-managed member gender', tiers: ['F', 'F', 'F', 'F', 'x', 'x', 'x'] },
       {
         key: 'members.delete',
         label: 'Delete member',

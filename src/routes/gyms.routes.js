@@ -12,8 +12,12 @@ const subscriptionsValidators = require('../validators/subscriptions.validator')
 const idempotency = require('../middleware/idempotency');
 const router = Router();
 
-// All /gyms routes require a logged-in GYM_HOST (or BRANCH_MANAGER) + tenant DB
-router.use(authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'));
+// Member routes use branch-scoped permissions below; all other legacy gym
+// routes retain the account-role guard.
+router.use(authenticate, tenantContext, (req, res, next) => {
+  if (req.path === '/members' || req.path.startsWith('/members/')) return next();
+  return authorize('GYM_HOST', 'BRANCH_MANAGER')(req, res, next);
+});
 
 /**
  * @swagger
@@ -319,7 +323,8 @@ router.delete(
 // /members/search must be defined before /members to avoid :id conflicts
 // NEW-45: looking someone up is part of adding them, so it needs members.create (at one branch or more).
 router.get('/members/search', can.atAnyBranch('members.create'), gymsController.searchMember);
-router.post('/members/enroll', validate.strict(subscriptionsValidators.manualJoiningFeeFields, { allow: ['email', 'fullName', 'phone', 'planId', 'startDate', 'reason', 'notes', 'paymentMethod', 'branchId', 'idempotencyKey', 'waiveJoiningFee', 'paymentCollected', 'collected', 'collectionMethod', 'payment'], stage: 2 }), gymsController.enrollMember);
+router.post('/members/enroll', validate.strict([...subscriptionsValidators.manualJoiningFeeFields, subscriptionsValidators.gymGender], { allow: ['email', 'fullName', 'phone', 'planId', 'startDate', 'reason', 'notes', 'paymentMethod', 'branchId', 'idempotencyKey', 'waiveJoiningFee', 'paymentCollected', 'collected', 'collectionMethod', 'payment'], stage: 2 }), gymsController.enrollMember);
+router.get('/members/summary', can.atAnyBranch('members.view'), gymsController.getMemberGenderSummary);
 // NEW-48: listing members requires members.view at one or more branches.
 // NEW-244: each row carries membershipStatus (ACTIVE | EXPIRING | EXPIRED | FROZEN | PENDING, the app's
 // plan badge), subscriptionStatus, planName, endDate, branchName; ?membershipStatus= filters on it,

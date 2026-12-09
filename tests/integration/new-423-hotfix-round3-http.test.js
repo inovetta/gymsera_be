@@ -18,6 +18,20 @@ const stripContacts = (body) => {
   return walk(value);
 };
 
+// Gender capability flags are branch-scoped and intentionally differ between
+// Owner and Front Desk; this legacy comparison is only about PII redaction.
+const stripGenderCapabilities = (body) => {
+  const value = JSON.parse(JSON.stringify(body));
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.map(walk);
+    if (!node || typeof node !== 'object') return node;
+    return Object.fromEntries(Object.entries(node)
+      .filter(([key]) => !['canViewGender', 'canEditGender'].includes(key))
+      .map(([key, child]) => [key, walk(child)]));
+  };
+  return walk(value);
+};
+
 describe('NEW-423 round 3 HTTP regressions', () => {
   let h;
   let branch;
@@ -205,12 +219,12 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     const frontAll = await asPersona('frontDesk').get('/organizations/me/members');
     expect(ownerAll.status).toBe(200);
     expect(frontAll.status).toBe(200);
-    expect(frontAll.body.data).toEqual(stripContacts(ownerAll.body.data));
+    expect(stripGenderCapabilities(frontAll.body.data)).toEqual(stripGenderCapabilities(stripContacts(ownerAll.body.data)));
     const ownerBranch = await asPersona('owner').get(`/organizations/me/members?branchId=${branch.id}`);
     const frontBranch = await asPersona('frontDesk').get(`/organizations/me/members?branchId=${branch.id}`);
     expect(ownerBranch.status).toBe(200);
     expect(frontBranch.status).toBe(200);
-    expect(frontBranch.body.data).toEqual(stripContacts(ownerBranch.body.data));
+    expect(stripGenderCapabilities(frontBranch.body.data)).toEqual(stripGenderCapabilities(stripContacts(ownerBranch.body.data)));
     expect(ownerBranch.body.data.members.some((row) => row.id === m.user.id)).toBe(true);
   });
 
