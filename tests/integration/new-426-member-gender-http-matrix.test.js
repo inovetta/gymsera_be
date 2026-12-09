@@ -67,7 +67,7 @@ describe('NEW-426 real HTTP permission matrix', () => {
         tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
         email: `gender-neither-${uuid()}@gymseratest.com`, roleKey: 'CLEANER',
         scopeType: 'BRANCH', branchIds: [branchA.id],
-        allow: ['members.view', 'payments.record', 'payments.verify', 'subscriptions.view'],
+        allow: ['members.view', 'members.create', 'members.create.direct', 'payments.record', 'payments.verify', 'subscriptions.view'],
       })).token,
     };
     approvalViewToken = (await teamMember({
@@ -165,6 +165,15 @@ describe('NEW-426 real HTTP permission matrix', () => {
     expect(denied.status).toBe(403);
     expect(denied.body.error?.code || denied.body.code).toBe('permission_denied');
     expect(await User.findOne({ where: { email: deniedEmail } })).toBeNull();
+
+    const hiddenEmail = `manual-gender-hidden-${uuid()}@gymseratest.com`;
+    const hidden = await auth(custom.neither, 'post', `/host/branches/${branchA.id}/members`)
+      .send({ fullName: 'Hidden Manual Gender', email: hiddenEmail, planId: plan.id });
+    expect([200, 201, 202]).toContain(hidden.status);
+    expect(JSON.stringify(hidden.body)).not.toContain('gymGender');
+    const hiddenUser = await User.findOne({ where: { email: hiddenEmail } });
+    const hiddenSub = await h.tenant1.models.MemberSubscription.findOne({ where: { userId: hiddenUser.id }, order: [['createdAt', 'DESC']] });
+    expect(hiddenSub.gymGender).toBeNull();
   });
 
   test('approval stores gymGender, approval rows expose only caller flags, and denied approval mutates nothing', async () => {
@@ -271,6 +280,14 @@ describe('NEW-426 real HTTP permission matrix', () => {
     expect(denied.status).toBe(403);
     expect(denied.body.error?.code || denied.body.code).toBe('permission_denied');
     expect((await subA.reload()).toJSON()).toEqual(expect.objectContaining({ status: before.status, gymGender: null }));
+  });
+
+  test('activation without gender permission never echoes stored gymGender', async () => {
+    await subA.update({ status: 'PENDING', gymGender: 'FEMALE' });
+    const response = await auth(custom.neither, 'post', `/subscriptions/staff/${subA.id}/activate`).send({});
+    expect(response.status).toBe(200);
+    expect(JSON.stringify(response.body)).not.toContain('gymGender');
+    expect((await subA.reload()).gymGender).toBe('FEMALE');
   });
 
   test('filter and counts use the same registered-member population across branches', async () => {

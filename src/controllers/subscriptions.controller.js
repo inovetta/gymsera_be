@@ -4,6 +4,10 @@ const { hasBranchAccess, resolveBranchScope } = require('../utils/branchAccess.u
 const { stripPrivateContactFields } = require('../utils/pii.utils');
 const refundService = require('../services/subscription-refund.service');
 const { refundPaymentInTransaction } = require('../services/commands/payment.commands');
+const { redactGymGender } = require('../utils/gym-gender-response.utils');
+
+const subscriptionForCaller = async (req, subscription, branchId) =>
+  redactGymGender(subscription, await hasBranchAccess(req, branchId, 'members.gender.view'));
 
 // ── POST /subscriptions ───────────────────────────────────────────────────────
 const subscribe = async (req, res, next) => {
@@ -278,7 +282,7 @@ const activateSubscription = async (req, res, next) => {
       { tenantDb: req.tenantDb, userId: req.user.id || req.user.sub, roleKey: req.user.roleKey || req.user.role, branchId: existing.branchId, req },
       { action: 'subscriptions.activate_without_payment', targetType: 'MemberSubscription', targetId: existing.id, after: { status: subscription.status, startDate: subscription.startDate, requestedStartDate: req.body.startDate || null, reason: req.body.reason || null } }
     );
-    return sendSuccess(res, { subscription }, 'Subscription activated');
+    return sendSuccess(res, { subscription: await subscriptionForCaller(req, subscription, existing.branchId) }, 'Subscription activated');
   } catch (err) {
     next(err);
   }
@@ -398,7 +402,7 @@ const staffSubscriptionAction = (actionKey, doneMessage, bodyFields = []) => asy
     );
 
     if (outcome.status === 'EXECUTED') {
-      return sendSuccess(res, { status: 'EXECUTED', subscription: outcome.result }, doneMessage, 200);
+      return sendSuccess(res, { status: 'EXECUTED', subscription: await subscriptionForCaller(req, outcome.result, sub.branchId) }, doneMessage, 200);
     }
     return sendSuccess(
       res,

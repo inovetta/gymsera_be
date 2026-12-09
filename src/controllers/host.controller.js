@@ -17,6 +17,7 @@ const storageService = require('../services/storage.service');
 const authService = require('../services/auth.service');
 const { SubscriptionStatus } = require('../constants/subscription-status');
 const { hasBranchAccess } = require('../utils/branchAccess.utils');
+const { redactGymGender } = require('../utils/gym-gender-response.utils');
 const { computeBusinessDate } = require('../services/ledger.service');
 const { activatedWhere } = require('../services/membership-eligibility.service');
 const { businessDayRange, startOfBusinessDay, monthStartOf, addDays } = require('../utils/business-date.utils');
@@ -1620,7 +1621,8 @@ const createBranchMember = async (req, res, next) => {
         : null
     );
     const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
-    return sendSuccess(res, { ...(pii ? result : stripPrivateContactFields(result)), callerCapabilities: {
+    const responseResult = redactGymGender(pii ? result : stripPrivateContactFields(result), await hasBranchAccess(req, branchId, 'members.gender.view'));
+    return sendSuccess(res, { ...responseResult, callerCapabilities: {
       canViewGender: await hasBranchAccess(req, branchId, 'members.gender.view'),
       canEditGender: await hasBranchAccess(req, branchId, 'members.gender.manage'),
     } }, 'Member enrolled successfully', 201);
