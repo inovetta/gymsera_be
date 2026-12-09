@@ -2162,7 +2162,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   }
 
   return {
-    user,
+    user: contactless ? { ...user.toJSON(), email: null, noContact: true } : user,
     subscription,
     userCreated,
     payment,

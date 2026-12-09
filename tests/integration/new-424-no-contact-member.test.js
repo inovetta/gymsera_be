@@ -4,11 +4,14 @@ const gymService = require('../../src/services/gym.service');
 const userService = require('../../src/services/user.service');
 const authService = require('../../src/services/auth.service');
 const { User } = require('../../src/models/platform');
-const { RefreshToken, Notification } = require('../../src/models/platform');
+const { RefreshToken, Notification, MemberContactClaim } = require('../../src/models/platform');
 const { v4: uuidv4 } = require('uuid');
 const contactless = require('../../src/services/contactless-member.service');
 const notifications = require('../../src/services/notifications.service');
 const emailService = require('../../src/services/email.service');
+const dataExportService = require('../../src/services/data-export.service');
+const commands = require('../../src/services/commands');
+const accessService = require('../../src/services/access.service');
 
 describe('NEW-424 no-contact member integration', () => {
   let h;
@@ -40,8 +43,8 @@ describe('NEW-424 no-contact member integration', () => {
     expect(user.email).toMatch(/^m-[a-z0-9]+-[0-9a-f-]+@no-contact\.gymsera\.invalid$/);
     expect(user.contactless).toBe(true);
     expect(user.loginDisabled).toBe(true);
-    expect(result.user.email).toBe(user.email); // service result is internal; controllers redact it
-    expect(result.user.noContact).toBeUndefined();
+    expect(result.user.email).toBeNull();
+    expect(result.user.noContact).toBe(true);
   });
 
   test('staff-created no-contact accounts have no password and cannot obtain a token', async () => {
@@ -57,6 +60,69 @@ describe('NEW-424 no-contact member integration', () => {
     const before = await Notification.count({ where: { userId: user.id } });
     await expect(notifications.createNotification({ userId: user.id, type: 'test', title: 'test', message: 'test' })).resolves.toMatchObject({ skipped: true });
     expect(await Notification.count({ where: { userId: user.id } })).toBe(before);
+  });
+
+  test('all member-create entry points preserve noContact', async () => {
+    const payload = { fullName: 'Action No Contact', noContact: true, planId: plan.id, branchId: branch.id, paymentMethod: 'CASH' };
+    const command = commands.getOrThrow('members.create');
+    const ctx = {
+      tenantDb: h.tenant1,
+      organizationId: personas.owner.organizationId,
+      branchId: branch.id,
+      userId: personas.owner.user.id,
+      grants: accessService.ownerGrants(),
+      requestedBy: personas.owner.user.id,
+    };
+    await command.validate(ctx, payload);
+    const result = await command.execute(ctx, payload);
+    const user = await User.findByPk(result.user.id);
+    expect(user.contactless).toBe(true);
+    expect(user.loginDisabled).toBe(true);
+    expect(result.user.email).toBeNull();
+    expect(result.user.noContact).toBe(true);
+  });
+
+  test('all password, verification, OTP, refresh, Google and Apple login paths reject contactless accounts', async () => {
+    const output = await userService.createMember({ fullName: 'Auth Blocked', noContact: true }, h.tenant1);
+    const user = await User.findByPk(output.id);
+    await expect(authService.login({ email: user.email, password: 'Anything-123!' }, '127.0.0.1', 'test')).rejects.toMatchObject({ code: 'login_disabled' });
+    await expect(authService.verifyOtp({ email: user.email, code: '123456' }, '127.0.0.1', 'test')).rejects.toMatchObject({ code: 'login_disabled' });
+    await expect(authService.resendOtp({ email: user.email })).resolves.toEqual(expect.objectContaining({ message: expect.any(String) }));
+    await expect(authService.refreshTokens('missing-refresh-token', '127.0.0.1', 'test')).rejects.toBeTruthy();
+    await expect(authService.googleLogin({ idToken: 'not-a-real-google-token' }, '127.0.0.1', 'test')).rejects.toBeTruthy();
+    await expect(authService.appleLogin({ identityToken: 'not-a-real-apple-token' }, '127.0.0.1', 'test')).rejects.toBeTruthy();
+  });
+
+  test('no-contact members never receive email, push, SMS or in-app notifications', async () => {
+    const output = await userService.createMember({ fullName: 'No Notices', noContact: true }, h.tenant1);
+    const user = await User.findByPk(output.id);
+    const email = jest.spyOn(emailService, 'sendMail').mockResolvedValue(undefined);
+    const otpEmail = jest.spyOn(emailService, 'sendOtpEmail').mockResolvedValue(undefined);
+    const passwordEmail = jest.spyOn(emailService, 'sendPasswordResetEmail').mockResolvedValue(undefined);
+    const push = jest.spyOn(require('../../src/services/push.service'), 'send').mockResolvedValue({ success: true });
+    const before = await Notification.count({ where: { userId: user.id } });
+    await notifications.createNotification({ userId: user.id, type: 'contactless_test', title: 'No', message: 'No' });
+    await expect(authService.passwordResetRequest({ email: user.email })).resolves.toEqual(expect.objectContaining({ message: expect.any(String) }));
+    await expect(authService.resendOtp({ email: user.email })).resolves.toEqual(expect.objectContaining({ message: expect.any(String) }));
+    expect(await Notification.count({ where: { userId: user.id } })).toBe(before);
+    expect(email).not.toHaveBeenCalled();
+    expect(otpEmail).not.toHaveBeenCalled();
+    expect(passwordEmail).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    email.mockRestore();
+    otpEmail.mockRestore();
+    passwordEmail.mockRestore();
+    push.mockRestore();
+  });
+
+  test('internal addresses are excluded from search, lookup and data export', async () => {
+    const output = await userService.createMember({ fullName: 'Hidden Internal Address', noContact: true }, h.tenant1);
+    const user = await User.findByPk(output.id);
+    const searched = await userService.searchUsers({ q: user.email, page: 1, limit: 20, offset: 0 }, h.tenant1);
+    expect(searched.users).toEqual([]);
+    await expect(gymService.searchMember(user.email)).resolves.toMatchObject({ user: null });
+    const exported = await dataExportService.buildUserDataExport(user.id);
+    expect(JSON.stringify(exported)).not.toContain(user.email);
   });
 
   test('duplicate warning is advisory within the same branch', async () => {
@@ -87,6 +153,58 @@ describe('NEW-424 no-contact member integration', () => {
     await expect(contactless.confirm({ tenantDb: h.tenant1, code: issued.claimCode, email: 'claim-owner@new424.test' })).rejects.toMatchObject({ code: 'claim_code_invalid' });
   });
 
+  test('email claim succeeds and expired, over-attempted, and rate-limited codes fail closed', async () => {
+    const output = await userService.createMember({ fullName: 'Email Claim Member', noContact: true }, h.tenant1);
+    const sendMail = jest.spyOn(emailService, 'sendMail').mockResolvedValue(undefined);
+    const issued = await contactless.issue({ tenantDb: h.tenant1, organizationId: personas.owner.organizationId, memberUserId: output.id, email: 'email-claim@new424.test', delivery: 'EMAIL', actorId: personas.owner.user.id });
+    const code = sendMail.mock.calls[0][0].text.match(/code is (\d{6})/)[1];
+    expect(issued.claimCode).toBeUndefined();
+    await expect(contactless.confirm({ tenantDb: h.tenant1, code, email: 'email-claim@new424.test' })).resolves.toMatchObject({ confirmed: true });
+    sendMail.mockRestore();
+
+    const expired = await userService.createMember({ fullName: 'Expired Claim Member', noContact: true }, h.tenant1);
+    const expiredIssue = await contactless.issue({ tenantDb: h.tenant1, organizationId: personas.owner.organizationId, memberUserId: expired.id, email: 'expired-claim@new424.test', delivery: 'PRINTED', actorId: personas.owner.user.id });
+    await MemberContactClaim.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: expiredIssue.claimId } });
+    await expect(contactless.confirm({ tenantDb: h.tenant1, code: expiredIssue.claimCode, email: 'expired-claim@new424.test' })).rejects.toMatchObject({ code: 'claim_code_invalid' });
+
+    const attempts = await userService.createMember({ fullName: 'Attempted Claim Member', noContact: true }, h.tenant1);
+    const attemptIssue = await contactless.issue({ tenantDb: h.tenant1, organizationId: personas.owner.organizationId, memberUserId: attempts.id, email: 'attempted-claim@new424.test', delivery: 'PRINTED', actorId: personas.owner.user.id });
+    for (let i = 0; i < 6; i++) await expect(contactless.confirm({ tenantDb: h.tenant1, code: '000000', email: 'attempted-claim@new424.test' })).rejects.toMatchObject({ code: 'claim_code_invalid' });
+    const attemptedRow = await MemberContactClaim.findByPk(attemptIssue.claimId);
+    expect(attemptedRow.attempts).toBe(5);
+
+    const rateLimited = await userService.createMember({ fullName: 'Rate Limited Claim Member', noContact: true }, h.tenant1);
+    for (let i = 0; i < 10; i++) await contactless.issue({ tenantDb: h.tenant1, organizationId: personas.owner.organizationId, memberUserId: rateLimited.id, email: 'rate-limit@new424.test', delivery: 'PRINTED', actorId: personas.owner.user.id });
+    await expect(contactless.issue({ tenantDb: h.tenant1, organizationId: personas.owner.organizationId, memberUserId: rateLimited.id, email: 'rate-limit@new424.test', delivery: 'PRINTED', actorId: personas.owner.user.id })).rejects.toMatchObject({ code: 'claim_rate_limited' });
+  });
+
+  test('claim preserves the same member history, package, payment, biometric and gender records', async () => {
+    const output = await userService.createMember({ fullName: 'Continuity Member', noContact: true }, h.tenant1);
+    const sub = await h.tenant1.models.MemberSubscription.create({ userId: output.id, branchId: branch.id, membershipPlanId: plan.id, startDate: new Date(), endDate: new Date(Date.now() + 86400000), status: 'ACTIVE', gymGender: 'FEMALE' });
+    const profile = await h.tenant1.models.MemberProfile.create({ userId: output.id, dateOfBirth: '1991-02-03' });
+    const payment = await h.tenant1.models.Payment.create({ userId: output.id, branchId: branch.id, referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'COMPLETED', businessDate: new Date() });
+    await h.tenant1.sequelize.query(
+      `INSERT INTO member_biometrics
+        (id, member_id, bio_type, bio_no, bio_index, major_ver, minor_ver, format, duress, valid,
+         template_enc, key_version, template_sha256, template_size, source_device_id, consent_pending,
+         pending_until, enrolled_at, created_at, updated_at)
+       VALUES (?, ?, 1, 0, 0, '10', '0', 0, 0, 1, ?, 1, ?, 16, NULL, 0, NULL, NOW(), NOW(), NOW())`,
+      { replacements: [uuid(), output.id, Buffer.from('encrypted-template'), '0'.repeat(64)] }
+    );
+    const [bio] = await h.tenant1.sequelize.query('SELECT COUNT(*) AS n FROM member_biometrics WHERE member_id = ?', { replacements: [output.id] });
+    expect(Number(bio[0].n)).toBe(1);
+    const issued = await contactless.issue({ tenantDb: h.tenant1, organizationId: personas.owner.organizationId, memberUserId: output.id, email: 'continuity@new424.test', delivery: 'PRINTED', actorId: personas.owner.user.id });
+    await contactless.confirm({ tenantDb: h.tenant1, code: issued.claimCode, email: 'continuity@new424.test' });
+    const claimed = await User.findByPk(output.id);
+    expect(claimed.id).toBe(output.id);
+    expect(await h.tenant1.models.MemberProfile.findByPk(profile.id)).toBeTruthy();
+    expect(await h.tenant1.models.MemberSubscription.findByPk(sub.id)).toMatchObject({ userId: output.id, gymGender: 'FEMALE' });
+    expect(await h.tenant1.models.Payment.findByPk(payment.id)).toMatchObject({ userId: output.id });
+    const [sameBio] = await h.tenant1.sequelize.query('SELECT member_id, template_enc FROM member_biometrics WHERE member_id = ?', { replacements: [output.id] });
+    expect(sameBio[0].member_id).toBe(output.id);
+    expect(Buffer.from(sameBio[0].template_enc).toString()).toBe('encrypted-template');
+  });
+
   test('ordinary email accounts retain normal password login', async () => {
     const ordinary = await factories.createUser({ email: `ordinary-${uuid() }@new424.test`, password: 'Ordinary-123!' });
     const tokens = await authService.login({ email: ordinary.email, password: 'Ordinary-123!' }, '127.0.0.1', 'test');
@@ -100,12 +218,14 @@ describe('NEW-424 no-contact member integration', () => {
     await h.tenant1.models.MemberSubscription.create({ userId: sameGym.id, branchId: branch.id, membershipPlanId: plan.id, startDate: new Date(), endDate: new Date(Date.now() + 86400000), status: 'ACTIVE' });
     const member1 = await userService.createMember({ fullName: 'Conflict One', noContact: true }, h.tenant1);
     await expect(contactless.issue({ tenantDb: h.tenant1, organizationId: personas.owner.organizationId, memberUserId: member1.id, email: sameGym.email, delivery: 'EMAIL', actorId: personas.owner.user.id })).rejects.toMatchObject({ code: 'contact_claim_same_gym' });
+    expect(await h.tenant1.models.AuditLog.count({ where: { action: 'members.contact_claim.conflict_same_gym', targetId: member1.id } })).toBe(1);
 
     const external = await factories.createUser({ email: `external-${uuid()}@new424.test` });
     const member2 = await userService.createMember({ fullName: 'Conflict Two', noContact: true }, h.tenant1);
     const sendMail = jest.spyOn(emailService, 'sendMail').mockResolvedValue(undefined);
     const issued = await contactless.issue({ tenantDb: h.tenant1, organizationId: personas.owner.organizationId, memberUserId: member2.id, email: external.email, delivery: 'EMAIL', actorId: personas.owner.user.id });
     expect(issued.delivery).toBe('ACCOUNT_CONFIRMATION');
+    expect(await h.tenant1.models.MemberSubscription.count({ where: { userId: external.id } })).toBe(0);
     const code = sendMail.mock.calls[0][0].text.match(/code is (\d{6})/)[1];
     await expect(contactless.confirm({ tenantDb: h.tenant1, code, email: external.email })).resolves.toMatchObject({ linkedUserId: external.id });
     sendMail.mockRestore();
