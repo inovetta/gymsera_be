@@ -149,6 +149,23 @@ describe('NEW-426 real HTTP permission matrix', () => {
     expect((await subA.reload()).gymGender).toBeNull();
   });
 
+  test.each(['collect', 'recordCollection', 'collectAndVerify', 'verify', 'reject'])('payment %s response never carries gymGender', async (action) => {
+    const callers = [personas.owner.token, custom.neither];
+    for (const token of callers) {
+      const fixture = await makeMember(branchA.id, `payment-${action.slice(0, 3)}`);
+      const payment = await h.tenant1.models.Payment.create({
+        id: uuid(), userId: fixture.user.id, branchId: branchA.id, referenceEntityId: fixture.sub.id,
+        paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'PENDING', businessDate: today(),
+      });
+      if (['verify', 'reject'].includes(action)) {
+        await payment.update({ status: 'STAFF_COLLECTED', collectedAt: new Date(), collectedBy: personas.frontDesk.user.id });
+      }
+      const response = await auth(token, 'post', `/payments/${payment.id}/action`).send({ action, method: 'CASH' });
+      expect([200, 409]).toContain(response.status);
+      expect(JSON.stringify(response.body)).not.toContain('gymGender');
+    }
+  });
+
   test('manual create gates gymGender before creating a member', async () => {
     const allowedEmail = `manual-gender-${uuid()}@gymseratest.com`;
     const allowed = await auth(custom.manage, 'post', `/host/branches/${branchA.id}/members`)
