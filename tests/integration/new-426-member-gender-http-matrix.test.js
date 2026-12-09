@@ -370,6 +370,10 @@ describe('NEW-426 real HTTP permission matrix', () => {
       const statement = await auth(token, 'get', `/users/${memberA.id}/account-statement`);
       expect([200, 403]).toContain(statement.status);
       if (statement.status === 200) expect(JSON.stringify(statement.body)).not.toContain('gymGender');
+      const exported = await auth(token, 'get', `/users/${memberA.id}/account-statement/export`);
+      expect(exported.status).toBe(200);
+      expect(exported.headers['content-type']).toMatch(/^application\/pdf/);
+      expect(exported.body.toString('utf8')).not.toContain('gymGender');
     }
     const viewed = await auth(personas.owner.token, 'get', `/subscriptions/staff/${subA.id}`);
     expect(viewed.status).toBe(200);
