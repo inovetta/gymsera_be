@@ -246,6 +246,23 @@ describe('NEW-426 real HTTP permission matrix', () => {
     expect(lookupViewed.body.data.user).toHaveProperty('gymGender', 'MALE');
   });
 
+  test('organization enroll and allowed activation accept gymGender', async () => {
+    const email = `org-enroll-gender-${uuid()}@gymseratest.com`;
+    const enrolled = await auth(personas.owner.token, 'post', '/organizations/me/members/enroll')
+      .send({ branchId: branchA.id, fullName: 'Org Enroll Gender', email, planId: plan.id, gymGender: 'FEMALE' });
+    expect([200, 201, 202]).toContain(enrolled.status);
+    const user = await User.findOne({ where: { email } });
+    expect(user).toBeTruthy();
+    const enrolledSub = await h.tenant1.models.MemberSubscription.findOne({ where: { userId: user.id }, order: [['createdAt', 'DESC']] });
+    expect(enrolledSub.gymGender).toBe('FEMALE');
+
+    const activation = await makeMember(branchA.id, 'allowed-activation');
+    const activated = await auth(personas.owner.token, 'post', `/subscriptions/staff/${activation.sub.id}/activate`)
+      .send({ gymGender: 'MALE' });
+    expect(activated.status).toBe(200);
+    expect((await activation.sub.reload()).gymGender).toBe('MALE');
+  });
+
   test('activation with denied gymGender changes neither subscription nor gender', async () => {
     await subA.update({ gymGender: null });
     const before = (await subA.reload()).toJSON();
