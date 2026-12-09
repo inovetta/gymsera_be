@@ -28,8 +28,19 @@ const assertInScope = async (tenantDb, { memberId, branchId, genderScope }) => {
 
 const filterSubscriptions = (rows, genderScope) => rows.filter((row) => allows(genderScope, row.gymGender));
 
+const whereForScope = (genderScope, sequelize) => {
+  const normalized = normalizeScope(genderScope);
+  if (normalized === 'BOTH') return {};
+  return {
+    [sequelize.Op.or]: [
+      { gymGender: null },
+      { gymGender: normalized === 'MALE_ONLY' ? 'MALE' : 'FEMALE' },
+    ],
+  };
+};
+
 const callerCapabilities = (grants) => ({
   genderScope: normalizeScope(grants?.genderScope),
 });
 
-module.exports = { SCOPES, normalizeScope, allows, assertInScope, filterSubscriptions, callerCapabilities };
+module.exports = { SCOPES, normalizeScope, allows, assertInScope, filterSubscriptions, whereForScope, callerCapabilities };

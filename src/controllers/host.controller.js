@@ -1190,6 +1190,8 @@ const getBranchMembers = async (req, res, next) => {
 
     const membershipToday = computeBusinessDate(new Date(), branch.timezone);
     const subWhere = { branchId, ...activatedWhere() };
+    const genderScopeService = require('../services/member-gender-scope.service');
+    Object.assign(subWhere, genderScopeService.whereForScope(genderScope, require('sequelize')));
     if (status) {
       subWhere.status = status;
     }
@@ -1229,7 +1231,6 @@ const getBranchMembers = async (req, res, next) => {
       offset: parseInt(offset),
       distinct: true
     });
-    subs = require('../services/member-gender-scope.service').filterSubscriptions(subs, genderScope);
     count = subs.length;
 
     const userIds = [...new Set(subs.map(s => s.userId))];
@@ -1640,6 +1641,11 @@ const updateBranchMemberGender = async (req, res, next) => {
     if (!(await hasBranchAccess(req, branchId, 'members.gender.manage'))) {
       throw createError('You do not have permission to manage gym gender at this branch', 403, 'permission_denied');
     }
+    await require('../services/member-gender-scope.service').assertInScope(req.tenantDb, {
+      memberId: memberUserId,
+      branchId,
+      genderScope: req.grants?.genderScope || (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope,
+    });
     if (!Object.prototype.hasOwnProperty.call(req.body, 'gymGender')) {
       throw createError('gymGender is required (MALE, FEMALE, or null)', 422, 'invalid_gender');
     }

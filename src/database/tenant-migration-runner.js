@@ -1809,7 +1809,7 @@ const MIGRATIONS = [
       const qi = sequelize.getQueryInterface();
       const cols = await qi.describeTable('role_assignment_branches').catch(() => ({}));
       if (cols.gender_scope) return null;
-      await sequelize.query("ALTER TABLE `role_assignment_branches` ADD COLUMN `gender_scope` ENUM('BOTH','MALE_ONLY','FEMALE_ONLY') NOT NULL DEFAULT 'BOTH'");
+      await sequelize.query('ALTER TABLE `role_assignment_branches` ADD COLUMN `gender_scope` ENUM(\'BOTH\',\'MALE_ONLY\',\'FEMALE_ONLY\') NOT NULL DEFAULT \'BOTH\'');
       return null;
     },
   },

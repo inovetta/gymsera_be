@@ -146,6 +146,9 @@ const getAssignment = async (tenantDb, organizationId, assignmentId) => {
     ],
   });
   if (!assignment) throw createError('Team member not found', 404);
+  if (['OWNER', 'ORG_ADMIN'].includes(assignment.roleKey)) {
+    throw createError('Owner and Org Admin members are always BOTH', 403, 'gender_scope_immutable');
+  }
 
   const decorations = await loadDecorations(tenantDb, [assignment]);
   const base = await serializeAssignment(assignment, decorations);
