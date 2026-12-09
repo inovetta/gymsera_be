@@ -118,20 +118,22 @@ const memberHistory = async (req, res, next) => {
       attributes: ['branchId', 'gymGender'],
       paranoid: false,
     });
-    let inGenderScope = false;
-    for (const subscription of subscriptions) {
-      const grants = req.grants || await accessService.resolve(
-        req.tenantDb,
-        req.user.organizationId || req.tenantDb.organizationId,
-        req.user.id || req.user.sub,
-        subscription.branchId,
-      );
-      if (genderScope.allows(grants.genderScope, subscription.gymGender)) {
-        inGenderScope = true;
-        break;
+    if (subscriptions.length > 0) {
+      let inGenderScope = false;
+      for (const subscription of subscriptions) {
+        const grants = req.grants || await accessService.resolve(
+          req.tenantDb,
+          req.user.organizationId || req.tenantDb.organizationId,
+          req.user.id || req.user.sub,
+          subscription.branchId,
+        );
+        if (genderScope.allows(grants.genderScope, subscription.gymGender)) {
+          inGenderScope = true;
+          break;
+        }
       }
+      if (!inGenderScope) throw createError('Member not found', 404, 'not_found');
     }
-    if (!inGenderScope) throw createError('Member not found', 404, 'not_found');
     const result = await attendanceService.memberHistory(req.tenantDb, req.params.userId, {
       piiBranchIds: await piiBranches(req),
       branchId: scope.branchId,
