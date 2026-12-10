@@ -12,9 +12,9 @@ const memberRouteRegistry = require('../../src/guards/member-gender-scope.regist
 const teamService = require('../../src/services/team.service');
 
 const routeDefinitions = {
-  'gyms.members.list': (b) => ({ method: 'get', path: `/gyms/members?branchId=${b.id}` }),
-  'gyms.members.summary': (b) => ({ method: 'get', path: `/gyms/members/summary?branchId=${b.id}` }),
-  'gyms.members.search': (b, m) => ({ method: 'get', path: `/gyms/members/search?email=${encodeURIComponent(m.unset.user.email)}` }),
+  'gyms.members.list': (b) => ({ method: 'get', path: `/organizations/me/members?branchId=${b.id}` }),
+  'gyms.members.summary': (b) => ({ method: 'get', path: `/organizations/me/members/summary?branchId=${b.id}` }),
+  'gyms.members.search': (b, m) => ({ method: 'get', path: `/organizations/me/members/search?email=${encodeURIComponent(m.unset.user.email)}` }),
   'host.members.lookup': (b, m) => ({ method: 'get', path: `/host/branches/${b.id}/members/lookup?email=${encodeURIComponent(m.unset.user.email)}` }),
   'host.members.list': (b) => ({ method: 'get', path: `/host/branches/${b.id}/members` }),
   'host.members.summary': (b) => ({ method: 'get', path: `/host/branches/${b.id}/members/summary` }),
@@ -46,15 +46,19 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     return req;
   };
 
-  const expectHidden = (body, out) => walk(body, (value, _path) => {
-    if (!value || typeof value !== 'object') return;
-    expect(value.id).not.toBe(out.id);
-    expect(value.userId).not.toBe(out.id);
-    expect(value.memberId).not.toBe(out.id);
-    expect(value.fullName).not.toBe(out.user.fullName);
-    expect(value.name).not.toBe(out.user.fullName);
-    expect(value.gymGender).not.toBe(out.gender);
-  });
+  const expectHidden = (body, out) => {
+    // A response may legitimately contain another in-scope member's gender.
+    // Tie the recursive gender assertion to the member identity instead of
+    // rejecting every occurrence of the out-of-scope gender value.
+    expect(JSON.stringify(body)).not.toContain(out.id);
+    expect(JSON.stringify(body)).not.toContain(out.user.fullName);
+    walk(body, (value) => {
+      if (!value || typeof value !== 'object') return;
+      const identifiesOut = [value.id, value.userId, value.memberId].includes(out.id)
+        || [value.fullName, value.name].includes(out.user.fullName);
+      if (identifiesOut) expect(value.gymGender).toBeUndefined();
+    });
+  };
 
   beforeAll(async () => {
     h = await setupTestDatabases();
@@ -74,13 +78,16 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       const sub = await h.tenant1.models.MemberSubscription.create({
         id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id,
         startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'ACTIVE',
-        sourceChannel: 'WALK_IN', newMemberRequest: false, gymGender: gender,
+        activatedAt: new Date(), sourceChannel: 'WALK_IN', newMemberRequest: false, gymGender: null,
       });
       await h.tenant1.models.MemberSubscription.create({
         id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id,
         startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'PENDING',
-        sourceChannel: 'WALK_IN', newMemberRequest: true, gymGender: gender,
+        sourceChannel: 'WALK_IN', newMemberRequest: true, gymGender: null,
       });
+      // Match production: the member is created first and the gym-managed
+      // gender is changed later, rather than being supplied during enrollment.
+      await sub.update({ gymGender: gender });
       const payment = await h.tenant1.models.Payment.create({
         id: uuid(), userId: user.id, branchId: branch.id, referenceEntityId: sub.id,
         paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'COMPLETED', businessDate: today(),

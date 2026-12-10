@@ -1,0 +1,136 @@
+const request = require('supertest');
+const { v4: uuid } = require('uuid');
+const {
+  setupTestDatabases,
+  teardownTestDatabases,
+  setupPersonas,
+  factories,
+} = require('../harness');
+const { startTestServer, stopTestServer } = require('../harness/test-server');
+const { GymListing } = require('../../src/models/platform');
+const { teamMember } = require('../harness/two-branch-team');
+const teamService = require('../../src/services/team.service');
+const accessService = require('../../src/services/access.service');
+const { computeBusinessDate } = require('../../src/services/ledger.service');
+const { addPlanDuration } = require('../../src/utils/business-date.utils');
+
+describe('NEW-427 CMS Members page scope and subscription contract', () => {
+  let h;
+  let personas;
+  let app;
+  let branch;
+  let staff;
+  let members;
+  let organizationId;
+
+  const cmsMembers = (token, query = '') => request(app)
+    .get(`/api/v1/organizations/me/members${query}`)
+    .set('Authorization', `Bearer ${token}`)
+    .set('X-Organization-Id', organizationId);
+
+  const cmsSummary = (token) => request(app)
+    .get(`/api/v1/organizations/me/members/summary?branchId=${branch.id}`)
+    .set('Authorization', `Bearer ${token}`)
+    .set('X-Organization-Id', organizationId);
+
+  beforeAll(async () => {
+    h = await setupTestDatabases();
+    personas = await setupPersonas(h);
+    organizationId = personas.owner.organizationId;
+    const listing = await GymListing.findOne({ where: { organizationId } });
+    branch = await h.tenant1.models.Branch.findOne({ where: { businessId: listing.id } });
+    const plan = await h.tenant1.models.MembershipPlan.create({
+      id: uuid(), businessId: listing.id, branchId: branch.id, name: 'CMS Scope Plan',
+      durationType: 'MONTHLY', durationValue: 1, price: 100, joiningFee: 0, securityFee: 0,
+      status: 'ACTIVE', isPublic: true,
+    });
+    const today = computeBusinessDate(new Date(), branch.timezone);
+    const endDates = [addPlanDuration(today, 'MONTHLY', 1), addPlanDuration(today, 'MONTHLY', 2)];
+    members = {};
+    for (const [key, gender, endDate] of [
+      ['amir', 'MALE', endDates[0]],
+      ['im-amirhaider', 'MALE', endDates[1]],
+      ['amir-haidertest', 'FEMALE', endDates[0]],
+    ]) {
+      const user = await factories.createUser({
+        role: 'MEMBER', fullName: key, email: `${key}-${uuid()}@gymseratest.com`,
+      });
+      const subscription = await h.tenant1.models.MemberSubscription.create({
+        id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id,
+        startDate: today, endDate, status: 'ACTIVE', activatedAt: new Date(), sourceChannel: 'WALK_IN',
+        newMemberRequest: false, gymGender: null,
+      });
+      await h.tenant1.models.MemberSubscription.create({
+        id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id,
+        startDate: '2026-01-01', endDate: '2026-01-02', status: 'ACTIVE',
+        activatedAt: new Date('2026-01-01T00:00:00Z'), sourceChannel: 'WALK_IN',
+        newMemberRequest: false, gymGender: null,
+      });
+      await h.tenant1.models.MemberSubscription.create({
+        id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id,
+        startDate: today, endDate: endDate, status: 'PENDING',
+        activatedAt: null, sourceChannel: 'WALK_IN', newMemberRequest: true, gymGender: null,
+      });
+      // Production-like: staff created the member first, then the gym gender was
+      // changed later through the member-gender endpoint.
+      await subscription.update({ gymGender: gender });
+      members[key] = { user, subscription, gender, endDate };
+    }
+
+    staff = await teamMember({
+      tenantDb: h.tenant1,
+      organizationId,
+      email: `front-desk-${uuid()}@gymseratest.com`,
+      roleKey: 'DESK',
+      scopeType: 'BRANCH',
+      branchIds: [branch.id],
+      allow: ['members.view', 'members.pii.view', 'members.gender.view'],
+    });
+    await teamService.setGenderScope({
+      tenantDb: h.tenant1,
+      organizationId,
+      userId: personas.owner.user.id,
+      grants: accessService.ownerGrants(),
+    }, staff.assignment.id, branch.id, 'FEMALE_ONLY');
+    app = await startTestServer();
+  });
+
+  afterAll(async () => {
+    await stopTestServer();
+    await teardownTestDatabases();
+  });
+
+  test('exact CMS Members requests exclude out-of-scope rows and counts', async () => {
+    const list = await cmsMembers(staff.token, `?branchId=${branch.id}`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.members.map((m) => m.id)).toEqual([members['amir-haidertest'].user.id]);
+    expect(list.body.pagination.total).toBe(1);
+    expect(list.body.data.callerCapabilities.genderScope).toBe('FEMALE_ONLY');
+    expect(list.body.data.members[0]).toMatchObject({
+      gymGender: 'FEMALE',
+      membershipStatus: 'ACTIVE',
+      endDate: members['amir-haidertest'].endDate,
+    });
+
+    const summary = await cmsSummary(staff.token);
+    expect(summary.status).toBe(200);
+    expect(summary.body.data.byGender).toEqual({ male: 0, female: 1, notSet: 0, total: 1 });
+  });
+
+  test('Owner and in-scope staff receive identical status and end dates', async () => {
+    const [owner, scoped] = await Promise.all([
+      cmsMembers(personas.owner.token),
+      cmsMembers(staff.token, `?branchId=${branch.id}`),
+    ]);
+    expect(owner.status).toBe(200);
+    expect(scoped.status).toBe(200);
+    const ownerRows = new Map(owner.body.data.members.map((m) => [m.id, m]));
+    const scopedRows = new Map(scoped.body.data.members.map((m) => [m.id, m]));
+    const femaleId = members['amir-haidertest'].user.id;
+    expect(scopedRows.get(femaleId)).toMatchObject({
+      membershipStatus: ownerRows.get(femaleId).membershipStatus,
+      subscriptionStatus: ownerRows.get(femaleId).subscriptionStatus,
+      endDate: ownerRows.get(femaleId).endDate,
+    });
+  });
+});

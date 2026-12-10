@@ -20,10 +20,14 @@ const assertUserInTenant = async (req, targetUserId) => {
   if (targetUserId === req.user.id || targetUserId === req.user.sub) return;
 
   const { MemberProfile, MemberSubscription, Payment, AttendanceLog, RoleAssignment } = req.tenantDb.models;
+  const { activatedWhere } = require('../services/membership-eligibility.service');
 
   const [profile, sub, payment, attendance, staff] = await Promise.all([
     MemberProfile ? MemberProfile.findOne({ where: { userId: targetUserId } }) : null,
-    MemberSubscription ? MemberSubscription.findOne({ where: { userId: targetUserId } }) : null,
+    MemberSubscription ? MemberSubscription.findOne({
+      where: activatedWhere({ userId: targetUserId }),
+      order: [['endDate', 'DESC'], ['updatedAt', 'DESC']],
+    }) : null,
     Payment ? Payment.findOne({ where: { userId: targetUserId } }) : null,
     AttendanceLog ? AttendanceLog.findOne({ where: { userId: targetUserId } }) : null,
     RoleAssignment ? RoleAssignment.findOne({ where: { userId: targetUserId } }) : null,
