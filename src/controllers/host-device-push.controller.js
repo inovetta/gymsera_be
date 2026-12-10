@@ -6,14 +6,36 @@
 const push = require('../services/devices/device-push.service');
 const screens = require('../services/devices/device-screens.service');
 const { sendSuccess, createError } = require('../utils/response.utils');
+const accessService = require('../services/access.service');
+const genderScope = require('../services/member-gender-scope.service');
 
 const userIdOf = (req) => req.user?.id || req.user?.sub || null;
 const roleKeyOf = (req) => (req.grants && req.grants.roleKeys && req.grants.roleKeys[0]) || null;
 const ctxOf = (req) => ({ requestedBy: userIdOf(req), roleKey: roleKeyOf(req), req, permittedBranchIds: req.permittedBranchIds ?? null });
 const ids = (v) => (Array.isArray(v) && v.length ? [...new Set(v)] : null);
 
+const assertMemberInGenderScope = async (req, memberId) => {
+  const permitted = req.permittedBranchIds ?? null;
+  const rows = await req.tenantDb.models.MemberSubscription.findAll({
+    where: { userId: memberId, ...(permitted?.length ? { branchId: permitted } : {}) },
+    attributes: ['branchId', 'gymGender'],
+    paranoid: false,
+  });
+  for (const row of rows) {
+    const grants = req.grants || await accessService.resolve(
+      req.tenantDb,
+      req.user.organizationId || req.tenantDb.organizationId,
+      userIdOf(req),
+      row.branchId,
+    );
+    if (genderScope.allows(grants.genderScope, row.gymGender)) return;
+  }
+  throw createError('Member not found', 404, 'not_found');
+};
+
 const pushMember = async (req, res, next) => {
   try {
+    await assertMemberInGenderScope(req, req.params.memberId);
     const data = await push.pushMember(req.tenantDb, { memberId: req.params.memberId, deviceIds: ids(req.body.deviceIds), ...ctxOf(req) });
     return sendSuccess(res, data, data.reused ? 'Already pushing this member.' : 'Pushing to the devices.', 202);
   } catch (err) {
@@ -23,6 +45,7 @@ const pushMember = async (req, res, next) => {
 
 const removeMember = async (req, res, next) => {
   try {
+    await assertMemberInGenderScope(req, req.params.memberId);
     const data = await push.removeMember(req.tenantDb, { memberId: req.params.memberId, deviceIds: ids(req.body.deviceIds), ...ctxOf(req) });
     return sendSuccess(res, data, 'Removing the member from the devices.', 202);
   } catch (err) {
@@ -32,6 +55,7 @@ const removeMember = async (req, res, next) => {
 
 const memberDeviceStatus = async (req, res, next) => {
   try {
+    await assertMemberInGenderScope(req, req.params.memberId);
     return sendSuccess(res, await push.memberDeviceStatus(req.tenantDb, { memberId: req.params.memberId, permittedBranchIds: req.permittedBranchIds ?? null }));
   } catch (err) {
     return next(err);
@@ -40,6 +64,7 @@ const memberDeviceStatus = async (req, res, next) => {
 
 const enroll = async (req, res, next) => {
   try {
+    await assertMemberInGenderScope(req, req.params.memberId);
     const data = await push.requestEnroll(req.tenantDb, {
       memberId: req.params.memberId, deviceId: req.body.deviceId, type: req.body.type ?? 9, no: req.body.no ?? 0, ...ctxOf(req),
     });

@@ -3,6 +3,8 @@ const { sendSuccess, parsePagination, createError } = require('../utils/response
 const storageService = require('../services/storage.service');
 const { hasBranchAccess, canViewMemberPii } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
+const accessService = require('../services/access.service');
+const genderScope = require('../services/member-gender-scope.service');
 
 const mayViewPii = (req) => canViewMemberPii(req, req.query?.branchId || null);
 
@@ -50,6 +52,27 @@ const assertUserInTenant = async (req, targetUserId) => {
       }
       if (!hasAccessToAny) {
         throw createError('User not found', 404);
+      }
+
+      // NEW-427: detail is a member-returning surface too. A caller may have
+      // ordinary branch permission while still being restricted by the
+      // per-assignment gender scope. Keep the response indistinguishable from
+      // a missing user when every visible branch is out of scope.
+      if (sub) {
+        let inGenderScope = false;
+        for (const bId of branchIds) {
+          const grants = await accessService.resolve(
+            req.tenantDb,
+            req.user.organizationId || req.tenantDb.organizationId,
+            req.user.id || req.user.sub,
+            bId,
+          );
+          if (genderScope.allows(grants.genderScope, sub.gymGender)) {
+            inGenderScope = true;
+            break;
+          }
+        }
+        if (!inGenderScope) throw createError('User not found', 404);
       }
     }
   }

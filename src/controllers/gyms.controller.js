@@ -334,6 +334,13 @@ const listMembers = async (req, res, next) => {
     const canViewGender = branchId ? await hasBranchAccess(req, branchId, 'members.gender.view') : (genderBranches === null || genderBranches.length !== 0);
     const canEditGender = branchId ? await hasBranchAccess(req, branchId, 'members.gender.manage') : (genderManageBranches === null || genderManageBranches.length !== 0);
     if (gymGender !== undefined && !canViewGender) throw createError('You do not have permission to view member gender at this branch', 403, 'permission_denied');
+    const accessService = require('../services/access.service');
+    const genderScopes = {};
+    if (branchId) {
+      genderScopes[branchId] = (req.grants || await accessService.resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope;
+    } else if (Array.isArray(branchIds)) {
+      for (const id of branchIds) genderScopes[id] = (await accessService.resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, id)).genderScope;
+    }
     const result = await gymService.listMembers(req.tenantDb, req.user.organizationId, {
       q,
       status,
@@ -341,6 +348,8 @@ const listMembers = async (req, res, next) => {
       gymGender: gymGender === 'unset' ? null : gymGender,
       genderBranchIds: branchId ? (canViewGender ? null : []) : genderBranches,
       genderManageBranchIds: branchId ? (canEditGender ? null : []) : genderManageBranches,
+      genderScope: req.grants?.genderScope || 'BOTH',
+      genderScopes: Object.keys(genderScopes).length ? genderScopes : null,
       branchId,
       branchIds,
       page,
@@ -350,7 +359,7 @@ const listMembers = async (req, res, next) => {
     const pii = await canViewMemberPii(req, branchId);
     const members = pii ? result.members : stripPrivateContactFields(result.members);
     if (!canViewGender) members.forEach((m) => delete m.gymGender);
-    return sendSuccess(res, { members, callerCapabilities: { canViewGender, canEditGender } }, 'OK', 200, result.pagination);
+    return sendSuccess(res, { members, callerCapabilities: { canViewGender, canEditGender, genderScope: req.grants?.genderScope || 'BOTH' } }, 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
@@ -369,7 +378,15 @@ const getMemberGenderSummary = async (req, res, next) => {
       if (genderBranches !== null && genderBranches.length === 0) return sendSuccess(res, {}, 'OK');
       if (branchIds !== null) branchIds = branchIds.filter((id) => genderBranches === null || genderBranches.includes(id));
     }
-    return sendSuccess(res, { byGender: await gymService.memberGenderSummary(req.tenantDb, { branchId, branchIds }) });
+    const accessService = require('../services/access.service');
+    const genderScopes = {};
+    if (branchId) {
+      genderScopes[branchId] = (req.grants || await accessService.resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope;
+    } else if (Array.isArray(branchIds)) {
+      for (const id of branchIds) genderScopes[id] = (await accessService.resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, id)).genderScope;
+    }
+    const byGender = await gymService.memberGenderSummary(req.tenantDb, { branchId, branchIds, genderScopes: Object.keys(genderScopes).length ? genderScopes : null });
+    return sendSuccess(res, { byGender, callerCapabilities: { genderScope: branchId ? genderScopes[branchId] : 'BOTH' } });
   } catch (err) { next(err); }
 };
 

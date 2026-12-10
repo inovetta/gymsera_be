@@ -24,6 +24,12 @@ module.exports = (sequelize) => {
         type: DataTypes.UUID,
         allowNull: false,
       },
+      genderScope: {
+        type: DataTypes.ENUM('BOTH', 'MALE_ONLY', 'FEMALE_ONLY'),
+        allowNull: false,
+        defaultValue: 'BOTH',
+        field: 'gender_scope',
+      },
     },
     {
       tableName: 'role_assignment_branches',

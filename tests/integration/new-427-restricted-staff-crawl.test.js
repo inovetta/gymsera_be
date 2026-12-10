@@ -1,0 +1,161 @@
+const request = require('supertest');
+const { v4: uuid } = require('uuid');
+const {
+  setupTestDatabases, teardownTestDatabases, setupPersonas, factories,
+} = require('../harness');
+const { startTestServer, stopTestServer } = require('../harness/test-server');
+const { teamMember } = require('../harness/two-branch-team');
+const { addPlanDuration } = require('../../src/utils/business-date.utils');
+const { computeBusinessDate } = require('../../src/services/ledger.service');
+const { GymListing } = require('../../src/models/platform');
+const memberRouteRegistry = require('../../src/guards/member-gender-scope.registry');
+const teamService = require('../../src/services/team.service');
+
+const routeDefinitions = {
+  'gyms.members.list': (b) => ({ method: 'get', path: `/gyms/members?branchId=${b.id}` }),
+  'gyms.members.summary': (b) => ({ method: 'get', path: `/gyms/members/summary?branchId=${b.id}` }),
+  'gyms.members.search': (b, m) => ({ method: 'get', path: `/gyms/members/search?email=${encodeURIComponent(m.unset.user.email)}` }),
+  'host.members.lookup': (b, m) => ({ method: 'get', path: `/host/branches/${b.id}/members/lookup?email=${encodeURIComponent(m.unset.user.email)}` }),
+  'host.members.list': (b) => ({ method: 'get', path: `/host/branches/${b.id}/members` }),
+  'host.members.summary': (b) => ({ method: 'get', path: `/host/branches/${b.id}/members/summary` }),
+  'host.members.gender.update': (b, m) => ({ method: 'patch', path: `/host/branches/${b.id}/members/${m.out.id}/gender`, body: { gymGender: m.out.gender } }),
+  'users.member.detail': (b, m) => ({ method: 'get', path: `/users/${m.out.id}`, detail: true }),
+  'users.member.history': (b, m) => ({ method: 'get', path: `/users/${m.out.id}/account-statement`, detail: true }),
+  'users.member.statement': (b, m) => ({ method: 'get', path: `/users/${m.out.id}/account-statement/export`, detail: true }),
+  'attendance.member.history': (b, m) => ({ method: 'get', path: `/attendance/customer/${m.out.id}`, detail: true }),
+  'reports.member.exports': () => ({ method: 'get', path: '/reports/monthly/export-pdf?year=2026&month=12' }),
+  'devices.member.push': (b, m) => ({ method: 'get', path: `/host/members/${m.out.id}/device-status`, detail: true }),
+  'approvals.list': () => ({ method: 'get', path: '/approvals' }),
+};
+
+const walk = (value, fn, _path = '$') => {
+  fn(value, _path);
+  if (!value || typeof value !== 'object') return;
+  for (const [key, child] of Object.entries(value)) walk(child, fn, `${_path}.${key}`);
+};
+
+describe('NEW-427 recursive restricted-staff member crawl', () => {
+  let h; let app; let personas; let branch; let plan; let members; let staff;
+  const today = () => computeBusinessDate(new Date(), 'Asia/Karachi');
+
+  const call = (token, descriptor) => {
+    let req = request(app)[descriptor.method](`/api/v1${descriptor.path}`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Organization-Id', personas.owner.organizationId);
+    if (descriptor.body) req = req.send(descriptor.body);
+    return req;
+  };
+
+  const expectHidden = (body, out) => walk(body, (value, _path) => {
+    if (!value || typeof value !== 'object') return;
+    expect(value.id).not.toBe(out.id);
+    expect(value.userId).not.toBe(out.id);
+    expect(value.memberId).not.toBe(out.id);
+    expect(value.fullName).not.toBe(out.user.fullName);
+    expect(value.name).not.toBe(out.user.fullName);
+    expect(value.gymGender).not.toBe(out.gender);
+  });
+
+  beforeAll(async () => {
+    h = await setupTestDatabases();
+    personas = await setupPersonas(h);
+    const listing = await GymListing.findOne({ where: { organizationId: personas.owner.organizationId } });
+    branch = await h.tenant1.models.Branch.findOne({ where: { businessId: listing.id } });
+    plan = await h.tenant1.models.MembershipPlan.create({
+      id: uuid(), businessId: listing.id, branchId: branch.id, name: 'Scope Crawl Plan',
+      durationType: 'MONTHLY', durationValue: 1, price: 100, joiningFee: 0, securityFee: 0,
+      status: 'ACTIVE', isPublic: true,
+    });
+
+    const genders = [['MALE', 'male'], ['FEMALE', 'female'], [null, 'unset']];
+    members = {};
+    for (const [gender, key] of genders) {
+      const user = await factories.createUser({ role: 'MEMBER', fullName: `Crawl ${key}`, email: `crawl-${key}-${uuid()}@gymseratest.com` });
+      const sub = await h.tenant1.models.MemberSubscription.create({
+        id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id,
+        startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'ACTIVE',
+        sourceChannel: 'WALK_IN', newMemberRequest: false, gymGender: gender,
+      });
+      await h.tenant1.models.MemberSubscription.create({
+        id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id,
+        startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'PENDING',
+        sourceChannel: 'WALK_IN', newMemberRequest: true, gymGender: gender,
+      });
+      const payment = await h.tenant1.models.Payment.create({
+        id: uuid(), userId: user.id, branchId: branch.id, referenceEntityId: sub.id,
+        paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'COMPLETED', businessDate: today(),
+      });
+      await h.tenant1.models.AttendanceLog.create({
+        id: uuid(), branchId: branch.id, userId: user.id, memberSubscriptionId: sub.id,
+        attendanceType: 'CHECK_IN', entryMethod: 'MANUAL', checkInAt: new Date(), notes: `crawl-${key}`,
+      });
+      const day = await h.tenant1.models.LedgerDay.create({ id: uuid(), branchId: branch.id, businessDate: today(), status: 'OPEN' }).catch(() => h.tenant1.models.LedgerDay.findOne({ where: { branchId: branch.id, businessDate: today() } }));
+      await h.tenant1.models.LedgerAdjustment.create({
+        id: uuid(), ledgerDayId: day.id, type: 'DISCREPANCY_NOTE', relatedPaymentId: payment.id,
+        amount: 0, reason: `crawl-${key}`, createdBy: personas.owner.user.id,
+      });
+      members[key] = { id: user.id, user, sub, gender };
+    }
+
+    const permissions = [
+      'members.view', 'members.create', 'members.create.direct', 'members.pii.view',
+      'members.gender.view', 'members.gender.manage', 'subscriptions.view', 'payments.view',
+      'checkins.view', 'dashboard.revenue.view', 'devices.view', 'devices.push',
+      'approvals.view', 'approvals.decide', 'ledger.view',
+    ];
+    const makeStaff = async (scope) => {
+      const result = await teamMember({
+        tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+        email: `crawl-${scope}-${uuid()}@gymseratest.com`, roleKey: 'MANAGER',
+        scopeType: 'BRANCH', branchIds: [branch.id], allow: permissions,
+      });
+      await teamService.setGenderScope({
+        tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+        userId: personas.owner.user.id, grants: require('../../src/services/access.service').ownerGrants(),
+      }, result.assignment.id, branch.id, scope);
+      return result;
+    };
+    staff = { male: await makeStaff('MALE_ONLY'), female: await makeStaff('FEMALE_ONLY') };
+    app = await startTestServer();
+  });
+
+  afterAll(async () => {
+    await stopTestServer();
+    await teardownTestDatabases();
+  });
+
+  test('crawls every registry surface for both restricted scopes', async () => {
+    const requests = [];
+    for (const [staffName, actor] of Object.entries(staff)) {
+      const out = staffName === 'male' ? members.female : members.male;
+      const view = { ...members, out };
+      for (const key of memberRouteRegistry) {
+        const descriptor = routeDefinitions[key];
+        expect(descriptor).toBeDefined();
+        const response = await call(actor.token, descriptor(branch, view));
+        requests.push(`${staffName} ${key} ${response.status}`);
+        if (descriptor(branch, view).detail) {
+          expect(response.status).toBe(404);
+        } else if (response.status >= 200 && response.status < 300) {
+          expectHidden(response.body, out);
+          if (key.endsWith('summary')) {
+            expect(response.body.data.byGender.notSet).toBeGreaterThan(0);
+          } else if (!key.endsWith('exports')) {
+            expect(JSON.stringify(response.body)).toContain(members.unset.user.id);
+          }
+        }
+      }
+    }
+    expect(requests).toHaveLength(memberRouteRegistry.length * 2);
+  });
+
+  test('direct out-of-scope detail and action routes return 404', async () => {
+    for (const [staffName, actor] of Object.entries(staff)) {
+      const out = staffName === 'male' ? members.female : members.male;
+      for (const key of ['users.member.detail', 'users.member.history', 'attendance.member.history', 'devices.member.push', 'host.members.gender.update']) {
+        const response = await call(actor.token, routeDefinitions[key](branch, { out }));
+        if (response.status !== 404) throw new Error(`${staffName} ${key} leaked or was not scoped: ${response.status}`);
+      }
+    }
+  });
+});

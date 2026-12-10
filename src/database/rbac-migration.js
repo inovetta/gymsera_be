@@ -43,6 +43,7 @@ const TABLES = {
       id            CHAR(36) NOT NULL,
       assignment_id CHAR(36) NOT NULL,
       branch_id     CHAR(36) NOT NULL,
+      gender_scope  ENUM('BOTH','MALE_ONLY','FEMALE_ONLY') NOT NULL DEFAULT 'BOTH',
       created_at    DATETIME NOT NULL,
       updated_at    DATETIME NOT NULL,
       PRIMARY KEY (id),
