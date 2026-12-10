@@ -694,6 +694,7 @@
     "email",
     "fullName",
     "gender",
+   "noContact",
     "password",
     "phone",
     "role"
@@ -703,6 +704,7 @@
     "email",
     "fullName",
     "gender",
+   "noContact",
     "password",
     "phone",
     "role"
