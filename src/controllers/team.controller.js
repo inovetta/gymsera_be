@@ -12,6 +12,11 @@ const { sendSuccess, createError, parsePagination } = require('../utils/response
 const { getCatalogueForClient } = require('../constants/permissions');
 const { getRolesForClient, assignableRolesFor, ROLE_META, presetFor } = require('../constants/roles');
 
+const teamCallerCapabilities = (grants) => ({
+  genderScope: grants?.genderScope || 'BOTH',
+  canManageGenderScope: Boolean(grants?.isOwner || grants?.has('members.gender_scope.manage')),
+});
+
 /** Build the service context every team operation needs. */
 const buildCtx = (req) => ({
   tenantDb: req.tenantDb,
@@ -42,7 +47,12 @@ const listTeam = async (req, res, next) => {
       return acc;
     }, {});
 
-    return sendSuccess(res, { team, counts, total: team.length }, 'Team retrieved');
+    return sendSuccess(res, {
+      team,
+      counts,
+      total: team.length,
+      callerCapabilities: teamCallerCapabilities(req.grants),
+    }, 'Team retrieved');
   } catch (err) {
     return next(err);
   }
@@ -56,7 +66,10 @@ const getMember = async (req, res, next) => {
   try {
     const ctx = buildCtx(req);
     const member = await teamService.getAssignment(req.tenantDb, ctx.organizationId, req.params.assignmentId);
-    return sendSuccess(res, member, 'Team member retrieved');
+    return sendSuccess(res, {
+      ...member,
+      callerCapabilities: teamCallerCapabilities(req.grants),
+    }, 'Team member retrieved');
   } catch (err) {
     return next(err);
   }
