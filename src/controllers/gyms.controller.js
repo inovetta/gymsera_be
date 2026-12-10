@@ -368,14 +368,7 @@ const listMembers = async (req, res, next) => {
     const pii = await canViewMemberPii(req, branchId);
     const members = pii ? result.members : stripPrivateContactFields(result.members);
     if (!canViewGender) members.forEach((m) => delete m.gymGender);
-    return sendSuccess(res, {
-      members,
-      callerCapabilities: {
-        canViewGender,
-        canEditGender,
-        genderScope: branchId ? genderScopes[branchId] : (req.grants?.genderScope || 'BOTH'),
-      },
-    }, 'OK', 200, result.pagination);
+    return sendSuccess(res, { members, callerCapabilities: { canViewGender, canEditGender, genderScope: branchId ? genderScopes[branchId] : (req.grants?.genderScope || 'BOTH') } }, 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
