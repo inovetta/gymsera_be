@@ -133,4 +133,25 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       endDate: ownerRows.get(femaleId).endDate,
     });
   });
+
+  test('Not set filter and dashboard never resurrect a male member from an older NULL-gender row', async () => {
+    const maleId = members.amir.user.id;
+    const filters = ['', '&gymGender=unset', '&gymGender=male', '&gymGender=female'];
+    for (const filter of filters) {
+      const response = await request(app)
+        .get(`/api/v1/host/branches/${branch.id}/members?${filter.replace(/^&/, '')}`)
+        .set('Authorization', `Bearer ${staff.token}`)
+        .set('X-Organization-Id', organizationId);
+      expect(response.status).toBe(200);
+      expect(response.body.data.users.map((row) => row.id)).not.toContain(maleId);
+      expect(response.body.data.pagination.total).toBe(response.body.data.users.length);
+    }
+    const dashboard = await request(app)
+      .get(`/api/v1/host/branches/${branch.id}/dashboard`)
+      .set('Authorization', `Bearer ${staff.token}`)
+      .set('X-Organization-Id', organizationId);
+    expect(dashboard.status).toBe(200);
+    expect(dashboard.body.data.activeMembers).toBe(1);
+    expect(dashboard.body.data.activeMembers).toBe(1);
+  });
 });
