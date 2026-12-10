@@ -1092,9 +1092,15 @@ const getBranchDashboard = async (req, res, next) => {
     const netProfit = grossRevenue - totalExpenses;
 
     const memberGenderScope = require('../services/member-gender-scope.service');
-    const dashboardGrants = req.user.role === 'GYM_HOST' || req.user.isHost === true
-      ? { genderScope: 'BOTH' }
-      : await accessService.resolve(req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, branchId);
+    let dashboardGrants = { genderScope: 'BOTH' };
+    if (req.user.role !== 'GYM_HOST' && req.user.isHost !== true) {
+      try {
+        dashboardGrants = await accessService.resolve(req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, branchId);
+      } catch (err) {
+        console.warn('[dashboard] gender-scope resolution failed, member totals hidden:', err.message);
+        dashboardGrants = { genderScope: 'DENY_ALL' };
+      }
+    }
     const authoritative = await memberGenderScope.findAuthoritativeSubscriptions(req.tenantDb, {
       where: { branchId }, genderScope: dashboardGrants.genderScope,
       attributes: ['userId', 'branchId', 'gymGender', 'endDate', 'activatedAt', 'updatedAt', 'status', 'subscribedAt'],
@@ -1186,16 +1192,9 @@ const getBranchMembers = async (req, res, next) => {
     if (gymGender !== undefined && !canViewGender) throw createError('You do not have permission to view member gender at this branch', 403, 'permission_denied');
 
     const membershipToday = computeBusinessDate(new Date(), branch.timezone);
-    const subWhere = { branchId, ...activatedWhere() };
     const genderScopeService = require('../services/member-gender-scope.service');
-    Object.assign(subWhere, genderScopeService.whereForScope(genderScope, require('sequelize')));
-    if (status) {
-      subWhere.status = status;
-    }
     if (gymGender !== undefined) {
-      if (gymGender === 'unset') subWhere.gymGender = null;
-      else if (!['male', 'female', 'MALE', 'FEMALE'].includes(gymGender)) throw createError('Invalid gymGender filter', 422, 'invalid_gender');
-      else subWhere.gymGender = String(gymGender).toUpperCase();
+      if (gymGender !== 'unset' && !['male', 'female', 'MALE', 'FEMALE'].includes(gymGender)) throw createError('Invalid gymGender filter', 422, 'invalid_gender');
     }
 
     let matchingUserIds = [];
@@ -1215,20 +1214,23 @@ const getBranchMembers = async (req, res, next) => {
       if (matchingUserIds.length === 0) {
         return sendSuccess(res, { users: [], pagination: buildPagination(0, page, limit) });
       }
-      subWhere.userId = { [Op.in]: matchingUserIds };
     }
 
     const offset = (page - 1) * limit;
-
-    let { count, rows: subs } = await MemberSubscription.findAndCountAll({
-      where: subWhere,
-      include: [{ model: MembershipPlan, as: 'plan', attributes: ['id', 'name'] }],
-      order: [['updatedAt', 'DESC']],
-      limit: parseInt(limit),
-      offset: parseInt(offset),
-      distinct: true
+    let subs = await genderScopeService.findAuthoritativeSubscriptions(req.tenantDb, {
+      where: { branchId }, genderScope, branchId,
+      attributes: ['id', 'userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'updatedAt', 'gymGender'],
     });
-    count = subs.length;
+    if (status) subs = subs.filter((sub) => sub.status === status);
+    if (gymGender === 'unset') subs = subs.filter((sub) => sub.gymGender == null);
+    else if (gymGender !== undefined) subs = subs.filter((sub) => String(sub.gymGender).toLowerCase() === String(gymGender).toLowerCase());
+    if (q && matchingUserIds.length) subs = subs.filter((sub) => matchingUserIds.includes(sub.userId));
+    const count = subs.length;
+    const pageSubs = subs.slice(offset, offset + Number(limit));
+    const planIds = [...new Set(pageSubs.map((sub) => sub.membershipPlanId).filter(Boolean))];
+    const plans = planIds.length ? await MembershipPlan.findAll({ where: { id: { [Op.in]: planIds } }, attributes: ['id', 'name'] }) : [];
+    const planMap = new Map(plans.map((plan) => [plan.id, plan]));
+    subs = pageSubs.map((sub) => ({ ...sub, plan: planMap.get(sub.membershipPlanId) || null }));
 
     const userIds = [...new Set(subs.map(s => s.userId))];
     const users = userIds.length

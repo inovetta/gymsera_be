@@ -143,7 +143,8 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         .set('Authorization', `Bearer ${staff.token}`)
         .set('X-Organization-Id', organizationId);
       expect(response.status).toBe(200);
-      expect(response.body.data.users.map((row) => row.id)).not.toContain(maleId);
+      const returnedIds = response.body.data.users.map((row) => row.id);
+      expect(returnedIds).not.toContain(maleId, `genderFilter=${filter || 'all'} statusFilter=all memberIds=${returnedIds.join(',')}; targetMaleId=${maleId}`);
       expect(response.body.data.pagination.total).toBe(response.body.data.users.length);
     }
     const dashboard = await request(app)
