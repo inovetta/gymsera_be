@@ -1776,12 +1776,9 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'gymGender'],
     raw: true,
   });
-  subscriptions = subscriptions.filter((row) => require('./member-gender-scope.service').allows(
-    genderScopes ? genderScopes[row.branchId] : genderScope,
-    row.gymGender
-  ));
-
-  // One subscription speaks for each member: the best current one at a permitted branch.
+  // One subscription speaks for each member: select the best current row before
+  // applying gender scope. Filtering rows first lets an old NULL-gender row
+  // resurrect a member whose current subscription is out of scope.
   const branchById = new Map(activeBranches.map((b) => [b.id, b]));
   const todayByBranch = new Map();
   const todayAt = (id) => {
@@ -1793,6 +1790,12 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     const candidate = { ...s, displayStatus: membershipDisplayStatus(s, todayAt(s.branchId)) };
     const current = shown.get(s.userId);
     if (!current || isBetterMembership(candidate, current)) shown.set(s.userId, candidate);
+  }
+
+  const scope = require('./member-gender-scope.service');
+  for (const [userId, subscription] of shown) {
+    const rowScope = genderScopes ? genderScopes[subscription.branchId] : genderScope;
+    if (!scope.allows(rowScope, subscription.gymGender)) shown.delete(userId);
   }
 
   const userIds = [...shown.values()]
@@ -2216,8 +2219,11 @@ const memberGenderSummary = async (tenantDb, { branchId, branchIds, genderScope 
   const scope = require('./member-gender-scope.service');
   const latest = new Map();
   for (const row of rows) {
+    if (!latest.has(row.userId)) latest.set(row.userId, row);
+  }
+  for (const [userId, row] of latest) {
     const rowScope = genderScopes ? genderScopes[row.branchId] : genderScope;
-    if (!latest.has(row.userId) && scope.allows(rowScope, row.gymGender)) latest.set(row.userId, row);
+    if (!scope.allows(rowScope, row.gymGender)) latest.delete(userId);
   }
   const byGender = { male: 0, female: 0, notSet: 0, total: latest.size };
   for (const row of latest.values()) {

@@ -16,13 +16,14 @@ const ids = (v) => (Array.isArray(v) && v.length ? [...new Set(v)] : null);
 
 const assertMemberInGenderScope = async (req, memberId) => {
   const permitted = req.permittedBranchIds ?? null;
+  const { activatedWhere } = require('../services/membership-eligibility.service');
   const rows = await req.tenantDb.models.MemberSubscription.findAll({
-    where: { userId: memberId, ...(permitted?.length ? { branchId: permitted } : {}) },
+    where: activatedWhere({ userId: memberId, ...(permitted?.length ? { branchId: permitted } : {}) }),
     attributes: ['branchId', 'gymGender'],
-    paranoid: false,
+    order: [['endDate', 'DESC'], ['updatedAt', 'DESC']],
   });
   for (const row of rows) {
-    const grants = req.grants || await accessService.resolve(
+    const grants = await accessService.resolve(
       req.tenantDb,
       req.user.organizationId || req.tenantDb.organizationId,
       userIdOf(req),
