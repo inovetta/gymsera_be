@@ -33,6 +33,8 @@ const DEFAULTS = {
   OTP_ID: [15 * 60, 20],
   PWRESET_IP: [60 * 60, 100],
   PWRESET_ID: [60 * 60, 10],
+  CONTACT_CLAIM_IP: [15 * 60, 60],
+  CONTACT_CLAIM_ID: [15 * 60, 10],
   SEARCH_IP: [60, 120],
   MUTATION_USER: [60, 120],
   REVEAL_USER: [60 * 60, 300],
@@ -125,6 +127,8 @@ const createLimiters = () => ({
   otpAccount: build('OTP_ID', TOO_MANY, byIpAndAccount('otp')),
   passwordResetIp: build('PWRESET_IP', TOO_MANY, byIp('pwreset')),
   passwordResetAccount: build('PWRESET_ID', TOO_MANY, byIpAndAccount('pwreset')),
+  contactClaimIp: build('CONTACT_CLAIM_IP', TOO_MANY, byIp('contact-claim')),
+  contactClaimAccount: build('CONTACT_CLAIM_ID', TOO_MANY, byIpAndAccount('contact-claim')),
   search: build('SEARCH_IP', 'Too many searches. Please slow down.', byIp('search')),
   // SEC-17: bulk-scraping contact details through the audited reveal route is slowed down per admin.
   reveal: build('REVEAL_USER', 'Too many contact reveals. Please wait before revealing more.', (req) => {
@@ -182,6 +186,7 @@ const mount = (app, prefix = '/api/v1') => {
   app.use(prefix, when('POST', exact('/auth/otp/verify', '/auth/otp/resend'), [l.otpIp, l.otpAccount]));
   app.use(prefix, when('POST', exact('/auth/password-reset/request', '/auth/password-reset/confirm'),
     [l.passwordResetIp, l.passwordResetAccount]));
+  app.use(prefix, when('POST', exact('/auth/contact-claim'), [l.contactClaimIp, l.contactClaimAccount]));
   app.use(prefix, when('GET', (p) => p === '/discovery' || p.startsWith('/discovery/'), [l.search]));
   app.use(prefix, when('POST', (p) => /^\/admin\/tenants\/[^/]+\/members\/[^/]+\/reveal$/.test(p), [l.reveal]));
   app.use(prefix, when('GET', exact('/me/data-export'), [l.dataExport]));

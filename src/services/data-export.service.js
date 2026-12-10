@@ -49,7 +49,7 @@ const plainAll = (rows) => rows.map(plain);
 
 const ACCOUNT_FIELDS = [
   'id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'isHost', 'profileImageUrl',
-  'createdAt', 'lastLoginAt', 'deletionRequestedAt', 'deletionScheduledFor',
+  'contactless', 'loginDisabled', 'claimedAt', 'createdAt', 'lastLoginAt', 'deletionRequestedAt', 'deletionScheduledFor',
 ];
 
 /** One gym's database: everything it holds about `userId`. Throws if the database cannot be read. */
@@ -128,7 +128,7 @@ const buildUserDataExport = async (userId, { now = new Date() } = {}) => {
     unavailable,
     note: 'Sign-in secrets (password, session and push tokens) are never included. '
       + 'Payment and accounting records are kept for 6 years in anonymized form after account deletion.',
-    account: Object.fromEntries(ACCOUNT_FIELDS.map((k) => [k, user[k] ?? null])),
+    account: Object.fromEntries(ACCOUNT_FIELDS.map((k) => [k, k === 'email' && user.contactless ? null : (user[k] ?? null)])),
     signInMethods: { password: Boolean(user.passwordHash), google: Boolean(user.googleId), apple: Boolean(user.appleId) },
     devices: plainAll(devices),
     savedGyms: saved.map((s) => ({ ...plain(s), businessName: titleOf[s.businessId] || null })),

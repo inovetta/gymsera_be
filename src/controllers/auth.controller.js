@@ -145,6 +145,18 @@ const passwordResetConfirm = async (req, res, next) => {
   }
 };
 
+const confirmContactClaim = async (req, res, next) => {
+  try {
+    const result = await require('../services/contactless-member.service').confirm({
+      tenantDb: req.tenantDb || null,
+      code: req.body.code,
+      email: req.body.email,
+      actorUserId: req.user.sub || req.user.id,
+    });
+    return sendSuccess(res, result, 'Member contact confirmed');
+  } catch (err) { next(err); }
+};
+
 // ── GET /auth/me — full DB profile lookup ─────────────────────────────────────
 const me = async (req, res, next) => {
   try {
@@ -256,6 +268,7 @@ module.exports = {
   revokeAllSessions,
   passwordResetRequest,
   passwordResetConfirm,
+  confirmContactClaim,
   me,
   verifyTenantInvitation,
   acceptTenantInvitation,

@@ -1,7 +1,7 @@
 const subscriptionService = require('../services/subscription.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const { hasBranchAccess, resolveBranchScope } = require('../utils/branchAccess.utils');
-const { stripPrivateContactFields } = require('../utils/pii.utils');
+const { stripPrivateContactFields, redactContactless } = require('../utils/pii.utils');
 const refundService = require('../services/subscription-refund.service');
 const { refundPaymentInTransaction } = require('../services/commands/payment.commands');
 const { redactGymGender } = require('../utils/gym-gender-response.utils');
@@ -364,7 +364,7 @@ const createStaffSubscription = async (req, res, next) => {
         : null
     );
     const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
-    return sendSuccess(res, pii ? result : stripPrivateContactFields(result), 'Subscription created for member', 201);
+    return sendSuccess(res, redactContactless(pii ? result : stripPrivateContactFields(result)), 'Subscription created for member', 201);
   } catch (err) {
     next(err);
   }

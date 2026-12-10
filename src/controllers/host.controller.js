@@ -23,6 +23,7 @@ const { activatedWhere } = require('../services/membership-eligibility.service')
 const { businessDayRange, startOfBusinessDay, monthStartOf, addDays } = require('../utils/business-date.utils');
 const { membershipDisplayStatus } = require('../utils/membership-status.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
+const { redactContactless } = require('../utils/pii.utils');
 
 /**
  * Check-ins per day for the 7 business days ending at `todayStr`, days cut at the branch's local midnight
@@ -1205,7 +1206,7 @@ const getBranchMembers = async (req, res, next) => {
           role: 'MEMBER',
           [Op.or]: [
             { fullName: { [Op.like]: likeContains(q) } },
-            { email: { [Op.like]: likeContains(q) } },
+            { [Op.and]: [{ contactless: false }, { email: { [Op.like]: likeContains(q) } }] },
             { phone: { [Op.like]: likeContains(q) } }
           ]
         },
@@ -1233,7 +1234,7 @@ const getBranchMembers = async (req, res, next) => {
     const users = userIds.length
       ? await User.findAll({
         where: { id: { [Op.in]: userIds } },
-        attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'createdAt']
+        attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'createdAt', 'contactless']
       })
       : [];
 
@@ -1248,6 +1249,8 @@ const getBranchMembers = async (req, res, next) => {
       if (u) {
         usersList.push({
           ...u,
+          email: u.contactless ? null : u.email,
+          noContact: !!u.contactless,
           status: sub.status === 'ACTIVE' ? 'ACTIVE' : (sub.status || u.status),
           planName: sub.plan ? sub.plan.name : null, // NEW-187: never an invented plan
           endDate: sub.endDate,
@@ -1565,6 +1568,7 @@ const lookupBranchMember = async (req, res, next) => {
           id: user.id,
           fullName: user.fullName,
           email: user.email,
+          contactless: !!user.contactless,
           phone: user.phone || null,
           profileImageUrl: user.profileImageUrl || null,
           status: subscription.status,
@@ -1577,22 +1581,23 @@ const lookupBranchMember = async (req, res, next) => {
         },
         subscriptions,
       };
-      return sendSuccess(res, pii ? response : stripPrivateContactFields(response), 'OK');
+      return sendSuccess(res, redactContactless(pii ? response : stripPrivateContactFields(response)), 'OK');
     }
 
     // Exist globally, but not subscribed in this branch
     const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
-    return sendSuccess(res, pii ? {
+    return sendSuccess(res, redactContactless(pii ? {
       exists: false,
       user: {
         id: user.id,
         fullName: user.fullName,
         email: user.email,
+        contactless: !!user.contactless,
         phone: user.phone || null,
         profileImageUrl: user.profileImageUrl || null,
       },
       subscriptions,
-    } : stripPrivateContactFields({ exists: false, user: { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl }, subscriptions }));
+    } : stripPrivateContactFields({ exists: false, user: { id: user.id, fullName: user.fullName, profileImageUrl: user.profileImageUrl, contactless: user.contactless }, subscriptions })));
   } catch (err) {
     next(err);
   }
@@ -1622,10 +1627,10 @@ const createBranchMember = async (req, res, next) => {
     );
     const pii = await hasBranchAccess(req, branchId, 'members.pii.view');
     const responseResult = redactGymGender(pii ? result : stripPrivateContactFields(result), await hasBranchAccess(req, branchId, 'members.gender.view'));
-    return sendSuccess(res, { ...responseResult, callerCapabilities: {
+    return sendSuccess(res, redactContactless({ ...responseResult, callerCapabilities: {
       canViewGender: await hasBranchAccess(req, branchId, 'members.gender.view'),
       canEditGender: await hasBranchAccess(req, branchId, 'members.gender.manage'),
-    } }, 'Member enrolled successfully', 201);
+    } }), 'Member enrolled successfully', 201);
   } catch (err) {
     next(err);
   }

@@ -201,6 +201,7 @@ const _buildTokenPayload = async (user) => {
  * Preserves familyId on rotation so the entire session family can be revoked on reuse.
  */
 const _issueTokenPair = async (user, ipAddress, userAgent, existingFamilyId = null) => {
+  _assertLoginEnabled(user);
   const payload = await _buildTokenPayload(user);
 
   const accessToken = signToken(payload);
@@ -232,7 +233,8 @@ const _issueTokenPair = async (user, ipAddress, userAgent, existingFamilyId = nu
 const _sanitizeUser = (user, organizationId = null) => ({
   id: user.id,
   fullName: user.fullName,
-  email: user.email,
+  email: user.contactless ? null : user.email,
+  noContact: !!user.contactless,
   role: user.role,
   isVerified: user.isVerified,
   isHost: !!user.isHost,
@@ -252,6 +254,9 @@ const _KEEP_STATUS_ON_SIGN_IN = ['SUSPENDED', 'PENDING_DELETION', 'DELETED'];
 const _statusAfterSignIn = (status) => (_KEEP_STATUS_ON_SIGN_IN.includes(status) ? status : 'ACTIVE');
 const _assertNotDeleted = (user) => {
   if (user.status === 'DELETED') throw createError('This account has been deleted.', 401);
+};
+const _assertLoginEnabled = (user) => {
+  if (user?.loginDisabled) throw createError('This member account has no access yet.', 403, 'login_disabled');
 };
 
 // ── Public service methods ────────────────────────────────────────────────────
@@ -346,6 +351,7 @@ const register = async ({ fullName, email, password, phone }) => {
 const verifyOtp = async ({ email, code }, ipAddress, userAgent) => {
   const user = await User.findOne({ where: { email } });
   if (!user) throw createError('Invalid email or code', 400);
+  _assertLoginEnabled(user);
 
   if (user.isVerified) throw createError('Account is already verified', 400);
 
@@ -377,6 +383,7 @@ const resendOtp = async ({ email }) => {
   if (!user || user.isVerified) {
     return { message: 'If this email is registered and unverified, a new code has been sent.' };
   }
+  _assertLoginEnabled(user);
 
   await _assertOtpCooldown(user.id, email, 'EMAIL_VERIFICATION');
   await _invalidatePreviousOtps(user.id, 'EMAIL_VERIFICATION');
@@ -409,6 +416,7 @@ const resendOtp = async ({ email }) => {
 const login = async ({ email, password }, ipAddress, userAgent) => {
   const user = await User.findOne({ where: { email } });
 
+  if (user?.loginDisabled) _assertLoginEnabled(user);
   if (!user || !user.passwordHash) {
     throw createError('Invalid email or password', 401);
   }
@@ -574,6 +582,7 @@ const googleLogin = async ({ idToken }, ipAddress, userAgent, { staffOnly = fals
     user = await User.findOne({ where: { email } });
 
     if (user) {
+      _assertLoginEnabled(user);
       // Link Google ID to existing account and activate it (email verified by Google)
       const newStatus = _statusAfterSignIn(user.status);
       const baseUpdate = {
@@ -623,6 +632,7 @@ const googleLogin = async ({ idToken }, ipAddress, userAgent, { staffOnly = fals
       console.log(`[Google Auth] Created new user account for ${email} (id: ${user.id})`);
     }
   } else {
+    _assertLoginEnabled(user);
     // Existing Google account: ensure active & verified unless suspended / being deleted
     if (!_KEEP_STATUS_ON_SIGN_IN.includes(user.status)) {
       const updateFields = {
@@ -785,6 +795,7 @@ const appleLogin = async ({ identityToken, fullName, authorizationCode }, ipAddr
   if (!user && userEmail) {
     user = await User.findOne({ where: { email: userEmail } });
     if (user) {
+      _assertLoginEnabled(user);
       // Link appleId to existing account
       const newStatus = _statusAfterSignIn(user.status);
       await user.update({
@@ -823,6 +834,7 @@ const appleLogin = async ({ identityToken, fullName, authorizationCode }, ipAddr
     }
     console.log(`[Apple Auth] Created new user account for ${userEmail} (id: ${user.id})`);
   } else {
+    _assertLoginEnabled(user);
     // Existing Apple account: ensure active & verified unless suspended / being deleted
     if (!_KEEP_STATUS_ON_SIGN_IN.includes(user.status)) {
       await user.update({
@@ -920,6 +932,7 @@ const refreshTokens = async (token, ipAddress, userAgent) => {
   if (!user || user.status === 'SUSPENDED' || user.status === 'DELETED') {
     throw createError('User not found or account is suspended', 401);
   }
+  _assertLoginEnabled(user);
 
   // Issue new token pair preserving the SAME session familyId
   return _issueTokenPair(user, ipAddress, userAgent, stored.familyId);
@@ -938,6 +951,8 @@ const passwordResetRequest = async ({ email }) => {
     console.log(`[Auth] Password reset requested for non-existent email: ${email}`);
     return { message: 'If this email is registered, a password reset code has been sent.' };
   }
+
+  if (user.loginDisabled) return { message: 'If this email is registered, a password reset code has been sent.' };
 
   if (user.status === 'SUSPENDED') {
     return { message: 'If this email is registered, a password reset code has been sent.' };
@@ -978,6 +993,7 @@ const passwordResetConfirm = async ({ email, code, password }) => {
   if (!user) {
     throw createError('Invalid or expired password reset code', 400);
   }
+  _assertLoginEnabled(user);
 
   await _verifyAndConsumeOtp(user.id, code, 'PASSWORD_RESET');
 
@@ -997,7 +1013,7 @@ const passwordResetConfirm = async ({ email, code, password }) => {
 const getMe = async (userId) => {
   const user = await User.findByPk(userId, {
     attributes: [
-      'id', 'fullName', 'email', 'phone', 'role',
+      'id', 'fullName', 'email', 'phone', 'role', 'contactless', 'loginDisabled', 'claimedAt',
       'isVerified', 'profileImageUrl', 'status',
       'googleId', 'appleId', 'lastLoginAt', 'createdAt', 'isHost',
     ],
@@ -1022,7 +1038,8 @@ const getMe = async (userId) => {
   return {
     id: user.id,
     fullName: user.fullName,
-    email: user.email,
+    email: user.contactless ? null : user.email,
+    noContact: !!user.contactless,
     phone: user.phone || null,
     role: user.role,
     isVerified: user.isVerified,

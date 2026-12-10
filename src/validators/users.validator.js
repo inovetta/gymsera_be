@@ -24,10 +24,9 @@ const userValidators = {
       .notEmpty().withMessage('Full name is required')
       .isLength({ max: 100 }),
     body('email')
-      .trim()
-      .toLowerCase()
-      .notEmpty().withMessage('Email is required')
-      .isEmail().withMessage('Valid email required'),
+      .optional({ nullable: true, checkFalsy: true })
+      .trim().toLowerCase().isEmail().withMessage('Valid email required'),
+    body('noContact').optional().isBoolean().toBoolean(),
     body('phone')
       .optional({ nullable: true, checkFalsy: true })
       .isMobilePhone().withMessage('Valid phone number required'),

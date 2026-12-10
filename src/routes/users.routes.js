@@ -90,7 +90,7 @@ router.post(
   '/',
   authorize(...managerRoles),
   // SEC-06: role is ignored (createMember always makes a MEMBER) but the clients still send it
-  validate.strict(userValidators.createMember, { stage: 2, allow: ['role'] }),
+  validate.strict(userValidators.createMember, { stage: 2, allow: ['role', 'noContact'] }),
   usersController.create
 );
 
@@ -180,6 +180,8 @@ router.post(
   validate.strict(userValidators.adminResetPassword, { stage: 2 }),
   usersController.adminResetPassword
 );
+
+router.post('/:id/contact', authorize(...managerRoles), validate.allowBody(['email', 'delivery']), usersController.addContact);
 
 /**
  * @swagger

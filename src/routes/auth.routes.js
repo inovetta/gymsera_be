@@ -75,6 +75,7 @@ const router = Router();
  *               $ref: '#/components/schemas/ErrorResponse'
  */
 router.post('/register', validate.strict(authValidators.register), authController.register);
+router.post('/contact-claim', authenticate, validate.allowBody(['email', 'code']), authController.confirmContactClaim);
 
 // ── POST /auth/otp/verify ─────────────────────────────────────────────────────
 /**
