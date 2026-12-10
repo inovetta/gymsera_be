@@ -32,6 +32,46 @@ const assertInScope = async (tenantDb, { memberId, branchId, genderScope }) => {
 
 const filterSubscriptions = (rows, genderScope) => rows.filter((row) => allows(genderScope, row.gymGender));
 
+/** Select one authoritative activated subscription per member before applying gender scope. */
+const selectAuthoritativeSubscriptions = (rows, {
+  genderScope = 'BOTH',
+  genderScopes = null,
+  compare = null,
+  branchId = null,
+} = {}) => {
+  const selected = new Map();
+  for (const row of rows || []) {
+    if (branchId && row.branchId !== branchId) continue;
+    const current = selected.get(row.userId);
+    const better = compare
+      ? compare(row, current)
+      : !current || String(row.endDate || '') > String(current.endDate || '')
+        || (row.endDate === current.endDate && String(row.activatedAt || row.updatedAt || '') > String(current.activatedAt || current.updatedAt || ''));
+    if (better) selected.set(row.userId, row);
+  }
+  return [...selected.values()].filter((row) => allows(
+    genderScopes ? genderScopes[row.branchId] : genderScope,
+    row.gymGender,
+  ));
+};
+
+const findAuthoritativeSubscriptions = async (tenantDb, {
+  where = {},
+  attributes = ['userId', 'branchId', 'gymGender', 'endDate', 'activatedAt', 'updatedAt'],
+  genderScope = 'BOTH',
+  genderScopes = null,
+  compare = null,
+  branchId = null,
+} = {}) => {
+  const { MemberSubscription } = tenantDb.models;
+  const { activatedWhere } = require('./membership-eligibility.service');
+  const rows = await MemberSubscription.findAll({
+    where: activatedWhere(where), attributes, raw: true,
+    order: [['endDate', 'DESC'], ['activatedAt', 'DESC'], ['updatedAt', 'DESC']],
+  });
+  return selectAuthoritativeSubscriptions(rows, { genderScope, genderScopes, compare, branchId });
+};
+
 const whereForScope = (genderScope, sequelize) => {
   const normalized = normalizeScope(genderScope);
   if (normalized === 'BOTH') return {};
@@ -47,4 +87,4 @@ const callerCapabilities = (grants) => ({
   genderScope: normalizeScope(grants?.genderScope),
 });
 
-module.exports = { SCOPES, normalizeScope, allows, assertInScope, filterSubscriptions, whereForScope, callerCapabilities };
+module.exports = { SCOPES, normalizeScope, allows, assertInScope, filterSubscriptions, selectAuthoritativeSubscriptions, findAuthoritativeSubscriptions, whereForScope, callerCapabilities };

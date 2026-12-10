@@ -1771,9 +1771,10 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     subWhere.branchId = { [Op.in]: activeBranchIds };
   }
 
-  let subscriptions = await MemberSubscription.findAll({
+  const subscriptions = await MemberSubscription.findAll({
     where: subWhere,
-    attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'gymGender'],
+    attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'gymGender', 'updatedAt'],
+    order: [['endDate', 'DESC'], ['activatedAt', 'DESC'], ['updatedAt', 'DESC']],
     raw: true,
   });
   // One subscription speaks for each member: select the best current row before
@@ -1793,10 +1794,11 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
   }
 
   const scope = require('./member-gender-scope.service');
-  for (const [userId, subscription] of shown) {
-    const rowScope = genderScopes ? genderScopes[subscription.branchId] : genderScope;
-    if (!scope.allows(rowScope, subscription.gymGender)) shown.delete(userId);
-  }
+  const visibleSubscriptions = scope.selectAuthoritativeSubscriptions([...shown.values()], {
+    genderScope, genderScopes, compare: () => true,
+  });
+  shown.clear();
+  for (const subscription of visibleSubscriptions) shown.set(subscription.userId, subscription);
 
   const userIds = [...shown.values()]
     .filter((s) => !wantedPlanStatus || s.displayStatus === wantedPlanStatus)
@@ -2215,21 +2217,15 @@ const updateMemberGymGender = async (tenantDb, memberUserId, branchId, gymGender
 const memberGenderSummary = async (tenantDb, { branchId, branchIds, genderScope = 'BOTH', genderScopes = null } = {}) => {
   const { MemberSubscription } = tenantDb.models;
   const where = activatedWhere({ branchId, branchIds });
-  const rows = await MemberSubscription.findAll({
+  const scope = require('./member-gender-scope.service');
+  const rows = await scope.findAuthoritativeSubscriptions(tenantDb, {
     where,
     attributes: ['userId', 'branchId', 'gymGender', 'endDate', 'activatedAt', 'updatedAt'],
-    order: [['endDate', 'DESC'], ['activatedAt', 'DESC'], ['updatedAt', 'DESC']],
-    raw: true,
+    genderScope,
+    genderScopes,
   });
-  const scope = require('./member-gender-scope.service');
   const latest = new Map();
-  for (const row of rows) {
-    if (!latest.has(row.userId)) latest.set(row.userId, row);
-  }
-  for (const [userId, row] of latest) {
-    const rowScope = genderScopes ? genderScopes[row.branchId] : genderScope;
-    if (!scope.allows(rowScope, row.gymGender)) latest.delete(userId);
-  }
+  for (const row of rows) latest.set(row.userId, row);
   const byGender = { male: 0, female: 0, notSet: 0, total: latest.size };
   for (const row of latest.values()) {
     if (row.gymGender === 'MALE') byGender.male++;

@@ -1091,21 +1091,16 @@ const getBranchDashboard = async (req, res, next) => {
     }
     const netProfit = grossRevenue - totalExpenses;
 
-    const activeMembers = await MemberSubscription.count({
-      where: { branchId, status: 'ACTIVE', ...activatedWhere() },
-      distinct: true,
-      col: 'userId'
+    const memberGenderScope = require('../services/member-gender-scope.service');
+    const dashboardGrants = await accessService.resolve(req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, branchId);
+    const authoritative = await memberGenderScope.findAuthoritativeSubscriptions(req.tenantDb, {
+      where: { branchId }, genderScope: dashboardGrants.genderScope,
+      attributes: ['userId', 'branchId', 'gymGender', 'endDate', 'activatedAt', 'updatedAt', 'status', 'subscribedAt'],
     });
+    const activeMembers = authoritative.filter((sub) => sub.status === 'ACTIVE').length;
 
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000);
-    const newSubs = await MemberSubscription.count({
-      where: {
-        branchId,
-        status: 'ACTIVE',
-        ...activatedWhere(),
-        subscribedAt: { [Op.gte]: sevenDaysAgo }
-      }
-    });
+    const newSubs = authoritative.filter((sub) => sub.status === 'ACTIVE' && new Date(sub.subscribedAt) >= sevenDaysAgo).length;
 
     const weeklyPerformance = await _weeklyCheckins(AttendanceLog, { branchId }, todayStr, branch.timezone);
 
