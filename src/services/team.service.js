@@ -21,12 +21,21 @@ const { createError } = require('../utils/response.utils');
 const { ROLE_META, getRoleLevel, isKnownRole } = require('../constants/roles');
 const { isKnownPermission, getPermission } = require('../constants/permissions');
 const { UserRole } = require('../constants/roles');
+const genderScopeService = require('./member-gender-scope.service');
 
 /** Assignment fields safe to echo back to a client. */
 const ASSIGNMENT_FIELDS = [
   'id', 'userId', 'email', 'roleKey', 'roleLevel', 'scopeType', 'status',
   'jobTitle', 'validFrom', 'validUntil', 'invitedBy', 'invitedAt', 'acceptedAt', 'createdAt',
 ];
+
+const assignmentGenderScope = (assignment) => {
+  if (assignment.scopeType === 'ORG') return 'BOTH';
+  const scopes = new Set((assignment.branchLinks || []).map((link) =>
+    genderScopeService.normalizeScope(link.genderScope || link.gender_scope)));
+  if (!scopes.size || scopes.has('BOTH') || (scopes.has('MALE_ONLY') && scopes.has('FEMALE_ONLY'))) return 'BOTH';
+  return scopes.has('MALE_ONLY') ? 'MALE_ONLY' : 'FEMALE_ONLY';
+};
 
 /**
  * Shape one assignment for the team list.
@@ -54,6 +63,7 @@ const serializeAssignment = async (assignment, { branchNames = {}, users = {} } 
       level: assignment.roleLevel,
     },
     scopeType: assignment.scopeType,
+    genderScope: assignmentGenderScope(assignment),
     status: assignment.status,
     jobTitle: assignment.jobTitle,
     validFrom: assignment.validFrom,
@@ -61,7 +71,11 @@ const serializeAssignment = async (assignment, { branchNames = {}, users = {} } 
     branches:
       assignment.scopeType === 'ORG'
         ? []
-        : branchLinks.map((l) => ({ id: l.branchId, name: branchNames[l.branchId] || 'Branch' })),
+        : branchLinks.map((l) => ({
+          id: l.branchId,
+          name: branchNames[l.branchId] || 'Branch',
+          genderScope: genderScopeService.normalizeScope(l.genderScope || l.gender_scope),
+        })),
     branchCount: assignment.scopeType === 'ORG' ? null : branchLinks.length,
     hasCustomAccess: overrides.length > 0,
     overrideCount: overrides.length,
