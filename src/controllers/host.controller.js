@@ -1092,7 +1092,9 @@ const getBranchDashboard = async (req, res, next) => {
     const netProfit = grossRevenue - totalExpenses;
 
     const memberGenderScope = require('../services/member-gender-scope.service');
-    const dashboardGrants = await accessService.resolve(req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, branchId);
+    const dashboardGrants = req.user.role === 'GYM_HOST' || req.user.isHost === true
+      ? { genderScope: 'BOTH' }
+      : await accessService.resolve(req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, branchId);
     const authoritative = await memberGenderScope.findAuthoritativeSubscriptions(req.tenantDb, {
       where: { branchId }, genderScope: dashboardGrants.genderScope,
       attributes: ['userId', 'branchId', 'gymGender', 'endDate', 'activatedAt', 'updatedAt', 'status', 'subscribedAt'],

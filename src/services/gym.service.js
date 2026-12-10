@@ -1755,7 +1755,6 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
   const { activatedWhere } = require('./membership-eligibility.service');
   const subWhere = activatedWhere();
   const normalizedGender = normalizeGymGender(gymGender);
-  if (normalizedGender !== undefined) subWhere.gymGender = normalizedGender;
   if (branchId) {
     if (!activeBranchIds.includes(branchId)) {
       return { members: [], pagination: buildPagination(0, page, limit) };
@@ -1794,15 +1793,18 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
   }
 
   const scope = require('./member-gender-scope.service');
-  const visibleSubscriptions = scope.selectAuthoritativeSubscriptions([...shown.values()], {
-    genderScope, genderScopes, compare: () => true,
-  });
+  const visibleSubscriptions = scope.selectAuthoritativeSubscriptions([...shown.values()], { genderScope, genderScopes });
   shown.clear();
   for (const subscription of visibleSubscriptions) shown.set(subscription.userId, subscription);
 
-  const userIds = [...shown.values()]
-    .filter((s) => !wantedPlanStatus || s.displayStatus === wantedPlanStatus)
-    .map((s) => s.userId);
+  // Filters apply to the authoritative subscription only. Applying them in SQL
+  // first can select a historical NULL-gender/expired row and resurrect a member.
+  for (const [userId, subscription] of shown) {
+    if (normalizedGender !== undefined && normalizeGymGender(subscription.gymGender) !== normalizedGender) shown.delete(userId);
+    else if (membershipStatus && subscription.displayStatus !== wantedPlanStatus) shown.delete(userId);
+  }
+
+  const userIds = [...shown.values()].map((s) => s.userId);
 
   if (userIds.length === 0) {
     return { members: [], pagination: buildPagination(0, page, limit) };
