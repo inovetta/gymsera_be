@@ -2215,7 +2215,12 @@ const updateMemberGymGender = async (tenantDb, memberUserId, branchId, gymGender
 const memberGenderSummary = async (tenantDb, { branchId, branchIds, genderScope = 'BOTH', genderScopes = null } = {}) => {
   const { MemberSubscription } = tenantDb.models;
   const where = activatedWhere({ branchId, branchIds });
-  const rows = await MemberSubscription.findAll({ where, attributes: ['userId', 'branchId', 'gymGender', 'updatedAt'], order: [['updatedAt', 'DESC']], raw: true });
+  const rows = await MemberSubscription.findAll({
+    where,
+    attributes: ['userId', 'branchId', 'gymGender', 'endDate', 'activatedAt', 'updatedAt'],
+    order: [['endDate', 'DESC'], ['activatedAt', 'DESC'], ['updatedAt', 'DESC']],
+    raw: true,
+  });
   const scope = require('./member-gender-scope.service');
   const latest = new Map();
   for (const row of rows) {
