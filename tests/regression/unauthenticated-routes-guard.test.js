@@ -30,7 +30,6 @@ const ALLOWED_NON_LOGIN_OPERATIONAL_ROUTES = [
   { method: 'POST', path: '/api/v1/auth/password-reset/confirm', reason: 'Public password reset confirm: applies new password via validated reset token' },
   { method: 'GET', path: '/api/v1/auth/organization-invitations/verify', reason: 'Public tenant invitation token verification: validates invitation token before registration' },
   { method: 'POST', path: '/api/v1/auth/organization-invitations/accept', reason: 'Public tenant invitation accept: creates tenant and owner account via validated invitation token' },
-  { method: 'POST', path: '/api/v1/auth/contact-claim', reason: 'Public contact claim: confirms a one-time code before enabling a contactless member account' },
 
   // Metrics scrape (key checked; disabled with a 404 unless METRICS_KEY is set)
   { method: 'GET', path: '/metrics', reason: 'Prometheus scrape endpoint (OBS-03): requires Authorization: Bearer METRICS_KEY (24+ chars, from the environment); answers 404 when no key is configured; rate limited' },

@@ -151,6 +151,7 @@ const confirmContactClaim = async (req, res, next) => {
       tenantDb: req.tenantDb || null,
       code: req.body.code,
       email: req.body.email,
+      actorUserId: req.user.sub || req.user.id,
     });
     return sendSuccess(res, result, 'Member contact confirmed');
   } catch (err) { next(err); }

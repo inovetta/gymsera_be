@@ -47,7 +47,7 @@ const issue = async ({ tenantDb, organizationId, memberUserId, email, delivery =
   return { claimId: claim.id, delivery: claimDelivery, expiresAt: claim.expiresAt, ...(claimDelivery === 'PRINTED' ? { claimCode: code } : {}) };
 };
 
-const confirm = async ({ tenantDb, code, email }) => {
+const confirm = async ({ tenantDb, code, email, actorUserId = null }) => {
   const normalizedEmail = email ? String(email).trim().toLowerCase() : null;
   const claims = await MemberContactClaim.findAll({ where: { ...(normalizedEmail ? { email: normalizedEmail } : {}), usedAt: null, expiresAt: { [Op.gt]: new Date() } }, order: [['createdAt', 'DESC']], limit: 20 });
   let claim = null;
@@ -61,22 +61,30 @@ const confirm = async ({ tenantDb, code, email }) => {
   }
   const member = await User.findByPk(claim.memberUserId);
   if (!member || !internal(member)) throw createError('Claim is no longer valid', 400, 'claim_code_invalid');
+  const actor = actorUserId ? await User.findByPk(actorUserId) : null;
+  if (actorUserId && (!actor || actor.contactless || actor.loginDisabled || actor.email !== claim.email)) {
+    throw createError('Invalid or expired claim code', 400, 'claim_code_invalid');
+  }
+  if (actorUserId && claim.targetUserId && claim.targetUserId !== actorUserId) {
+    throw createError('Invalid or expired claim code', 400, 'claim_code_invalid');
+  }
   await claim.update({ usedAt: new Date() });
   let resolvedTenantDb = tenantDb;
   if (!resolvedTenantDb) {
     const tenant = await Tenant.findOne({ where: { id: claim.organizationId, status: 'ACTIVE' }, attributes: ['id', 'connectionStringEncrypted'] });
     if (tenant?.connectionStringEncrypted) resolvedTenantDb = await TenantDbManager.getConnection(tenant.id, tenant.connectionStringEncrypted);
   }
-  if (claim.targetUserId) {
+  if (claim.targetUserId || (actorUserId && actorUserId !== member.id)) {
     // The target account holder has confirmed ownership. Move only this
     // tenant's rows; the platform account and other tenants are untouched.
     if (!resolvedTenantDb) throw createError('Tenant context is required to link this member', 400, 'tenant_required');
+    const linkedUserId = claim.targetUserId || actorUserId;
     for (const model of Object.values(resolvedTenantDb.models)) {
       if (!model?.rawAttributes?.userId || typeof model.update !== 'function') continue;
-      await model.update({ userId: claim.targetUserId }, { where: { userId: member.id } }).catch(() => null);
+      await model.update({ userId: linkedUserId }, { where: { userId: member.id } }).catch(() => null);
     }
-    await auditService.record({ tenantDb: resolvedTenantDb }, { action: 'members.contact_claim.account_confirmed', targetType: 'user', targetId: member.id, after: { linkedUserId: claim.targetUserId } });
-    return { linkedUserId: claim.targetUserId, memberUserId: member.id, confirmed: true };
+    await auditService.record({ tenantDb: resolvedTenantDb, userId: actorUserId || linkedUserId }, { action: 'members.contact_claim.account_confirmed', targetType: 'user', targetId: member.id, after: { linkedUserId } });
+    return { linkedUserId, memberUserId: member.id, confirmed: true };
   }
   await member.update({ email: claim.email, contactless: false, loginDisabled: false, claimedAt: new Date(), isVerified: true, status: 'ACTIVE' });
   await auditService.record({ tenantDb: resolvedTenantDb, userId: member.id }, { action: 'members.contact_claim.confirmed', targetType: 'user', targetId: member.id, after: { contactAdded: true } });

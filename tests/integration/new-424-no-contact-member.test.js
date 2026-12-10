@@ -1,5 +1,5 @@
 const { v4: uuid } = require('uuid');
-const { setupTestDatabases, teardownTestDatabases, setupPersonas, factories } = require('../harness');
+const { setupTestDatabases, teardownTestDatabases, setupPersonas, asPersona, factories } = require('../harness');
 const gymService = require('../../src/services/gym.service');
 const userService = require('../../src/services/user.service');
 const authService = require('../../src/services/auth.service');
@@ -151,6 +151,20 @@ describe('NEW-424 no-contact member integration', () => {
     expect(claimed.contactless).toBe(false);
     expect(claimed.loginDisabled).toBe(false);
     await expect(contactless.confirm({ tenantDb: h.tenant1, code: issued.claimCode, email: 'claim-owner@new424.test' })).rejects.toMatchObject({ code: 'claim_code_invalid' });
+  });
+
+  test('contact claim requires a signed-in caller before accepting the code', async () => {
+    const output = await userService.createMember({ fullName: 'Authenticated Claim Member', noContact: true }, h.tenant1);
+    const claimEmail = personas.owner.user.email;
+    const sendMail = jest.spyOn(emailService, 'sendMail').mockResolvedValue(undefined);
+    await contactless.issue({ tenantDb: h.tenant1, organizationId: personas.owner.organizationId, memberUserId: output.id, email: claimEmail, delivery: 'EMAIL', actorId: personas.owner.user.id });
+    const claimCode = sendMail.mock.calls.at(-1)[0].text.match(/code is (\d{6})/)[1];
+    const anonymous = await asPersona('anonymous').post('/auth/contact-claim', { code: claimCode, email: claimEmail });
+    expect(anonymous.status).toBe(401);
+    const authenticated = await asPersona('owner').post('/auth/contact-claim', { code: claimCode, email: claimEmail });
+    sendMail.mockRestore();
+    expect(authenticated.status).toBe(200);
+    expect(authenticated.body.data).toMatchObject({ confirmed: true, memberUserId: output.id });
   });
 
   test('email claim succeeds and expired, over-attempted, and rate-limited codes fail closed', async () => {
