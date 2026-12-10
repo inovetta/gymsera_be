@@ -113,15 +113,20 @@ const memberHistory = async (req, res, next) => {
     const { branchId } = req.query;
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
     const candidateBranches = scope.branchId ? [scope.branchId] : (scope.branchIds || []);
+    const { activatedWhere } = require('../services/membership-eligibility.service');
     const subscriptions = await req.tenantDb.models.MemberSubscription.findAll({
-      where: { userId: req.params.userId, ...(candidateBranches.length ? { branchId: candidateBranches } : {}) },
+      where: activatedWhere({
+        userId: req.params.userId,
+        ...(candidateBranches.length ? { branchId: candidateBranches } : {}),
+      }),
       attributes: ['branchId', 'gymGender'],
+      order: [['endDate', 'DESC'], ['updatedAt', 'DESC']],
       paranoid: false,
     });
     if (subscriptions.length > 0) {
       let inGenderScope = false;
       for (const subscription of subscriptions) {
-        const grants = req.grants || await accessService.resolve(
+        const grants = await accessService.resolve(
           req.tenantDb,
           req.user.organizationId || req.tenantDb.organizationId,
           req.user.id || req.user.sub,

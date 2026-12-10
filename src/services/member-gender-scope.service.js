@@ -16,10 +16,14 @@ const allows = (scope, gender) => {
 const assertInScope = async (tenantDb, { memberId, branchId, genderScope }) => {
   if (!memberId || !branchId || normalizeScope(genderScope) === 'BOTH') return true;
   const { MemberSubscription } = tenantDb.models;
+  const { activatedWhere } = require('./membership-eligibility.service');
   const subscription = await MemberSubscription.findOne({
-    where: { userId: memberId, branchId },
+    // Pending requests are not member-list records and may still have a NULL
+    // gender. Looking at one of those rows lets an out-of-scope member bypass
+    // the guard after their activated subscription was assigned a gender.
+    where: activatedWhere({ userId: memberId, branchId }),
     attributes: ['gymGender'],
-    order: [['updatedAt', 'DESC']],
+    order: [['endDate', 'DESC'], ['updatedAt', 'DESC']],
     paranoid: false,
   });
   if (!subscription || !allows(genderScope, subscription.gymGender)) throw createError('Member not found', 404, 'not_found');

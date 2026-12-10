@@ -337,7 +337,16 @@ const listMembers = async (req, res, next) => {
     const accessService = require('../services/access.service');
     const genderScopes = {};
     if (branchId) {
-      genderScopes[branchId] = (req.grants || await accessService.resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope;
+      // `can.atAnyBranch()` authorizes this route but intentionally does not
+      // attach a single branch grant. Always resolve the requested branch here;
+      // reusing an incidental req.grants value can turn a restricted assignment
+      // into BOTH and leak rows after gender redaction.
+      genderScopes[branchId] = (await accessService.resolve(
+        req.tenantDb,
+        req.user.organizationId,
+        req.user.id || req.user.sub,
+        branchId
+      )).genderScope;
     } else if (Array.isArray(branchIds)) {
       for (const id of branchIds) genderScopes[id] = (await accessService.resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, id)).genderScope;
     }
@@ -359,7 +368,7 @@ const listMembers = async (req, res, next) => {
     const pii = await canViewMemberPii(req, branchId);
     const members = pii ? result.members : stripPrivateContactFields(result.members);
     if (!canViewGender) members.forEach((m) => delete m.gymGender);
-    return sendSuccess(res, { members, callerCapabilities: { canViewGender, canEditGender, genderScope: req.grants?.genderScope || 'BOTH' } }, 'OK', 200, result.pagination);
+    return sendSuccess(res, { members, callerCapabilities: { canViewGender, canEditGender, genderScope: branchId ? genderScopes[branchId] : (req.grants?.genderScope || 'BOTH') } }, 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
@@ -381,7 +390,12 @@ const getMemberGenderSummary = async (req, res, next) => {
     const accessService = require('../services/access.service');
     const genderScopes = {};
     if (branchId) {
-      genderScopes[branchId] = (req.grants || await accessService.resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope;
+      genderScopes[branchId] = (await accessService.resolve(
+        req.tenantDb,
+        req.user.organizationId,
+        req.user.id || req.user.sub,
+        branchId
+      )).genderScope;
     } else if (Array.isArray(branchIds)) {
       for (const id of branchIds) genderScopes[id] = (await accessService.resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, id)).genderScope;
     }
