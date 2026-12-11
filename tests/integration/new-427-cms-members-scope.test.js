@@ -89,6 +89,11 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         const yesterday = addDays(today, -1);
         await h.tenant1.models.Payment.create({ userId: user.id, branchId: branch.id, referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP', amount: 77, currency: 'PKR', method: 'CASH', status: 'COMPLETED', businessDate: yesterday, collectedAt: new Date(), paidAt: new Date() });
         await h.tenant1.models.LedgerDay.findOrCreate({ where: { branchId: branch.id, businessDate: yesterday }, defaults: { status: 'OPEN' } });
+        if (key === 'amir') {
+          const outOfScopeOnlyDay = addDays(today, -2);
+          await h.tenant1.models.Payment.create({ userId: user.id, branchId: branch.id, referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP', amount: 33, currency: 'PKR', method: 'CASH', status: 'COMPLETED', businessDate: outOfScopeOnlyDay, collectedAt: new Date(), paidAt: new Date() });
+          await h.tenant1.models.LedgerDay.findOrCreate({ where: { branchId: branch.id, businessDate: outOfScopeOnlyDay }, defaults: { status: 'OPEN' } });
+        }
       }
       if (gender === 'FEMALE') {
         const yesterday = addDays(today, -1);
@@ -208,7 +213,12 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
           .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
         expect(response.status).toBe(200);
         const payments = response.body.data.payments;
-        expect(payments.every((p) => visible.some(([, m]) => m.payment.id === p.id))).toBe(true);
+        const hiddenUserIds = hidden.map(([, member]) => member.user.id);
+        expect(payments.filter((p) => hiddenUserIds.includes(p.userId)).map((p) => p.userId)).toEqual([]);
+        if (status === 'COMPLETED' || status === 'all') {
+          const seededVisiblePaymentIds = visible.map(([, member]) => member.payment.id);
+          expect(payments.map((p) => p.id)).toEqual(expect.arrayContaining(seededVisiblePaymentIds));
+        }
         expect(response.body.pagination.total).toBe(payments.length);
       }
       const filtered = await request(app).get(`/api/v1/payments?branchId=${branch.id}&userId=${visible[0][1].user.id}`)
@@ -252,14 +262,14 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
   test('ledger close approval refuses a day containing out-of-scope collections', async () => {
     const day = addDays(computeBusinessDate(new Date(), branch.timezone), -1);
     const ledgerDay = await h.tenant1.models.LedgerDay.findOne({ where: { branchId: branch.id, businessDate: day } });
-    const response = await request(app).post('/api/v1/actions/ledger.close').send({ ledgerDayId: ledgerDay.id })
+    const response = await request(app).post('/api/v1/actions/ledger.close').send({ branchId: branch.id, ledgerDayId: ledgerDay.id })
       .set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
     expect(response.body.code).toBe('ledger_scope_mixed_day');
   });
 
   test('ledger totals, entries, and open days exclude out-of-scope collections; owner remains unfiltered', async () => {
     const today = computeBusinessDate(new Date(), branch.timezone);
-    const yesterday = addDays(today, -1);
+    const outOfScopeOnlyDay = addDays(today, -2);
     const staffToday = await request(app).get(`/api/v1/ledger/today?branchId=${branch.id}`).set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
     expect(staffToday.status).toBe(200);
     expect(Number(staffToday.body.data.totals.expected)).toBe(100);
@@ -269,7 +279,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
     expect(entries.body.data.entries.every((entry) => entry.userId === members['amir-haidertest'].user.id)).toBe(true);
     const openDays = await request(app).get(`/api/v1/ledger/open-days?branchId=${branch.id}`).set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
     expect(openDays.status).toBe(200);
-    expect(openDays.body.data.days.map((day) => day.businessDate)).not.toContain(yesterday);
+    expect(openDays.body.data.days.map((day) => day.businessDate)).not.toContain(outOfScopeOnlyDay);
     const ownerToday = await request(app).get(`/api/v1/ledger/today?branchId=${branch.id}`).set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', organizationId);
     expect(ownerToday.status).toBe(200);
     expect(Number(ownerToday.body.data.totals.expected)).toBe(300);
