@@ -156,12 +156,18 @@ test('G1 review queue lists organizations and businesses waiting, with their own
 
 test('§1.4 a business is traveller-visible only when approved, and discovery carries businessVerified', async () => {
   const cache = require('../../src/services/discovery-cache.service');
-  const { makeBranchLive } = require('../harness/factories');
+  const { createBranch, createGymListing, makeBranchLive } = require('../harness/factories');
+  const { v4: uuid } = require('uuid');
   const request = require('supertest');
   const { startTestServer } = require('../harness/test-server');
   const server = await startTestServer();
-  const listing = await GymListing.findOne({ where: { organizationId: personaManager.context.tenant1.id, status: 'ACTIVE' }, order: [['createdAt', 'ASC']] });
-  const branch = await tenantDb.models.Branch.findOne({ where: { businessId: listing.id } });
+  const businessId = uuid();
+  const listing = await createGymListing(personaManager.context.tenant1.id, {
+    id: businessId, name: `Discovery KYC ${businessId.slice(0, 8)}`, status: 'ACTIVE', kycStatus: 'APPROVED',
+  });
+  const branch = await createBranch(tenantDb, businessId, {
+    isPrimary: true, cityId: 1, branchName: `Discovery KYC ${businessId.slice(0, 8)}`,
+  });
   await makeBranchLive(tenantDb, branch);
   const listed = async () => {
     cache.invalidate();
