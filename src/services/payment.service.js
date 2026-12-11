@@ -710,7 +710,7 @@ const paymentCapabilities = (payment, permissions = {}) => {
   };
 };
 
-const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {} }) => {
+const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {}, genderScope = 'BOTH' }) => {
   const { Payment, Branch } = tenantDb.models;
   const where = {};
 
@@ -737,15 +737,21 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
     if (to) where.createdAt[Op.lte] = new Date(to);
   }
 
-  const { count, rows } = await Payment.findAndCountAll({
+  const query = await Payment.findAndCountAll({
     where,
     // API-07: list rows leave out the columns no client reads. GET /payments/:id
     // (getPayment below) still returns the full record.
     attributes: { exclude: LIST_EXCLUDED_PAYMENT_COLUMNS },
     order: [['createdAt', 'DESC']],
-    limit,
-    offset,
   });
+  let rows = query.rows;
+  let count = query.count;
+  if (branchId && genderScope !== 'BOTH') {
+    const visibleIds = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, branchId, genderScope);
+    rows = rows.filter((payment) => visibleIds.has(payment.userId));
+    count = rows.length;
+    rows = rows.slice(offset, offset + limit);
+  }
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const enrichedPayments = await enrichAuditDetails(tenantDb, rows);
@@ -764,6 +770,10 @@ const getPayment = async (tenantDb, paymentId, permissions = {}) => {
   const { Payment } = tenantDb.models;
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
+  if (payment.branchId && permissions.genderScope && permissions.genderScope !== 'BOTH') {
+    const visibleIds = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, payment.branchId, permissions.genderScope);
+    if (!visibleIds.has(payment.userId)) throw createError('Payment not found', 404);
+  }
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enriched] = await enrichAuditDetails(tenantDb, [payment]);
@@ -1634,7 +1644,7 @@ const listInvoices = async (
   tenantDb,
   requestingUserId,
   isHost,
-  { userId, branchId, status, from, to, page, limit, offset }
+  { userId, branchId, status, from, to, page, limit, offset, genderScope = 'BOTH' }
 ) => {
   const { Invoice } = tenantDb.models;
   const where = {};
@@ -1660,12 +1670,18 @@ const listInvoices = async (
     if (to) where.createdAt[Op.lte] = new Date(`${to}T23:59:59.999Z`);
   }
 
-  const { count, rows } = await Invoice.findAndCountAll({
+  const query = await Invoice.findAndCountAll({
     where,
     order: [['createdAt', 'DESC']],
-    limit,
-    offset,
   });
+  let rows = query.rows;
+  let count = query.count;
+  if (branchId && genderScope !== 'BOTH') {
+    const visibleIds = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, branchId, genderScope);
+    rows = rows.filter((invoice) => visibleIds.has(invoice.userId));
+    count = rows.length;
+    rows = rows.slice(offset, offset + limit);
+  }
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const enrichedInvoices = await enrichAuditDetails(tenantDb, rows);
@@ -1674,13 +1690,17 @@ const listInvoices = async (
 };
 
 // ── GET /invoices/:id ──────────────────────────────────────────────────────────
-const getInvoice = async (tenantDb, invoiceId, requestingUserId, isHost) => {
+const getInvoice = async (tenantDb, invoiceId, requestingUserId, isHost, genderScope = 'BOTH') => {
   const { Invoice } = tenantDb.models;
   const where = { id: invoiceId };
   if (!isHost) where.userId = requestingUserId;
 
   const invoice = await Invoice.findOne({ where });
   if (!invoice) throw createError('Invoice not found', 404);
+  if (invoice.branchId && genderScope !== 'BOTH') {
+    const visibleIds = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, invoice.branchId, genderScope);
+    if (!visibleIds.has(invoice.userId)) throw createError('Invoice not found', 404);
+  }
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enriched] = await enrichAuditDetails(tenantDb, [invoice]);

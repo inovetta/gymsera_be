@@ -72,6 +72,11 @@ const findAuthoritativeSubscriptions = async (tenantDb, {
   return selectAuthoritativeSubscriptions(rows, { genderScope, genderScopes, compare, branchId });
 };
 
+const visibleMemberIdsForBranch = async (tenantDb, branchId, genderScope) => {
+  const rows = await findAuthoritativeSubscriptions(tenantDb, { where: { branchId }, branchId });
+  return new Set(rows.filter((row) => allows(genderScope, row.gymGender)).map((row) => row.userId));
+};
+
 const whereForScope = (genderScope, sequelize) => {
   const normalized = normalizeScope(genderScope);
   if (normalized === 'BOTH') return {};
@@ -87,4 +92,4 @@ const callerCapabilities = (grants) => ({
   genderScope: normalizeScope(grants?.genderScope),
 });
 
-module.exports = { SCOPES, normalizeScope, allows, assertInScope, filterSubscriptions, selectAuthoritativeSubscriptions, findAuthoritativeSubscriptions, whereForScope, callerCapabilities };
+module.exports = { SCOPES, normalizeScope, allows, assertInScope, filterSubscriptions, selectAuthoritativeSubscriptions, findAuthoritativeSubscriptions, visibleMemberIdsForBranch, whereForScope, callerCapabilities };

@@ -177,7 +177,7 @@ const paymentEntryCapabilities = (payment, subscriptionStatus, permissions = {})
   };
 };
 
-const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii = false, permissions = {} } = {}) => {
+const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii = false, permissions = {}, genderScope = 'BOTH' } = {}) => {
   const { Payment } = tenantDb.models;
   const where = {
     branchId,
@@ -185,11 +185,15 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
     ...collectedLedgerWhere,
   };
 
-  const rows = await Payment.findAll({
+  let rows = await Payment.findAll({
     where,
     attributes: ['id', 'userId', 'amount', 'method', 'status', 'businessDate', 'staffCollectedBy', 'collectedBy', 'createdBy', 'createdByRole', 'paidAt', 'collectedAt', 'verifiedAt', 'verifiedBy', 'source', 'provider', 'providerReference', 'providerStatus', 'referenceEntityId', 'shift'],
     order: [['createdAt', 'DESC']],
   });
+  if (genderScope !== 'BOTH') {
+    const visible = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, branchId, genderScope);
+    rows = rows.filter((payment) => visible.has(payment.userId));
+  }
 
   const expectedMinor = sumMinor(rows.map((p) => p.amount));
   const collectedMinor = expectedMinor;
@@ -368,13 +372,24 @@ const getDayLedger = async (tenantDb, branchId, businessDate, options = {}) => {
  * Every OPEN day for a branch older than today — the reconciliation queue.
  * Never disappears on its own; only an explicit close removes a day from here.
  */
-const listOpenDays = async (tenantDb, branchId) => {
+const listOpenDays = async (tenantDb, branchId, options = {}) => {
   const { LedgerDay } = tenantDb.models;
   const today = await todayBusinessDate(tenantDb, branchId);
-  return LedgerDay.findAll({
+  const days = await LedgerDay.findAll({
     where: { branchId, status: 'OPEN', businessDate: { [Op.lt]: today } },
     order: [['businessDate', 'ASC']],
   });
+  if (options.genderScope && options.genderScope !== 'BOTH') {
+    const { Payment } = tenantDb.models;
+    const visible = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, branchId, options.genderScope);
+    const kept = [];
+    for (const day of days) {
+      const payments = await Payment.findAll({ where: { branchId, businessDate: day.businessDate, ...collectedLedgerWhere }, attributes: ['userId'] });
+      if (payments.some((payment) => visible.has(payment.userId))) kept.push(day);
+    }
+    return kept;
+  }
+  return days;
 };
 
 /**
@@ -386,22 +401,29 @@ const getRangeLedger = async (tenantDb, branchId, fromDate, toDate, options = {}
   const { Payment } = tenantDb.models;
   const { totals, byMethod, byCollector } = await _paymentTotals(tenantDb, branchId, fromDate, toDate, options);
 
-  const perDay = await Payment.findAll({
+  let perDay = await Payment.findAll({
     where: {
       branchId,
       businessDate: { [Op.between]: [fromDate, toDate] },
       ...collectedLedgerWhere,
     },
-    attributes: [
-      'businessDate',
-      [fn('SUM', literal('CASE WHEN collected_at IS NOT NULL THEN amount ELSE 0 END')), 'collected'],
-      [fn('SUM', literal(`CASE WHEN status = '${PaymentStatus.COMPLETED}' THEN amount ELSE 0 END`)), 'verified'],
-      [fn('SUM', col('amount')), 'expected'],
-    ],
-    group: ['businessDate'],
+    attributes: ['businessDate', 'amount', 'status', 'userId'],
     order: [['businessDate', 'ASC']],
     raw: true,
   });
+  if (options.genderScope && options.genderScope !== 'BOTH') {
+    const visible = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, branchId, options.genderScope);
+    perDay = perDay.filter((row) => visible.has(row.userId));
+  }
+  const perDayMap = new Map();
+  for (const row of perDay) {
+    const day = perDayMap.get(row.businessDate) || { businessDate: row.businessDate, collected: 0, verified: 0, expected: 0 };
+    day.expected += Number(row.amount || 0);
+    day.collected += Number(row.amount || 0);
+    if (row.status === PaymentStatus.COMPLETED) day.verified += Number(row.amount || 0);
+    perDayMap.set(row.businessDate, day);
+  }
+  perDay = [...perDayMap.values()];
 
   const { LedgerDay } = tenantDb.models;
   const days = await LedgerDay.findAll({
@@ -428,14 +450,20 @@ const getRangeLedger = async (tenantDb, branchId, fromDate, toDate, options = {}
 };
 
 /** Paged ledger entries for table views. Uncollected submissions never appear. */
-const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1, limit = 50, offset = 0, includePii = false, permissions = {} } = {}) => {
+const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1, limit = 50, offset = 0, includePii = false, permissions = {}, genderScope = 'BOTH' } = {}) => {
   const { Payment } = tenantDb.models;
-  const { count, rows } = await Payment.findAndCountAll({
+  const query = await Payment.findAndCountAll({
     where: { branchId, businessDate: { [Op.between]: [fromDate, toDate] }, ...collectedLedgerWhere },
     order: [['businessDate', 'DESC'], ['createdAt', 'DESC']],
-    limit,
-    offset,
   });
+  let rows = query.rows;
+  let count = query.count;
+  if (genderScope !== 'BOTH') {
+    const visible = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, branchId, genderScope);
+    rows = rows.filter((row) => visible.has(row.userId));
+    count = rows.length;
+    rows = rows.slice(offset, offset + limit);
+  }
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const entries = await enrichAuditDetails(tenantDb, rows);
   const subscriptions = tenantDb.models.MemberSubscription?.findAll ? await tenantDb.models.MemberSubscription.findAll({

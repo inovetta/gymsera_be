@@ -12,7 +12,7 @@ const { teamMember } = require('../harness/two-branch-team');
 const teamService = require('../../src/services/team.service');
 const accessService = require('../../src/services/access.service');
 const { computeBusinessDate } = require('../../src/services/ledger.service');
-const { addPlanDuration } = require('../../src/utils/business-date.utils');
+const { addPlanDuration, addDays } = require('../../src/utils/business-date.utils');
 
 describe('NEW-427 CMS Members page scope and subscription contract', () => {
   let h;
@@ -20,6 +20,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
   let app;
   let branch;
   let staff;
+  let maleStaff;
   let members;
   let organizationId;
 
@@ -74,7 +75,32 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       // Production-like: staff created the member first, then the gym gender was
       // changed later through the member-gender endpoint.
       await subscription.update({ gymGender: gender });
-      members[key] = { user, subscription, gender, endDate };
+      const payment = await h.tenant1.models.Payment.create({
+        id: uuid(), userId: user.id, branchId: branch.id, referenceEntityId: subscription.id,
+        paymentFor: 'MEMBERSHIP', amount: 100, currency: 'PKR', method: 'CASH', status: 'COMPLETED',
+        businessDate: today, collectedAt: new Date(), paidAt: new Date(),
+      });
+      const invoice = await h.tenant1.models.Invoice.create({
+        id: uuid(), userId: user.id, branchId: branch.id, referenceEntityId: subscription.id,
+        invoiceNo: `INV-S-${key}-${uuid().slice(0, 8)}`, invoiceType: 'MEMBERSHIP', subtotal: 100, totalAmount: 100,
+        status: 'PAID', paidAt: new Date(),
+      });
+      if (gender === 'MALE') {
+        const yesterday = addDays(today, -1);
+        await h.tenant1.models.Payment.create({ userId: user.id, branchId: branch.id, referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP', amount: 77, currency: 'PKR', method: 'CASH', status: 'COMPLETED', businessDate: yesterday, collectedAt: new Date(), paidAt: new Date() });
+        await h.tenant1.models.LedgerDay.findOrCreate({ where: { branchId: branch.id, businessDate: yesterday }, defaults: { status: 'OPEN' } });
+        if (key === 'amir') {
+          const outOfScopeOnlyDay = addDays(today, -2);
+          await h.tenant1.models.Payment.create({ userId: user.id, branchId: branch.id, referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP', amount: 33, currency: 'PKR', method: 'CASH', status: 'COMPLETED', businessDate: outOfScopeOnlyDay, collectedAt: new Date(), paidAt: new Date() });
+          await h.tenant1.models.LedgerDay.findOrCreate({ where: { branchId: branch.id, businessDate: outOfScopeOnlyDay }, defaults: { status: 'OPEN' } });
+        }
+      }
+      if (gender === 'FEMALE') {
+        const yesterday = addDays(today, -1);
+        await h.tenant1.models.Payment.create({ userId: user.id, branchId: branch.id, referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP', amount: 50, currency: 'PKR', method: 'CASH', status: 'COMPLETED', businessDate: yesterday, collectedAt: new Date(), paidAt: new Date() });
+        await h.tenant1.models.LedgerDay.findOrCreate({ where: { branchId: branch.id, businessDate: yesterday }, defaults: { status: 'OPEN' } });
+      }
+      members[key] = { user, subscription, payment, invoice, gender, endDate };
     }
 
     staff = await teamMember({
@@ -84,7 +110,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       roleKey: 'DESK',
       scopeType: 'BRANCH',
       branchIds: [branch.id],
-      allow: ['members.view', 'members.pii.view', 'members.gender.view'],
+      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'payments.record', 'payments.verify', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'ledger.close'],
     });
     await teamService.setGenderScope({
       tenantDb: h.tenant1,
@@ -92,6 +118,8 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       userId: personas.owner.user.id,
       grants: accessService.ownerGrants(),
     }, staff.assignment.id, branch.id, 'FEMALE_ONLY');
+    maleStaff = await teamMember({ tenantDb: h.tenant1, organizationId, email: `male-scope-${uuid()}@gymseratest.com`, roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [branch.id], allow: ['payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view'] });
+    await teamService.setGenderScope({ tenantDb: h.tenant1, organizationId, userId: personas.owner.user.id, grants: accessService.ownerGrants() }, maleStaff.assignment.id, branch.id, 'MALE_ONLY');
     app = await startTestServer();
   });
 
@@ -144,7 +172,10 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         .set('X-Organization-Id', organizationId);
       expect(response.status).toBe(200);
       const returnedIds = response.body.data.users.map((row) => row.id);
-      expect(returnedIds).not.toContain(maleId, `genderFilter=${filter || 'all'} statusFilter=all memberIds=${returnedIds.join(',')}; targetMaleId=${maleId}`);
+      expect({ filter: filter || 'all', status: 'all', returnedIds, leaked: returnedIds.includes(maleId) ? [maleId] : [] }).toEqual({
+        filter: filter || 'all', status: 'all', returnedIds,
+        leaked: [],
+      });
       expect(response.body.data.pagination.total).toBe(response.body.data.users.length);
     }
     const dashboard = await request(app)
@@ -154,5 +185,111 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
     expect(dashboard.status).toBe(200);
     expect(dashboard.body.data.activeMembers).toBe(1);
     expect(dashboard.body.data.activeMembers).toBe(1);
+  });
+
+  test('staff subscriptions and new member requests exclude out-of-scope members before status totals', async () => {
+    for (const view of ['regular', 'new_member_requests']) {
+      for (const status of ['ACTIVE', 'CANCELLED', 'PENDING']) {
+        const response = await request(app)
+          .get(`/api/v1/subscriptions/staff?branchId=${branch.id}&view=${view}&status=${status}&limit=100`)
+          .set('Authorization', `Bearer ${staff.token}`)
+          .set('X-Organization-Id', organizationId);
+        expect(response.status).toBe(200);
+        const rows = response.body.data.subscriptions;
+        const leakedIds = rows.map((row) => row.userId).filter((id) => id === members.amir.user.id || id === members['im-amirhaider'].user.id);
+        expect({ view, status, leaked: rows.filter((row) => leakedIds.includes(row.userId)).map((row) => `${row.userId}:${row.gymGender}`) }).toEqual({ view, status, leaked: [] });
+        expect(response.body.pagination.total).toBe(rows.length);
+      }
+    }
+  });
+
+  test('payment and invoice lists and detail enforce member scope for both restricted scopes', async () => {
+    const outOfScope = (key, scope) => (scope === 'FEMALE_ONLY' ? members[key].gender === 'MALE' : members[key].gender === 'FEMALE');
+    for (const [actor, scope] of [[staff, 'FEMALE_ONLY'], [maleStaff, 'MALE_ONLY']]) {
+      const visible = Object.entries(members).filter(([key]) => !outOfScope(key, scope));
+      const hidden = Object.entries(members).filter(([key]) => outOfScope(key, scope));
+      for (const status of ['COMPLETED', 'PENDING', 'FAILED', 'all']) {
+        const statusQuery = status === 'all' ? '' : `&status=${status}`;
+        const response = await request(app).get(`/api/v1/payments?branchId=${branch.id}${statusQuery}&limit=100`)
+          .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(response.status).toBe(200);
+        const payments = response.body.data.payments;
+        const hiddenUserIds = hidden.map(([, member]) => member.user.id);
+        expect(payments.filter((p) => hiddenUserIds.includes(p.userId)).map((p) => p.userId)).toEqual([]);
+        if (status === 'COMPLETED' || status === 'all') {
+          const seededVisiblePaymentIds = visible.map(([, member]) => member.payment.id);
+          expect(payments.map((p) => p.id)).toEqual(expect.arrayContaining(seededVisiblePaymentIds));
+        }
+        expect(response.body.pagination.total).toBe(payments.length);
+      }
+      const filtered = await request(app).get(`/api/v1/payments?branchId=${branch.id}&userId=${visible[0][1].user.id}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(filtered.status).toBe(200);
+      expect(filtered.body.data.payments.length).toBeGreaterThan(0);
+      for (const [, member] of hidden) {
+        const payment = await request(app).get(`/api/v1/payments/${member.payment.id}`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(payment.status).toBe(404);
+        const invoice = await request(app).get(`/api/v1/invoices/${member.invoice.id}`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(invoice.status).toBe(404);
+        const beforePrint = await h.tenant1.models.Payment.findByPk(member.payment.id);
+        const printed = await request(app).post(`/api/v1/payments/${member.payment.id}/printed`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(printed.status).toBe(404);
+        const afterPrint = await h.tenant1.models.Payment.findByPk(member.payment.id);
+        expect(afterPrint.printedAt).toEqual(beforePrint.printedAt);
+        const action = await request(app).post(`/api/v1/payments/${member.payment.id}/action`).send({ action: 'verify' }).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(action.status).toBe(404);
+        const cancel = await request(app).post(`/api/v1/payments/${member.payment.id}/refund`).set('Idempotency-Key', uuid()).send({ amount: 1, reason: 'scope test' }).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(cancel.status).toBe(404);
+      }
+      for (const status of ['DRAFT', 'ISSUED', 'PAID', 'OVERDUE', 'CANCELLED']) {
+        const invoices = await request(app).get(`/api/v1/invoices?branchId=${branch.id}&status=${status}&limit=100`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(invoices.status).toBe(200);
+        expect(invoices.body.pagination.total).toBe(invoices.body.data.invoices.length);
+        const hiddenInvoiceIds = hidden.map(([, member]) => member.invoice.id);
+        expect(invoices.body.data.invoices.filter((invoice) => hiddenInvoiceIds.includes(invoice.id)).map((invoice) => invoice.id)).toEqual([]);
+        if (status === 'PAID') {
+          const seededVisibleInvoiceIds = visible.map(([, member]) => member.invoice.id);
+          expect(invoices.body.data.invoices.map((invoice) => invoice.id)).toEqual(expect.arrayContaining(seededVisibleInvoiceIds));
+        }
+      }
+    }
+    const owner = await request(app).get(`/api/v1/payments?branchId=${branch.id}&limit=100`).set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', organizationId);
+    expect(owner.status).toBe(200);
+    expect(owner.body.data.payments.map((payment) => payment.id)).toEqual(expect.arrayContaining(
+      Object.values(members).map((member) => member.payment.id),
+    ));
+  });
+
+  test('owner can record receipt print for an out-of-scope member', async () => {
+    const male = members.amir.payment;
+    const printed = await request(app).post(`/api/v1/payments/${male.id}/printed`).set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', organizationId);
+    expect(printed.status).toBe(200);
+    expect((await h.tenant1.models.Payment.findByPk(male.id)).printedAt).toBeTruthy();
+  });
+
+  test('ledger close approval refuses a day containing out-of-scope collections', async () => {
+    const day = addDays(computeBusinessDate(new Date(), branch.timezone), -1);
+    const ledgerDay = await h.tenant1.models.LedgerDay.findOne({ where: { branchId: branch.id, businessDate: day } });
+    const response = await request(app).post('/api/v1/actions/ledger.close').send({ branchId: branch.id, ledgerDayId: ledgerDay.id })
+      .set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
+    expect(response.body.code).toBe('ledger_scope_mixed_day');
+  });
+
+  test('ledger totals, entries, and open days exclude out-of-scope collections; owner remains unfiltered', async () => {
+    const today = computeBusinessDate(new Date(), branch.timezone);
+    const outOfScopeOnlyDay = addDays(today, -2);
+    const staffToday = await request(app).get(`/api/v1/ledger/today?branchId=${branch.id}`).set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
+    expect(staffToday.status).toBe(200);
+    expect(Number(staffToday.body.data.totals.expected)).toBe(100);
+    expect(Number(staffToday.body.data.totals.verified)).toBe(100);
+    const entries = await request(app).get(`/api/v1/ledger/entries?branchId=${branch.id}&from=${today}&to=${today}&limit=100`).set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
+    expect(entries.status).toBe(200);
+    expect(entries.body.data.entries.every((entry) => entry.userId === members['amir-haidertest'].user.id)).toBe(true);
+    const openDays = await request(app).get(`/api/v1/ledger/open-days?branchId=${branch.id}`).set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
+    expect(openDays.status).toBe(200);
+    expect(openDays.body.data.days.map((day) => day.businessDate)).not.toContain(outOfScopeOnlyDay);
+    const ownerToday = await request(app).get(`/api/v1/ledger/today?branchId=${branch.id}`).set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', organizationId);
+    expect(ownerToday.status).toBe(200);
+    expect(Number(ownerToday.body.data.totals.expected)).toBe(300);
   });
 });
