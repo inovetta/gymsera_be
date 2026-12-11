@@ -215,6 +215,15 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         expect(payment.status).toBe(404);
         const invoice = await request(app).get(`/api/v1/invoices/${member.invoice.id}`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
         expect(invoice.status).toBe(404);
+        const beforePrint = await h.tenant1.models.Payment.findByPk(member.payment.id);
+        const printed = await request(app).post(`/api/v1/payments/${member.payment.id}/printed`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(printed.status).toBe(404);
+        const afterPrint = await h.tenant1.models.Payment.findByPk(member.payment.id);
+        expect(afterPrint.printedAt).toEqual(beforePrint.printedAt);
+        const action = await request(app).post(`/api/v1/payments/${member.payment.id}/action`).send({ action: 'verify' }).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(action.status).toBe(404);
+        const cancel = await request(app).post(`/api/v1/payments/${member.payment.id}/refund`).send({ amount: 1, reason: 'scope test' }).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(cancel.status).toBe(404);
       }
       for (const status of ['DRAFT', 'ISSUED', 'PAID', 'OVERDUE', 'CANCELLED']) {
         const invoices = await request(app).get(`/api/v1/invoices?branchId=${branch.id}&status=${status}&limit=100`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
@@ -226,6 +235,21 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
     const owner = await request(app).get(`/api/v1/payments?branchId=${branch.id}&limit=100`).set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', organizationId);
     expect(owner.status).toBe(200);
     expect(owner.body.data.payments.length).toBe(Object.keys(members).length);
+  });
+
+  test('owner can record receipt print for an out-of-scope member', async () => {
+    const male = members.amir.payment;
+    const printed = await request(app).post(`/api/v1/payments/${male.id}/printed`).set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', organizationId);
+    expect(printed.status).toBe(200);
+    expect((await h.tenant1.models.Payment.findByPk(male.id)).printedAt).toBeTruthy();
+  });
+
+  test('ledger close approval refuses a day containing out-of-scope collections', async () => {
+    const day = addDays(computeBusinessDate(new Date(), branch.timezone), -1);
+    const ledgerDay = await h.tenant1.models.LedgerDay.findOne({ where: { branchId: branch.id, businessDate: day } });
+    const response = await request(app).post('/api/v1/actions/ledger.close').send({ ledgerDayId: ledgerDay.id })
+      .set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
+    expect(response.status).toBe(403);
   });
 
   test('ledger totals, entries, and open days exclude out-of-scope collections; owner remains unfiltered', async () => {
