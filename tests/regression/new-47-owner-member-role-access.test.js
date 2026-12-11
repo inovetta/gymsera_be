@@ -269,7 +269,7 @@ describe('NEW-47: tenant owner with account role MEMBER access', () => {
         fullName: 'Walk In Owner',
         startDate: new Date().toISOString().split('T')[0],
       });
-      expect(res.status).toBe(201, `enrol failed: ${JSON.stringify({ code: res.body?.code, error: res.body?.error, message: res.body?.message })}`);
+      if (res.status !== 201) throw new Error(`enrol failed: ${JSON.stringify(res.body)}`);
       expect(res.body.data.subscription).toBeTruthy();
     });
 

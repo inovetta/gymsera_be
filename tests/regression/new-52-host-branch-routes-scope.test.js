@@ -242,6 +242,9 @@ describe.each(ROUTES)('NEW-52: $name', (route) => {
 
   test.each(LETTERS)('owner works at branch %s', async (letter) => {
     const res = await route.call(personas.owner.token, letter);
+    if (route.name === 'POST members' && res.status !== route.ok) {
+      throw new Error(`POST members failed at ${letter}: ${JSON.stringify(res.body)}`);
+    }
     expect(res.status).toBe(route.ok);
   });
 });
