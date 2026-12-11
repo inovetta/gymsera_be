@@ -209,7 +209,8 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       const visible = Object.entries(members).filter(([key]) => !outOfScope(key, scope));
       const hidden = Object.entries(members).filter(([key]) => outOfScope(key, scope));
       for (const status of ['COMPLETED', 'PENDING', 'FAILED', 'all']) {
-        const response = await request(app).get(`/api/v1/payments?branchId=${branch.id}&status=${status === 'all' ? '' : status}&limit=100`)
+        const statusQuery = status === 'all' ? '' : `&status=${status}`;
+        const response = await request(app).get(`/api/v1/payments?branchId=${branch.id}${statusQuery}&limit=100`)
           .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
         expect(response.status).toBe(200);
         const payments = response.body.data.payments;
