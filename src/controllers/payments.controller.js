@@ -65,6 +65,7 @@ const getPaymentById = async (req, res, next) => {
     const payment = await paymentService.getPayment(req.tenantDb, req.params.id, {
       record: await hasBranchAccess(req, existing.branchId, 'payments.record'),
       verify: await hasBranchAccess(req, existing.branchId, 'payments.verify'),
+      genderScope: (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, existing.branchId)).genderScope,
     });
     const pii = await hasBranchAccess(req, existing.branchId, 'members.pii.view');
     return sendSuccess(res, { payment: pii ? payment : stripPrivateContactFields(payment) }, 'Payment retrieved');
@@ -102,6 +103,7 @@ const listPayments = async (req, res, next) => {
         record: branchId ? await hasBranchAccess(req, branchId, 'payments.record') : true,
         verify: branchId ? await hasBranchAccess(req, branchId, 'payments.verify') : true,
       },
+      genderScope: branchId ? (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope : 'BOTH',
     });
 
     const pii = branchId ? await hasBranchAccess(req, branchId, 'members.pii.view') : true;
@@ -355,6 +357,7 @@ const listInvoices = async (req, res, next) => {
       page,
       limit,
       offset,
+      genderScope: branchId ? (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope : 'BOTH',
     });
 
     const pii = branchId
@@ -380,7 +383,8 @@ const getInvoice = async (req, res, next) => {
       req.tenantDb,
       req.params.id,
       req.user.id,
-      isHost
+      isHost,
+      existing?.branchId ? (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, existing.branchId)).genderScope : 'BOTH'
     );
     const pii = existing?.branchId ? await hasBranchAccess(req, existing.branchId, 'members.pii.view') : false;
     return sendSuccess(res, pii ? { invoice } : stripPrivateContactFields({ invoice }));
