@@ -1,10 +1,13 @@
 const { selectAuthoritativeSubscriptions } = require('../../src/services/member-gender-scope.service');
 
+const { daysFromToday } = require('../harness/dates');
+
 describe('NEW-427 shared member scope selector for payment and invoice ownership', () => {
+  const currentEnd = daysFromToday(30);
   const rows = [
-    { userId: 'male-1', branchId: 'branch-1', gymGender: 'MALE', endDate: '2027-01-10', activatedAt: '2026-12-01' },
-    { userId: 'male-1', branchId: 'branch-1', gymGender: null, endDate: '2027-01-02', activatedAt: '2026-01-01' },
-    { userId: 'female-1', branchId: 'branch-1', gymGender: 'FEMALE', endDate: '2027-01-10', activatedAt: '2026-12-01' },
+    { userId: 'male-1', branchId: 'branch-1', gymGender: 'MALE', endDate: currentEnd, activatedAt: daysFromToday(0) },
+    { userId: 'male-1', branchId: 'branch-1', gymGender: null, endDate: daysFromToday(-30), activatedAt: daysFromToday(-335) },
+    { userId: 'female-1', branchId: 'branch-1', gymGender: 'FEMALE', endDate: currentEnd, activatedAt: daysFromToday(0) },
   ];
 
   test('chooses current membership before exposing associated financial records', () => {

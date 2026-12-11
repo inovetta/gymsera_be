@@ -82,7 +82,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       });
       const invoice = await h.tenant1.models.Invoice.create({
         id: uuid(), userId: user.id, branchId: branch.id, referenceEntityId: subscription.id,
-        invoiceNo: `INV-SCOPE-${key}-${uuid()}`, invoiceType: 'MEMBERSHIP', subtotal: 100, totalAmount: 100,
+        invoiceNo: `INV-S-${key}-${uuid().slice(0, 8)}`, invoiceType: 'MEMBERSHIP', subtotal: 100, totalAmount: 100,
         status: 'PAID', paidAt: new Date(),
       });
       if (gender === 'MALE') {
