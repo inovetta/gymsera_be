@@ -144,7 +144,10 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         .set('X-Organization-Id', organizationId);
       expect(response.status).toBe(200);
       const returnedIds = response.body.data.users.map((row) => row.id);
-      expect(returnedIds).not.toContain(maleId, `genderFilter=${filter || 'all'} statusFilter=all memberIds=${returnedIds.join(',')}; targetMaleId=${maleId}`);
+      expect({ filter: filter || 'all', status: 'all', returnedIds, leaked: returnedIds.includes(maleId) ? [maleId] : [] }).toEqual({
+        filter: filter || 'all', status: 'all', returnedIds,
+        leaked: [],
+      });
       expect(response.body.data.pagination.total).toBe(response.body.data.users.length);
     }
     const dashboard = await request(app)
@@ -166,7 +169,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         expect(response.status).toBe(200);
         const rows = response.body.data.subscriptions;
         const leakedIds = rows.map((row) => row.userId).filter((id) => id === members.amir.user.id || id === members['im-amirhaider'].user.id);
-        expect(leakedIds, `view=${view} status=${status} returned=${rows.map((row) => `${row.userId}:${row.gymGender}`).join(',')}`).toEqual([]);
+        expect({ view, status, leaked: rows.filter((row) => leakedIds.includes(row.userId)).map((row) => `${row.userId}:${row.gymGender}`) }).toEqual({ view, status, leaked: [] });
         expect(response.body.pagination.total).toBe(rows.length);
       }
     }
