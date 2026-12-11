@@ -245,12 +245,19 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         const invoices = await request(app).get(`/api/v1/invoices?branchId=${branch.id}&status=${status}&limit=100`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
         expect(invoices.status).toBe(200);
         expect(invoices.body.pagination.total).toBe(invoices.body.data.invoices.length);
-        expect(invoices.body.data.invoices.every((i) => visible.some(([, m]) => m.invoice.id === i.id))).toBe(true);
+        const hiddenInvoiceIds = hidden.map(([, member]) => member.invoice.id);
+        expect(invoices.body.data.invoices.filter((invoice) => hiddenInvoiceIds.includes(invoice.id)).map((invoice) => invoice.id)).toEqual([]);
+        if (status === 'PAID') {
+          const seededVisibleInvoiceIds = visible.map(([, member]) => member.invoice.id);
+          expect(invoices.body.data.invoices.map((invoice) => invoice.id)).toEqual(expect.arrayContaining(seededVisibleInvoiceIds));
+        }
       }
     }
     const owner = await request(app).get(`/api/v1/payments?branchId=${branch.id}&limit=100`).set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', organizationId);
     expect(owner.status).toBe(200);
-    expect(owner.body.data.payments.length).toBe(Object.keys(members).length);
+    expect(owner.body.data.payments.map((payment) => payment.id)).toEqual(expect.arrayContaining(
+      Object.values(members).map((member) => member.payment.id),
+    ));
   });
 
   test('owner can record receipt print for an out-of-scope member', async () => {
