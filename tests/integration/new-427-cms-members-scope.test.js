@@ -90,6 +90,11 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         await h.tenant1.models.Payment.create({ userId: user.id, branchId: branch.id, referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP', amount: 77, currency: 'PKR', method: 'CASH', status: 'COMPLETED', businessDate: yesterday, collectedAt: new Date(), paidAt: new Date() });
         await h.tenant1.models.LedgerDay.findOrCreate({ where: { branchId: branch.id, businessDate: yesterday }, defaults: { status: 'OPEN' } });
       }
+      if (gender === 'FEMALE') {
+        const yesterday = addDays(today, -1);
+        await h.tenant1.models.Payment.create({ userId: user.id, branchId: branch.id, referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP', amount: 50, currency: 'PKR', method: 'CASH', status: 'COMPLETED', businessDate: yesterday, collectedAt: new Date(), paidAt: new Date() });
+        await h.tenant1.models.LedgerDay.findOrCreate({ where: { branchId: branch.id, businessDate: yesterday }, defaults: { status: 'OPEN' } });
+      }
       members[key] = { user, subscription, payment, invoice, gender, endDate };
     }
 
@@ -100,7 +105,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       roleKey: 'DESK',
       scopeType: 'BRANCH',
       branchIds: [branch.id],
-      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view'],
+      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'payments.record', 'payments.verify', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'ledger.close'],
     });
     await teamService.setGenderScope({
       tenantDb: h.tenant1,
@@ -249,7 +254,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
     const ledgerDay = await h.tenant1.models.LedgerDay.findOne({ where: { branchId: branch.id, businessDate: day } });
     const response = await request(app).post('/api/v1/actions/ledger.close').send({ ledgerDayId: ledgerDay.id })
       .set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
-    expect(response.status).toBe(403);
+    expect(response.body.code).toBe('ledger_scope_mixed_day');
   });
 
   test('ledger totals, entries, and open days exclude out-of-scope collections; owner remains unfiltered', async () => {
