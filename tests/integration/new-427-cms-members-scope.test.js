@@ -238,7 +238,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         expect(afterPrint.printedAt).toEqual(beforePrint.printedAt);
         const action = await request(app).post(`/api/v1/payments/${member.payment.id}/action`).send({ action: 'verify' }).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
         expect(action.status).toBe(404);
-        const cancel = await request(app).post(`/api/v1/payments/${member.payment.id}/refund`).send({ amount: 1, reason: 'scope test' }).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        const cancel = await request(app).post(`/api/v1/payments/${member.payment.id}/refund`).set('Idempotency-Key', uuid()).send({ amount: 1, reason: 'scope test' }).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
         expect(cancel.status).toBe(404);
       }
       for (const status of ['DRAFT', 'ISSUED', 'PAID', 'OVERDUE', 'CANCELLED']) {
