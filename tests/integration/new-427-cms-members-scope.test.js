@@ -20,6 +20,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
   let app;
   let branch;
   let staff;
+  let maleStaff;
   let members;
   let organizationId;
 
@@ -74,7 +75,17 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       // Production-like: staff created the member first, then the gym gender was
       // changed later through the member-gender endpoint.
       await subscription.update({ gymGender: gender });
-      members[key] = { user, subscription, gender, endDate };
+      const payment = await h.tenant1.models.Payment.create({
+        id: uuid(), userId: user.id, branchId: branch.id, referenceEntityId: subscription.id,
+        paymentFor: 'MEMBERSHIP', amount: 100, currency: 'PKR', method: 'CASH', status: 'COMPLETED',
+        businessDate: today, collectedAt: new Date(), paidAt: new Date(),
+      });
+      const invoice = await h.tenant1.models.Invoice.create({
+        id: uuid(), userId: user.id, branchId: branch.id, referenceEntityId: subscription.id,
+        invoiceNo: `INV-SCOPE-${key}-${uuid()}`, invoiceType: 'MEMBERSHIP', subtotal: 100, totalAmount: 100,
+        status: 'PAID', paidAt: new Date(),
+      });
+      members[key] = { user, subscription, payment, invoice, gender, endDate };
     }
 
     staff = await teamMember({
@@ -84,7 +95,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       roleKey: 'DESK',
       scopeType: 'BRANCH',
       branchIds: [branch.id],
-      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view'],
+      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view'],
     });
     await teamService.setGenderScope({
       tenantDb: h.tenant1,
@@ -92,6 +103,8 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       userId: personas.owner.user.id,
       grants: accessService.ownerGrants(),
     }, staff.assignment.id, branch.id, 'FEMALE_ONLY');
+    maleStaff = await teamMember({ tenantDb: h.tenant1, organizationId, email: `male-scope-${uuid()}@gymseratest.com`, roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [branch.id], allow: ['payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view'] });
+    await teamService.setGenderScope({ tenantDb: h.tenant1, organizationId, userId: personas.owner.user.id, grants: accessService.ownerGrants() }, maleStaff.assignment.id, branch.id, 'MALE_ONLY');
     app = await startTestServer();
   });
 
@@ -173,5 +186,38 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         expect(response.body.pagination.total).toBe(rows.length);
       }
     }
+  });
+
+  test('payment and invoice lists and detail enforce member scope for both restricted scopes', async () => {
+    const outOfScope = (key, scope) => (scope === 'FEMALE_ONLY' ? members[key].gender === 'MALE' : members[key].gender === 'FEMALE');
+    for (const [actor, scope] of [[staff, 'FEMALE_ONLY'], [maleStaff, 'MALE_ONLY']]) {
+      const visible = Object.entries(members).filter(([key]) => !outOfScope(key, scope));
+      const hidden = Object.entries(members).filter(([key]) => outOfScope(key, scope));
+      for (const status of ['COMPLETED', 'PENDING', 'FAILED', 'all']) {
+        const response = await request(app).get(`/api/v1/payments?branchId=${branch.id}&status=${status === 'all' ? '' : status}&limit=100`)
+          .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(response.status).toBe(200);
+        const payments = response.body.data.payments;
+        expect(payments.every((p) => visible.some(([, m]) => m.payment.id === p.id))).toBe(true);
+        expect(response.body.pagination.total).toBe(payments.length);
+      }
+      const filtered = await request(app).get(`/api/v1/payments?branchId=${branch.id}&userId=${visible[0][1].user.id}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(filtered.status).toBe(200);
+      expect(filtered.body.data.payments.length).toBeGreaterThan(0);
+      for (const [, member] of hidden) {
+        const payment = await request(app).get(`/api/v1/payments/${member.payment.id}`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(payment.status).toBe(404);
+        const invoice = await request(app).get(`/api/v1/invoices/${member.invoice.id}`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(invoice.status).toBe(404);
+      }
+      const invoices = await request(app).get(`/api/v1/invoices?branchId=${branch.id}&limit=100`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(invoices.status).toBe(200);
+      expect(invoices.body.pagination.total).toBe(invoices.body.data.invoices.length);
+      expect(invoices.body.data.invoices.every((i) => visible.some(([, m]) => m.invoice.id === i.id))).toBe(true);
+    }
+    const owner = await request(app).get(`/api/v1/payments?branchId=${branch.id}&limit=100`).set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', organizationId);
+    expect(owner.status).toBe(200);
+    expect(owner.body.data.payments.length).toBe(Object.keys(members).length);
   });
 });
