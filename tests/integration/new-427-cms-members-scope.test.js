@@ -84,7 +84,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       roleKey: 'DESK',
       scopeType: 'BRANCH',
       branchIds: [branch.id],
-      allow: ['members.view', 'members.pii.view', 'members.gender.view'],
+      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view'],
     });
     await teamService.setGenderScope({
       tenantDb: h.tenant1,
@@ -154,5 +154,21 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
     expect(dashboard.status).toBe(200);
     expect(dashboard.body.data.activeMembers).toBe(1);
     expect(dashboard.body.data.activeMembers).toBe(1);
+  });
+
+  test('staff subscriptions and new member requests exclude out-of-scope members before status totals', async () => {
+    for (const view of ['regular', 'new_member_requests']) {
+      for (const status of ['ACTIVE', 'CANCELLED', 'PENDING']) {
+        const response = await request(app)
+          .get(`/api/v1/subscriptions/staff?branchId=${branch.id}&view=${view}&status=${status}&limit=100`)
+          .set('Authorization', `Bearer ${staff.token}`)
+          .set('X-Organization-Id', organizationId);
+        expect(response.status).toBe(200);
+        const rows = response.body.data.subscriptions;
+        const leakedIds = rows.map((row) => row.userId).filter((id) => id === members.amir.user.id || id === members['im-amirhaider'].user.id);
+        expect(leakedIds, `view=${view} status=${status} returned=${rows.map((row) => `${row.userId}:${row.gymGender}`).join(',')}`).toEqual([]);
+        expect(response.body.pagination.total).toBe(rows.length);
+      }
+    }
   });
 });

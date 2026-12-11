@@ -890,7 +890,7 @@ const changePlan = async (userId, subscriptionId, newPlanId) => {
 };
 
 // ── Staff: list all subscriptions in tenant DB ────────────────────────────────
-const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, page, limit, offset, view = null, permissions = {} }) => {
+const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, page, limit, offset, view = null, permissions = {}, genderScopes = null }) => {
   const { MemberSubscription, MembershipPlan, Branch, Payment } = tenantDb.models;
 
   const activeBranches = await Branch.findAll({ where: { status: 'ACTIVE' }, attributes: ['id'] });
@@ -918,7 +918,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   }
   if (userId) where.userId = userId;
 
-  const { count, rows } = await MemberSubscription.findAndCountAll({
+  const { count: rawCount, rows: rawRows } = await MemberSubscription.findAndCountAll({
     where,
     include: [
       { model: MembershipPlan, as: 'plan', attributes: ['id', 'name', 'price', 'durationType', 'durationValue'] },
@@ -926,10 +926,27 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
       { model: Branch, as: 'branch', attributes: ['id', 'branchName'], where: { status: 'ACTIVE' }, required: false },
     ],
     order: [['subscribedAt', 'DESC']],
-    limit,
-    offset,
     distinct: true,
   });
+
+  let rows = rawRows;
+  let count = rawCount;
+  if (genderScopes && Object.keys(genderScopes).length) {
+    const scopeService = require('./member-gender-scope.service');
+    const candidateUserIds = [...new Set(rawRows.map((row) => row.userId).filter(Boolean))];
+    const authoritative = candidateUserIds.length ? await scopeService.findAuthoritativeSubscriptions(tenantDb, {
+      where: { userId: { [Op.in]: candidateUserIds }, branchId: where.branchId },
+    }) : [];
+    const authoritativeByMember = new Map(authoritative.map((row) => [`${row.branchId}:${row.userId}`, row]));
+    rows = rawRows.filter((row) => {
+      const current = authoritativeByMember.get(`${row.branchId}:${row.userId}`);
+      return current
+        ? scopeService.allows(genderScopes[row.branchId], current.gymGender)
+        : scopeService.allows(genderScopes[row.branchId], row.gymGender);
+    });
+    count = rows.length;
+    rows = rows.slice(offset, offset + limit);
+  }
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
 
