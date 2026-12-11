@@ -299,6 +299,7 @@ const markPrinted = async (req, res, next) => {
     const { Payment } = req.tenantDb.models;
     const existing = await Payment.findByPk(req.params.id);
     if (!existing) throw createError('Payment not found', 404);
+    await assertPaymentMemberScope(req, existing);
     if (!(await hasBranchAccess(req, existing.branchId, 'payments.view'))) {
       throw createError('Payment not found', 404);
     }
