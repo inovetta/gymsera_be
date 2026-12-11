@@ -12,7 +12,7 @@ const { teamMember } = require('../harness/two-branch-team');
 const teamService = require('../../src/services/team.service');
 const accessService = require('../../src/services/access.service');
 const { computeBusinessDate } = require('../../src/services/ledger.service');
-const { addPlanDuration } = require('../../src/utils/business-date.utils');
+const { addPlanDuration, addDays } = require('../../src/utils/business-date.utils');
 
 describe('NEW-427 CMS Members page scope and subscription contract', () => {
   let h;
@@ -85,6 +85,11 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         invoiceNo: `INV-SCOPE-${key}-${uuid()}`, invoiceType: 'MEMBERSHIP', subtotal: 100, totalAmount: 100,
         status: 'PAID', paidAt: new Date(),
       });
+      if (gender === 'MALE') {
+        const yesterday = addDays(today, -1);
+        await h.tenant1.models.Payment.create({ userId: user.id, branchId: branch.id, referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP', amount: 77, currency: 'PKR', method: 'CASH', status: 'COMPLETED', businessDate: yesterday, collectedAt: new Date(), paidAt: new Date() });
+        await h.tenant1.models.LedgerDay.findOrCreate({ where: { branchId: branch.id, businessDate: yesterday }, defaults: { status: 'OPEN' } });
+      }
       members[key] = { user, subscription, payment, invoice, gender, endDate };
     }
 
@@ -211,13 +216,33 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         const invoice = await request(app).get(`/api/v1/invoices/${member.invoice.id}`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
         expect(invoice.status).toBe(404);
       }
-      const invoices = await request(app).get(`/api/v1/invoices?branchId=${branch.id}&limit=100`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
-      expect(invoices.status).toBe(200);
-      expect(invoices.body.pagination.total).toBe(invoices.body.data.invoices.length);
-      expect(invoices.body.data.invoices.every((i) => visible.some(([, m]) => m.invoice.id === i.id))).toBe(true);
+      for (const status of ['DRAFT', 'ISSUED', 'PAID', 'OVERDUE', 'CANCELLED']) {
+        const invoices = await request(app).get(`/api/v1/invoices?branchId=${branch.id}&status=${status}&limit=100`).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(invoices.status).toBe(200);
+        expect(invoices.body.pagination.total).toBe(invoices.body.data.invoices.length);
+        expect(invoices.body.data.invoices.every((i) => visible.some(([, m]) => m.invoice.id === i.id))).toBe(true);
+      }
     }
     const owner = await request(app).get(`/api/v1/payments?branchId=${branch.id}&limit=100`).set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', organizationId);
     expect(owner.status).toBe(200);
     expect(owner.body.data.payments.length).toBe(Object.keys(members).length);
+  });
+
+  test('ledger totals, entries, and open days exclude out-of-scope collections; owner remains unfiltered', async () => {
+    const today = computeBusinessDate(new Date(), branch.timezone);
+    const yesterday = addDays(today, -1);
+    const staffToday = await request(app).get(`/api/v1/ledger/today?branchId=${branch.id}`).set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
+    expect(staffToday.status).toBe(200);
+    expect(Number(staffToday.body.data.totals.expected)).toBe(100);
+    expect(Number(staffToday.body.data.totals.verified)).toBe(100);
+    const entries = await request(app).get(`/api/v1/ledger/entries?branchId=${branch.id}&from=${today}&to=${today}&limit=100`).set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
+    expect(entries.status).toBe(200);
+    expect(entries.body.data.entries.every((entry) => entry.userId === members['amir-haidertest'].user.id)).toBe(true);
+    const openDays = await request(app).get(`/api/v1/ledger/open-days?branchId=${branch.id}`).set('Authorization', `Bearer ${staff.token}`).set('X-Organization-Id', organizationId);
+    expect(openDays.status).toBe(200);
+    expect(openDays.body.data.days.map((day) => day.businessDate)).not.toContain(yesterday);
+    const ownerToday = await request(app).get(`/api/v1/ledger/today?branchId=${branch.id}`).set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', organizationId);
+    expect(ownerToday.status).toBe(200);
+    expect(Number(ownerToday.body.data.totals.expected)).toBe(300);
   });
 });
