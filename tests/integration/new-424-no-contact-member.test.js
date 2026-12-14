@@ -238,14 +238,28 @@ describe('NEW-424 no-contact member integration', () => {
       .set({ Authorization: `Bearer ${staff.token}`, 'X-Organization-Id': personas.owner.organizationId });
 
     expect(response.status).toBe(200);
-    expect(response.body.data).toMatchObject({ branchId: branch.id });
-    expect(response.body.data.candidates).toEqual(expect.arrayContaining([
-      { memberId: female.id, name, memberCode: female.memberCode, dobMatch: true },
-      { memberId: unset.id, name, memberCode: unset.memberCode, dobMatch: true },
-      { memberId: samePhone.id, name, memberCode: samePhone.memberCode, dobMatch: false },
+    expect(response.body.data).toEqual({ duplicates: expect.any(Array) });
+    expect(response.body.data.duplicates).toEqual(expect.arrayContaining([
+      { memberId: female.id, fullName: name, memberCode: female.memberCode, dobMatch: true },
+      { memberId: unset.id, fullName: name, memberCode: unset.memberCode, dobMatch: true },
+      { memberId: samePhone.id, fullName: name, memberCode: samePhone.memberCode, dobMatch: false },
     ]));
-    expect(response.body.data.candidates.map((candidate) => candidate.memberId)).not.toContain(male.id);
-    expect(Object.keys(response.body.data.candidates[0]).sort()).toEqual(['dobMatch', 'memberCode', 'memberId', 'name']);
+    expect(response.body.data.duplicates.map((candidate) => candidate.memberId)).not.toContain(male.id);
+    expect(response.body.data.duplicates.every((candidate) => (
+      Object.keys(candidate).sort().join(',') === 'dobMatch,fullName,memberCode,memberId'
+    ))).toBe(true);
+    expect(Object.keys(response.body.data).sort()).toEqual(['duplicates']);
+
+    const headers = { Authorization: `Bearer ${staff.token}`, 'X-Organization-Id': personas.owner.organizationId };
+    const memberList = await request(app).get(`/api/v1/host/branches/${branch.id}/members`).set(headers);
+    expect(memberList.status).toBe(200);
+    expect(memberList.body.data.users.find((row) => row.id === female.id).memberCode).toBe(female.memberCode);
+    const organizationMembers = await request(app).get(`/api/v1/organizations/me/members?branchId=${branch.id}`).set(headers);
+    expect(organizationMembers.status).toBe(200);
+    expect(organizationMembers.body.data.members.find((row) => row.id === female.id).memberCode).toBe(female.memberCode);
+    const memberDetail = await request(app).get(`/api/v1/users/${female.id}`).set(headers);
+    expect(memberDetail.status).toBe(200);
+    expect(memberDetail.body.data.user).toMatchObject({ memberCode: female.memberCode, canAddContact: true });
   });
 
   test('printed claim code is single-use, expires, and clears the explicit flags on the same user', async () => {
@@ -425,7 +439,10 @@ describe('NEW-424 no-contact member integration', () => {
     expect(hidden.status).toBe(404);
     const linkedDetail = await request(app).get(`/api/v1/users/${external.id}`)
       .set({ Authorization: `Bearer ${personas.owner.token}`, 'X-Organization-Id': personas.owner.organizationId });
-    expect(linkedDetail.body.data.user.contactClaim).toMatchObject({ state: 'USED', expiresAt: expect.any(String) });
+    expect(linkedDetail.body.data.user).toMatchObject({
+      memberCode: member.memberCode, canAddContact: false,
+      contactClaim: { state: 'USED', expiresAt: expect.any(String) },
+    });
   });
 
   test('ordinary email accounts retain normal password login', async () => {
