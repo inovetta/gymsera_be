@@ -237,6 +237,11 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         const history = await request(app).get(`/api/v1/attendance/customer/${member.user.id}?branchId=${branch.id}`)
           .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
         expect(history.status).toBe(404);
+        const existingLog = await h.tenant1.models.AttendanceLog.findByPk(member.attendance.id);
+        const checkOut = await request(app).patch(`/api/v1/attendance/${member.attendance.id}/check-out`)
+          .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(checkOut.status).toBe(404);
+        expect((await h.tenant1.models.AttendanceLog.findByPk(member.attendance.id)).checkOutAt).toEqual(existingLog.checkOutAt);
         const before = await h.tenant1.models.AttendanceLog.count({ where: { userId: member.user.id, entryMethod: 'MANUAL' } });
         const checkin = await request(app).post('/api/v1/attendance/manual').send({
           userId: member.user.id, branchId: branch.id, subscriptionId: member.subscription.id,
