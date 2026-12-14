@@ -1245,6 +1245,7 @@ const getBranchMembers = async (req, res, next) => {
 
     const usersList = [];
     const seenUserIds = new Set();
+    const identities = await require('../services/devices/device-identity.service').identitiesOf(req.tenantDb, userIds);
     for (const sub of subs) {
       if (seenUserIds.has(sub.userId)) continue;
       seenUserIds.add(sub.userId);
@@ -1254,6 +1255,7 @@ const getBranchMembers = async (req, res, next) => {
           ...u,
           email: u.contactless ? null : u.email,
           noContact: !!u.contactless,
+          memberCode: identities.get(u.id)?.pin == null ? null : `M-${String(identities.get(u.id).pin).padStart(6, '0')}`,
           status: sub.status === 'ACTIVE' ? 'ACTIVE' : (sub.status || u.status),
           planName: sub.plan ? sub.plan.name : null, // NEW-187: never an invented plan
           endDate: sub.endDate,
@@ -1656,23 +1658,21 @@ const getBranchMemberDuplicateCheck = async (req, res, next) => {
       where: { userId: { [Op.in]: matchingIds } }, attributes: ['userId', 'dateOfBirth'], raw: true,
     }) : [];
     const dobByUser = new Map(profiles.map((profile) => [profile.userId, profile.dateOfBirth || null]));
-    const candidates = [];
+    const duplicates = [];
+    const identities = await require('../services/devices/device-identity.service').identitiesOf(req.tenantDb, matchingIds);
     for (const user of matching) {
       const dobMatch = Boolean(dateOfBirth && dobByUser.get(user.id) === dateOfBirth);
       const phoneMatch = Boolean(phone && String(user.phone || '').replace(/\D/g, '') === phone);
       if (dateOfBirth && !dobMatch && !phoneMatch) continue;
-      const [identity] = await req.tenantDb.sequelize.query(
-        'SELECT pin FROM member_device_identity WHERE member_id = ? LIMIT 1',
-        { replacements: [user.id] },
-      ).catch(() => [[]]);
-      candidates.push({
+      const identity = identities.get(user.id);
+      duplicates.push({
         memberId: user.id,
-        name: user.fullName,
-        memberCode: identity?.[0]?.pin == null ? null : `M-${String(identity[0].pin).padStart(6, '0')}`,
+        fullName: user.fullName,
+        memberCode: identity?.pin == null ? null : `M-${String(identity.pin).padStart(6, '0')}`,
         dobMatch,
       });
     }
-    return sendSuccess(res, { branchId, candidates }, 'Duplicate check complete');
+    return sendSuccess(res, { duplicates }, 'Duplicate check complete');
   } catch (err) { next(err); }
 };
 

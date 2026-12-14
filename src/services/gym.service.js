@@ -1835,13 +1835,16 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     ? await MembershipPlan.findAll({ where: { id: { [Op.in]: planIds } }, attributes: ['id', 'name'], paranoid: false })
     : [];
   const planName = new Map(plans.map((p) => [p.id, p.name]));
+  const identities = await require('./devices/device-identity.service').identitiesOf(tenantDb, rows.map((u) => u.id));
 
   const members = rows.map((u) => {
     const s = shown.get(u.id);
+    const identity = identities.get(u.id);
     return {
       ...u.toJSON(),
       email: u.contactless ? null : u.email,
       noContact: !!u.contactless,
+      memberCode: identity?.pin == null ? null : `M-${String(identity.pin).padStart(6, '0')}`,
       membershipStatus: s.displayStatus,
       subscriptionStatus: s.status,
       planName: planName.get(s.membershipPlanId) || null, // NEW-187: never an invented plan
