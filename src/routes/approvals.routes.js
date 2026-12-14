@@ -52,6 +52,19 @@ const attachApprovalBranchGrants = (permissionKey = null) => async (req, _res, n
     return next(err);
   }
 };
+
+const hideOutOfScopeApproval = async (req, _res, next) => {
+  try {
+    const exists = await req.tenantDb.models.ApprovalRequest.findByPk(req.params.id, { attributes: ['id'] });
+    // Let the established permission gate decide the response for an unknown ID:
+    // org-wide approvers get the normal 404, while branch-only callers retain 403.
+    if (!exists) return next();
+    await controller.assertApprovalInGenderScope(req, req.params.id);
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+};
 // Keep SEC-06 route introspection and the stage-2 contract truthful while the
 // runtime validator selects the stricter gender check only for members.create.
 validateApprovalBody.__strictAllowed = ['reason', 'gymGender'];
@@ -112,7 +125,7 @@ router.put('/policies/:actionKey', can('roles.manage', { orgWide: true }), valid
  *       200: { description: Approved and executed }
  *       409: { description: Already decided by someone else }
  */
-router.post('/:id/approve', attachApprovalBranchGrants('approvals.decide'), validateApprovalBody, controller.approve);
+router.post('/:id/approve', hideOutOfScopeApproval, can('approvals.decide', { orgWide: true }), validateApprovalBody, controller.approve);
 
 /**
  * @swagger
@@ -121,7 +134,7 @@ router.post('/:id/approve', attachApprovalBranchGrants('approvals.decide'), vali
  *     summary: Reject a request, with a reason
  *     tags: [Approvals]
  */
-router.post('/:id/reject', attachApprovalBranchGrants('approvals.decide'), validate.allowBody(['reason']), controller.reject);
+router.post('/:id/reject', hideOutOfScopeApproval, can('approvals.decide', { orgWide: true }), validate.allowBody(['reason']), controller.reject);
 
 /**
  * @swagger

@@ -354,4 +354,5 @@ module.exports = {
   listPolicies,
   upsertPolicy,
   decidableBranchIds,
+  assertApprovalInGenderScope,
 };
