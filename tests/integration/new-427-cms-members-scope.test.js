@@ -129,7 +129,9 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         `INSERT INTO device_access_events (device_id, branch_id, device_record_index, device_time, utc_time, pin, member_id, event_code, result, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'granted', ?)`,
         { replacements: [device.id, branch.id, devicePin, now, now, String(devicePin), member.user.id, now] },
-      );
+      ).catch((error) => {
+        throw new Error(`NEW-427 CMS scope fixture device event insert failed: ${error.message}`);
+      });
       const [event] = await h.tenant1.sequelize.query(
         'SELECT id FROM device_access_events WHERE device_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1',
         { replacements: [device.id, member.user.id], type: 'SELECT' },
