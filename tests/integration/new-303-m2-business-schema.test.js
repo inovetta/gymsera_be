@@ -10,7 +10,7 @@ beforeAll(async () => {
 afterAll(async () => teardownTestDatabases());
 
 test('M2 business KYC and verification columns are versioned and survive a model reload', async () => {
-  expect(PLATFORM_MIGRATIONS.at(-1).version).toBe(38);
+  expect(PLATFORM_MIGRATIONS.at(-1).version).toBe(39);
   for (const column of ['kyc_status', 'kyc_documents_json', 'kyc_submitted_at', 'approved_at',
     'approved_by', 'verified_at', 'verified_by']) {
     expect(await rename.columnInfo(GymListing.sequelize, 'business_listings', column)).toBeTruthy();

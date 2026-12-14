@@ -23,6 +23,22 @@ module.exports = (sequelize) => {
         type: DataTypes.STRING(25),
         allowNull: true,
       },
+      contactless: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+      },
+      loginDisabled: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+        field: 'login_disabled',
+      },
+      claimedAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        field: 'claimed_at',
+      },
       // Null for social-only accounts
       passwordHash: {
         type: DataTypes.STRING(255),

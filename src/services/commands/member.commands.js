@@ -37,9 +37,10 @@ register({
   },
 
   validate: async (ctx, payload) => {
-    if (!payload || (!payload.email && !payload.phone)) {
+    if (!payload || (!payload.email && !payload.phone && payload.noContact !== true)) {
       throw createError('A member needs at least an email address or a phone number', 400);
     }
+    if (payload.noContact === true && !payload.fullName) throw createError('Full name is required for a no-contact member', 422, 'name_required');
     if (!ctx.branchId) {
       throw createError('A branch is required to enrol a member', 400);
     }
