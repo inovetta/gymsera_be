@@ -87,9 +87,47 @@ const search = async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const { q, role, status } = req.query;
+    let scopedMemberIds = null;
+    if (req.tenantDb && req.user?.role !== 'PLATFORM_ADMIN'
+      && req.user?.role !== 'GYM_HOST' && req.user?.isHost !== true) {
+      const { Branch, MemberSubscription } = req.tenantDb.models;
+      const branches = await Branch.findAll({ where: { status: 'ACTIVE' }, attributes: ['id'], raw: true });
+      const scopeByBranch = {};
+      for (const { id: branchId } of branches) {
+        const grants = await accessService.resolve(
+          req.tenantDb,
+          req.user.organizationId || req.tenantDb.organizationId,
+          req.user.id || req.user.sub,
+          branchId,
+        );
+        if (grants.has('members.view')) scopeByBranch[branchId] = grants.genderScope;
+      }
+      const authoritative = await genderScope.findAuthoritativeSubscriptions(req.tenantDb, {
+        where: { branchId: Object.keys(scopeByBranch) },
+        genderScope: 'BOTH',
+      });
+      const visible = authoritative.filter((row) => genderScope.allows(scopeByBranch[row.branchId], row.gymGender));
+      const visiblePairs = new Set(visible.map((row) => `${row.branchId}:${row.userId}`));
+      const activatedPairs = new Set(authoritative.map((row) => `${row.branchId}:${row.userId}`));
+      const pending = MemberSubscription ? await MemberSubscription.findAll({
+        where: { branchId: Object.keys(scopeByBranch), newMemberRequest: true },
+        attributes: ['userId', 'branchId', 'gymGender'], raw: true,
+      }) : [];
+      for (const row of pending) {
+        const key = `${row.branchId}:${row.userId}`;
+        if (visiblePairs.has(key)) continue;
+        // A pending-only request uses its submitted gender. Renewal request rows
+        // cannot replace the authoritative gender of an activated membership.
+        if (!activatedPairs.has(key) && genderScope.allows(scopeByBranch[row.branchId], row.gymGender)) {
+          visible.push(row);
+          visiblePairs.add(key);
+        }
+      }
+      scopedMemberIds = [...new Set(visible.map((row) => row.userId))];
+    }
 
     const result = await userService.searchUsers(
-      { q, role, status, page, limit, offset },
+      { q, role, status, page, limit, offset, scopedMemberIds },
       req.user?.role === 'PLATFORM_ADMIN' ? null : req.tenantDb
     );
     const data = { users: result.users };
@@ -122,6 +160,7 @@ const create = async (req, res, next) => {
 
 const addContact = async (req, res, next) => {
   try {
+    await assertUserInTenant(req, req.params.id);
     const result = await require('../services/contactless-member.service').issue({
       tenantDb: req.tenantDb,
       organizationId: req.tenantDb.organizationId || req.user.organizationId,
