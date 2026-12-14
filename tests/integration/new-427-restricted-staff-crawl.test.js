@@ -32,6 +32,14 @@ const routeDefinitions = {
   'attendance.today': (b) => ({ method: 'get', path: `/attendance/today?branchId=${b.id}&limit=100` }),
   'attendance.range': (b) => ({ method: 'get', path: `/attendance/range?branchId=${b.id}&from=2026-12-01&to=2026-12-31&limit=100` }),
   'attendance.report': (b) => ({ method: 'get', path: `/attendance/report?branchId=${b.id}&period=monthly&year=2026&month=12` }),
+  'attendance.manual': (b, m) => ({ method: 'post', path: '/attendance/manual', body: { userId: m.out.user.id, branchId: b.id, subscriptionId: m.out.sub.id }, detail: true }),
+  'attendance.check-in-alias': (b, m) => ({ method: 'post', path: '/attendance/check-in', body: { userId: m.out.user.id, branchId: b.id, subscriptionId: m.out.sub.id }, detail: true }),
+  'attendance.qr-scan': (b, m) => ({ method: 'post', path: '/attendance/qr-scan', body: {
+    qrCode: require('../../src/utils/qr.utils').generateAttendanceQrToken({
+      subscriptionId: m.out.sub.id, userId: m.out.user.id, organizationId: m.organizationId, branchId: b.id,
+    }), branchId: b.id,
+  }, detail: true }),
+  'attendance.check-out': (_b, m) => ({ method: 'patch', path: `/attendance/${m.out.attendance.id}/check-out`, body: {}, detail: true }),
   'reports.dashboard': () => ({ method: 'get', path: '/reports/dashboard' }),
   'reports.monthly': (b) => ({ method: 'get', path: `/reports/monthly?branchId=${b.id}&year=2026&month=12` }),
   'reports.monthly.print': (b) => ({ method: 'get', path: `/reports/monthly/print-layout?branchId=${b.id}&year=2026&month=12` }),
@@ -123,7 +131,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         id: uuid(), userId: user.id, branchId: branch.id, referenceEntityId: sub.id,
         paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'COMPLETED', businessDate: today(),
       });
-      await h.tenant1.models.AttendanceLog.create({
+      const attendance = await h.tenant1.models.AttendanceLog.create({
         id: uuid(), branchId: branch.id, userId: user.id, memberSubscriptionId: sub.id,
         attendanceType: 'CHECK_IN', entryMethod: 'MANUAL', checkInAt: new Date(), notes: `crawl-${key}`,
       });
@@ -157,7 +165,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       const [photo] = await h.tenant1.sequelize.query('SELECT id FROM device_capture_photos WHERE event_id = ? LIMIT 1', {
         replacements: [event.id], type: 'SELECT',
       });
-      members[key] = { id: user.id, user, sub, gender, capturePhotoId: photo.id };
+      members[key] = { id: user.id, user, sub, gender, attendance, capturePhotoId: photo.id };
     }
 
     const permissions = [
@@ -191,7 +199,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     const requests = [];
     for (const [staffName, actor] of Object.entries(staff)) {
       const out = staffName === 'male' ? members.female : members.male;
-      const view = { ...members, out, device };
+      const view = { ...members, out, device, organizationId: personas.owner.organizationId };
       for (const key of memberRouteRegistry) {
         const descriptor = routeDefinitions[key];
         expect(descriptor).toBeDefined();

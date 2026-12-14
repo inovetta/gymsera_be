@@ -9,6 +9,7 @@ const registry = [
   // a new member-returning handler must be added here and to the crawl table.
   'users.member.search',
   'attendance.list', 'attendance.today', 'attendance.range', 'attendance.report',
+  'attendance.manual', 'attendance.check-in-alias', 'attendance.qr-scan', 'attendance.check-out',
   'reports.dashboard', 'reports.monthly', 'reports.monthly.print', 'reports.monthly.pdf',
   'reports.yearly', 'reports.weekly-attendance', 'reports.branch',
   'devices.member.status', 'devices.member.remove', 'devices.member.enroll',
