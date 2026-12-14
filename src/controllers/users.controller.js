@@ -76,7 +76,9 @@ const assertUserInTenant = async (req, targetUserId) => {
             break;
           }
         }
-        if (!inGenderScope) throw createError('User not found', 404);
+        // Match the shared NEW-427 scope guards: hidden members are 404 with
+        // the stable not_found code, so clients can handle them consistently.
+        if (!inGenderScope) throw createError('User not found', 404, 'not_found');
       }
     }
   }
