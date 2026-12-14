@@ -891,10 +891,15 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 
 ---
 
+### NEW-424 contract follow-up (2026-12-14)
+
+Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_contract`, branch `fix/new-424-contract` from `origin/main` `6f7aad7`. Test-first commit `df9e201` is pushed to both aliases. Current changes update the claim-transfer contract, move tenant member references including PIN/biometric tables, add branch/gender-scoped duplicate-check, expose staff claim state, and classify the new route in the NEW-427 registry/crawl. Node 20.17.0 syntax checks pass; `node_modules` is absent, so local integration tests cannot run. Next: push implementation/docs, use CI to diagnose, and report its five Backend CI jobs plus gitleaks. NEW-428 remains untouched.
+
 ## 4. Session log (append-only, newest at the bottom)
 
 | # | Date | Agent (tool + model) | Prompt | Issues finished | Ended because | Handoff clean? |
 |---|---|---|---|---|---|---|
+| 215 | 2026-12-14 | Codex (exec + GPT-6) | NEW-424 contract follow-up | Added the test-first transfer, scoped duplicate-check and claim-state contract; implementation awaits CI | context still active | no |
 | 161 | 2026-12-09 | Codex (exec + GPT-5) | NEW-424 | Contract pushed first (`6cb401a`); implementation and failing-first tests locally pass 11/11 on isolated MySQL 5.7; awaiting final commit and CI | in progress | no |
 | 0 | 2026-09-26 | Claude Code (Opus 5.5) | setup | — (created docs, AGENTS.md / CLAUDE.md / GEMINI.md in all 4 repos) | task complete | yes |
 | 1 | 2026-09-26 | Claude Code (Opus 5.5) | setup | — (recorded owner decisions R-1…R-19 in §14; DB rule R-19 in AGENTS.md; GO prompt in playbook) | task complete | yes |

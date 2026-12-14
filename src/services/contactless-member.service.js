@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { Op } = require('sequelize');
-const { User, MemberContactClaim, Tenant } = require('../models/platform');
+const { User, MemberContactClaim, Tenant, UserGymMembership } = require('../models/platform');
 const TenantDbManager = require('../database/TenantDbManager');
 const { createError } = require('../utils/response.utils');
 const auditService = require('./audit.service');
@@ -12,6 +12,66 @@ const MAX_PER_HOUR = 10;
 const hashCode = (memberUserId, code) => crypto.createHash('sha256').update(`${memberUserId}:${code}`).digest('hex');
 const newCode = () => String(crypto.randomInt(100000, 1000000));
 const internal = (user) => Boolean(user?.contactless || user?.loginDisabled);
+
+const MEMBER_ID_COLUMNS = Object.freeze([
+  ['member_device_identity', 'member_id'],
+  ['member_biometrics', 'member_id'],
+  ['member_biometric_photos', 'member_id'],
+  ['member_biometric_consents', 'member_id'],
+  ['device_member_sync', 'member_id'],
+  ['device_access_events', 'member_id'],
+  ['device_commands', 'member_id'],
+  ['device_push_requests', 'member_id'],
+  ['device_capture_photos', 'member_id'],
+  ['device_import_users', 'member_id'],
+  ['device_unlinked_users', 'linked_member_id'],
+]);
+const MEMBER_USER_MODELS = Object.freeze([
+  'MemberProfile', 'MemberSubscription', 'AttendanceLog', 'Payment', 'Invoice', 'RefundRequest',
+]);
+
+const moveTenantMemberRows = async (tenantDb, fromUserId, toUserId) => tenantDb.sequelize.transaction(async (transaction) => {
+  for (const modelName of MEMBER_USER_MODELS) {
+    const model = tenantDb.models[modelName];
+    if (!model?.rawAttributes?.userId || typeof model.update !== 'function') continue;
+    await model.update({ userId: toUserId }, { where: { userId: fromUserId }, transaction });
+  }
+
+  for (const [table, column] of MEMBER_ID_COLUMNS) {
+    const [columns] = await tenantDb.sequelize.query(
+      'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1',
+      { replacements: [table, column], transaction },
+    );
+    if (!columns.length) continue;
+    if (table === 'member_device_identity') {
+      const [existing] = await tenantDb.sequelize.query(
+        'SELECT 1 FROM `member_device_identity` WHERE `member_id` = ? LIMIT 1',
+        { replacements: [toUserId], transaction },
+      );
+      if (existing.length) throw createError('The account already has a device identity at this gym.', 409, 'contact_claim_identity_conflict');
+    }
+    await tenantDb.sequelize.query(
+      `UPDATE \`${table}\` SET \`${column}\` = ? WHERE \`${column}\` = ?`,
+      { replacements: [toUserId, fromUserId], transaction },
+    );
+  }
+});
+
+const getStaffClaimState = async (memberUserId, organizationId) => {
+  if (!memberUserId || !organizationId) return null;
+  const claim = await MemberContactClaim.findOne({
+    where: {
+      organizationId,
+      [Op.or]: [{ memberUserId }, { targetUserId: memberUserId }],
+    },
+    order: [['createdAt', 'DESC']],
+  });
+  if (!claim) return null;
+  const state = claim.usedAt ? 'USED'
+    : claim.attempts >= claim.maxAttempts ? 'LOCKED'
+      : new Date(claim.expiresAt).getTime() <= Date.now() ? 'EXPIRED' : 'PENDING';
+  return { state, expiresAt: claim.expiresAt };
+};
 
 const issue = async ({ tenantDb, organizationId, memberUserId, email, delivery = 'EMAIL', actorId }) => {
   const user = await User.findByPk(memberUserId);
@@ -68,7 +128,6 @@ const confirm = async ({ tenantDb, code, email, actorUserId = null }) => {
   if (actorUserId && claim.targetUserId && claim.targetUserId !== actorUserId) {
     throw createError('Invalid or expired claim code', 400, 'claim_code_invalid');
   }
-  await claim.update({ usedAt: new Date() });
   let resolvedTenantDb = tenantDb;
   if (!resolvedTenantDb) {
     const tenant = await Tenant.findOne({ where: { id: claim.organizationId, status: 'ACTIVE' }, attributes: ['id', 'connectionStringEncrypted'] });
@@ -79,16 +138,28 @@ const confirm = async ({ tenantDb, code, email, actorUserId = null }) => {
     // tenant's rows; the platform account and other tenants are untouched.
     if (!resolvedTenantDb) throw createError('Tenant context is required to link this member', 400, 'tenant_required');
     const linkedUserId = claim.targetUserId || actorUserId;
-    for (const model of Object.values(resolvedTenantDb.models)) {
-      if (!model?.rawAttributes?.userId || typeof model.update !== 'function') continue;
-      await model.update({ userId: linkedUserId }, { where: { userId: member.id } }).catch(() => null);
+    const existingMembership = await resolvedTenantDb.models.MemberSubscription.findOne({
+      where: { userId: linkedUserId }, attributes: ['id'],
+    });
+    if (existingMembership) {
+      await auditService.record({ tenantDb: resolvedTenantDb, userId: actorUserId || linkedUserId }, {
+        action: 'members.contact_claim.conflict_same_gym', targetType: 'user', targetId: member.id,
+        after: { email: '[redacted]' },
+      });
+      throw createError('That account is already a member of this gym. Use the explicit merge flow.', 409, 'contact_claim_same_gym');
     }
+    await moveTenantMemberRows(resolvedTenantDb, member.id, linkedUserId);
+    await UserGymMembership.update({ userId: linkedUserId }, {
+      where: { userId: member.id, organizationId: claim.organizationId },
+    });
+    await claim.update({ usedAt: new Date(), targetUserId: linkedUserId });
     await auditService.record({ tenantDb: resolvedTenantDb, userId: actorUserId || linkedUserId }, { action: 'members.contact_claim.account_confirmed', targetType: 'user', targetId: member.id, after: { linkedUserId } });
     return { linkedUserId, memberUserId: member.id, confirmed: true };
   }
+  await claim.update({ usedAt: new Date() });
   await member.update({ email: claim.email, contactless: false, loginDisabled: false, claimedAt: new Date(), isVerified: true, status: 'ACTIVE' });
   await auditService.record({ tenantDb: resolvedTenantDb, userId: member.id }, { action: 'members.contact_claim.confirmed', targetType: 'user', targetId: member.id, after: { contactAdded: true } });
   return { memberUserId: member.id, confirmed: true };
 };
 
-module.exports = { issue, confirm, hashCode };
+module.exports = { issue, confirm, hashCode, getStaffClaimState };

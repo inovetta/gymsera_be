@@ -144,7 +144,12 @@ const getById = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
     const user = await userService.getUserById(req.params.id, req.tenantDb || null);
-    return sendSuccess(res, redactContactless(await mayViewPii(req) ? { user } : stripPrivateContactFields({ user })), 'User retrieved');
+    const organizationId = req.tenantDb?.organizationId || req.user.organizationId;
+    const contactClaim = await require('../services/contactless-member.service')
+      .getStaffClaimState(req.params.id, organizationId);
+    return sendSuccess(res, redactContactless(await mayViewPii(req)
+      ? { user: { ...user, contactClaim } }
+      : stripPrivateContactFields({ user: { ...user, contactClaim } })), 'User retrieved');
   } catch (err) {
     next(err);
   }

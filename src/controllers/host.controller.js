@@ -1606,6 +1606,76 @@ const lookupBranchMember = async (req, res, next) => {
   }
 };
 
+const getBranchMemberDuplicateCheck = async (req, res, next) => {
+  try {
+    const { branchId } = req.params;
+    const name = String(req.query.name || '').trim().replace(/\s+/g, ' ');
+    const dateOfBirth = req.query.dob ? String(req.query.dob).trim() : null;
+    const phone = req.query.phone ? String(req.query.phone).replace(/\D/g, '') : null;
+    if (!name) throw createError('Name query parameter is required', 422, 'name_required');
+    if (dateOfBirth && !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
+      throw createError('dob must use YYYY-MM-DD', 422, 'invalid_date');
+    }
+    const branch = await req.tenantDb.models.Branch.findOne({ where: { id: branchId, status: 'ACTIVE' }, attributes: ['id'] });
+    if (!branch) throw createError('Branch not found', 404, 'branch_not_found');
+
+    const grants = await accessService.resolve(
+      req.tenantDb,
+      req.user.organizationId || req.tenantDb.organizationId,
+      req.user.id || req.user.sub,
+      branchId,
+    );
+    const scopeService = require('../services/member-gender-scope.service');
+    const { MemberSubscription, MemberProfile } = req.tenantDb.models;
+    const active = await scopeService.findAuthoritativeSubscriptions(req.tenantDb, {
+      where: { branchId }, branchId, genderScope: 'BOTH',
+      attributes: ['userId', 'branchId', 'gymGender', 'endDate', 'activatedAt', 'updatedAt'],
+    });
+    const activatedPairs = new Set(active.map((row) => `${row.branchId}:${row.userId}`));
+    const visibleIds = new Set(active
+      .filter((row) => scopeService.allows(grants.genderScope, row.gymGender))
+      .map((row) => row.userId));
+    const pending = await MemberSubscription.findAll({
+      where: { branchId, newMemberRequest: true },
+      attributes: ['userId', 'branchId', 'gymGender'], raw: true,
+    });
+    for (const row of pending) {
+      if (activatedPairs.has(`${row.branchId}:${row.userId}`)) continue;
+      if (scopeService.allows(grants.genderScope, row.gymGender)) visibleIds.add(row.userId);
+    }
+
+    const visibleUserIds = [...visibleIds];
+    const users = visibleUserIds.length ? await User.findAll({
+      where: { id: { [Op.in]: visibleUserIds }, role: 'MEMBER' },
+      attributes: ['id', 'fullName', 'phone'], raw: true,
+    }) : [];
+    const normalizedName = name.toLocaleLowerCase();
+    const matching = users.filter((user) => String(user.fullName || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase() === normalizedName);
+    const matchingIds = matching.map((user) => user.id);
+    const profiles = matchingIds.length ? await MemberProfile.findAll({
+      where: { userId: { [Op.in]: matchingIds } }, attributes: ['userId', 'dateOfBirth'], raw: true,
+    }) : [];
+    const dobByUser = new Map(profiles.map((profile) => [profile.userId, profile.dateOfBirth || null]));
+    const candidates = [];
+    for (const user of matching) {
+      const dobMatch = Boolean(dateOfBirth && dobByUser.get(user.id) === dateOfBirth);
+      const phoneMatch = Boolean(phone && String(user.phone || '').replace(/\D/g, '') === phone);
+      if (dateOfBirth && !dobMatch && !phoneMatch) continue;
+      const [identity] = await req.tenantDb.sequelize.query(
+        'SELECT pin FROM member_device_identity WHERE member_id = ? LIMIT 1',
+        { replacements: [user.id] },
+      ).catch(() => [[]]);
+      candidates.push({
+        memberId: user.id,
+        name: user.fullName,
+        memberCode: identity?.[0]?.pin == null ? null : `M-${String(identity[0].pin).padStart(6, '0')}`,
+        dobMatch,
+      });
+    }
+    return sendSuccess(res, { branchId, candidates }, 'Duplicate check complete');
+  } catch (err) { next(err); }
+};
+
 const createBranchMember = async (req, res, next) => {
   try {
     const { branchId } = req.params;
@@ -1811,6 +1881,7 @@ module.exports = {
   getBranchSchedule,
   createBranchSchedule,
   lookupBranchMember,
+  getBranchMemberDuplicateCheck,
   createBranchMember,
   updateBranchMemberGender,
   resubmitBranchReview,

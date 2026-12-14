@@ -3,7 +3,7 @@ const { setupTestDatabases, teardownTestDatabases, setupPersonas, asPersona, fac
 const gymService = require('../../src/services/gym.service');
 const userService = require('../../src/services/user.service');
 const authService = require('../../src/services/auth.service');
-const { User } = require('../../src/models/platform');
+const { User, UserGymMembership } = require('../../src/models/platform');
 const { RefreshToken, Notification, MemberContactClaim } = require('../../src/models/platform');
 const { v4: uuidv4 } = require('uuid');
 const request = require('supertest');
@@ -357,13 +357,20 @@ describe('NEW-424 no-contact member integration', () => {
       userId: member.id, branchId: branch.id, referenceEntityId: subscription.id,
       paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'COMPLETED', businessDate: daysFromToday(0),
     });
-    const ledgerDay = await h.tenant1.models.LedgerDay.create({ branchId: branch.id, businessDate: daysFromToday(0) });
+    const [ledgerDay] = await h.tenant1.models.LedgerDay.findOrCreate({
+      where: { branchId: branch.id, businessDate: daysFromToday(0) }, defaults: { status: 'OPEN' },
+    });
     const adjustment = await h.tenant1.models.LedgerAdjustment.create({
-      ledgerDayId: ledgerDay.id, type: 'REVERSAL', relatedPaymentId: payment.id,
-      amount: 0, reason: 'Claim transfer continuity assertion', createdBy: personas.owner.user.id,
+      ledgerDayId: ledgerDay.id, type: 'DISCREPANCY_NOTE', relatedPaymentId: payment.id,
+      amount: null, reason: 'Claim transfer continuity assertion', createdBy: personas.owner.user.id,
     });
     const attendance = await h.tenant1.models.AttendanceLog.create({
       userId: member.id, branchId: branch.id, attendanceType: 'CHECK_IN', checkInAt: new Date(),
+    });
+    const gymMembership = await UserGymMembership.create({
+      userId: member.id, organizationId: personas.owner.organizationId, businessId: branch.businessId,
+      branchId: branch.id, subscriptionId: subscription.id, businessName: 'Claim Transfer Gym',
+      planName: plan.name, startDate: daysFromToday(-5), endDate: daysFromToday(30), status: 'ACTIVE',
     });
     await h.tenant1.sequelize.query(
       `INSERT INTO member_biometrics
@@ -378,6 +385,8 @@ describe('NEW-424 no-contact member integration', () => {
     );
     const pin = Number(beforeIdentity[0][0].pin);
     expect(member.memberCode).toBe(`M-${String(pin).padStart(6, '0')}`);
+    const ledgerService = require('../../src/services/ledger.service');
+    const ledgerBefore = await ledgerService.getDayLedger(h.tenant1, branch.id, daysFromToday(0));
 
     const sendMail = jest.spyOn(emailService, 'sendMail').mockResolvedValue(undefined);
     await contactless.issue({
@@ -398,6 +407,9 @@ describe('NEW-424 no-contact member integration', () => {
     expect(await h.tenant1.models.Payment.findByPk(payment.id)).toMatchObject({ userId: external.id });
     expect(await h.tenant1.models.AttendanceLog.findByPk(attendance.id)).toMatchObject({ userId: external.id });
     expect(await h.tenant1.models.LedgerAdjustment.findByPk(adjustment.id)).toMatchObject({ relatedPaymentId: payment.id, ledgerDayId: ledgerDay.id });
+    expect(await UserGymMembership.findByPk(gymMembership.id)).toMatchObject({ userId: external.id, subscriptionId: subscription.id, organizationId: personas.owner.organizationId });
+    const ledgerAfter = await ledgerService.getDayLedger(h.tenant1, branch.id, daysFromToday(0));
+    expect(ledgerAfter.totals).toEqual(ledgerBefore.totals);
     const [bio] = await h.tenant1.sequelize.query('SELECT member_id, template_enc FROM member_biometrics WHERE member_id = ?', { replacements: [external.id] });
     expect(bio[0].member_id).toBe(external.id);
     expect(Buffer.from(bio[0].template_enc).toString()).toBe('encrypted-template');
@@ -411,6 +423,9 @@ describe('NEW-424 no-contact member integration', () => {
     const hidden = await request(app).get(`/api/v1/users/${member.id}`)
       .set({ Authorization: `Bearer ${personas.owner.token}`, 'X-Organization-Id': personas.owner.organizationId });
     expect(hidden.status).toBe(404);
+    const linkedDetail = await request(app).get(`/api/v1/users/${external.id}`)
+      .set({ Authorization: `Bearer ${personas.owner.token}`, 'X-Organization-Id': personas.owner.organizationId });
+    expect(linkedDetail.body.data.user.contactClaim).toMatchObject({ state: 'USED', expiresAt: expect.any(String) });
   });
 
   test('ordinary email accounts retain normal password login', async () => {

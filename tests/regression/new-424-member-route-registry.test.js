@@ -1,0 +1,20 @@
+const fs = require('fs');
+const path = require('path');
+const registry = require('../../src/guards/member-gender-scope.registry');
+
+const routesDir = path.resolve(__dirname, '../../src/routes');
+const handlerCount = (file) => (
+  fs.readFileSync(path.join(routesDir, file), 'utf8').match(/router\.(?:get|post|put|patch|delete)\s*\(/g) || []
+).length;
+
+describe('NEW-424 duplicate-check route is gender-scoped', () => {
+  test('the duplicate check is registered as a scoped member-returning route', () => {
+    expect(registry).toContain('host.members.duplicate-check');
+    expect(registry.classification['host.members.duplicate-check']).toMatchObject({ kind: 'scoped' });
+  });
+
+  test('host route inventory requires review when a handler is added', () => {
+    expect({ routeFile: 'host.routes.js', handlers: handlerCount('host.routes.js') })
+      .toEqual({ routeFile: 'host.routes.js', handlers: 66 });
+  });
+});

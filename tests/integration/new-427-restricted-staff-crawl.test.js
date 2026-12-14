@@ -16,6 +16,7 @@ const routeDefinitions = {
   'gyms.members.summary': (b) => ({ method: 'get', path: `/organizations/me/members/summary?branchId=${b.id}` }),
   'gyms.members.search': (b, m) => ({ method: 'get', path: `/organizations/me/members/search?email=${encodeURIComponent(m.unset.user.email)}` }),
   'host.members.lookup': (b, m) => ({ method: 'get', path: `/host/branches/${b.id}/members/lookup?email=${encodeURIComponent(m.unset.user.email)}` }),
+  'host.members.duplicate-check': (b, m) => ({ method: 'get', path: `/host/branches/${b.id}/members/duplicate-check?name=${encodeURIComponent(m.unset.user.fullName)}` }),
   'host.members.list': (b) => ({ method: 'get', path: `/host/branches/${b.id}/members` }),
   'host.members.summary': (b) => ({ method: 'get', path: `/host/branches/${b.id}/members/summary` }),
   'host.members.gender.update': (b, m) => ({ method: 'patch', path: `/host/branches/${b.id}/members/${m.out.id}/gender`, body: { gymGender: m.out.gender } }),
