@@ -13,6 +13,7 @@ const teamService = require('../../src/services/team.service');
 const accessService = require('../../src/services/access.service');
 const { computeBusinessDate } = require('../../src/services/ledger.service');
 const { addPlanDuration, addDays } = require('../../src/utils/business-date.utils');
+const { Op } = require('sequelize');
 
 describe('NEW-427 CMS Members page scope and subscription contract', () => {
   let h;
@@ -249,6 +250,82 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         expect(checkin.status).toBe(404);
         expect(await h.tenant1.models.AttendanceLog.count({ where: { userId: member.user.id, entryMethod: 'MANUAL' } })).toBe(before);
       }
+    }
+  });
+
+  test('reports, attendance exports and branch summaries use the members visible to the caller', async () => {
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth() + 1;
+    const collectedStatuses = ['COMPLETED', 'REFUNDED'];
+    for (const [actor, scope] of [[staff, 'FEMALE_ONLY'], [maleStaff, 'MALE_ONLY']]) {
+      const memberList = await cmsMembers(actor.token, `?branchId=${branch.id}&limit=100`);
+      expect(memberList.status).toBe(200);
+      const visibleIds = memberList.body.data.members.map((member) => member.id);
+      const expectedActiveMembers = memberList.body.data.members.filter((member) => member.membershipStatus === 'ACTIVE').length;
+      const monthStart = new Date(Date.UTC(year, month - 1, 1));
+      const nextMonth = new Date(Date.UTC(year, month, 1));
+      const yearStart = new Date(Date.UTC(year, 0, 1));
+      const nextYear = new Date(Date.UTC(year + 1, 0, 1));
+      const checkinsThisMonth = await h.tenant1.models.AttendanceLog.count({
+        where: { branchId: branch.id, userId: visibleIds, attendanceType: 'CHECK_IN', checkInAt: { [Op.gte]: monthStart, [Op.lt]: nextMonth } },
+      });
+      const checkinsToday = await h.tenant1.models.AttendanceLog.count({
+        where: { branchId: branch.id, userId: visibleIds, attendanceType: 'CHECK_IN', checkInAt: { [Op.gte]: new Date(new Date().setUTCHours(0, 0, 0, 0)), [Op.lt]: new Date(new Date().setUTCHours(24, 0, 0, 0)) } },
+      });
+      const expectedRevenue = Number(await h.tenant1.models.Payment.sum('amount', {
+        where: { branchId: branch.id, userId: visibleIds, status: collectedStatuses },
+      }) || 0);
+      const monthlyRevenue = Number(await h.tenant1.models.Payment.sum('amount', {
+        where: { branchId: branch.id, userId: visibleIds, status: collectedStatuses, paidAt: { [Op.gte]: monthStart, [Op.lt]: nextMonth } },
+      }) || 0);
+      const yearlyRevenue = Number(await h.tenant1.models.Payment.sum('amount', {
+        where: { branchId: branch.id, userId: visibleIds, status: collectedStatuses, paidAt: { [Op.gte]: yearStart, [Op.lt]: nextYear } },
+      }) || 0);
+      const weeklyCheckins = await h.tenant1.models.AttendanceLog.count({
+        where: { branchId: branch.id, userId: visibleIds, attendanceType: 'CHECK_IN', checkInAt: { [Op.gte]: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } },
+      });
+
+      const branchReport = await request(app).get(`/api/v1/reports/branch/${branch.id}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(branchReport.status).toBe(200);
+      expect(branchReport.body.data.members.active).toBe(expectedActiveMembers);
+      expect(branchReport.body.data.attendance.checkInsThisMonth).toBe(checkinsThisMonth);
+      expect(Number(branchReport.body.data.revenue.allTime)).toBe(expectedRevenue);
+
+      const monthly = await request(app).get(`/api/v1/reports/monthly?branchId=${branch.id}&year=${year}&month=${month}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(monthly.status).toBe(200);
+      expect(monthly.body.data.revenueByDay.reduce((sum, row) => sum + Number(row.totalRevenue), 0)).toBe(monthlyRevenue);
+      expect(monthly.body.data.checkInsByDay.reduce((sum, row) => sum + Number(row.count), 0)).toBe(checkinsThisMonth);
+
+      const print = await request(app).get(`/api/v1/reports/monthly/print-layout?branchId=${branch.id}&year=${year}&month=${month}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(print.status).toBe(200);
+      expect(print.text).toContain(`(${checkinsThisMonth} check-in(s))`);
+      const pdf = await request(app).get(`/api/v1/reports/monthly/export-pdf?branchId=${branch.id}&year=${year}&month=${month}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(pdf.status).toBe(200);
+      expect(pdf.headers['content-type']).toContain('application/pdf');
+      const aliasExport = await request(app).get(`/api/v1/reports/monthly/export?branchId=${branch.id}&year=${year}&month=${month}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(aliasExport.status).toBe(200);
+      expect(aliasExport.headers['content-type']).toContain('application/pdf');
+
+      const weekly = await request(app).get(`/api/v1/reports/weekly-attendance?branchId=${branch.id}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(weekly.status).toBe(200);
+      expect(weekly.body.data.data.reduce((sum, row) => sum + Number(row.count), 0)).toBe(weeklyCheckins);
+      const yearly = await request(app).get(`/api/v1/reports/yearly?year=${year}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(yearly.status).toBe(200);
+      expect(yearly.body.data.data.reduce((sum, row) => sum + Number(row.revenue), 0)).toBe(yearlyRevenue);
+      const dashboard = await request(app).get('/api/v1/reports/dashboard')
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(dashboard.status).toBe(200);
+      expect(dashboard.body.data.members.active).toBe(expectedActiveMembers);
+      expect(dashboard.body.data.attendance.checkInsToday).toBe(checkinsToday);
+      expect(scope).toBe(actor === staff ? 'FEMALE_ONLY' : 'MALE_ONLY');
     }
   });
 
