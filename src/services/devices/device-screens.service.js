@@ -63,12 +63,16 @@ const wallTime = (v) => {
 
 // ── Live feed (§10.3, §10.5) ──────────────────────────────────────────────────
 /** Newest first. afterId: only events after it (the 3-second poll). → { events, latestId } */
-async function accessEvents(db, { branchId = null, deviceId = null, afterId = null, limit = 50 }) {
+async function accessEvents(db, { branchId = null, deviceId = null, afterId = null, limit = 50, memberIds = null }) {
   const n = clampInt(limit, 50, 1, 200);
   const where = [];
   const rep = [];
   if (deviceId) { where.push('e.device_id = ?'); rep.push(deviceId); }
   if (branchId) { where.push('e.branch_id = ?'); rep.push(branchId); }
+  if (Array.isArray(memberIds)) {
+    if (memberIds.length) { where.push('(e.member_id IN (?) OR e.member_id IS NULL)'); rep.push(memberIds); }
+    else where.push('e.member_id IS NULL');
+  }
   if (afterId !== null && afterId !== undefined && afterId !== '') { where.push('e.id > ?'); rep.push(clampInt(afterId, 0, 0, Number.MAX_SAFE_INTEGER)); }
   const rows = await select(
     db,
@@ -102,17 +106,21 @@ async function accessEvents(db, { branchId = null, deviceId = null, afterId = nu
 const MEMBER_STATES = ['in_sync', 'pending_add', 'pending_update', 'pending_remove', 'failed', 'removed'];
 
 /** Members on (or on their way to / off) one device. state: one of MEMBER_STATES, 'pending' or 'on_device'. */
-async function deviceMembers(db, deviceId, { state = null, limit = 100, offset = 0 } = {}) {
+async function deviceMembers(db, deviceId, { state = null, limit = 100, offset = 0, memberIds = null } = {}) {
   const where = ['device_id = ?'];
   const rep = [deviceId];
   if (state === 'pending') where.push('state IN (\'pending_add\', \'pending_update\', \'pending_remove\')');
   else if (state === 'on_device') where.push('state <> \'removed\'');
   else if (MEMBER_STATES.includes(state)) { where.push('state = ?'); rep.push(state); }
+  if (Array.isArray(memberIds)) {
+    if (memberIds.length) { where.push('member_id IN (?)'); rep.push(memberIds); }
+    else where.push('1 = 0');
+  }
   const n = clampInt(limit, 100, 1, 500);
   const o = clampInt(offset, 0, 0, 1000000);
   const rows = await select(db, `SELECT member_id, pin, desired, state, last_return_code, last_error_at, updated_at FROM device_member_sync
     WHERE ${where.join(' AND ')} ORDER BY updated_at DESC LIMIT ? OFFSET ?`, [...rep, n, o]);
-  const counts = await select(db, 'SELECT state, COUNT(*) AS n FROM device_member_sync WHERE device_id = ? GROUP BY state', [deviceId]);
+  const counts = await select(db, `SELECT state, COUNT(*) AS n FROM device_member_sync WHERE device_id = ?${Array.isArray(memberIds) ? (memberIds.length ? ' AND member_id IN (?)' : ' AND 1 = 0') : ''} GROUP BY state`, Array.isArray(memberIds) && memberIds.length ? [deviceId, memberIds] : [deviceId]);
   const names = await namesOf(rows.map((r) => r.member_id));
   const by = Object.fromEntries(counts.map((c) => [c.state, Number(c.n)]));
   const reasonOf = require('./device-push.service').reasonOfCode;
@@ -145,10 +153,14 @@ async function deviceErrors(db, deviceId, { limit = 50 } = {}) {
 
 const COMMAND_STATUSES = ['queued', 'sent', 'acked', 'failed', 'expired', 'superseded'];
 
-async function deviceCommands(db, deviceId, { status = null } = {}) {
+async function deviceCommands(db, deviceId, { status = null, memberIds = null } = {}) {
   const filter = COMMAND_STATUSES.includes(status);
+  const memberFilter = Array.isArray(memberIds) ? (memberIds.length ? ' AND member_id IN (?)' : ' AND 1 = 0') : '';
+  const args = [deviceId];
+  if (filter) args.push(status);
+  if (Array.isArray(memberIds) && memberIds.length) args.push(memberIds);
   const rows = await select(db, `SELECT id, kind, status, return_code, member_id, attempts, priority, push_request_id, created_at, sent_at, acked_at
-    FROM device_commands WHERE device_id = ?${filter ? ' AND status = ?' : ''} ORDER BY id DESC LIMIT 200`, filter ? [deviceId, status] : [deviceId]);
+    FROM device_commands WHERE device_id = ?${filter ? ' AND status = ?' : ''}${memberFilter} ORDER BY id DESC LIMIT 200`, args);
   const names = await namesOf(rows.map((r) => r.member_id));
   return {
     commands: rows.map((r) => ({

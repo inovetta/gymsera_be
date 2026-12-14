@@ -1,15 +1,22 @@
 const reportsService = require('../services/reports.service');
 const { sendSuccess } = require('../utils/response.utils');
 const { resolveBranchScope } = require('../utils/branchAccess.utils');
+const memberGenderScope = require('../services/member-gender-scope.service');
+
+const genderWhereFor = async (req, scope) => memberGenderScope.whereForBranchGenderScopes(
+  req.tenantDb,
+  await memberGenderScope.resolveBranchGenderScopes(req, scope),
+);
 
 // ── GET /reports/dashboard (GYM_HOST / BRANCH_MANAGER) ───────────────────────
 const hostDashboard = async (req, res, next) => {
   try {
     const { year, month, packageId, paymentMethod, paymentStatus } = req.query;
+    const genderWhere = await genderWhereFor(req, { branchIds: req.permittedBranchIds ?? null });
     const hasFilter = year || month || packageId || paymentMethod || paymentStatus;
     const kpis = hasFilter
-      ? await reportsService.hostDashboardFiltered(req.tenantDb, { year, month, packageId, paymentMethod, paymentStatus, branchIds: req.permittedBranchIds })
-      : await reportsService.hostDashboard(req.tenantDb, { branchIds: req.permittedBranchIds });
+      ? await reportsService.hostDashboardFiltered(req.tenantDb, { year, month, packageId, paymentMethod, paymentStatus, branchIds: req.permittedBranchIds, genderWhere })
+      : await reportsService.hostDashboard(req.tenantDb, { branchIds: req.permittedBranchIds, genderWhere });
     return sendSuccess(res, kpis);
   } catch (err) {
     next(err);
@@ -20,10 +27,12 @@ const hostDashboard = async (req, res, next) => {
 const monthlyBreakdown = async (req, res, next) => {
   try {
     const scope = await resolveBranchScope(req, req.query.branchId, 'dashboard.revenue.view', 'revenue');
+    const genderWhere = await genderWhereFor(req, scope);
     const data = await reportsService.monthlyBreakdown(req.tenantDb, {
       ...req.query,
       branchId: scope.branchId,
       branchIds: scope.branchIds,
+      genderWhere,
     });
     return sendSuccess(res, data);
   } catch (err) {
@@ -35,10 +44,12 @@ const monthlyBreakdown = async (req, res, next) => {
 const monthlyExportPdf = async (req, res, next) => {
   try {
     const scope = await resolveBranchScope(req, req.query.branchId, 'dashboard.revenue.view', 'revenue');
+    const genderWhere = await genderWhereFor(req, scope);
     const data = await reportsService.monthlyBreakdown(req.tenantDb, {
       ...req.query,
       branchId: scope.branchId,
       branchIds: scope.branchIds,
+      genderWhere,
     });
     const PDFDocument = require('pdfkit');
     const doc = new PDFDocument({ margin: 40 });
@@ -100,10 +111,12 @@ const monthlyExportPdf = async (req, res, next) => {
 const monthlyPrintLayout = async (req, res, next) => {
   try {
     const scope = await resolveBranchScope(req, req.query.branchId, 'dashboard.revenue.view', 'revenue');
+    const genderWhere = await genderWhereFor(req, scope);
     const data = await reportsService.monthlyBreakdown(req.tenantDb, {
       ...req.query,
       branchId: scope.branchId,
       branchIds: scope.branchIds,
+      genderWhere,
     });
 
     const rows = (arr, cols) =>
@@ -155,7 +168,8 @@ const platformSummary = async (req, res, next) => {
 
 const yearlyRevenue = async (req, res, next) => {
   try {
-    const data = await reportsService.yearlyRevenue(req.tenantDb, req.query.year, { branchIds: req.permittedBranchIds });
+    const genderWhere = await genderWhereFor(req, { branchIds: req.permittedBranchIds ?? null });
+    const data = await reportsService.yearlyRevenue(req.tenantDb, req.query.year, { branchIds: req.permittedBranchIds, genderWhere });
     return sendSuccess(res, data);
   } catch (err) { next(err); }
 };
@@ -163,7 +177,8 @@ const yearlyRevenue = async (req, res, next) => {
 const weeklyAttendance = async (req, res, next) => {
   try {
     const scope = await resolveBranchScope(req, req.query.branchId, 'checkins.view', 'check-ins');
-    const data = await reportsService.weeklyAttendance(req.tenantDb, { branchId: scope.branchId, branchIds: scope.branchIds });
+    const genderWhere = await genderWhereFor(req, scope);
+    const data = await reportsService.weeklyAttendance(req.tenantDb, { branchId: scope.branchId, branchIds: scope.branchIds, genderWhere });
     return sendSuccess(res, data);
   } catch (err) { next(err); }
 };
@@ -171,7 +186,9 @@ const weeklyAttendance = async (req, res, next) => {
 // ── GET /reports/branch/:branchId ────────────────────────────────────────────
 const branchReport = async (req, res, next) => {
   try {
-    const data = await reportsService.branchReport(req.tenantDb, req.params.branchId);
+    const scope = await resolveBranchScope(req, req.params.branchId, 'dashboard.revenue.view', 'revenue');
+    const genderWhere = await genderWhereFor(req, scope);
+    const data = await reportsService.branchReport(req.tenantDb, scope.branchId, { genderWhere });
     return sendSuccess(res, data);
   } catch (err) {
     next(err);

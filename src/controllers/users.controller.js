@@ -22,18 +22,18 @@ const assertUserInTenant = async (req, targetUserId) => {
   const { MemberProfile, MemberSubscription, Payment, AttendanceLog, RoleAssignment } = req.tenantDb.models;
   const { activatedWhere } = require('../services/membership-eligibility.service');
 
-  const [profile, sub, payment, attendance, staff] = await Promise.all([
+  const [profile, subscriptions, payment, attendance, staff] = await Promise.all([
     MemberProfile ? MemberProfile.findOne({ where: { userId: targetUserId } }) : null,
-    MemberSubscription ? MemberSubscription.findOne({
+    MemberSubscription ? MemberSubscription.findAll({
       where: activatedWhere({ userId: targetUserId }),
-      order: [['endDate', 'DESC'], ['updatedAt', 'DESC']],
+      attributes: ['userId', 'branchId', 'gymGender', 'endDate', 'activatedAt', 'updatedAt'],
     }) : null,
     Payment ? Payment.findOne({ where: { userId: targetUserId } }) : null,
     AttendanceLog ? AttendanceLog.findOne({ where: { userId: targetUserId } }) : null,
     RoleAssignment ? RoleAssignment.findOne({ where: { userId: targetUserId } }) : null,
   ]);
 
-  const existsInTenant = Boolean(profile || sub || payment || attendance || staff);
+  const existsInTenant = Boolean(profile || subscriptions?.length || payment || attendance || staff);
   if (!existsInTenant) {
     throw createError('User not found', 404);
   }
@@ -41,7 +41,7 @@ const assertUserInTenant = async (req, targetUserId) => {
   // Branch scoping for non-host staff (e.g. BRANCH_MANAGER)
   if (req.user.role !== 'GYM_HOST' && !req.user.isHost) {
     const branchIds = new Set();
-    if (sub?.branchId) branchIds.add(sub.branchId);
+    for (const sub of subscriptions || []) if (sub.branchId) branchIds.add(sub.branchId);
     if (payment?.branchId) branchIds.add(payment.branchId);
     if (attendance?.branchId) branchIds.add(attendance.branchId);
     if (staff?.branchId) branchIds.add(staff.branchId);
@@ -62,23 +62,20 @@ const assertUserInTenant = async (req, targetUserId) => {
       // ordinary branch permission while still being restricted by the
       // per-assignment gender scope. Keep the response indistinguishable from
       // a missing user when every visible branch is out of scope.
-      if (sub) {
-        let inGenderScope = false;
-        for (const bId of branchIds) {
+      if (subscriptions?.length) {
+        const membershipBranchIds = [...new Set(subscriptions.map((row) => row.branchId).filter(Boolean))];
+        const branchScopes = [];
+        for (const branchId of membershipBranchIds) {
+          if (!await hasBranchAccess(req, branchId, 'members.view')) continue;
           const grants = await accessService.resolve(
             req.tenantDb,
             req.user.organizationId || req.tenantDb.organizationId,
             req.user.id || req.user.sub,
-            bId,
+            branchId,
           );
-          if (genderScope.allows(grants.genderScope, sub.gymGender)) {
-            inGenderScope = true;
-            break;
-          }
+          branchScopes.push({ branchId, genderScope: grants.genderScope });
         }
-        // Match the shared NEW-427 scope guards: hidden members are 404 with
-        // the stable not_found code, so clients can handle them consistently.
-        if (!inGenderScope) throw createError('User not found', 404, 'not_found');
+        await genderScope.assertMemberInBranchGenderScopes(req.tenantDb, targetUserId, branchScopes);
       }
     }
   }

@@ -17,13 +17,16 @@ const { toMinorUnits, fromMinorUnits, toMajorUnitsNumber } = require('../utils/m
 const COLLECTED_REVENUE_STATUSES = Object.freeze([PaymentStatus.COMPLETED, PaymentStatus.REFUNDED]);
 
 const _branchWhere = (branchIds) => (Array.isArray(branchIds) ? { branchId: { [Op.in]: branchIds } } : {});
+const _hasPredicate = (predicate) => Boolean(predicate && (
+  Object.keys(predicate).length || Object.getOwnPropertySymbols(predicate).length
+));
 
 /**
  * REVERSAL rows recorded in `window` (a Sequelize condition on the time, e.g. `{ [Op.gte]: monthStart }`,
  * null = all time) at `branchIds` (null = every branch). With `method`, only refunds of payments made
  * that way. Returns [{ amountMinor (positive), at: Date }].
  */
-const refundRows = async (tenantDb, { branchIds = null, window = null, method = null } = {}) => {
+const refundRows = async (tenantDb, { branchIds = null, window = null, method = null, genderWhere = null } = {}) => {
   const { LedgerAdjustment, LedgerDay, Payment } = tenantDb.models;
   const rows = await LedgerAdjustment.findAll({
     where: { type: 'REVERSAL', ...(window ? { createdAt: window } : {}) },
@@ -31,10 +34,10 @@ const refundRows = async (tenantDb, { branchIds = null, window = null, method = 
     attributes: ['amount', 'createdAt', 'relatedPaymentId'],
   });
   let kept = rows;
-  if (method) {
+  if (method || _hasPredicate(genderWhere)) {
     const ids = [...new Set(rows.map((r) => r.relatedPaymentId).filter(Boolean))];
     const matching = ids.length
-      ? new Set((await Payment.findAll({ where: { id: ids, method }, attributes: ['id'] })).map((p) => p.id))
+      ? new Set((await Payment.findAll({ where: { id: ids, ...(method ? { method } : {}), ...(_hasPredicate(genderWhere) ? genderWhere : {}) }, attributes: ['id'] })).map((p) => p.id))
       : new Set();
     kept = rows.filter((r) => matching.has(r.relatedPaymentId));
   }
@@ -45,12 +48,12 @@ const refundedMinor = async (tenantDb, opts) =>
   (await refundRows(tenantDb, opts)).reduce((acc, r) => acc + r.amountMinor, 0);
 
 /** Collected minus refunded, in major units (a Number, as the screens already receive). */
-const netRevenue = async (tenantDb, { branchIds = null, window = null } = {}) => {
+const netRevenue = async (tenantDb, { branchIds = null, window = null, genderWhere = null } = {}) => {
   const { Payment } = tenantDb.models;
   const collected = await Payment.sum('amount', {
-    where: { ..._branchWhere(branchIds), status: { [Op.in]: COLLECTED_REVENUE_STATUSES }, ...(window ? { paidAt: window } : {}) },
+    where: { ..._branchWhere(branchIds), ...(genderWhere || {}), status: { [Op.in]: COLLECTED_REVENUE_STATUSES }, ...(window ? { paidAt: window } : {}) },
   });
-  const refunded = await refundedMinor(tenantDb, { branchIds, window });
+  const refunded = await refundedMinor(tenantDb, { branchIds, window, genderWhere });
   return toMajorUnitsNumber(toMinorUnits(collected || 0) - refunded);
 };
 

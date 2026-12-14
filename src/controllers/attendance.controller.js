@@ -20,7 +20,17 @@ const deviceNotify = async (req, res, next) => {
 // ── POST /attendance/qr-scan ───────────────────────────────────────────────────
 const qrScan = async (req, res, next) => {
   try {
-    const log = await attendanceService.qrScan(req.tenantDb, req.body);
+    const log = await attendanceService.qrScan(req.tenantDb, req.body, {
+      assertMemberScope: async (memberId, branchId) => {
+        const grants = await accessService.resolve(
+          req.tenantDb,
+          req.user.organizationId || req.tenantDb.organizationId,
+          req.user.id || req.user.sub,
+          branchId,
+        );
+        return genderScope.assertInScope(req.tenantDb, { memberId, branchId, genderScope: grants.genderScope });
+      },
+    });
     return sendSuccess(res, { log }, 'Check-in recorded', 201);
   } catch (err) {
     next(err);
@@ -30,6 +40,17 @@ const qrScan = async (req, res, next) => {
 // ── POST /attendance/manual ────────────────────────────────────────────────────
 const manual = async (req, res, next) => {
   try {
+    const grants = await accessService.resolve(
+      req.tenantDb,
+      req.user.organizationId || req.tenantDb.organizationId,
+      req.user.id || req.user.sub,
+      req.body.branchId,
+    );
+    await genderScope.assertInScope(req.tenantDb, {
+      memberId: req.body.userId,
+      branchId: req.body.branchId,
+      genderScope: grants.genderScope,
+    });
     const log = await attendanceService.manual(req.tenantDb, req.user.id, req.body);
     return sendSuccess(res, { log }, 'Check-in recorded', 201);
   } catch (err) {
@@ -43,6 +64,10 @@ const list = async (req, res, next) => {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const { branchId, date, userId } = req.query;
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
+    const genderWhere = await genderScope.whereForBranchGenderScopes(
+      req.tenantDb,
+      await genderScope.resolveBranchGenderScopes(req, scope),
+    );
 
     const result = await attendanceService.list(req.tenantDb, {
       piiBranchIds: await piiBranches(req),
@@ -53,6 +78,7 @@ const list = async (req, res, next) => {
       page,
       limit,
       offset,
+      genderWhere,
     });
 
     return sendSuccess(res, { logs: result.logs }, 'OK', 200, result.pagination);
@@ -67,6 +93,10 @@ const todayLogs = async (req, res, next) => {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const { branchId } = req.query;
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
+    const genderWhere = await genderScope.whereForBranchGenderScopes(
+      req.tenantDb,
+      await genderScope.resolveBranchGenderScopes(req, scope),
+    );
 
     const result = await attendanceService.today(req.tenantDb, {
       piiBranchIds: await piiBranches(req),
@@ -75,6 +105,7 @@ const todayLogs = async (req, res, next) => {
       page,
       limit,
       offset,
+      genderWhere,
     });
 
     return sendSuccess(res, { logs: result.logs }, 'OK', 200, result.pagination);
@@ -89,6 +120,10 @@ const rangeLogs = async (req, res, next) => {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const { from, to, branchId, userId } = req.query;
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
+    const genderWhere = await genderScope.whereForBranchGenderScopes(
+      req.tenantDb,
+      await genderScope.resolveBranchGenderScopes(req, scope),
+    );
 
     const result = await attendanceService.range(req.tenantDb, {
       piiBranchIds: await piiBranches(req),
@@ -99,6 +134,7 @@ const rangeLogs = async (req, res, next) => {
       page,
       limit,
       offset,
+      genderWhere,
     });
 
     return sendSuccess(res, { logs: result.logs }, 'OK', 200, result.pagination);
@@ -112,33 +148,9 @@ const memberHistory = async (req, res, next) => {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const { branchId } = req.query;
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
-    const candidateBranches = scope.branchId ? [scope.branchId] : (scope.branchIds || []);
-    const { activatedWhere } = require('../services/membership-eligibility.service');
-    const subscriptions = await req.tenantDb.models.MemberSubscription.findAll({
-      where: activatedWhere({
-        userId: req.params.userId,
-        ...(candidateBranches.length ? { branchId: candidateBranches } : {}),
-      }),
-      attributes: ['branchId', 'gymGender'],
-      order: [['endDate', 'DESC'], ['updatedAt', 'DESC']],
-      paranoid: false,
-    });
-    if (subscriptions.length > 0) {
-      let inGenderScope = false;
-      for (const subscription of subscriptions) {
-        const grants = await accessService.resolve(
-          req.tenantDb,
-          req.user.organizationId || req.tenantDb.organizationId,
-          req.user.id || req.user.sub,
-          subscription.branchId,
-        );
-        if (genderScope.allows(grants.genderScope, subscription.gymGender)) {
-          inGenderScope = true;
-          break;
-        }
-      }
-      if (!inGenderScope) throw createError('Member not found', 404, 'not_found');
-    }
+    const branchScopes = await genderScope.resolveBranchGenderScopes(req, scope);
+    await genderScope.assertMemberInBranchGenderScopes(req.tenantDb, req.params.userId, branchScopes);
+    const genderWhere = await genderScope.whereForBranchGenderScopes(req.tenantDb, branchScopes);
     const result = await attendanceService.memberHistory(req.tenantDb, req.params.userId, {
       piiBranchIds: await piiBranches(req),
       branchId: scope.branchId,
@@ -146,6 +158,7 @@ const memberHistory = async (req, res, next) => {
       page,
       limit,
       offset,
+      genderWhere,
     });
 
     return sendSuccess(res, { logs: result.logs }, 'OK', 200, result.pagination);
@@ -160,12 +173,17 @@ const report = async (req, res, next) => {
     const { period } = req.params;
     const { branchId, year, month } = req.query;
     const scope = await resolveBranchScope(req, branchId, 'checkins.view', 'check-ins');
+    const genderWhere = await genderScope.whereForBranchGenderScopes(
+      req.tenantDb,
+      await genderScope.resolveBranchGenderScopes(req, scope),
+    );
 
     const result = await attendanceService.aggregateReport(req.tenantDb, period, {
       branchId: scope.branchId,
       branchIds: scope.branchIds,
       year,
       month,
+      genderWhere,
     });
 
     return sendSuccess(res, result, 'Report generated');
@@ -178,8 +196,19 @@ const report = async (req, res, next) => {
 const checkOut = async (req, res, next) => {
   try {
     // NEW-51: the branch is the log's, not the request's, so it is checked here.
-    const existing = await req.tenantDb.models.AttendanceLog.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
+    const existing = await req.tenantDb.models.AttendanceLog.findByPk(req.params.id, { attributes: ['id', 'branchId', 'userId'] });
     if (!existing) throw createError('Attendance log not found', 404);
+    const grants = await accessService.resolve(
+      req.tenantDb,
+      req.user.organizationId || req.tenantDb.organizationId,
+      req.user.id || req.user.sub,
+      existing.branchId,
+    );
+    await genderScope.assertInScope(req.tenantDb, {
+      memberId: existing.userId,
+      branchId: existing.branchId,
+      genderScope: grants.genderScope,
+    });
     if (!(await hasBranchAccess(req, existing.branchId, 'checkins.qr.scan'))) {
       throw createError('You do not have permission to check members out at this branch', 403);
     }

@@ -8,6 +8,7 @@ const push = require('../services/devices/device-push.service');
 const registry = require('../services/devices/device-registry.service');
 const audit = require('../services/audit.service');
 const { sendSuccess, createError } = require('../utils/response.utils');
+const genderScope = require('../services/member-gender-scope.service');
 
 const userIdOf = (req) => req.user?.id || req.user?.sub || null;
 const roleKeyOf = (req) => (req.grants && req.grants.roleKeys && req.grants.roleKeys[0]) || null;
@@ -20,6 +21,22 @@ const wrap = (fn) => async (req, res, next) => {
 };
 const record = (req, action, entry) => audit.record({ tenantDb: req.tenantDb, userId: userIdOf(req), roleKey: roleKeyOf(req), req, branchId: entry.branchId || null }, { action, ...entry });
 
+const visibleMemberIds = async (req, branchId) => {
+  const scopes = await genderScope.resolveBranchGenderScopes(req, { branchId });
+  if (scopes === null) return null;
+  const rows = await genderScope.findAuthoritativeSubscriptions(req.tenantDb, {
+    where: { branchId }, branchId, genderScope: scopes[0]?.genderScope,
+  });
+  return rows.map((row) => row.userId);
+};
+
+const assertUnrestrictedGenderScope = async (req, branchId) => {
+  const scopes = await genderScope.resolveBranchGenderScopes(req, { branchId });
+  if (scopes !== null && scopes.some((entry) => entry.genderScope !== 'BOTH')) {
+    throw createError('This branch-wide device action requires BOTH member gender scope.', 403, 'gender_scope_restricted');
+  }
+};
+
 /** The branches the caller may see devices at (null = all), narrowed to ?branchId when given. */
 const branchScope = (req) => {
   const permitted = req.permittedBranchIds ?? null;
@@ -30,6 +47,7 @@ const branchScope = (req) => {
 
 // ── Sync now / Full audit (§9.1) ──────────────────────────────────────────────
 const syncDevice = wrap(async (req, res) => {
+  await assertUnrestrictedGenderScope(req, req.deviceBranchId);
   if (req.body.mode === 'audit') {
     // Phase 4: an audit removes users GymsEra does not want; never during an import.
     if (Number(req.device.details?.import_hold)) throw createError('This device is being imported. Audit it after you go live.', 409, 'device_in_import');
@@ -43,10 +61,19 @@ const syncDevice = wrap(async (req, res) => {
 });
 
 // ── Tabs (§10.3) ──────────────────────────────────────────────────────────────
-const deviceMembers = wrap(async (req, res) => sendSuccess(res, await screens.deviceMembers(req.tenantDb, req.params.id, req.query)));
-const deviceAccessEvents = wrap(async (req, res) => sendSuccess(res, await screens.accessEvents(req.tenantDb, { deviceId: req.params.id, afterId: req.query.afterId, limit: req.query.limit })));
+const deviceMembers = wrap(async (req, res) => {
+  const memberIds = await visibleMemberIds(req, req.deviceBranchId);
+  return sendSuccess(res, await screens.deviceMembers(req.tenantDb, req.params.id, { ...req.query, memberIds }));
+});
+const deviceAccessEvents = wrap(async (req, res) => {
+  const memberIds = await visibleMemberIds(req, req.deviceBranchId);
+  return sendSuccess(res, await screens.accessEvents(req.tenantDb, { deviceId: req.params.id, afterId: req.query.afterId, limit: req.query.limit, memberIds }));
+});
 const deviceErrors = wrap(async (req, res) => sendSuccess(res, await screens.deviceErrors(req.tenantDb, req.params.id, req.query)));
-const deviceCommands = wrap(async (req, res) => sendSuccess(res, await screens.deviceCommands(req.tenantDb, req.params.id, req.query)));
+const deviceCommands = wrap(async (req, res) => {
+  const memberIds = await visibleMemberIds(req, req.deviceBranchId);
+  return sendSuccess(res, await screens.deviceCommands(req.tenantDb, req.params.id, { ...req.query, memberIds }));
+});
 const deviceAudits = wrap(async (req, res) => sendSuccess(res, await screens.deviceAudits(req.tenantDb, req.params.id)));
 
 // ── Unlinked users (§7.5) ─────────────────────────────────────────────────────
@@ -100,6 +127,16 @@ const loadCapturePhoto = async (req, _res, next) => {
   try {
     req.capturePhoto = await screens.capturePhoto(req.tenantDb, req.params.photoId);
     req.photoBranchId = req.capturePhoto.branch_id;
+    if (req.capturePhoto.event_id) {
+      const [event] = await req.tenantDb.sequelize.query(
+        'SELECT member_id FROM device_access_events WHERE id = ?',
+        { replacements: [req.capturePhoto.event_id], type: 'SELECT' },
+      );
+      if (event?.member_id) {
+        const scopes = await genderScope.resolveBranchGenderScopes(req, { branchId: req.capturePhoto.branch_id });
+        await genderScope.assertMemberInBranchGenderScopes(req.tenantDb, event.member_id, scopes);
+      }
+    }
     return next();
   } catch (err) {
     return next(err);
@@ -115,6 +152,7 @@ const getCapturePhoto = wrap(async (req, res) => {
 // ── Remove, with an optional wipe (§10.3) ─────────────────────────────────────
 const unpairDevice = wrap(async (req, res) => {
   const wipe = req.body && req.body.wipeDevice === true;
+  if (wipe) await assertUnrestrictedGenderScope(req, req.deviceBranchId);
   if (wipe) {
     const name = String(req.device.view.name || '').trim().toLowerCase();
     if (String(req.body.confirmName || '').trim().toLowerCase() !== name || !name) {

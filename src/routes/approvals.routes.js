@@ -9,6 +9,8 @@ const can = require('../middleware/can');
 const { attachGrants } = require('../middleware/can');
 const controller = require('../controllers/approvals.controller');
 const subscriptionsValidators = require('../validators/subscriptions.validator');
+const accessService = require('../services/access.service');
+const { createError } = require('../utils/response.utils');
 
 const router = Router();
 router.use(authenticate, tenantContext);
@@ -21,6 +23,47 @@ const validateApprovalBody = async (req, res, next) => {
     return validate.strict([subscriptionsValidators.gymGender], { allow: ['reason'], stage: 2 })(req, res, next);
   }
   return validate.allowBody(['reason'])(req, res, next);
+};
+
+// Resolve action permissions against the approval's own branch. A route-level
+// org-wide check rejects branch-scoped approvers before the controller can apply
+// the gender-scope 404 rule or verify which member the request concerns.
+const attachApprovalBranchGrants = (permissionKey = null) => async (req, _res, next) => {
+  try {
+    const row = await req.tenantDb.models.ApprovalRequest.findByPk(req.params.id, {
+      attributes: ['id', 'branchId'],
+    });
+    if (!row) return next(createError('Approval not found', 404, 'not_found'));
+    const branchId = row.branchId || null;
+    const grants = await accessService.resolve(
+      req.tenantDb,
+      req.tenantDb.organizationId || req.user.organizationId,
+      req.user.id || req.user.sub,
+      branchId,
+    );
+    if (permissionKey && !grants.has(permissionKey)) {
+      return next(createError('You do not have permission to access this approval', 403, 'permission_denied'));
+    }
+    req.grants = grants;
+    req.branchId = branchId;
+    req.organizationId = req.tenantDb.organizationId || req.user.organizationId;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+};
+
+const hideOutOfScopeApproval = async (req, _res, next) => {
+  try {
+    const exists = await req.tenantDb.models.ApprovalRequest.findByPk(req.params.id, { attributes: ['id'] });
+    // Let the established permission gate decide the response for an unknown ID:
+    // org-wide approvers get the normal 404, while branch-only callers retain 403.
+    if (!exists) return next();
+    await controller.assertApprovalInGenderScope(req, req.params.id);
+    return next();
+  } catch (err) {
+    return next(err);
+  }
 };
 // Keep SEC-06 route introspection and the stage-2 contract truthful while the
 // runtime validator selects the stricter gender check only for members.create.
@@ -38,7 +81,7 @@ validateApprovalBody.__strictStage = 2;
  *     responses:
  *       200: { description: Approval requests scoped to branches the caller can decide for }
  */
-router.get('/', can('approvals.view', { orgWide: true }), controller.list);
+router.get('/', can.atAnyBranch('approvals.view'), controller.list);
 
 /**
  * @swagger
@@ -82,7 +125,7 @@ router.put('/policies/:actionKey', can('roles.manage', { orgWide: true }), valid
  *       200: { description: Approved and executed }
  *       409: { description: Already decided by someone else }
  */
-router.post('/:id/approve', can('approvals.decide', { orgWide: true }), validateApprovalBody, controller.approve);
+router.post('/:id/approve', hideOutOfScopeApproval, can('approvals.decide', { orgWide: true }), validateApprovalBody, controller.approve);
 
 /**
  * @swagger
@@ -91,7 +134,7 @@ router.post('/:id/approve', can('approvals.decide', { orgWide: true }), validate
  *     summary: Reject a request, with a reason
  *     tags: [Approvals]
  */
-router.post('/:id/reject', can('approvals.decide', { orgWide: true }), validate.allowBody(['reason']), controller.reject);
+router.post('/:id/reject', hideOutOfScopeApproval, can('approvals.decide', { orgWide: true }), validate.allowBody(['reason']), controller.reject);
 
 /**
  * @swagger
@@ -117,7 +160,7 @@ router.post('/:id/reject', can('approvals.decide', { orgWide: true }), validate.
  *       200: { description: Marked as collected }
  *       409: { description: Already collected, or already decided }
  */
-router.post('/:id/collect', attachGrants({ orgWide: true }), validate.allowBody(['method', 'notes']), controller.collect);
+router.post('/:id/collect', attachApprovalBranchGrants(), validate.allowBody(['method', 'notes']), controller.collect);
 
 /**
  * @swagger
@@ -126,6 +169,6 @@ router.post('/:id/collect', attachGrants({ orgWide: true }), validate.allowBody(
  *     summary: Withdraw your own pending request
  *     tags: [Approvals]
  */
-router.post('/:id/cancel', attachGrants({ orgWide: true }), validate.allowBody([]), controller.cancel);
+router.post('/:id/cancel', attachApprovalBranchGrants(), validate.allowBody([]), controller.cancel);
 
 module.exports = router;
