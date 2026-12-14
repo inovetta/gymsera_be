@@ -87,6 +87,10 @@ const loadBranch = async (req, _res, next) => {
 
 const pushBranch = async (req, res, next) => {
   try {
+    const scopes = await genderScope.resolveBranchGenderScopes(req, { branchId: req.params.branchId });
+    if (scopes !== null && scopes.some((entry) => entry.genderScope !== 'BOTH')) {
+      throw createError('Branch-wide device push requires BOTH member gender scope.', 403, 'gender_scope_restricted');
+    }
     const data = await push.pushDevices(req.tenantDb, { kind: 'branch', branchId: req.params.branchId, ...ctxOf(req), permittedBranchIds: null });
     return sendSuccess(res, data, data.reused ? 'Already pushing this branch.' : 'Pushing every pending change.', 202);
   } catch (err) {

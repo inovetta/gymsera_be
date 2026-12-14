@@ -30,6 +30,13 @@ const visibleMemberIds = async (req, branchId) => {
   return rows.map((row) => row.userId);
 };
 
+const assertUnrestrictedGenderScope = async (req, branchId) => {
+  const scopes = await genderScope.resolveBranchGenderScopes(req, { branchId });
+  if (scopes !== null && scopes.some((entry) => entry.genderScope !== 'BOTH')) {
+    throw createError('This branch-wide device action requires BOTH member gender scope.', 403, 'gender_scope_restricted');
+  }
+};
+
 /** The branches the caller may see devices at (null = all), narrowed to ?branchId when given. */
 const branchScope = (req) => {
   const permitted = req.permittedBranchIds ?? null;
@@ -40,6 +47,7 @@ const branchScope = (req) => {
 
 // ── Sync now / Full audit (§9.1) ──────────────────────────────────────────────
 const syncDevice = wrap(async (req, res) => {
+  await assertUnrestrictedGenderScope(req, req.deviceBranchId);
   if (req.body.mode === 'audit') {
     // Phase 4: an audit removes users GymsEra does not want; never during an import.
     if (Number(req.device.details?.import_hold)) throw createError('This device is being imported. Audit it after you go live.', 409, 'device_in_import');
@@ -119,6 +127,16 @@ const loadCapturePhoto = async (req, _res, next) => {
   try {
     req.capturePhoto = await screens.capturePhoto(req.tenantDb, req.params.photoId);
     req.photoBranchId = req.capturePhoto.branch_id;
+    if (req.capturePhoto.event_id) {
+      const [event] = await req.tenantDb.sequelize.query(
+        'SELECT member_id FROM device_access_events WHERE id = ?',
+        { replacements: [req.capturePhoto.event_id], type: 'SELECT' },
+      );
+      if (event?.member_id) {
+        const scopes = await genderScope.resolveBranchGenderScopes(req, { branchId: req.capturePhoto.branch_id });
+        await genderScope.assertMemberInBranchGenderScopes(req.tenantDb, event.member_id, scopes);
+      }
+    }
     return next();
   } catch (err) {
     return next(err);
@@ -134,6 +152,7 @@ const getCapturePhoto = wrap(async (req, res) => {
 // ── Remove, with an optional wipe (§10.3) ─────────────────────────────────────
 const unpairDevice = wrap(async (req, res) => {
   const wipe = req.body && req.body.wipeDevice === true;
+  if (wipe) await assertUnrestrictedGenderScope(req, req.deviceBranchId);
   if (wipe) {
     const name = String(req.device.view.name || '').trim().toLowerCase();
     if (String(req.body.confirmName || '').trim().toLowerCase() !== name || !name) {
