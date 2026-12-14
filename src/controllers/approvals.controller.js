@@ -22,6 +22,7 @@ const memberGenderScope = require('../services/member-gender-scope.service');
  * cash requests.
  */
 const decidableBranchIds = async (req) => {
+  if (Object.prototype.hasOwnProperty.call(req, 'permittedBranchIds')) return req.permittedBranchIds;
   if (req.grants.isOwner) return null;
 
   const { RoleAssignment, RoleAssignmentBranch } = req.tenantDb.models;
