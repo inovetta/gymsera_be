@@ -257,12 +257,23 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
     const now = new Date();
     const year = now.getUTCFullYear();
     const month = now.getUTCMonth() + 1;
+    const weekStart = new Date(now);
+    weekStart.setUTCDate(weekStart.getUTCDate() - 6);
+    weekStart.setUTCHours(0, 0, 0, 0);
+    const todayStart = new Date(now);
+    todayStart.setUTCHours(0, 0, 0, 0);
+    const tomorrowStart = new Date(todayStart);
+    tomorrowStart.setUTCDate(tomorrowStart.getUTCDate() + 1);
     const collectedStatuses = ['COMPLETED', 'REFUNDED'];
     for (const [actor, scope] of [[staff, 'FEMALE_ONLY'], [maleStaff, 'MALE_ONLY']]) {
       const memberList = await cmsMembers(actor.token, `?branchId=${branch.id}&limit=100`);
       expect(memberList.status).toBe(200);
       const visibleIds = memberList.body.data.members.map((member) => member.id);
-      const expectedActiveMembers = memberList.body.data.members.filter((member) => member.membershipStatus === 'ACTIVE').length;
+      const expectedActiveMembers = await h.tenant1.models.MemberSubscription.count({
+        where: { branchId: branch.id, userId: visibleIds, status: 'ACTIVE', activatedAt: { [Op.ne]: null } },
+        distinct: true,
+        col: 'userId',
+      });
       const monthStart = new Date(Date.UTC(year, month - 1, 1));
       const nextMonth = new Date(Date.UTC(year, month, 1));
       const yearStart = new Date(Date.UTC(year, 0, 1));
@@ -271,7 +282,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         where: { branchId: branch.id, userId: visibleIds, attendanceType: 'CHECK_IN', checkInAt: { [Op.gte]: monthStart, [Op.lt]: nextMonth } },
       });
       const checkinsToday = await h.tenant1.models.AttendanceLog.count({
-        where: { branchId: branch.id, userId: visibleIds, attendanceType: 'CHECK_IN', checkInAt: { [Op.gte]: new Date(new Date().setUTCHours(0, 0, 0, 0)), [Op.lt]: new Date(new Date().setUTCHours(24, 0, 0, 0)) } },
+        where: { branchId: branch.id, userId: visibleIds, attendanceType: 'CHECK_IN', checkInAt: { [Op.gte]: todayStart, [Op.lt]: tomorrowStart } },
       });
       const expectedRevenue = Number(await h.tenant1.models.Payment.sum('amount', {
         where: { branchId: branch.id, userId: visibleIds, status: collectedStatuses },
@@ -283,7 +294,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         where: { branchId: branch.id, userId: visibleIds, status: collectedStatuses, paidAt: { [Op.gte]: yearStart, [Op.lt]: nextYear } },
       }) || 0);
       const weeklyCheckins = await h.tenant1.models.AttendanceLog.count({
-        where: { branchId: branch.id, userId: visibleIds, attendanceType: 'CHECK_IN', checkInAt: { [Op.gte]: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } },
+        where: { branchId: branch.id, userId: visibleIds, attendanceType: 'CHECK_IN', checkInAt: { [Op.gte]: weekStart } },
       });
 
       const branchReport = await request(app).get(`/api/v1/reports/branch/${branch.id}`)
@@ -302,7 +313,10 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       const print = await request(app).get(`/api/v1/reports/monthly/print-layout?branchId=${branch.id}&year=${year}&month=${month}`)
         .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
       expect(print.status).toBe(200);
-      expect(print.text).toContain(`(${checkinsThisMonth} check-in(s))`);
+      const printedCheckinTable = print.text.split('<h2>Check-Ins by Day</h2>')[1].split('</table>')[0];
+      const printedCheckinCount = [...printedCheckinTable.matchAll(/<tr><td>[^<]*<\/td><td>(\d+)<\/td><\/tr>/g)]
+        .reduce((sum, match) => sum + Number(match[1]), 0);
+      expect(printedCheckinCount).toBe(checkinsThisMonth);
       const pdf = await request(app).get(`/api/v1/reports/monthly/export-pdf?branchId=${branch.id}&year=${year}&month=${month}`)
         .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
       expect(pdf.status).toBe(200);
@@ -325,6 +339,13 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       expect(dashboard.status).toBe(200);
       expect(dashboard.body.data.members.active).toBe(expectedActiveMembers);
       expect(dashboard.body.data.attendance.checkInsToday).toBe(checkinsToday);
+      expect(Number(dashboard.body.data.revenue.allTime)).toBe(expectedRevenue);
+      const filteredDashboard = await request(app).get(`/api/v1/reports/dashboard?year=${year}&month=${month}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(filteredDashboard.status).toBe(200);
+      expect(filteredDashboard.body.data.activeMembers).toBe(expectedActiveMembers);
+      expect(filteredDashboard.body.data.checkIns).toBe(checkinsThisMonth);
+      expect(Number(filteredDashboard.body.data.periodRevenue)).toBe(monthlyRevenue);
       expect(scope).toBe(actor === staff ? 'FEMALE_ONLY' : 'MALE_ONLY');
     }
   });
