@@ -55,6 +55,9 @@ const routeDefinitions = {
   'devices.member.status': (b, m) => ({ method: 'get', path: `/host/members/${m.out.id}/device-status`, detail: true }),
   'devices.member.remove': (_b, m) => ({ method: 'post', path: `/host/members/${m.out.id}/device-remove`, body: {}, detail: true }),
   'devices.member.enroll': (_b, m) => ({ method: 'get', path: `/host/devices/members/${m.out.id}/biometric-consent`, detail: true }),
+  'devices.member.consent.give': (_b, m) => ({ method: 'post', path: `/host/devices/members/${m.out.id}/biometric-consent`, body: { method: 'in_person' }, detail: true }),
+  'devices.member.consent.withdraw': (_b, m) => ({ method: 'delete', path: `/host/devices/members/${m.out.id}/biometric-consent`, detail: true }),
+  'devices.member.template.delete': (_b, m) => ({ method: 'delete', path: `/host/members/${m.out.id}/biometrics/${uuid()}`, detail: true }),
   'devices.branch.access-events': (b) => ({ method: 'get', path: `/host/branches/${b.id}/access-events?limit=100` }),
   'devices.branch.push': (b) => ({ method: 'post', path: `/host/branches/${b.id}/device-push`, body: {} }),
   'devices.member.capture-photo': (_b, m) => ({ method: 'get', path: `/host/devices/capture-photos/${m.out.capturePhotoId}`, detail: true }),
@@ -182,7 +185,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       'members.view', 'members.create', 'members.create.direct', 'members.pii.view',
       'members.gender.view', 'members.gender.manage', 'subscriptions.view', 'payments.view',
       'checkins.view', 'dashboard.revenue.view', 'devices.view', 'devices.push',
-      'approvals.view', 'approvals.decide', 'ledger.view',
+      'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
     ];
     const makeStaff = async (scope) => {
       const result = await teamMember({

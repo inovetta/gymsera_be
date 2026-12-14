@@ -16,6 +16,7 @@ const registry = [
   'devices.branch.access-events',
   'devices.branch.push',
   'devices.member.capture-photo', 'devices.members.list', 'devices.access-events', 'devices.commands',
+  'devices.member.consent.give', 'devices.member.consent.withdraw', 'devices.member.template.delete',
   'approvals.mine', 'approvals.approve', 'approvals.reject', 'approvals.collect', 'approvals.cancel',
   'notifications.inbox', 'notifications.unread-count',
 ];
