@@ -129,6 +129,20 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
          VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'granted', ?)`,
         { replacements: [device.id, branch.id, devicePin, now, now, String(devicePin), member.user.id, now] },
       );
+      const [event] = await h.tenant1.sequelize.query(
+        'SELECT id FROM device_access_events WHERE device_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1',
+        { replacements: [device.id, member.user.id], type: 'SELECT' },
+      );
+      await h.tenant1.sequelize.query(
+        `INSERT INTO device_capture_photos (device_id, branch_id, event_id, pin, storage_key, key_version, sha256, size, created_at)
+         VALUES (?, ?, ?, ?, 'unread-private-fixture', 1, ?, 1, ?)`,
+        { replacements: [device.id, branch.id, event.id, String(devicePin), 'a'.repeat(64), now] },
+      );
+      const [photo] = await h.tenant1.sequelize.query(
+        'SELECT id FROM device_capture_photos WHERE event_id = ? LIMIT 1',
+        { replacements: [event.id], type: 'SELECT' },
+      );
+      member.capturePhotoId = photo.id;
     }
 
     staff = await teamMember({
@@ -325,6 +339,11 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
       expect(events.status).toBe(200);
       expect(events.body.data.events.filter((event) => hiddenIds.includes(event.memberId)).map((event) => event.memberId)).toEqual([]);
+      for (const member of hidden) {
+        const photo = await request(app).get(`/api/v1/host/devices/capture-photos/${member.capturePhotoId}`)
+          .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(photo.status).toBe(404);
+      }
     }
   });
 
