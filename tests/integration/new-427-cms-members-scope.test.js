@@ -119,7 +119,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       roleKey: 'DESK',
       scopeType: 'BRANCH',
       branchIds: [branch.id],
-      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'payments.record', 'payments.verify', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'ledger.close', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view'],
+      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'payments.record', 'payments.verify', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'ledger.close', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view', 'approvals.view', 'approvals.decide'],
     });
     await teamService.setGenderScope({
       tenantDb: h.tenant1,
@@ -127,7 +127,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       userId: personas.owner.user.id,
       grants: accessService.ownerGrants(),
     }, staff.assignment.id, branch.id, 'FEMALE_ONLY');
-    maleStaff = await teamMember({ tenantDb: h.tenant1, organizationId, email: `male-scope-${uuid()}@gymseratest.com`, roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [branch.id], allow: ['payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view'] });
+    maleStaff = await teamMember({ tenantDb: h.tenant1, organizationId, email: `male-scope-${uuid()}@gymseratest.com`, roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [branch.id], allow: ['payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view', 'approvals.view', 'approvals.decide'] });
     await teamService.setGenderScope({ tenantDb: h.tenant1, organizationId, userId: personas.owner.user.id, grants: accessService.ownerGrants() }, maleStaff.assignment.id, branch.id, 'MALE_ONLY');
     app = await startTestServer();
   });
@@ -268,6 +268,27 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         const response = await request(app).get(path).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
         expect({ path, status: response.status }).toEqual({ path, status: 404 });
       }
+    }
+  });
+
+  test('approval inbox hides out-of-scope member requests and direct decisions return 404', async () => {
+    for (const [actor, hidden] of [[staff, members.amir], [maleStaff, members['amir-haidertest']]]) {
+      const row = await h.tenant1.models.ApprovalRequest.create({
+        branchId: branch.id,
+        actionKey: 'subscriptions.renew',
+        requestedBy: personas.owner.user.id,
+        payload: { memberUserId: hidden.user.id, planId: members[hidden === members.amir ? 'amir' : 'amir-haidertest'].subscription.membershipPlanId },
+        status: 'PENDING',
+      });
+      const list = await request(app).get('/api/v1/approvals?status=PENDING&limit=100')
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(list.status).toBe(200);
+      expect(list.body.data.map((item) => item.id)).not.toContain(row.id);
+      const before = await row.reload();
+      const decision = await request(app).post(`/api/v1/approvals/${row.id}/approve`).send({})
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(decision.status).toBe(404);
+      expect((await row.reload()).status).toBe(before.status);
     }
   });
 

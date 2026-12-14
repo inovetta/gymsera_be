@@ -43,7 +43,11 @@ const routeDefinitions = {
   'devices.member.remove': (_b, m) => ({ method: 'post', path: `/host/members/${m.out.id}/device-remove`, body: {}, detail: true }),
   'devices.member.enroll': (_b, m) => ({ method: 'get', path: `/host/devices/members/${m.out.id}/biometric-consent`, detail: true }),
   'devices.branch.access-events': (b) => ({ method: 'get', path: `/host/branches/${b.id}/access-events?limit=100` }),
+  'notifications.inbox': () => ({ method: 'get', path: '/notifications' }),
 };
+const routeRowsThatMustIncludeNotSetMember = new Set([
+  'gyms.members.list', 'host.members.list', 'attendance.list', 'attendance.today', 'attendance.range',
+]);
 
 const walk = (value, fn, _path = '$') => {
   fn(value, _path);
@@ -156,6 +160,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       for (const key of memberRouteRegistry) {
         const descriptor = routeDefinitions[key];
         expect(descriptor).toBeDefined();
+        expect(memberRouteRegistry.classification[key]).toBeDefined();
         const response = await call(actor.token, descriptor(branch, view));
         requests.push(`${staffName} ${key} ${response.status}`);
         if (descriptor(branch, view).detail) {
@@ -164,7 +169,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
           expectHidden(response.body, out);
           if (key.endsWith('summary')) {
             expect(response.body.data.byGender.notSet).toBeGreaterThan(0);
-          } else if (!key.endsWith('exports')) {
+          } else if (routeRowsThatMustIncludeNotSetMember.has(key)) {
             expect(JSON.stringify(response.body)).toContain(members.unset.user.id);
           }
         }

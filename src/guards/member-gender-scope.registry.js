@@ -1,5 +1,5 @@
 /** Every staff-facing member-returning surface is an explicit NEW-427 review point. */
-module.exports = Object.freeze([
+const registry = [
   'gyms.members.list', 'gyms.members.summary', 'gyms.members.search',
   'host.members.lookup', 'host.members.list', 'host.members.summary', 'host.members.gender.update',
   'users.member.detail', 'users.member.history', 'users.member.statement',
@@ -14,4 +14,18 @@ module.exports = Object.freeze([
   'devices.member.status', 'devices.member.remove', 'devices.member.enroll',
   'devices.branch.access-events',
   'approvals.mine',
-]);
+  'notifications.inbox',
+];
+
+registry.classification = Object.freeze({
+  ...Object.fromEntries(registry.filter((key) => key !== 'notifications.inbox').map((key) => [key, {
+    kind: 'scoped',
+    reason: 'Returns member identity or member-derived records and must apply the shared authoritative membership selector.',
+  }])),
+  'notifications.inbox': {
+    kind: 'not_applicable',
+    reason: 'Lists only notifications addressed to the authenticated recipient; it does not enumerate tenant members or member records.',
+  },
+});
+
+module.exports = Object.freeze(registry);
