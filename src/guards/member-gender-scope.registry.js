@@ -2,7 +2,7 @@
 const registry = [
   'gyms.members.list', 'gyms.members.summary', 'gyms.members.search',
   'host.members.lookup', 'host.members.list', 'host.members.summary', 'host.members.gender.update',
-  'users.member.detail', 'users.member.history', 'users.member.statement',
+  'users.member.detail', 'users.member.history', 'users.member.statement', 'users.member.contact',
   'attendance.member.history', 'reports.member.exports', 'devices.member.push',
   'approvals.list',
   // Last-slice routes are explicit crawl entries. Keys are stable review IDs;
@@ -29,6 +29,10 @@ registry.classification = Object.freeze({
   'notifications.inbox': {
     kind: 'not_applicable',
     reason: 'Lists only notifications addressed to the authenticated recipient; it does not enumerate tenant members or member records.',
+  },
+  'users.member.contact': {
+    kind: 'scoped',
+    reason: 'Contact claim is a member action; the route applies the shared gender-scope guard and returns coded 404 not_found for out-of-scope members.',
   },
   'notifications.unread-count': {
     kind: 'not_applicable',

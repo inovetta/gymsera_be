@@ -18,6 +18,14 @@ describe('NEW-427 member route registry guard', () => {
     }
   });
 
+  test('contact claims enforce the same scoped member not-found rule', () => {
+    expect(registry).toContain('users.member.contact');
+    expect(registry.classification['users.member.contact']).toMatchObject({
+      kind: 'scoped',
+      reason: expect.stringContaining('404'),
+    });
+  });
+
   test('route-source inventories stay explicit so adding a handler requires registry review', () => {
     const inventory = {
       'attendance.routes.js': [directRoutes('attendance.routes.js'), 11],
@@ -27,7 +35,7 @@ describe('NEW-427 member route registry guard', () => {
       'host-device-push.routes.js': [directRoutes('host-device-push.routes.js'), 8],
       'host-devices.routes.js': [directRoutes('host-devices.routes.js'), 20],
       'host-devices view handlers': [helperRoutes('host-devices.routes.js'), 11],
-      'users.routes.js': [directRoutes('users.routes.js'), 9],
+      'users.routes.js': [directRoutes('users.routes.js'), 10],
     };
     for (const [source, [actual, classified]] of Object.entries(inventory)) {
       expect({ source, actual, classified }).toEqual({ source, actual: classified, classified });
