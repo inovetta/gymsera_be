@@ -11,7 +11,7 @@ const { countActivatedMembersAcrossTenants, activatedMemberGrowthAcrossTenants }
  * Returns key metrics for a gym host's dashboard from the tenant DB.
  * All counts are fast aggregations; no heavy joins.
  */
-const hostDashboard = async (tenantDb, { branchIds = null } = {}) => {
+const hostDashboard = async (tenantDb, { branchIds = null, genderWhere = {} } = {}) => {
   const { MemberSubscription, AttendanceLog, Payment, MembershipPlan, Branch } = tenantDb.models;
   const today = new Date().toISOString().split('T')[0];
 
@@ -43,18 +43,19 @@ const hostDashboard = async (tenantDb, { branchIds = null } = {}) => {
   ] = await Promise.all([
     // Active subscriptions (distinct members)
     MemberSubscription.count({
-      where: { ...branchFilter, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
+      where: { ...branchFilter, ...genderWhere, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
       distinct: true,
       col: 'userId',
     }),
 
     // Frozen subscriptions
-    MemberSubscription.count({ where: { ...branchFilter, status: SubscriptionStatus.FROZEN, activatedAt: { [Op.ne]: null } } }),
+    MemberSubscription.count({ where: { ...branchFilter, ...genderWhere, status: SubscriptionStatus.FROZEN, activatedAt: { [Op.ne]: null } } }),
 
     // Expired this calendar month
     MemberSubscription.count({
       where: {
         ...branchFilter,
+        ...genderWhere,
         status: SubscriptionStatus.EXPIRED,
         activatedAt: { [Op.ne]: null },
         endDate: {
@@ -68,6 +69,7 @@ const hostDashboard = async (tenantDb, { branchIds = null } = {}) => {
     AttendanceLog.count({
       where: {
         ...branchFilter,
+        ...genderWhere,
         checkInAt: {
           [Op.gte]: new Date(`${today}T00:00:00.000Z`),
           [Op.lte]: new Date(`${today}T23:59:59.999Z`),
@@ -77,16 +79,17 @@ const hostDashboard = async (tenantDb, { branchIds = null } = {}) => {
     }),
 
     // All-time revenue, refunds deducted once (NEW-252)
-    revenueService.netRevenue(tenantDb, { branchIds: activeBranchIds }),
+    revenueService.netRevenue(tenantDb, { branchIds: activeBranchIds, genderWhere }),
 
     // Revenue this calendar month (NEW-252: refunds recorded this month deducted)
     revenueService.netRevenue(tenantDb, {
       branchIds: activeBranchIds,
       window: { [Op.gte]: new Date(new Date().getFullYear(), new Date().getMonth(), 1) },
+      genderWhere,
     }),
 
     // Pending payments count
-    Payment.count({ where: { ...branchFilter, status: PaymentStatus.PENDING } }),
+    Payment.count({ where: { ...branchFilter, ...genderWhere, status: PaymentStatus.PENDING } }),
 
     // Active membership plans
     MembershipPlan.count({
@@ -173,7 +176,7 @@ const platformSummary = async () => {
  * Enhanced dashboard — accepts year/month/packageId/paymentMethod/paymentStatus
  * query filters for drill-down reporting.
  */
-const hostDashboardFiltered = async (tenantDb, { year, month, packageId, paymentMethod, paymentStatus, branchIds = null }) => {
+const hostDashboardFiltered = async (tenantDb, { year, month, packageId, paymentMethod, paymentStatus, branchIds = null, genderWhere = {} }) => {
   const { MemberSubscription, AttendanceLog, Payment, MembershipPlan, Invoice } = tenantDb.models;
   // NEW-44: null = every branch; otherwise only these.
   const scope = branchIds ? { branchId: { [Op.in]: branchIds } } : {};
@@ -185,10 +188,10 @@ const hostDashboardFiltered = async (tenantDb, { year, month, packageId, payment
   const periodStart = new Date(y, m, 1);
   const periodEnd = new Date(y, m + 1, 0, 23, 59, 59); // last day of month
 
-  const subWhere = { ...scope, startDate: { [Op.between]: [periodStart.toISOString().split('T')[0], periodEnd.toISOString().split('T')[0]] } };
+  const subWhere = { ...scope, ...genderWhere, startDate: { [Op.between]: [periodStart.toISOString().split('T')[0], periodEnd.toISOString().split('T')[0]] } };
   if (packageId) subWhere.membershipPlanId = packageId;
 
-  const payWhere = { ...scope, paidAt: { [Op.between]: [periodStart, periodEnd] } };
+  const payWhere = { ...scope, ...genderWhere, paidAt: { [Op.between]: [periodStart, periodEnd] } };
   if (paymentMethod) payWhere.method = paymentMethod;
   if (paymentStatus) payWhere.status = paymentStatus;
   else payWhere.status = { [Op.in]: revenueService.COLLECTED_REVENUE_STATUSES };
@@ -196,15 +199,16 @@ const hostDashboardFiltered = async (tenantDb, { year, month, packageId, payment
   const [newSubscriptions, periodRevenue, activeMembers, checkIns, periodWaived] = await Promise.all([
     MemberSubscription.count({ where: subWhere }),
     Payment.sum('amount', { where: payWhere }),
-    MemberSubscription.count({ where: { ...scope, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } } }),
+    MemberSubscription.count({ where: { ...scope, ...genderWhere, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } } }),
     AttendanceLog.count({
       where: {
         ...scope,
+        ...genderWhere,
         checkInAt: { [Op.between]: [periodStart, periodEnd] },
         attendanceType: 'CHECK_IN',
       },
     }),
-    Invoice ? Invoice.sum('discountAmount', { where: { ...scope, dueDate: { [Op.between]: [periodStart.toISOString().slice(0, 10), periodEnd.toISOString().slice(0, 10)] } } }) : 0,
+    Invoice ? Invoice.sum('discountAmount', { where: { ...scope, ...genderWhere, dueDate: { [Op.between]: [periodStart.toISOString().slice(0, 10), periodEnd.toISOString().slice(0, 10)] } } }) : 0,
   ]);
 
   // NEW-252: without a status filter this is revenue, so refunds recorded in the period come off once.
@@ -214,6 +218,7 @@ const hostDashboardFiltered = async (tenantDb, { year, month, packageId, payment
       branchIds,
       window: { [Op.between]: [periodStart, periodEnd] },
       method: paymentMethod || null,
+      genderWhere,
     });
   }
 
@@ -231,7 +236,7 @@ const hostDashboardFiltered = async (tenantDb, { year, month, packageId, payment
 /**
  * Detailed daily-granular breakdown for a given month.
  */
-const monthlyBreakdown = async (tenantDb, { year, month, branchId, branchIds } = {}) => {
+const monthlyBreakdown = async (tenantDb, { year, month, branchId, branchIds, genderWhere = {} } = {}) => {
   const { Payment, MemberSubscription, AttendanceLog, sequelize } = tenantDb;
   const models = tenantDb.models;
   const seq = tenantDb.sequelize;
@@ -258,6 +263,7 @@ const monthlyBreakdown = async (tenantDb, { year, month, branchId, branchIds } =
         status: { [Op.in]: revenueService.COLLECTED_REVENUE_STATUSES },
         paidAt: { [Op.between]: [periodStart, periodEnd] },
         ...branchWhere,
+        ...genderWhere,
       },
       group: [seq.fn('DATE', seq.col('paid_at'))],
       order: [[seq.fn('DATE', seq.col('paid_at')), 'ASC']],
@@ -271,6 +277,7 @@ const monthlyBreakdown = async (tenantDb, { year, month, branchId, branchIds } =
       where: {
         subscribedAt: { [Op.between]: [periodStart, periodEnd] },
         ...branchWhere,
+        ...genderWhere,
       },
       group: [seq.fn('DATE', seq.col('subscribed_at'))],
       raw: true,
@@ -284,6 +291,7 @@ const monthlyBreakdown = async (tenantDb, { year, month, branchId, branchIds } =
         attendanceType: 'CHECK_IN',
         checkInAt: { [Op.between]: [periodStart, periodEnd] },
         ...branchWhere,
+        ...genderWhere,
       },
       group: [seq.fn('DATE', seq.col('check_in_at'))],
       raw: true,
@@ -294,6 +302,7 @@ const monthlyBreakdown = async (tenantDb, { year, month, branchId, branchIds } =
   const refunds = await revenueService.refundRows(tenantDb, {
     branchIds: branchId ? [branchId] : Array.isArray(branchIds) ? branchIds : null,
     window: { [Op.between]: [periodStart, periodEnd] },
+    genderWhere,
   });
 
   return {
@@ -305,7 +314,7 @@ const monthlyBreakdown = async (tenantDb, { year, month, branchId, branchIds } =
 };
 
 // ── Yearly revenue by month ────────────────────────────────────────────────────
-const yearlyRevenue = async (tenantDb, year, { branchIds = null } = {}) => {
+const yearlyRevenue = async (tenantDb, year, { branchIds = null, genderWhere = {} } = {}) => {
   const seq = tenantDb.sequelize;
   const y = parseInt(year) || new Date().getFullYear();
 
@@ -317,6 +326,7 @@ const yearlyRevenue = async (tenantDb, year, { branchIds = null } = {}) => {
     where: {
       // NEW-44: null = every branch; otherwise only the branches the caller holds revenue at.
       ...(branchIds ? { branchId: { [Op.in]: branchIds } } : {}),
+      ...genderWhere,
       status: { [Op.in]: revenueService.COLLECTED_REVENUE_STATUSES },
       paidAt: { [Op.between]: [new Date(y, 0, 1), new Date(y, 11, 31, 23, 59, 59)] },
     },
@@ -329,6 +339,7 @@ const yearlyRevenue = async (tenantDb, year, { branchIds = null } = {}) => {
   const refunds = await revenueService.refundRows(tenantDb, {
     branchIds,
     window: { [Op.between]: [new Date(y, 0, 1), new Date(y, 11, 31, 23, 59, 59)] },
+    genderWhere,
   });
   for (const ref of refunds) {
     const monthNo = new Date(ref.at).getUTCMonth() + 1;
@@ -347,7 +358,7 @@ const yearlyRevenue = async (tenantDb, year, { branchIds = null } = {}) => {
 };
 
 // ── Weekly attendance (last 7 days) ───────────────────────────────────────────
-const weeklyAttendance = async (tenantDb, { branchId = null, branchIds = null } = {}) => {
+const weeklyAttendance = async (tenantDb, { branchId = null, branchIds = null, genderWhere = {} } = {}) => {
   const seq = tenantDb.sequelize;
   const now = new Date();
   const days = [];
@@ -365,6 +376,7 @@ const weeklyAttendance = async (tenantDb, { branchId = null, branchIds = null } 
     where: {
       attendanceType: 'CHECK_IN',
       checkInAt: { [Op.gte]: new Date(`${days[0]}T00:00:00Z`) },
+      ...genderWhere,
       // NEW-51: one checked branch, else the caller's permitted set; null branchIds = every branch.
       ...(branchId ? { branchId } : Array.isArray(branchIds) ? { branchId: { [Op.in]: branchIds } } : {}),
     },
@@ -386,7 +398,7 @@ const weeklyAttendance = async (tenantDb, { branchId = null, branchIds = null } 
 /**
  * Returns KPIs scoped to a single branch: members, revenue, attendance, and plan distribution.
  */
-const branchReport = async (tenantDb, branchId) => {
+const branchReport = async (tenantDb, branchId, { genderWhere = {} } = {}) => {
   const { MemberSubscription, AttendanceLog, Payment, MembershipPlan, GymStaff, Branch } = tenantDb.models;
   const seq = tenantDb.sequelize;
   const today = new Date().toISOString().split('T')[0];
@@ -413,24 +425,26 @@ const branchReport = async (tenantDb, branchId) => {
     planDistribution,
     revenueByDay,
   ] = await Promise.all([
-    MemberSubscription.count({ where: { branchId, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } }, distinct: true, col: 'userId' }),
-    MemberSubscription.count({ where: { branchId, status: SubscriptionStatus.FROZEN, activatedAt: { [Op.ne]: null } } }),
-    MemberSubscription.count({ where: { branchId, status: SubscriptionStatus.PENDING } }),
+    MemberSubscription.count({ where: { branchId, ...genderWhere, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } }, distinct: true, col: 'userId' }),
+    MemberSubscription.count({ where: { branchId, ...genderWhere, status: SubscriptionStatus.FROZEN, activatedAt: { [Op.ne]: null } } }),
+    MemberSubscription.count({ where: { branchId, ...genderWhere, status: SubscriptionStatus.PENDING } }),
     MemberSubscription.count({
       where: {
         branchId,
+        ...genderWhere,
         status: SubscriptionStatus.EXPIRED,
         activatedAt: { [Op.ne]: null },
         endDate: { [Op.gte]: monthStart.toISOString().split('T')[0] },
       },
     }),
-    revenueService.netRevenue(tenantDb, { branchIds: [branchId] }),
-    revenueService.netRevenue(tenantDb, { branchIds: [branchId], window: { [Op.gte]: monthStart } }),
-    Payment.count({ where: { branchId, status: PaymentStatus.STAFF_COLLECTED } }),
-    Payment.count({ where: { branchId, status: PaymentStatus.PENDING } }),
+    revenueService.netRevenue(tenantDb, { branchIds: [branchId], genderWhere }),
+    revenueService.netRevenue(tenantDb, { branchIds: [branchId], window: { [Op.gte]: monthStart }, genderWhere }),
+    Payment.count({ where: { branchId, ...genderWhere, status: PaymentStatus.STAFF_COLLECTED } }),
+    Payment.count({ where: { branchId, ...genderWhere, status: PaymentStatus.PENDING } }),
     AttendanceLog.count({
       where: {
         branchId,
+        ...genderWhere,
         attendanceType: 'CHECK_IN',
         checkInAt: { [Op.between]: [new Date(`${today}T00:00:00Z`), new Date(`${today}T23:59:59Z`)] },
       },
@@ -438,6 +452,7 @@ const branchReport = async (tenantDb, branchId) => {
     AttendanceLog.count({
       where: {
         branchId,
+        ...genderWhere,
         attendanceType: 'CHECK_IN',
         checkInAt: { [Op.gte]: monthStart },
       },
@@ -445,7 +460,7 @@ const branchReport = async (tenantDb, branchId) => {
     GymStaff.count({ where: { branchId, employmentStatus: 'ACTIVE' } }),
     MemberSubscription.findAll({
       attributes: ['membershipPlanId', [seq.fn('COUNT', seq.col('id')), 'count']],
-      where: { branchId, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
+      where: { branchId, ...genderWhere, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
       group: ['membershipPlanId'],
       raw: true,
     }),
@@ -457,6 +472,7 @@ const branchReport = async (tenantDb, branchId) => {
       ],
       where: {
         branchId,
+        ...genderWhere,
         status: { [Op.in]: revenueService.COLLECTED_REVENUE_STATUSES },
         paidAt: { [Op.gte]: monthStart },
       },
@@ -502,7 +518,7 @@ const branchReport = async (tenantDb, branchId) => {
     // NEW-252: a refund comes off the day it was recorded.
     revenueByDay: revenueService.subtractRefunds(
       revenueByDay,
-      await revenueService.refundRows(tenantDb, { branchIds: [branchId], window: { [Op.gte]: monthStart } }),
+      await revenueService.refundRows(tenantDb, { branchIds: [branchId], window: { [Op.gte]: monthStart }, genderWhere }),
       { keyField: 'day', sumField: 'totalRevenue', keyOf: revenueService.utcDay }
     ),
   };

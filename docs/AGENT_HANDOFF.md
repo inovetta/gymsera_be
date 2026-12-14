@@ -22,7 +22,7 @@ next agent won't know it.
 | Current prompt | **NEW-427 last routes:** attendance/check-ins, reports/exports, approvals, notifications, devices, member detail/history and route registry. Backend branch `fix/new-427-scope-last-routes` from merged `origin/main` `9221df5`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | NEW-427 last routes |
-| Step within issue | Test-first attendance matrix is pushed (`cdde67b`, `091a4e8`) to both aliases; CI is running. Shared authoritative selector and attendance guards are written but not committed. Local Node is v20.17.0; dependencies and Docker daemon are unavailable, so local DB suites cannot run. Continue with reports, approvals, notifications, devices, member detail/history, registry-driven classification, then run CI to completion before returning to NEW-424. |
+| Step within issue | Attendance tests/fix are pushed (`cdde67b`, `091a4e8`, `2da2a4e`) to both aliases. Report/exports failing-first tests (`58f1e98`) and fix are written; report fix is not yet committed. Local Node is v20.17.0; dependencies and Docker daemon are unavailable, so local DB suites cannot run. Continue with approvals, notifications, devices, member detail/history, registry-driven classification, then run CI to completion before returning to NEW-424. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -357,7 +357,7 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 
 **NEW-427 last routes (`fix/new-427-scope-last-routes`, from merged main `9221df5`):**
 - [ ] Attendance/check-in lists, history, reports and mutations use the authoritative member-gender scope; test-first commits `cdde67b`, `091a4e8` are pushed to both aliases; fix is in progress.
-- [ ] Reports and exports, approvals, notifications, device screens, member detail/history, and registry-driven route classification.
+- [ ] Reports/exports tests `58f1e98` and implementation are in progress; approvals, notifications, device screens, member detail/history, and registry-driven route classification remain.
 - [ ] All five CI jobs plus gitleaks complete successfully; then continue NEW-424.
 
 **ZKTeco Phase 5 (`feat/zkteco-phase5` in be and CMS; not pushed):**
