@@ -23,6 +23,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
   let staff;
   let maleStaff;
   let members;
+  let device;
   let organizationId;
 
   const cmsMembers = (token, query = '') => request(app)
@@ -41,6 +42,10 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
     organizationId = personas.owner.organizationId;
     const listing = await GymListing.findOne({ where: { organizationId } });
     branch = await h.tenant1.models.Branch.findOne({ where: { businessId: listing.id } });
+    ({ device } = await require('../../src/services/devices/device-registry.service').createDevice({
+      organizationId, tenantDb: h.tenant1, branchId: branch.id, businessId: listing.id,
+      name: 'NEW-427 scope test device', direction: 'in', createdBy: personas.owner.user.id,
+    }));
     const plan = await h.tenant1.models.MembershipPlan.create({
       id: uuid(), businessId: listing.id, branchId: branch.id, name: 'CMS Scope Plan',
       durationType: 'MONTHLY', durationValue: 1, price: 100, joiningFee: 0, securityFee: 0,
@@ -111,6 +116,20 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       }
       members[key] = { user, subscription, payment, invoice, attendance, gender, endDate };
     }
+    let devicePin = 740000;
+    for (const member of Object.values(members)) {
+      const now = new Date();
+      await h.tenant1.sequelize.query(
+        `INSERT INTO device_member_sync (device_id, member_id, pin, desired, state, attempts, created_at, updated_at)
+         VALUES (?, ?, ?, 1, 'in_sync', 0, ?, ?)`,
+        { replacements: [device.id, member.user.id, devicePin++, now, now] },
+      );
+      await h.tenant1.sequelize.query(
+        `INSERT INTO device_access_events (device_id, branch_id, device_record_index, device_time, utc_time, pin, member_id, event_code, result, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'granted', ?)`,
+        { replacements: [device.id, branch.id, devicePin, now, now, String(devicePin), member.user.id, now] },
+      );
+    }
 
     staff = await teamMember({
       tenantDb: h.tenant1,
@@ -119,7 +138,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       roleKey: 'DESK',
       scopeType: 'BRANCH',
       branchIds: [branch.id],
-      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'payments.record', 'payments.verify', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'ledger.close', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view', 'approvals.view', 'approvals.decide'],
+      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'payments.record', 'payments.verify', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'ledger.close', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view', 'approvals.view', 'approvals.decide', 'devices.view'],
     });
     await teamService.setGenderScope({
       tenantDb: h.tenant1,
@@ -127,7 +146,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       userId: personas.owner.user.id,
       grants: accessService.ownerGrants(),
     }, staff.assignment.id, branch.id, 'FEMALE_ONLY');
-    maleStaff = await teamMember({ tenantDb: h.tenant1, organizationId, email: `male-scope-${uuid()}@gymseratest.com`, roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [branch.id], allow: ['payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view', 'approvals.view', 'approvals.decide'] });
+    maleStaff = await teamMember({ tenantDb: h.tenant1, organizationId, email: `male-scope-${uuid()}@gymseratest.com`, roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [branch.id], allow: ['payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view', 'approvals.view', 'approvals.decide', 'devices.view'] });
     await teamService.setGenderScope({ tenantDb: h.tenant1, organizationId, userId: personas.owner.user.id, grants: accessService.ownerGrants() }, maleStaff.assignment.id, branch.id, 'MALE_ONLY');
     app = await startTestServer();
   });
@@ -289,6 +308,23 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
       expect(decision.status).toBe(404);
       expect((await row.reload()).status).toBe(before.status);
+    }
+  });
+
+  test('device member tabs and access feeds exclude out-of-scope members in SQL results and counts', async () => {
+    for (const [actor, hidden] of [[staff, [members.amir, members['im-amirhaider']] ], [maleStaff, [members['amir-haidertest']]]]) {
+      const membersResponse = await request(app).get(`/api/v1/host/devices/${device.id}/members?limit=100`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(membersResponse.status).toBe(200);
+      const rows = membersResponse.body.data.members;
+      const hiddenIds = hidden.map((member) => member.user.id);
+      expect(rows.filter((row) => hiddenIds.includes(row.memberId)).map((row) => row.memberId)).toEqual([]);
+      expect(membersResponse.body.data.counts.inSync).toBe(rows.filter((row) => row.state === 'in_sync').length);
+
+      const events = await request(app).get(`/api/v1/host/devices/${device.id}/access-events?limit=100`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(events.status).toBe(200);
+      expect(events.body.data.events.filter((event) => hiddenIds.includes(event.memberId)).map((event) => event.memberId)).toEqual([]);
     }
   });
 
