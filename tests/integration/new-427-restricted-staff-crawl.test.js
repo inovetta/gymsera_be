@@ -20,6 +20,7 @@ const routeDefinitions = {
   'host.members.summary': (b) => ({ method: 'get', path: `/host/branches/${b.id}/members/summary` }),
   'host.members.gender.update': (b, m) => ({ method: 'patch', path: `/host/branches/${b.id}/members/${m.out.id}/gender`, body: { gymGender: m.out.gender } }),
   'users.member.detail': (b, m) => ({ method: 'get', path: `/users/${m.out.id}`, detail: true }),
+  'users.member.contact': (_b, m) => ({ method: 'post', path: `/users/${m.out.id}/contact`, body: { email: `crawl-claim-${m.out.id}@gymseratest.com`, delivery: 'PRINTED' }, detail: true }),
   'users.member.history': (b, m) => ({ method: 'get', path: `/users/${m.out.id}/account-statement`, detail: true }),
   'users.member.statement': (b, m) => ({ method: 'get', path: `/users/${m.out.id}/account-statement/export`, detail: true }),
   'attendance.member.history': (b, m) => ({ method: 'get', path: `/attendance/customer/${m.out.id}`, detail: true }),
@@ -253,6 +254,9 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         const response = await call(actor.token, routeDefinitions[key](branch, { out }));
         if (response.status !== 404) throw new Error(`${staffName} ${key} leaked or was not scoped: ${response.status}`);
       }
+      const contactClaim = await call(actor.token, routeDefinitions['users.member.contact'](branch, { out }));
+      expect({ status: contactClaim.status, code: contactClaim.body?.error?.code || contactClaim.body?.code })
+        .toEqual({ status: 404, code: 'not_found' });
     }
   });
 });
