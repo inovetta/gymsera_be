@@ -121,7 +121,8 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       const now = new Date();
       await h.tenant1.sequelize.query(
         `INSERT INTO device_member_sync (device_id, member_id, pin, desired, state, attempts, created_at, updated_at)
-         VALUES (?, ?, ?, 1, 'in_sync', 0, ?, ?)`,
+         VALUES (?, ?, ?, 1, 'in_sync', 0, ?, ?)
+         ON DUPLICATE KEY UPDATE pin = VALUES(pin), desired = 1, state = 'in_sync', attempts = 0, updated_at = VALUES(updated_at)`,
         { replacements: [device.id, member.user.id, devicePin++, now, now] },
       );
       await h.tenant1.sequelize.query(
