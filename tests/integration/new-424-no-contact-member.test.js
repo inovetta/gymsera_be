@@ -6,18 +6,23 @@ const authService = require('../../src/services/auth.service');
 const { User } = require('../../src/models/platform');
 const { RefreshToken, Notification, MemberContactClaim } = require('../../src/models/platform');
 const { v4: uuidv4 } = require('uuid');
+const request = require('supertest');
 const contactless = require('../../src/services/contactless-member.service');
 const notifications = require('../../src/services/notifications.service');
 const emailService = require('../../src/services/email.service');
 const dataExportService = require('../../src/services/data-export.service');
 const commands = require('../../src/services/commands');
 const accessService = require('../../src/services/access.service');
+const { teamMember } = require('../harness/two-branch-team');
+const teamService = require('../../src/services/team.service');
+const { startTestServer, stopTestServer } = require('../harness/test-server');
 
 describe('NEW-424 no-contact member integration', () => {
   let h;
   let personas;
   let branch;
   let plan;
+  let app;
 
   beforeAll(async () => {
     h = await setupTestDatabases();
@@ -28,9 +33,13 @@ describe('NEW-424 no-contact member integration', () => {
       name: 'No Contact Plan', durationType: 'MONTHLY', durationValue: 1,
       price: 100, joiningFee: 0, securityFee: 0, status: 'ACTIVE', isPublic: true,
     });
+    app = await startTestServer();
   });
 
-  afterAll(async () => teardownTestDatabases());
+  afterAll(async () => {
+    await stopTestServer();
+    await teardownTestDatabases();
+  });
 
   test('enrollment with neither contact creates an explicit disabled account and redacted response data', async () => {
     const result = await gymService.enrollMember(
@@ -123,6 +132,45 @@ describe('NEW-424 no-contact member integration', () => {
     await expect(gymService.searchMember(user.email)).resolves.toMatchObject({ user: null });
     const exported = await dataExportService.buildUserDataExport(user.id);
     expect(JSON.stringify(exported)).not.toContain(user.email);
+  });
+
+  test('restricted staff cannot find or issue a claim for an out-of-scope contactless member', async () => {
+    const staff = await teamMember({
+      tenantDb: h.tenant1,
+      organizationId: personas.owner.organizationId,
+      email: `scope-contactless-${uuid()}@new424.test`,
+      roleKey: 'MANAGER',
+      scopeType: 'BRANCH',
+      branchIds: [branch.id],
+      allow: ['members.view', 'members.pii.view'],
+    });
+    await teamService.setGenderScope({
+      tenantDb: h.tenant1,
+      organizationId: personas.owner.organizationId,
+      userId: personas.owner.user.id,
+      grants: accessService.ownerGrants(),
+    }, staff.assignment.id, branch.id, 'FEMALE_ONLY');
+
+    const member = await userService.createMember({ fullName: `Out Of Scope ${uuid()}`, noContact: true }, h.tenant1);
+    await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
+      startDate: '2026-12-01', endDate: '2027-01-01', status: 'ACTIVE',
+      activatedAt: new Date(), sourceChannel: 'WALK_IN', newMemberRequest: false, gymGender: 'MALE',
+    });
+
+    const headers = {
+      Authorization: `Bearer ${staff.token}`,
+      'X-Organization-Id': personas.owner.organizationId,
+    };
+    const search = await request(app).get(`/api/v1/users?q=${encodeURIComponent(member.fullName)}`).set(headers);
+    expect(search.status).toBe(200);
+    expect(search.body.data.users.map((row) => row.id)).not.toContain(member.id);
+    expect(JSON.stringify(search.body)).not.toContain(member.fullName);
+
+    const issue = await request(app).post(`/api/v1/users/${member.id}/contact`)
+      .set(headers).send({ email: `claim-${uuid()}@new424.test`, delivery: 'PRINTED' });
+    expect({ status: issue.status, code: issue.body.code }).toEqual({ status: 404, code: 'not_found' });
+    expect(await MemberContactClaim.count({ where: { memberUserId: member.id } })).toBe(0);
   });
 
   test('duplicate warning is advisory within the same branch', async () => {

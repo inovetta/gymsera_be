@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { PLATFORM_MIGRATIONS, PLATFORM_TARGET_VERSION } = require('../../src/database/platform-migrations');
+const { TARGET_SCHEMA_VERSION } = require('../../src/database/tenant-migration-runner');
 
 const read = (file) => fs.readFileSync(path.join(__dirname, '../../src', file), 'utf8');
 
@@ -12,6 +13,12 @@ describe('NEW-424 no-contact member contract', () => {
     expect(read('models/platform/User.model.js')).toMatch(/allowNull:\s*false/);
     expect(read('models/platform/User.model.js')).toMatch(/contactless/);
     expect(read('models/platform/User.model.js')).toMatch(/loginDisabled/);
+  });
+
+  test('keeps contactless account flags on platform schema and tenant target at NEW-427 v37', () => {
+    expect(PLATFORM_TARGET_VERSION).toBe(39);
+    expect(TARGET_SCHEMA_VERSION).toBe(37);
+    expect(PLATFORM_MIGRATIONS.map((item) => item.version)).toContain(39);
   });
 
   test('allows explicit noContact creation while retaining phone-only support', () => {
