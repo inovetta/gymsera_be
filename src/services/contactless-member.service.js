@@ -14,17 +14,17 @@ const newCode = () => String(crypto.randomInt(100000, 1000000));
 const internal = (user) => Boolean(user?.contactless || user?.loginDisabled);
 
 const MEMBER_ID_COLUMNS = Object.freeze([
-  ['member_device_identity', 'member_id'],
-  ['member_biometrics', 'member_id'],
-  ['member_biometric_photos', 'member_id'],
-  ['member_biometric_consents', 'member_id'],
-  ['device_member_sync', 'member_id'],
-  ['device_access_events', 'member_id'],
-  ['device_commands', 'member_id'],
-  ['device_push_requests', 'member_id'],
-  ['device_capture_photos', 'member_id'],
-  ['device_import_users', 'member_id'],
-  ['device_unlinked_users', 'linked_member_id'],
+  Object.freeze(['member_device_identity', 'member_id']),
+  Object.freeze(['member_biometrics', 'member_id']),
+  Object.freeze(['member_biometric_photos', 'member_id']),
+  Object.freeze(['member_biometric_consents', 'member_id']),
+  Object.freeze(['device_member_sync', 'member_id']),
+  Object.freeze(['device_access_events', 'member_id']),
+  Object.freeze(['device_commands', 'member_id']),
+  Object.freeze(['device_push_requests', 'member_id']),
+  Object.freeze(['device_capture_photos', 'member_id']),
+  Object.freeze(['device_import_users', 'member_id']),
+  Object.freeze(['device_unlinked_users', 'linked_member_id']),
 ]);
 const MEMBER_USER_MODELS = Object.freeze([
   'MemberProfile', 'MemberSubscription', 'AttendanceLog', 'Payment', 'Invoice', 'RefundRequest',

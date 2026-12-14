@@ -5058,6 +5058,15 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression tests:** `tests/integration/new-424-no-contact-member.test.js`, `tests/integration/new-427-restricted-staff-crawl.test.js`, and `tests/regression/new-424-member-route-registry.test.js` (test-first commit `df9e201`).
 - **Result:** Node syntax checks and `git diff --check` pass. Database tests and CI are pending; no staging or production access.
 
+### NEW-424 CI #665 compatibility and SQL review (IN PROGRESS)
+
+- **Issue:** CI shard 1 rejected the exact `/organizations/me/members` key list after the intentional `memberCode` addition; shard 2 rejected a raw SQL identifier interpolation in contactless record transfer.
+- **Root cause:** `tests/regression/new-244-member-plan-status.test.js` did not include the additive `memberCode` response field. `src/services/contactless-member.service.js` selected SQL identifiers from a fixed constant list, but nested identifier pairs were not individually immutable and the SEC-16 source guard had no review entry.
+- **Pattern reused:** Existing exact response-shape regression assertions and SEC-16's narrow per-file `REVIEWED_INTERPOLATION` allowlist.
+- **Fix:** Updated the expected response keys, froze each table/column pair in `MEMBER_ID_COLUMNS`, documented the source of identifiers in one targeted SEC-16 review entry, and searched changed service/route diffs for added template interpolations.
+- **Regression tests:** `tests/regression/new-244-member-plan-status.test.js` (14/14); `tests/regression/sec-16-sql-guard.test.js` (19/19); member/SQL regression selection (195 suites, 2247 tests); NEW-424 and NEW-427 route/scope tests (all targeted suites pass).
+- **Result:** Local tests and `npm run lint:src` pass. CI for the resulting commit is pending; no staging or production access.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
