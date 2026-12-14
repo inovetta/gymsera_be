@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-08 (NEW-426) |
-| Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-426:** gym-managed member gender. Backend branch `feat/new-426-member-gender` from `d30eec7`. |
-| Prompt status | `DONE` |
-| Issue in progress | None |
-| Step within issue | NEW-426 and its first-approval correction are implemented and pushed. Final feature tip is `d7b5a55`; migration 036 was dry-run/applied/re-run idempotently on an isolated MySQL container. Focused NEW-426 tests pass and source lint has 0 errors (224 pre-existing warnings). CI has no workflow run for this branch yet. Legacy DB-backed approval tests were not runnable here because the checkout's harness resolved an unavailable `gymsera` credential; no harness or production database was changed. Next: owner opens/reviews the feature PR and waits for CI. |
+| Last updated | 2026-12-14 (NEW-427 last routes) |
+| Updated by | Codex (GPT-6) |
+| Current prompt | **NEW-427 last routes:** attendance/check-ins, reports/exports, approvals, notifications, devices, member detail/history and route registry. Backend branch `fix/new-427-scope-last-routes` from merged `origin/main` `9221df5`. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-427 last routes |
+| Step within issue | Test-first attendance matrix is pushed (`cdde67b`, `091a4e8`) to both aliases; CI is running. Shared authoritative selector and attendance guards are written but not committed. Local Node is v20.17.0; dependencies and Docker daemon are unavailable, so local DB suites cannot run. Continue with reports, approvals, notifications, devices, member detail/history, registry-driven classification, then run CI to completion before returning to NEW-424. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -355,6 +355,11 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 
 ## 2. Done in the current prompt (checklist)
 
+**NEW-427 last routes (`fix/new-427-scope-last-routes`, from merged main `9221df5`):**
+- [ ] Attendance/check-in lists, history, reports and mutations use the authoritative member-gender scope; test-first commits `cdde67b`, `091a4e8` are pushed to both aliases; fix is in progress.
+- [ ] Reports and exports, approvals, notifications, device screens, member detail/history, and registry-driven route classification.
+- [ ] All five CI jobs plus gitleaks complete successfully; then continue NEW-424.
+
 **ZKTeco Phase 5 (`feat/zkteco-phase5` in be and CMS; not pushed):**
 - [x] Sanitized fixture from the capture's structure; pure tests red first (19 / 22)
 - [x] Migrations p030 / 026 with dry run, re-run, rollback test
@@ -607,6 +612,12 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 - [x] Backend 3× 77/77 suites 516/516; CMS 3× vitest 8/8, Playwright 1/1
 
 ## 3. Notes for the next agent
+
+### NEW-427 last routes — active continuation (2026-12-14)
+
+Work only in `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_scope_last_routes`; the original backend checkout has owner `.vscode/` changes and must remain untouched. Main at branch creation was merge `9221df5` (PR #272). Node v20.17.0 is available through `source ~/.nvm/nvm.sh && nvm use 20.17.0`; `node_modules` is absent and Docker is unavailable. Disk had 1.9 GB free at start, so do not install dependencies or pull images locally. CI is the runtime proof. The first failing-first tests seed members whose gender changed after creation and older NULL-gender subscriptions; run each later route as FEMALE_ONLY and MALE_ONLY.
+
+Current pushed test commits: `cdde67b` (attendance list/today/range/report, hidden history and manual check-in) and `091a4e8` (out-of-scope check-out must 404 without mutation). Both aliases exist. Current uncommitted implementation changes the shared selector/assertion and attendance routes; run `node --check` and `git diff --check` before committing. Do not begin NEW-424 until this branch's CI is green.
 
 ### M1 triage of the 57 failures (2026-11-25, before fixes)
 
@@ -1118,3 +1129,4 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 | 211 | 2026-12-08 | Codex (GPT-5) | NEW-425 action-parity failure triage and role slices | CI 48062053787's 43 failures were stale expectations: STAFF_COLLECTED action reason and existing-payment preview total. New role slices are real HTTP fixtures; `f04c448` fixes the discovered collected-state/permission ordering bug. Mandatory parity + HTTP suites 345/345 per slice; feature tip `3ae8bd6`; baseline branch `feature/new-425-baseline` at `14b973a`; CI pending. | role slices and baseline pushed; next poll CI and record final statuses | no |
 | 212 | 2026-12-08 | Codex (Codex API + GPT-5) | NEW-426 gym-managed member gender | Isolated backend branch from `d30eec7`; added tenant migration 036, nullable `gymGender`, RBAC defaults, approval/manual/direct/list/detail/summary/edit paths, audit, contract, permissions doc, change log and runbook; focused regression assertions added. | implementation in progress; runtime/CI verification pending | no |
 | 213 | 2026-12-08 | Codex (Codex API + GPT-5) | NEW-426 first-approval correction | Added `gymGender` to payment action (`collect`, `recordCollection`, `collectAndVerify`, first-approval `verify`), staff activation, and approval; added manage gating, pre-write invalid/missing-target validation, later-action explicit update behavior, docs and route-contract tests. Commit `d7b5a55` pushed to `feat/new-426-member-gender`. | task complete; focused tests/lint passed; CI not started for branch | no |
+| 214 | 2026-12-14 | Codex (Codex API + GPT-6) | NEW-427 last routes | Branched from merged main `9221df5` in an isolated backend worktree. Wrote and pushed attendance scope regression tests (`cdde67b`, `091a4e8`) to both aliases. CI pending; shared selector/attendance implementation is uncommitted. | in progress; continue route families and registry, then await CI | no |

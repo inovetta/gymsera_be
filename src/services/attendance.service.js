@@ -82,7 +82,7 @@ const subscriptionCoversBranch = async (models, subscription, branch) => {
 };
 
 // ── POST /attendance/qr-scan ──────────────────────────────────────────────────
-const qrScan = async (tenantDb, { qrCode, branchId, deviceId }) => {
+const qrScan = async (tenantDb, { qrCode, branchId, deviceId }, { assertMemberScope = null } = {}) => {
   const { MemberSubscription, AttendanceLog, Branch, MembershipPlan } = tenantDb.models;
 
   const branch = await Branch.findOne({ where: { id: branchId, status: 'ACTIVE' } });
@@ -144,6 +144,8 @@ const qrScan = async (tenantDb, { qrCode, branchId, deviceId }) => {
       throw createError('Invalid QR code. No active subscription found for this code.', 404);
     }
   }
+
+  if (assertMemberScope) await assertMemberScope(subscription.userId, branchId);
 
   const { User } = require('../models/platform');
   const user = await User.findByPk(subscription.userId, {
@@ -245,9 +247,10 @@ const applyBranchScope = (where, branchId, branchIds) => {
 };
 
 // ── GET /attendance ────────────────────────────────────────────────────────────
-const list = async (tenantDb, { branchId, branchIds, date, userId, page, limit, offset, piiBranchIds }) => {
+const list = async (tenantDb, { branchId, branchIds, date, userId, page, limit, offset, piiBranchIds, genderWhere = {} }) => {
   const { AttendanceLog } = tenantDb.models;
   const where = {};
+  Object.assign(where, genderWhere);
 
   if (branchId) where.branchId = branchId;
   else if (Array.isArray(branchIds)) where.branchId = { [Op.in]: branchIds };
@@ -372,7 +375,7 @@ const deviceScan = async (tenantDb, { deviceId, userId, branchId, eventTime, dir
 };
 
 // ── GET /attendance/today ─────────────────────────────────────────────────────
-const today = async (tenantDb, { branchId, branchIds, page, limit, offset, piiBranchIds }) => {
+const today = async (tenantDb, { branchId, branchIds, page, limit, offset, piiBranchIds, genderWhere = {} }) => {
   const { AttendanceLog } = tenantDb.models;
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -383,6 +386,7 @@ const today = async (tenantDb, { branchId, branchIds, page, limit, offset, piiBr
     },
   };
   applyBranchScope(where, branchId, branchIds);
+  Object.assign(where, genderWhere);
 
   const { count, rows } = await AttendanceLog.findAndCountAll({
     where,
@@ -395,7 +399,7 @@ const today = async (tenantDb, { branchId, branchIds, page, limit, offset, piiBr
 };
 
 // ── GET /attendance/range ─────────────────────────────────────────────────────
-const range = async (tenantDb, { from, to, branchId, branchIds, userId, page, limit, offset, piiBranchIds }) => {
+const range = async (tenantDb, { from, to, branchId, branchIds, userId, page, limit, offset, piiBranchIds, genderWhere = {} }) => {
   const { AttendanceLog } = tenantDb.models;
 
   if (!from || !to) throw createError('from and to query params are required', 400);
@@ -407,6 +411,7 @@ const range = async (tenantDb, { from, to, branchId, branchIds, userId, page, li
     },
   };
   applyBranchScope(where, branchId, branchIds);
+  Object.assign(where, genderWhere);
   if (userId)   where.userId   = userId;
 
   const { count, rows } = await AttendanceLog.findAndCountAll({
@@ -419,11 +424,12 @@ const range = async (tenantDb, { from, to, branchId, branchIds, userId, page, li
   return { logs: await _withDetails(tenantDb, rows, piiBranchIds), pagination: buildPagination(count, page, limit) };
 };
 
-const memberHistory = async (tenantDb, userId, { branchId, branchIds, page, limit, offset, piiBranchIds }) => {
+const memberHistory = async (tenantDb, userId, { branchId, branchIds, page, limit, offset, piiBranchIds, genderWhere = {} }) => {
   const { AttendanceLog } = tenantDb.models;
 
   const where = { userId };
   applyBranchScope(where, branchId, branchIds);
+  Object.assign(where, genderWhere);
 
   const { count, rows } = await AttendanceLog.findAndCountAll({
     where,
@@ -440,7 +446,7 @@ const memberHistory = async (tenantDb, userId, { branchId, branchIds, page, limi
  * Aggregate attendance report grouped by period.
  * period: 'daily' | 'weekly' | 'monthly' | 'yearly'
  */
-const aggregateReport = async (tenantDb, period, { branchId, branchIds, year, month }) => {
+const aggregateReport = async (tenantDb, period, { branchId, branchIds, year, month, genderWhere = {} }) => {
   const { AttendanceLog, sequelize } = tenantDb;
   const seq = tenantDb.sequelize;
   const models = tenantDb.models;
@@ -480,6 +486,7 @@ const aggregateReport = async (tenantDb, period, { branchId, branchIds, year, mo
 
   const where = { checkInAt: { [Op.between]: [fromDate, toDate] } };
   applyBranchScope(where, branchId, branchIds);
+  Object.assign(where, genderWhere);
 
   const rows = await models.AttendanceLog.findAll({
     attributes: [
