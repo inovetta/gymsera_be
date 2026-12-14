@@ -103,18 +103,27 @@ const search = async (req, res, next) => {
         branchScopes.push({ branchId: branch.id, genderScope: grants.genderScope });
       }
       const genderScopes = Object.fromEntries(branchScopes.map((entry) => [entry.branchId, entry.genderScope]));
-      const current = branchScopes.length
+      const authoritative = branchScopes.length
         ? await genderScope.findAuthoritativeSubscriptions(req.tenantDb, {
-          where: { branchId: branchScopes.map((entry) => entry.branchId) }, genderScopes,
+          where: { branchId: branchScopes.map((entry) => entry.branchId) }, genderScope: 'BOTH',
         })
         : [];
-      const visibleIds = new Set(current.map((row) => row.userId));
+      // Select activated membership first, then apply the caller's branch scope.
+      // A renewal request can also have newMemberRequest=true and gymGender=NULL;
+      // it must not re-add an existing member whose authoritative gender is hidden.
+      const visibleIds = new Set(authoritative
+        .filter((row) => genderScope.allows(genderScopes[row.branchId], row.gymGender))
+        .map((row) => row.userId));
+      const activatedMemberBranches = new Set(authoritative.map((row) => `${row.branchId}:${row.userId}`));
       if (MemberSubscription && branchScopes.length) {
         const requests = await MemberSubscription.findAll({
           where: { branchId: branchScopes.map((entry) => entry.branchId), newMemberRequest: true },
           attributes: ['userId', 'branchId', 'gymGender'], raw: true,
         });
         for (const row of requests) {
+          // Pending renewal rows belong to an already activated member. Their
+          // request gender is not authoritative; the activated row above is.
+          if (activatedMemberBranches.has(`${row.branchId}:${row.userId}`)) continue;
           const scope = genderScopes[row.branchId];
           if (genderScope.allows(scope, row.gymGender)) visibleIds.add(row.userId);
         }
