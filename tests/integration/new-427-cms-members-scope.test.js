@@ -85,6 +85,14 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         invoiceNo: `INV-S-${key}-${uuid().slice(0, 8)}`, invoiceType: 'MEMBERSHIP', subtotal: 100, totalAmount: 100,
         status: 'PAID', paidAt: new Date(),
       });
+      const attendance = await h.tenant1.models.AttendanceLog.create({
+        branchId: branch.id,
+        userId: user.id,
+        memberSubscriptionId: subscription.id,
+        attendanceType: 'CHECK_IN',
+        checkInAt: new Date(),
+        entryMethod: 'MANUAL',
+      });
       if (gender === 'MALE') {
         const yesterday = addDays(today, -1);
         await h.tenant1.models.Payment.create({ userId: user.id, branchId: branch.id, referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP', amount: 77, currency: 'PKR', method: 'CASH', status: 'COMPLETED', businessDate: yesterday, collectedAt: new Date(), paidAt: new Date() });
@@ -100,7 +108,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         await h.tenant1.models.Payment.create({ userId: user.id, branchId: branch.id, referenceEntityId: subscription.id, paymentFor: 'MEMBERSHIP', amount: 50, currency: 'PKR', method: 'CASH', status: 'COMPLETED', businessDate: yesterday, collectedAt: new Date(), paidAt: new Date() });
         await h.tenant1.models.LedgerDay.findOrCreate({ where: { branchId: branch.id, businessDate: yesterday }, defaults: { status: 'OPEN' } });
       }
-      members[key] = { user, subscription, payment, invoice, gender, endDate };
+      members[key] = { user, subscription, payment, invoice, attendance, gender, endDate };
     }
 
     staff = await teamMember({
@@ -110,7 +118,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       roleKey: 'DESK',
       scopeType: 'BRANCH',
       branchIds: [branch.id],
-      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'payments.record', 'payments.verify', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'ledger.close'],
+      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'payments.record', 'payments.verify', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'ledger.close', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view'],
     });
     await teamService.setGenderScope({
       tenantDb: h.tenant1,
@@ -118,7 +126,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       userId: personas.owner.user.id,
       grants: accessService.ownerGrants(),
     }, staff.assignment.id, branch.id, 'FEMALE_ONLY');
-    maleStaff = await teamMember({ tenantDb: h.tenant1, organizationId, email: `male-scope-${uuid()}@gymseratest.com`, roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [branch.id], allow: ['payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view'] });
+    maleStaff = await teamMember({ tenantDb: h.tenant1, organizationId, email: `male-scope-${uuid()}@gymseratest.com`, roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [branch.id], allow: ['payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view'] });
     await teamService.setGenderScope({ tenantDb: h.tenant1, organizationId, userId: personas.owner.user.id, grants: accessService.ownerGrants() }, maleStaff.assignment.id, branch.id, 'MALE_ONLY');
     app = await startTestServer();
   });
@@ -199,6 +207,42 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
         const leakedIds = rows.map((row) => row.userId).filter((id) => id === members.amir.user.id || id === members['im-amirhaider'].user.id);
         expect({ view, status, leaked: rows.filter((row) => leakedIds.includes(row.userId)).map((row) => `${row.userId}:${row.gymGender}`) }).toEqual({ view, status, leaked: [] });
         expect(response.body.pagination.total).toBe(rows.length);
+      }
+    }
+  });
+
+  test('attendance lists, aggregates, history and manual check-in enforce current member gender scope', async () => {
+    const today = computeBusinessDate(new Date(), branch.timezone);
+    for (const [actor, scope] of [[staff, 'FEMALE_ONLY'], [maleStaff, 'MALE_ONLY']]) {
+      const visible = Object.values(members).filter((member) => member.gender === (scope === 'FEMALE_ONLY' ? 'FEMALE' : 'MALE'));
+      const hidden = Object.values(members).filter((member) => !visible.includes(member));
+      const views = [
+        ['list', `/api/v1/attendance?branchId=${branch.id}&limit=100`],
+        ['today', `/api/v1/attendance/today?branchId=${branch.id}&limit=100`],
+        ['range', `/api/v1/attendance/range?branchId=${branch.id}&from=${today}&to=${today}&limit=100`],
+      ];
+      for (const [view, path] of views) {
+        const response = await request(app).get(path).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(response.status).toBe(200);
+        const rows = response.body.data.logs;
+        expect({ view, scope, leaked: rows.filter((row) => hidden.some((member) => member.user.id === row.userId)).map((row) => row.userId) }).toEqual({ view, scope, leaked: [] });
+        expect(response.body.pagination.total).toBe(rows.length);
+        for (const member of visible) expect(rows.some((row) => row.userId === member.user.id)).toBe(true);
+      }
+      const report = await request(app).get(`/api/v1/attendance/report?period=monthly&branchId=${branch.id}&year=${today.slice(0, 4)}&month=${Number(today.slice(5, 7))}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(report.status).toBe(200);
+      expect(report.body.data.rows.reduce((sum, row) => sum + Number(row.checkIns), 0)).toBe(visible.length);
+      for (const member of hidden) {
+        const history = await request(app).get(`/api/v1/attendance/customer/${member.user.id}?branchId=${branch.id}`)
+          .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(history.status).toBe(404);
+        const before = await h.tenant1.models.AttendanceLog.count({ where: { userId: member.user.id, entryMethod: 'MANUAL' } });
+        const checkin = await request(app).post('/api/v1/attendance/manual').send({
+          userId: member.user.id, branchId: branch.id, subscriptionId: member.subscription.id,
+        }).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect(checkin.status).toBe(404);
+        expect(await h.tenant1.models.AttendanceLog.count({ where: { userId: member.user.id, entryMethod: 'MANUAL' } })).toBe(before);
       }
     }
   });
