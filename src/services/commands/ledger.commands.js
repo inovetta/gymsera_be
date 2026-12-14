@@ -40,6 +40,14 @@ register({
     // close, the state just needs re-confirming, not assumed from request time.
     const day = await resolveLedgerDay(ctx, payload);
     assertAtBranch(ctx.branchId, day.branchId, 'That ledger day');
+    const access = require('../access.service');
+    const grants = ctx.grants || await access.resolve(ctx.tenantDb, ctx.organizationId || ctx.tenantDb.organizationId, ctx.userId, day.branchId);
+    if (grants.genderScope && grants.genderScope !== 'BOTH') {
+      const { Payment } = ctx.tenantDb.models;
+      const payments = await Payment.findAll({ where: { branchId: day.branchId, businessDate: day.businessDate }, attributes: ['userId'], raw: true });
+      const visible = await require('../member-gender-scope.service').visibleMemberIdsForBranch(ctx.tenantDb, day.branchId, grants.genderScope);
+      if (payments.some((payment) => !visible.has(payment.userId))) throw createError('Ledger day includes collections outside your member gender scope', 404, 'ledger_scope_mixed_day');
+    }
     if (day.status === 'CLOSED') {
       throw createError('This day is already closed', 409);
     }

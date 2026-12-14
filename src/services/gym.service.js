@@ -1733,7 +1733,7 @@ const removeBranchImage = async (tenantDb, branchId, imageUrl) => {
 // with the plan status the app shows (`membershipStatus`, utils/membership-status.utils.js).
 // `status` stays the platform account status; `?status=` filters on it, `?membershipStatus=` on
 // the plan status.
-const listMembers = async (tenantDb, organizationId, { q, status, membershipStatus, gymGender, branchId, branchIds, genderBranchIds, genderManageBranchIds, page, limit, offset }) => {
+const listMembers = async (tenantDb, organizationId, { q, status, membershipStatus, gymGender, branchId, branchIds, genderBranchIds, genderManageBranchIds, genderScope = 'BOTH', genderScopes = null, page, limit, offset }) => {
   const { MemberSubscription, Branch, MembershipPlan } = tenantDb.models;
   const { MembershipDisplayStatus, membershipDisplayStatus, isBetterMembership } = require('../utils/membership-status.utils');
   const { computeBusinessDate } = require('./ledger.service');
@@ -1756,7 +1756,6 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
   const { activatedWhere } = require('./membership-eligibility.service');
   const subWhere = activatedWhere();
   const normalizedGender = normalizeGymGender(gymGender);
-  if (normalizedGender !== undefined) subWhere.gymGender = normalizedGender;
   if (branchId) {
     if (!activeBranchIds.includes(branchId)) {
       return { members: [], pagination: buildPagination(0, page, limit) };
@@ -1774,11 +1773,13 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
 
   const subscriptions = await MemberSubscription.findAll({
     where: subWhere,
-    attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'gymGender'],
+    attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'gymGender', 'updatedAt'],
+    order: [['endDate', 'DESC'], ['activatedAt', 'DESC'], ['updatedAt', 'DESC']],
     raw: true,
   });
-
-  // One subscription speaks for each member: the best current one at a permitted branch.
+  // One subscription speaks for each member: select the best current row before
+  // applying gender scope. Filtering rows first lets an old NULL-gender row
+  // resurrect a member whose current subscription is out of scope.
   const branchById = new Map(activeBranches.map((b) => [b.id, b]));
   const todayByBranch = new Map();
   const todayAt = (id) => {
@@ -1792,9 +1793,19 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     if (!current || isBetterMembership(candidate, current)) shown.set(s.userId, candidate);
   }
 
-  const userIds = [...shown.values()]
-    .filter((s) => !wantedPlanStatus || s.displayStatus === wantedPlanStatus)
-    .map((s) => s.userId);
+  const scope = require('./member-gender-scope.service');
+  const visibleSubscriptions = scope.selectAuthoritativeSubscriptions([...shown.values()], { genderScope, genderScopes });
+  shown.clear();
+  for (const subscription of visibleSubscriptions) shown.set(subscription.userId, subscription);
+
+  // Filters apply to the authoritative subscription only. Applying them in SQL
+  // first can select a historical NULL-gender/expired row and resurrect a member.
+  for (const [userId, subscription] of shown) {
+    if (normalizedGender !== undefined && normalizeGymGender(subscription.gymGender) !== normalizedGender) shown.delete(userId);
+    else if (membershipStatus && subscription.displayStatus !== wantedPlanStatus) shown.delete(userId);
+  }
+
+  const userIds = [...shown.values()].map((s) => s.userId);
 
   if (userIds.length === 0) {
     return { members: [], pagination: buildPagination(0, page, limit) };
@@ -2242,16 +2253,22 @@ const updateMemberGymGender = async (tenantDb, memberUserId, branchId, gymGender
   return subscription;
 };
 
-const memberGenderSummary = async (tenantDb, { branchId, branchIds } = {}) => {
+const memberGenderSummary = async (tenantDb, { branchId, branchIds, genderScope = 'BOTH', genderScopes = null } = {}) => {
   const { MemberSubscription } = tenantDb.models;
   const where = activatedWhere({ branchId, branchIds });
-  const rows = await MemberSubscription.findAll({ where, attributes: ['userId', 'gymGender', 'updatedAt'], order: [['updatedAt', 'DESC']], raw: true });
+  const scope = require('./member-gender-scope.service');
+  const rows = await scope.findAuthoritativeSubscriptions(tenantDb, {
+    where,
+    attributes: ['userId', 'branchId', 'gymGender', 'endDate', 'activatedAt', 'updatedAt'],
+    genderScope,
+    genderScopes,
+  });
   const latest = new Map();
-  for (const row of rows) if (!latest.has(row.userId)) latest.set(row.userId, row.gymGender || null);
+  for (const row of rows) latest.set(row.userId, row);
   const byGender = { male: 0, female: 0, notSet: 0, total: latest.size };
-  for (const value of latest.values()) {
-    if (value === 'MALE') byGender.male++;
-    else if (value === 'FEMALE') byGender.female++;
+  for (const row of latest.values()) {
+    if (row.gymGender === 'MALE') byGender.male++;
+    else if (row.gymGender === 'FEMALE') byGender.female++;
     else byGender.notSet++;
   }
   return byGender;

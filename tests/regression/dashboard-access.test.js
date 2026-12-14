@@ -29,7 +29,7 @@ const fakeTenantDb = () => {
       Branch,
       AttendanceLog: { ...zeroCount, findAll: jest.fn().mockResolvedValue([]) },
       Payment: { sum: jest.fn().mockResolvedValue(500000) },
-      MemberSubscription: zeroCount,
+      MemberSubscription: { ...zeroCount, findAll: jest.fn().mockResolvedValue([]) },
       MembershipPlan: {},
       Expense: { sum: jest.fn().mockResolvedValue(10000) },
       // NEW-252: revenue subtracts refunds (REVERSAL adjustments); none here.

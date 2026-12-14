@@ -1799,6 +1799,20 @@ const MIGRATIONS = [
       return null;
     },
   },
+  {
+    // NEW-427: member gender visibility is a property of a staff assignment on a branch.
+    version: 37,
+    name: '037_staff_member_gender_scope',
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      if (!(await hasTable(sequelize, 'role_assignment_branches'))) return null;
+      const qi = sequelize.getQueryInterface();
+      const cols = await qi.describeTable('role_assignment_branches').catch(() => ({}));
+      if (cols.gender_scope) return null;
+      await sequelize.query('ALTER TABLE `role_assignment_branches` ADD COLUMN `gender_scope` ENUM(\'BOTH\',\'MALE_ONLY\',\'FEMALE_ONLY\') NOT NULL DEFAULT \'BOTH\'');
+      return null;
+    },
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

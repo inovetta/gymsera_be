@@ -8,6 +8,9 @@ const paymentPermissions = (req) => ({
   record: !!req.grants?.has?.('payments.record'),
   verify: !!req.grants?.has?.('payments.verify'),
 });
+const memberGenderScope = async (req, branchId) => branchId
+  ? (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope
+  : 'BOTH';
 
 // ── GET /ledger/today ────────────────────────────────────────────────────────
 // Omitting branchId asks for the gym-wide view — every active branch, merged.
@@ -16,7 +19,7 @@ const paymentPermissions = (req) => ({
 const getToday = async (req, res, next) => {
   try {
     const includePii = await canViewMemberPii(req, req.branchId || null);
-    const options = { includePii, permissions: paymentPermissions(req) };
+    const options = { includePii, permissions: paymentPermissions(req), genderScope: await memberGenderScope(req, req.branchId) };
     const data = req.branchId
       ? await ledgerService.getTodayLedger(req.tenantDb, req.branchId, options)
       : await ledgerService.getTodayLedgerAllBranches(req.tenantDb, options);
@@ -31,7 +34,7 @@ const getToday = async (req, res, next) => {
 const getDay = async (req, res, next) => {
   try {
     const includePii = await canViewMemberPii(req, req.branchId || null);
-    const options = { includePii, permissions: paymentPermissions(req) };
+    const options = { includePii, permissions: paymentPermissions(req), genderScope: await memberGenderScope(req, req.branchId) };
     const { businessDate } = req.params;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
       throw createError('businessDate must be YYYY-MM-DD', 400);
@@ -50,7 +53,7 @@ const getDay = async (req, res, next) => {
 const getOpenDays = async (req, res, next) => {
   try {
     const days = req.branchId
-      ? await ledgerService.listOpenDays(req.tenantDb, req.branchId)
+      ? await ledgerService.listOpenDays(req.tenantDb, req.branchId, { genderScope: await memberGenderScope(req, req.branchId) })
       : await ledgerService.listOpenDaysAllBranches(req.tenantDb);
     return sendSuccess(res, { days }, 'Open ledger days retrieved');
   } catch (err) {
@@ -62,7 +65,7 @@ const getOpenDays = async (req, res, next) => {
 const getWeekly = async (req, res, next) => {
   try {
     const includePii = await canViewMemberPii(req, req.branchId || null);
-    const options = { includePii, permissions: paymentPermissions(req) };
+    const options = { includePii, permissions: paymentPermissions(req), genderScope: await memberGenderScope(req, req.branchId) };
     const anchor = req.query.businessDate
       || (req.branchId ? await ledgerService.todayBusinessDate(req.tenantDb, req.branchId) : ledgerService.computeBusinessDate(new Date()));
     const [from, to] = ledgerService.weekRange(anchor);
@@ -79,7 +82,7 @@ const getWeekly = async (req, res, next) => {
 const getMonthly = async (req, res, next) => {
   try {
     const includePii = await canViewMemberPii(req, req.branchId || null);
-    const options = { includePii, permissions: paymentPermissions(req) };
+    const options = { includePii, permissions: paymentPermissions(req), genderScope: await memberGenderScope(req, req.branchId) };
     const anchor = req.query.businessDate
       || (req.branchId ? await ledgerService.todayBusinessDate(req.tenantDb, req.branchId) : ledgerService.computeBusinessDate(new Date()));
     const [from, to] = ledgerService.monthRange(anchor);
@@ -102,7 +105,7 @@ const getEntries = async (req, res, next) => {
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
     const includePii = await canViewMemberPii(req, branchId);
-    const data = await ledgerService.getLedgerEntries(req.tenantDb, branchId, from, to, { page, limit, offset: (page - 1) * limit, includePii, permissions: paymentPermissions(req) });
+    const data = await ledgerService.getLedgerEntries(req.tenantDb, branchId, from, to, { page, limit, offset: (page - 1) * limit, includePii, permissions: paymentPermissions(req), genderScope: await memberGenderScope(req, branchId) });
     return sendSuccess(res, includePii ? data : stripPrivateContactFields(data), 'Ledger entries retrieved');
   } catch (err) {
     next(err);

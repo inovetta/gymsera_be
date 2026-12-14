@@ -5,6 +5,14 @@ const { sendSuccess, parsePagination, createError } = require('../utils/response
 const { hasBranchAccess } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
 
+const assertPaymentMemberScope = async (req, payment) => {
+  if (!payment?.userId || !payment?.branchId) return;
+  const grants = await accessService.resolve(req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, payment.branchId);
+  await require('../services/member-gender-scope.service').assertInScope(req.tenantDb, {
+    memberId: payment.userId, branchId: payment.branchId, genderScope: grants.genderScope,
+  });
+};
+
 // ── POST /payments ─────────────────────────────────────────────────────────────
 const recordPayment = async (req, res, next) => {
   try {
@@ -13,6 +21,7 @@ const recordPayment = async (req, res, next) => {
     // paymentService.recordPayment already uses when it creates the invoice.
     // Resolved by the route (requirePaymentBranchAccess): the membership's branch when there is one.
     const branchId = req.resolvedBranchId || null;
+    if (req.body.userId && branchId) await assertPaymentMemberScope(req, { userId: req.body.userId, branchId });
 
     if (!(await hasBranchAccess(req, branchId, 'payments.record'))) {
       throw createError(
@@ -57,14 +66,16 @@ const recordPayment = async (req, res, next) => {
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
 const getPaymentById = async (req, res, next) => {
   try {
-    const existing = await req.tenantDb.models.Payment.findByPk(req.params.id, { attributes: ['branchId'] });
+    const existing = await req.tenantDb.models.Payment.findByPk(req.params.id, { attributes: ['branchId', 'userId'] });
     if (!existing) throw createError('Payment not found', 404);
+    await assertPaymentMemberScope(req, existing);
     if (!(await hasBranchAccess(req, existing.branchId, 'payments.view'))) {
       throw createError('Payment not found', 404);
     }
     const payment = await paymentService.getPayment(req.tenantDb, req.params.id, {
       record: await hasBranchAccess(req, existing.branchId, 'payments.record'),
       verify: await hasBranchAccess(req, existing.branchId, 'payments.verify'),
+      genderScope: (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, existing.branchId)).genderScope,
     });
     const pii = await hasBranchAccess(req, existing.branchId, 'members.pii.view');
     return sendSuccess(res, { payment: pii ? payment : stripPrivateContactFields(payment) }, 'Payment retrieved');
@@ -102,6 +113,7 @@ const listPayments = async (req, res, next) => {
         record: branchId ? await hasBranchAccess(req, branchId, 'payments.record') : true,
         verify: branchId ? await hasBranchAccess(req, branchId, 'payments.verify') : true,
       },
+      genderScope: branchId ? (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope : 'BOTH',
     });
 
     const pii = branchId ? await hasBranchAccess(req, branchId, 'members.pii.view') : true;
@@ -129,8 +141,9 @@ const assertMayVerifyMembership = async (req, payment) => {
 const verifyPayment = async (req, res, next) => {
   try {
     const { Payment } = req.tenantDb.models;
-    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'referenceEntityId'] });
+    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'referenceEntityId', 'userId'] });
     if (!existing) throw createError('Payment not found', 404);
+    await assertPaymentMemberScope(req, existing);
 
     if (!(await hasBranchAccess(req, existing.branchId, 'payments.verify'))) {
       if (!(await hasBranchAccess(req, existing.branchId, 'payments.view'))) {
@@ -159,8 +172,9 @@ const ACTION_PERMISSION = { collect: 'payments.record', recordCollection: 'payme
 const verifyOrReject = async (req, res, next) => {
   try {
     const { Payment } = req.tenantDb.models;
-    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'referenceEntityId'] });
+    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'referenceEntityId', 'userId'] });
     if (!existing) throw createError('Payment not found', 404);
+    await assertPaymentMemberScope(req, existing);
 
     if (Object.prototype.hasOwnProperty.call(req.body, 'gymGender')
       && !(await hasBranchAccess(req, existing.branchId, 'members.gender.manage'))) {
@@ -223,8 +237,9 @@ const uploadProof = async (req, res, next) => {
     }
 
     const { Payment } = req.tenantDb.models;
-    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
+    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'userId'] });
     if (!existing) throw createError('Payment not found', 404);
+    await assertPaymentMemberScope(req, existing);
     if (!(await hasBranchAccess(req, existing.branchId, 'payments.record'))) {
       throw createError('Payment not found', 404);
     }
@@ -284,6 +299,7 @@ const markPrinted = async (req, res, next) => {
     const { Payment } = req.tenantDb.models;
     const existing = await Payment.findByPk(req.params.id);
     if (!existing) throw createError('Payment not found', 404);
+    await assertPaymentMemberScope(req, existing);
     if (!(await hasBranchAccess(req, existing.branchId, 'payments.view'))) {
       throw createError('Payment not found', 404);
     }
@@ -307,6 +323,10 @@ const collectionAction = async (req, res, next) => {
     const branchIds = [...new Set(targets.map((p) => p.branchId).filter(Boolean))];
 
     for (const branchId of branchIds) {
+      for (const target of targets.filter((payment) => payment.branchId === branchId)) {
+        const full = await Payment.findByPk(target.id);
+        await assertPaymentMemberScope(req, full);
+      }
       if (!(await hasBranchAccess(req, branchId, 'payments.record'))) {
         throw createError('You do not have permission to collect payments at one or more of these branches', 403);
       }
@@ -355,6 +375,7 @@ const listInvoices = async (req, res, next) => {
       page,
       limit,
       offset,
+      genderScope: branchId ? (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope : 'BOTH',
     });
 
     const pii = branchId
@@ -380,7 +401,8 @@ const getInvoice = async (req, res, next) => {
       req.tenantDb,
       req.params.id,
       req.user.id,
-      isHost
+      isHost,
+      existing?.branchId ? (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, existing.branchId)).genderScope : 'BOTH'
     );
     const pii = existing?.branchId ? await hasBranchAccess(req, existing.branchId, 'members.pii.view') : false;
     return sendSuccess(res, pii ? { invoice } : stripPrivateContactFields({ invoice }));
@@ -398,6 +420,7 @@ const refundPayment = async (req, res, next) => {
     if (!payment) {
       throw createError('Payment not found', 404);
     }
+    await assertPaymentMemberScope(req, payment);
 
     const approvalService = require('../services/approval.service');
     const accessService = require('../services/access.service');

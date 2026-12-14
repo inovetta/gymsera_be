@@ -128,6 +128,7 @@ const listForStaff = async (req, res, next) => {
       pii: await hasBranchAccess(req, id, 'members.pii.view'),
       genderView: await hasBranchAccess(req, id, 'members.gender.view'),
       genderManage: await hasBranchAccess(req, id, 'members.gender.manage'),
+      genderScope: (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, id)).genderScope,
     }]));
     const permissionsByBranch = Object.fromEntries(permissionRows);
 
@@ -141,6 +142,7 @@ const listForStaff = async (req, res, next) => {
       limit,
       offset,
       permissions: ownerOrOrg ? { record: true, verify: true, pii: true, genderView: true, genderManage: true } : { permissionsByBranch },
+      genderScopes: Object.fromEntries(permissionRows.map(([id, value]) => [id, value.genderScope])),
     });
 
     const response = ownerOrOrg

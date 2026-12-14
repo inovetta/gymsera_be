@@ -21,12 +21,21 @@ const { createError } = require('../utils/response.utils');
 const { ROLE_META, getRoleLevel, isKnownRole } = require('../constants/roles');
 const { isKnownPermission, getPermission } = require('../constants/permissions');
 const { UserRole } = require('../constants/roles');
+const genderScopeService = require('./member-gender-scope.service');
 
 /** Assignment fields safe to echo back to a client. */
 const ASSIGNMENT_FIELDS = [
   'id', 'userId', 'email', 'roleKey', 'roleLevel', 'scopeType', 'status',
   'jobTitle', 'validFrom', 'validUntil', 'invitedBy', 'invitedAt', 'acceptedAt', 'createdAt',
 ];
+
+const assignmentGenderScope = (assignment) => {
+  if (assignment.scopeType === 'ORG') return 'BOTH';
+  const scopes = new Set((assignment.branchLinks || []).map((link) =>
+    genderScopeService.normalizeScope(link.genderScope || link.gender_scope)));
+  if (!scopes.size || scopes.has('BOTH') || (scopes.has('MALE_ONLY') && scopes.has('FEMALE_ONLY'))) return 'BOTH';
+  return scopes.has('MALE_ONLY') ? 'MALE_ONLY' : 'FEMALE_ONLY';
+};
 
 /**
  * Shape one assignment for the team list.
@@ -54,6 +63,7 @@ const serializeAssignment = async (assignment, { branchNames = {}, users = {} } 
       level: assignment.roleLevel,
     },
     scopeType: assignment.scopeType,
+    genderScope: assignmentGenderScope(assignment),
     status: assignment.status,
     jobTitle: assignment.jobTitle,
     validFrom: assignment.validFrom,
@@ -61,7 +71,11 @@ const serializeAssignment = async (assignment, { branchNames = {}, users = {} } 
     branches:
       assignment.scopeType === 'ORG'
         ? []
-        : branchLinks.map((l) => ({ id: l.branchId, name: branchNames[l.branchId] || 'Branch' })),
+        : branchLinks.map((l) => ({
+          id: l.branchId,
+          name: branchNames[l.branchId] || 'Branch',
+          genderScope: genderScopeService.normalizeScope(l.genderScope || l.gender_scope),
+        })),
     branchCount: assignment.scopeType === 'ORG' ? null : branchLinks.length,
     hasCustomAccess: overrides.length > 0,
     overrideCount: overrides.length,
@@ -146,7 +160,6 @@ const getAssignment = async (tenantDb, organizationId, assignmentId) => {
     ],
   });
   if (!assignment) throw createError('Team member not found', 404);
-
   const decorations = await loadDecorations(tenantDb, [assignment]);
   const base = await serializeAssignment(assignment, decorations);
 
@@ -538,6 +551,33 @@ const setOverrides = async (ctx, assignmentId, overrides = [], expectedVersion =
   return getAssignment(tenantDb, organizationId, assignmentId);
 };
 
+/** Set one assignment's member-gender scope for one branch. */
+const setGenderScope = async (ctx, assignmentId, branchId, genderScope) => {
+  const { tenantDb, organizationId, grants: actorGrants, userId: actorId } = ctx;
+  const { RoleAssignment, RoleAssignmentBranch } = tenantDb.models;
+  const normalized = String(genderScope || '').toUpperCase();
+  if (!['BOTH', 'MALE_ONLY', 'FEMALE_ONLY'].includes(normalized)) {
+    throw createError('genderScope must be BOTH, MALE_ONLY, or FEMALE_ONLY', 422, 'validation_error');
+  }
+  if (!branchId) throw createError('branchId is required', 422, 'validation_error');
+  const assignment = await RoleAssignment.findByPk(assignmentId);
+  if (!assignment) throw createError('Team member not found', 404);
+  if (['OWNER', 'ORG_ADMIN'].includes(assignment.roleKey)) {
+    throw createError('Owner and Org Admin members are always BOTH', 403, 'gender_scope_immutable');
+  }
+  accessService.assertNotSelf(actorId, assignment.userId);
+  accessService.assertCanManageAssignment(actorGrants, assignment);
+  const [link] = await RoleAssignmentBranch.findOrCreate({ where: { assignmentId, branchId }, defaults: { genderScope: 'BOTH' } });
+  const before = { genderScope: link.genderScope || 'BOTH', branchId };
+  await link.update({ genderScope: normalized });
+  await accessService.bumpUserPermissionVersion(assignment.userId);
+  await auditService.record(ctx, {
+    action: 'team.gender_scope.update', targetType: 'role_assignment', targetId: assignmentId,
+    before, after: { genderScope: normalized, branchId },
+  });
+  return { assignmentId, branchId, genderScope: normalized };
+};
+
 /**
  * Withdraw access.
  *
@@ -763,6 +803,7 @@ module.exports = {
   inviteMember,
   updateAssignment,
   setOverrides,
+  setGenderScope,
   revokeAssignment,
   revokeUserAccess,
   revokeBranchAssignments,

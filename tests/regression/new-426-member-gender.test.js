@@ -4,9 +4,9 @@ const fs = require('fs');
 const path = require('path');
 
 describe('NEW-426 gym-managed member gender contract', () => {
-  test('uses the next tenant migration and never backfills profile gender', () => {
+  test('keeps the gym-managed gender migration intact and never backfills profile gender', () => {
     const migration = MIGRATIONS.find((item) => item.version === 36);
-    expect(TARGET_SCHEMA_VERSION).toBe(36);
+    expect(TARGET_SCHEMA_VERSION).toBe(37);
     expect(migration.name).toBe('036_add_member_gym_gender');
     expect(migration.up.toString()).toMatch(/gym_gender/);
     expect(migration.up.toString()).not.toMatch(/member_profiles|profile.*gender|UPDATE\s+member_subscriptions/i);
@@ -46,8 +46,8 @@ describe('NEW-426 gym-managed member gender contract', () => {
     const read = (file) => fs.readFileSync(path.join(__dirname, '../../src', file), 'utf8');
     expect(read('services/gym.service.js')).toMatch(/canViewGender:/);
     expect(read('services/gym.service.js')).toMatch(/canEditGender:/);
-    expect(read('controllers/gyms.controller.js')).toMatch(/callerCapabilities: \{ canViewGender, canEditGender \}/);
-    expect(read('controllers/host.controller.js')).toMatch(/callerCapabilities: \{ canViewGender, canEditGender \}/);
+    expect(read('controllers/gyms.controller.js')).toMatch(/callerCapabilities: \{ canViewGender, canEditGender, genderScope/);
+    expect(read('controllers/host.controller.js')).toMatch(/callerCapabilities: \{ canViewGender, canEditGender, genderScope/);
     expect(read('services/subscription-action.service.js')).toMatch(/canViewGender,/);
     expect(read('services/subscription-action.service.js')).toMatch(/canEditGender,/);
   });
