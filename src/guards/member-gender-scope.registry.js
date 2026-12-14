@@ -1,8 +1,8 @@
 /** Every staff-facing member-returning surface is an explicit NEW-427 review point. */
 const registry = [
   'gyms.members.list', 'gyms.members.summary', 'gyms.members.search',
-  'host.members.lookup', 'host.members.list', 'host.members.summary', 'host.members.gender.update',
-  'users.member.detail', 'users.member.history', 'users.member.statement', 'users.member.contact',
+  'host.members.lookup', 'host.members.duplicate-check', 'host.members.list', 'host.members.summary', 'host.members.gender.update',
+  'users.member.detail', 'users.member.history', 'users.member.statement', 'users.member.contact', 'auth.contact-claim',
   'attendance.member.history', 'reports.member.exports', 'devices.member.push',
   'approvals.list',
   // Last-slice routes are explicit crawl entries. Keys are stable review IDs;
@@ -29,6 +29,14 @@ registry.classification = Object.freeze({
   'notifications.inbox': {
     kind: 'not_applicable',
     reason: 'Lists only notifications addressed to the authenticated recipient; it does not enumerate tenant members or member records.',
+  },
+  'host.members.duplicate-check': {
+    kind: 'scoped',
+    reason: 'Duplicate candidates are limited by the caller branch gender scope; out-of-scope members are omitted and unset-gender members remain visible.',
+  },
+  'auth.contact-claim': {
+    kind: 'not_applicable',
+    reason: 'An authenticated account holder confirms a one-time claim code; the endpoint links only that claimed membership and does not list or expose other members.',
   },
   'users.member.contact': {
     kind: 'scoped',

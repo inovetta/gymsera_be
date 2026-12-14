@@ -26,6 +26,22 @@ describe('NEW-427 member route registry guard', () => {
     });
   });
 
+  test('duplicate pre-check is explicitly classified with its gender-scope rule', () => {
+    expect(registry).toContain('host.members.duplicate-check');
+    expect(registry.classification['host.members.duplicate-check']).toMatchObject({
+      kind: 'scoped',
+      reason: expect.stringMatching(/gender scope/i),
+    });
+  });
+
+  test('authenticated contact confirmation is explicitly not a member listing surface', () => {
+    expect(registry).toContain('auth.contact-claim');
+    expect(registry.classification['auth.contact-claim']).toMatchObject({
+      kind: 'not_applicable',
+      reason: expect.stringMatching(/authenticated account holder/i),
+    });
+  });
+
   test('route-source inventories stay explicit so adding a handler requires registry review', () => {
     const inventory = {
       'attendance.routes.js': [directRoutes('attendance.routes.js'), 11],
@@ -36,6 +52,8 @@ describe('NEW-427 member route registry guard', () => {
       'host-devices.routes.js': [directRoutes('host-devices.routes.js'), 20],
       'host-devices view handlers': [helperRoutes('host-devices.routes.js'), 11],
       'users.routes.js': [directRoutes('users.routes.js'), 10],
+      'host.routes.js': [directRoutes('host.routes.js'), 66],
+      'auth.routes.js': [directRoutes('auth.routes.js'), 18],
     };
     for (const [source, [actual, classified]] of Object.entries(inventory)) {
       expect({ source, actual, classified }).toEqual({ source, actual: classified, classified });

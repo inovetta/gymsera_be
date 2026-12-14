@@ -5049,6 +5049,24 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Regression test:** `test/regression/new_420_scenarios_test.dart` (bodies captured from the server at `044f6fc`).
 - **Result:** 25 / 25; full `flutter test` passes; analyze 144, same as `master`. Not run on a device. Seven server points found, not changed (same document), the first: `collect` is accepted into a CLOSED day and the entry can then never be verified.
 
+### NEW-424 claim transfer and duplicate-check contract (IN PROGRESS)
+
+- **Issue:** Agents B/C need a stable claim, duplicate-check, and staff claim-state contract; the published claim description incorrectly said the contactless user itself receives the real email.
+- **Root cause:** `docs/changes/NEW-424.md` described same-row email replacement, while `contactless-member.service.js` already had an authenticated-account transfer path but omitted `member_id` device/biometric tables and the organization-scoped `UserGymMembership` index. There was no branch duplicate pre-check route or staff `contactClaim` detail field.
+- **Pattern reused:** authenticated `/auth/contact-claim`, tenant-scoped member row models, `member-gender-scope.registry.js`, and the existing `sendSuccess` response envelope.
+- **Fix:** The contract now describes sign-in with the real email and transfer of this tenant's records while leaving the old contactless account disabled. Added a branch-scoped duplicate-check endpoint, staff-only claim state on member detail, explicit error-code documentation, and transfer of profile, package, payment, history, ledger linkage, biometric and device identity rows.
+- **Regression tests:** `tests/integration/new-424-no-contact-member.test.js`, `tests/integration/new-427-restricted-staff-crawl.test.js`, and `tests/regression/new-424-member-route-registry.test.js` (test-first commit `df9e201`).
+- **Result:** Node syntax checks and `git diff --check` pass. Database tests and CI are pending; no staging or production access.
+
+### NEW-424 CI #665 compatibility and SQL review (IN PROGRESS)
+
+- **Issue:** CI shard 1 rejected the exact `/organizations/me/members` key list after the intentional `memberCode` addition; shard 2 rejected a raw SQL identifier interpolation in contactless record transfer.
+- **Root cause:** `tests/regression/new-244-member-plan-status.test.js` did not include the additive `memberCode` response field. `src/services/contactless-member.service.js` selected SQL identifiers from a fixed constant list, but nested identifier pairs were not individually immutable and the SEC-16 source guard had no review entry.
+- **Pattern reused:** Existing exact response-shape regression assertions and SEC-16's narrow per-file `REVIEWED_INTERPOLATION` allowlist.
+- **Fix:** Updated the expected response keys, froze each table/column pair in `MEMBER_ID_COLUMNS`, documented the source of identifiers in one targeted SEC-16 review entry, and searched changed service/route diffs for added template interpolations.
+- **Regression tests:** `tests/regression/new-244-member-plan-status.test.js` (14/14); `tests/regression/sec-16-sql-guard.test.js` (19/19); member/SQL regression selection (195 suites, 2247 tests); NEW-424 and NEW-427 route/scope tests (all targeted suites pass).
+- **Result:** Local tests and `npm run lint:src` pass. CI for the resulting commit is pending; no staging or production access.
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

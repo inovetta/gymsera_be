@@ -87,8 +87,19 @@ const searchUsers = async ({ q, role, status, page, limit, offset, scopedMemberI
     offset,
   });
 
+  const memberIds = tenantDb ? rows.filter((row) => row.role === UserRole.MEMBER).map((row) => row.id) : [];
+  const identities = memberIds.length
+    ? await require('./devices/device-identity.service').identitiesOf(tenantDb, memberIds)
+    : new Map();
+
   return {
-    users: rows.map((row) => ({ ...row.toJSON(), email: row.contactless ? null : row.email, noContact: !!row.contactless })),
+    users: rows.map((row) => {
+      const identity = identities.get(row.id);
+      return {
+        ...row.toJSON(), email: row.contactless ? null : row.email, noContact: !!row.contactless,
+        ...(row.role === UserRole.MEMBER ? { memberCode: identity?.pin == null ? null : `M-${String(identity.pin).padStart(6, '0')}` } : {}),
+      };
+    }),
     pagination: buildPagination(count, page, limit),
   };
 };
@@ -103,6 +114,9 @@ const getUserById = async (userId, tenantDb = null) => {
   if (!user) throw createError('User not found', 404);
 
   const memberProfile = await _getMemberProfile(tenantDb, userId);
+  const identity = tenantDb && user.role === UserRole.MEMBER
+    ? await require('./devices/device-identity.service').identityOf(tenantDb, userId).catch(() => null)
+    : null;
   const isDirectAppUser = Boolean(user.passwordHash || user.googleId || user.appleId || user.lastLoginAt);
 
   return {
@@ -110,6 +124,10 @@ const getUserById = async (userId, tenantDb = null) => {
     fullName: user.fullName,
     email: user.contactless ? null : user.email,
     noContact: !!user.contactless,
+    ...(user.role === UserRole.MEMBER ? {
+      memberCode: identity?.pin == null ? null : `M-${String(identity.pin).padStart(6, '0')}`,
+      canAddContact: Boolean(user.contactless && user.loginDisabled && !user.claimedAt),
+    } : {}),
     phone: user.phone || null,
     role: user.role,
     status: user.status,

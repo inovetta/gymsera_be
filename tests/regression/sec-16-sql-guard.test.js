@@ -143,6 +143,9 @@ describe('SEC-16: source guard', () => {
   const REVIEWED_INTERPOLATION = [
     { file: 'src/services/orphan-database.service.js', fragment: '${dbName}', reason: 'dbName must match /^gymsera_[A-Za-z0-9_]+$/ (SAFE_NAME) before any query; CLI tool, not a route' },
     { file: 'src/services/orphan-database.service.js', fragment: '${table}', reason: 'table comes from the MONEY_TABLES constant' },
+    // Identifiers are destructured only from the frozen MEMBER_ID_COLUMNS list in this service;
+    // request input, database values, and configuration never select a table or column.
+    { file: 'src/services/contactless-member.service.js', fragment: '${table}', reason: 'table and column are selected only from the hard-coded MEMBER_ID_COLUMNS allowlist in the same file' },
   ];
 
   const rawSqlWithInterpolation = () => {

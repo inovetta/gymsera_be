@@ -19,10 +19,10 @@ next agent won't know it.
 |---|---|
 | Last updated | 2026-12-14 (NEW-427 last routes, refreshed after NEW-424 merge) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | **NEW-427 last routes:** attendance/check-ins, reports/exports, approvals, notifications, devices, member detail/history and route registry. Backend branch `fix/new-427-scope-last-routes`, merged with current `origin/main` including NEW-424. |
+| Current prompt | **NEW-424 contract CI #665 fixes:** update compatibility assertion and narrowly review SQL identifier interpolation on `fix/new-424-contract`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-427 last routes |
-| Step within issue | Implementation/tests through `fc560d8`; both aliases exist. CI for `fc560d8` had all five Backend CI jobs and gitleaks passing. Current main was merged; revalidate the merge and continue only from the CI result on the new head. Local Node v20.17.0 is available; dependencies and Docker daemon are unavailable, so local DB suites cannot run. |
+| Issue in progress | NEW-424 CI #665 fixes |
+| Step within issue | Changes are locally tested: 195 regression suites (2247 tests), targeted NEW-424/NEW-427 tests, and lint pass. Commit and push to `fix/`, `feat/`, and `feature/new-424-contract`; then report the new CI job results. Temporary MySQL container `gymsera-agent-a-new424-sec16` at 127.0.0.1:3337 must be removed after completion. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -902,10 +902,16 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 
 ---
 
+### NEW-424 contract follow-up (2026-12-14)
+
+Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_contract`, branch `fix/new-424-contract`. Test-first contract commit `df9e201` and implementation are pushed to aliases. For CI #665, exact list keys and SEC-16 SQL review fixes are locally tested; 195 regression suites (2247 tests), focused NEW-424/NEW-427 tests, and lint pass. Current edits are not committed yet. Next: commit and push to `fix/`, `feat/`, and `feature/new-424-contract`; inspect all CI jobs. NEW-428 remains untouched.
+
 ## 4. Session log (append-only, newest at the bottom)
 
 | # | Date | Agent (tool + model) | Prompt | Issues finished | Ended because | Handoff clean? |
 |---|---|---|---|---|---|---|
+| 216 | 2026-12-14 | Codex (exec + GPT-6) | NEW-424 CI #665 fixes | Updated exact member response keys and narrowly reviewed frozen SQL identifier allowlist; targeted and selected regression tests plus lint pass, awaiting pushed CI | in progress | no |
+| 215 | 2026-12-14 | Codex (exec + GPT-6) | NEW-424 contract follow-up | Added the test-first transfer, scoped duplicate-check and claim-state contract; implementation awaits CI | context still active | no |
 | 161 | 2026-12-09 | Codex (exec + GPT-5) | NEW-424 | Contract pushed first (`6cb401a`); implementation and failing-first tests locally pass 11/11 on isolated MySQL 5.7; awaiting final commit and CI | in progress | no |
 | 0 | 2026-09-26 | Claude Code (Opus 5.5) | setup | — (created docs, AGENTS.md / CLAUDE.md / GEMINI.md in all 4 repos) | task complete | yes |
 | 1 | 2026-09-26 | Claude Code (Opus 5.5) | setup | — (recorded owner decisions R-1…R-19 in §14; DB rule R-19 in AGENTS.md; GO prompt in playbook) | task complete | yes |

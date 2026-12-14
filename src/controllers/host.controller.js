@@ -1245,6 +1245,7 @@ const getBranchMembers = async (req, res, next) => {
 
     const usersList = [];
     const seenUserIds = new Set();
+    const identities = await require('../services/devices/device-identity.service').identitiesOf(req.tenantDb, userIds);
     for (const sub of subs) {
       if (seenUserIds.has(sub.userId)) continue;
       seenUserIds.add(sub.userId);
@@ -1254,6 +1255,7 @@ const getBranchMembers = async (req, res, next) => {
           ...u,
           email: u.contactless ? null : u.email,
           noContact: !!u.contactless,
+          memberCode: identities.get(u.id)?.pin == null ? null : `M-${String(identities.get(u.id).pin).padStart(6, '0')}`,
           status: sub.status === 'ACTIVE' ? 'ACTIVE' : (sub.status || u.status),
           planName: sub.plan ? sub.plan.name : null, // NEW-187: never an invented plan
           endDate: sub.endDate,
@@ -1606,6 +1608,74 @@ const lookupBranchMember = async (req, res, next) => {
   }
 };
 
+const getBranchMemberDuplicateCheck = async (req, res, next) => {
+  try {
+    const { branchId } = req.params;
+    const name = String(req.query.name || '').trim().replace(/\s+/g, ' ');
+    const dateOfBirth = req.query.dob ? String(req.query.dob).trim() : null;
+    const phone = req.query.phone ? String(req.query.phone).replace(/\D/g, '') : null;
+    if (!name) throw createError('Name query parameter is required', 422, 'name_required');
+    if (dateOfBirth && !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
+      throw createError('dob must use YYYY-MM-DD', 422, 'invalid_date');
+    }
+    const branch = await req.tenantDb.models.Branch.findOne({ where: { id: branchId, status: 'ACTIVE' }, attributes: ['id'] });
+    if (!branch) throw createError('Branch not found', 404, 'branch_not_found');
+
+    const grants = await accessService.resolve(
+      req.tenantDb,
+      req.user.organizationId || req.tenantDb.organizationId,
+      req.user.id || req.user.sub,
+      branchId,
+    );
+    const scopeService = require('../services/member-gender-scope.service');
+    const { MemberSubscription, MemberProfile } = req.tenantDb.models;
+    const active = await scopeService.findAuthoritativeSubscriptions(req.tenantDb, {
+      where: { branchId }, branchId, genderScope: 'BOTH',
+      attributes: ['userId', 'branchId', 'gymGender', 'endDate', 'activatedAt', 'updatedAt'],
+    });
+    const activatedPairs = new Set(active.map((row) => `${row.branchId}:${row.userId}`));
+    const visibleIds = new Set(active
+      .filter((row) => scopeService.allows(grants.genderScope, row.gymGender))
+      .map((row) => row.userId));
+    const pending = await MemberSubscription.findAll({
+      where: { branchId, newMemberRequest: true },
+      attributes: ['userId', 'branchId', 'gymGender'], raw: true,
+    });
+    for (const row of pending) {
+      if (activatedPairs.has(`${row.branchId}:${row.userId}`)) continue;
+      if (scopeService.allows(grants.genderScope, row.gymGender)) visibleIds.add(row.userId);
+    }
+
+    const visibleUserIds = [...visibleIds];
+    const users = visibleUserIds.length ? await User.findAll({
+      where: { id: { [Op.in]: visibleUserIds }, role: 'MEMBER' },
+      attributes: ['id', 'fullName', 'phone'], raw: true,
+    }) : [];
+    const normalizedName = name.toLocaleLowerCase();
+    const matching = users.filter((user) => String(user.fullName || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase() === normalizedName);
+    const matchingIds = matching.map((user) => user.id);
+    const profiles = matchingIds.length ? await MemberProfile.findAll({
+      where: { userId: { [Op.in]: matchingIds } }, attributes: ['userId', 'dateOfBirth'], raw: true,
+    }) : [];
+    const dobByUser = new Map(profiles.map((profile) => [profile.userId, profile.dateOfBirth || null]));
+    const duplicates = [];
+    const identities = await require('../services/devices/device-identity.service').identitiesOf(req.tenantDb, matchingIds);
+    for (const user of matching) {
+      const dobMatch = Boolean(dateOfBirth && dobByUser.get(user.id) === dateOfBirth);
+      const phoneMatch = Boolean(phone && String(user.phone || '').replace(/\D/g, '') === phone);
+      if (dateOfBirth && !dobMatch && !phoneMatch) continue;
+      const identity = identities.get(user.id);
+      duplicates.push({
+        memberId: user.id,
+        fullName: user.fullName,
+        memberCode: identity?.pin == null ? null : `M-${String(identity.pin).padStart(6, '0')}`,
+        dobMatch,
+      });
+    }
+    return sendSuccess(res, { duplicates }, 'Duplicate check complete');
+  } catch (err) { next(err); }
+};
+
 const createBranchMember = async (req, res, next) => {
   try {
     const { branchId } = req.params;
@@ -1811,6 +1881,7 @@ module.exports = {
   getBranchSchedule,
   createBranchSchedule,
   lookupBranchMember,
+  getBranchMemberDuplicateCheck,
   createBranchMember,
   updateBranchMemberGender,
   resubmitBranchReview,
