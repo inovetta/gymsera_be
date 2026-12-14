@@ -27,6 +27,10 @@ const routeDefinitions = {
   'devices.member.push': (_b, m) => ({ method: 'post', path: `/host/members/${m.out.id}/device-push`, body: {}, detail: true }),
   'approvals.list': () => ({ method: 'get', path: '/approvals' }),
   'approvals.mine': () => ({ method: 'get', path: '/approvals/mine' }),
+  'approvals.approve': (_b, m) => ({ method: 'post', path: `/approvals/${m.out.approvalRequest.id}/approve`, body: {}, detail: true }),
+  'approvals.reject': (_b, m) => ({ method: 'post', path: `/approvals/${m.out.approvalRequest.id}/reject`, body: { reason: 'scope crawl' }, detail: true }),
+  'approvals.collect': (_b, m) => ({ method: 'post', path: `/approvals/${m.out.approvalRequest.id}/collect`, body: { method: 'CASH' }, detail: true }),
+  'approvals.cancel': (_b, m) => ({ method: 'post', path: `/approvals/${m.out.approvalRequest.id}/cancel`, body: {}, detail: true }),
   'users.member.search': (_b, m) => ({ method: 'get', path: `/users?q=${encodeURIComponent(m.out.user.fullName)}` }),
   'attendance.list': (b) => ({ method: 'get', path: `/attendance?branchId=${b.id}&limit=100` }),
   'attendance.today': (b) => ({ method: 'get', path: `/attendance/today?branchId=${b.id}&limit=100` }),
@@ -44,6 +48,7 @@ const routeDefinitions = {
   'reports.monthly': (b) => ({ method: 'get', path: `/reports/monthly?branchId=${b.id}&year=2026&month=12` }),
   'reports.monthly.print': (b) => ({ method: 'get', path: `/reports/monthly/print-layout?branchId=${b.id}&year=2026&month=12` }),
   'reports.monthly.pdf': (b) => ({ method: 'get', path: `/reports/monthly/export-pdf?branchId=${b.id}&year=2026&month=12` }),
+  'reports.monthly.export-alias': (b) => ({ method: 'get', path: `/reports/monthly/export?branchId=${b.id}&year=2026&month=12` }),
   'reports.yearly': () => ({ method: 'get', path: '/reports/yearly?year=2026' }),
   'reports.weekly-attendance': (b) => ({ method: 'get', path: `/reports/weekly-attendance?branchId=${b.id}` }),
   'reports.branch': (b) => ({ method: 'get', path: `/reports/branch/${b.id}` }),
@@ -57,6 +62,7 @@ const routeDefinitions = {
   'devices.access-events': (_b, m) => ({ method: 'get', path: `/host/devices/${m.device.id}/access-events?limit=100` }),
   'devices.commands': (_b, m) => ({ method: 'get', path: `/host/devices/${m.device.id}/commands` }),
   'notifications.inbox': () => ({ method: 'get', path: '/notifications' }),
+  'notifications.unread-count': () => ({ method: 'get', path: '/notifications/unread-count' }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'attendance.list', 'attendance.today', 'attendance.range',
@@ -165,7 +171,11 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       const [photo] = await h.tenant1.sequelize.query('SELECT id FROM device_capture_photos WHERE event_id = ? LIMIT 1', {
         replacements: [event.id], type: 'SELECT',
       });
-      members[key] = { id: user.id, user, sub, gender, attendance, capturePhotoId: photo.id };
+      const approvalRequest = await h.tenant1.models.ApprovalRequest.create({
+        branchId: branch.id, actionKey: 'subscriptions.renew', requestedBy: personas.owner.user.id,
+        payload: { memberUserId: user.id }, status: 'PENDING',
+      });
+      members[key] = { id: user.id, user, sub, gender, attendance, capturePhotoId: photo.id, approvalRequest };
     }
 
     const permissions = [

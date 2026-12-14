@@ -10,14 +10,14 @@ const registry = [
   'users.member.search',
   'attendance.list', 'attendance.today', 'attendance.range', 'attendance.report',
   'attendance.manual', 'attendance.check-in-alias', 'attendance.qr-scan', 'attendance.check-out',
-  'reports.dashboard', 'reports.monthly', 'reports.monthly.print', 'reports.monthly.pdf',
+  'reports.dashboard', 'reports.monthly', 'reports.monthly.print', 'reports.monthly.pdf', 'reports.monthly.export-alias',
   'reports.yearly', 'reports.weekly-attendance', 'reports.branch',
   'devices.member.status', 'devices.member.remove', 'devices.member.enroll',
   'devices.branch.access-events',
   'devices.branch.push',
   'devices.member.capture-photo', 'devices.members.list', 'devices.access-events', 'devices.commands',
-  'approvals.mine',
-  'notifications.inbox',
+  'approvals.mine', 'approvals.approve', 'approvals.reject', 'approvals.collect', 'approvals.cancel',
+  'notifications.inbox', 'notifications.unread-count',
 ];
 
 registry.classification = Object.freeze({
@@ -28,6 +28,10 @@ registry.classification = Object.freeze({
   'notifications.inbox': {
     kind: 'not_applicable',
     reason: 'Lists only notifications addressed to the authenticated recipient; it does not enumerate tenant members or member records.',
+  },
+  'notifications.unread-count': {
+    kind: 'not_applicable',
+    reason: 'Returns only the authenticated recipient’s own unread count and contains no member identity or records.',
   },
 });
 
