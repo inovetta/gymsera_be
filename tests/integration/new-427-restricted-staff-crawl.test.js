@@ -44,10 +44,15 @@ const routeDefinitions = {
   'devices.member.enroll': (_b, m) => ({ method: 'get', path: `/host/devices/members/${m.out.id}/biometric-consent`, detail: true }),
   'devices.branch.access-events': (b) => ({ method: 'get', path: `/host/branches/${b.id}/access-events?limit=100` }),
   'devices.branch.push': (b) => ({ method: 'post', path: `/host/branches/${b.id}/device-push`, body: {} }),
+  'devices.member.capture-photo': (_b, m) => ({ method: 'get', path: `/host/devices/capture-photos/${m.out.capturePhotoId}`, detail: true }),
+  'devices.members.list': (_b, m) => ({ method: 'get', path: `/host/devices/${m.device.id}/members?limit=100` }),
+  'devices.access-events': (_b, m) => ({ method: 'get', path: `/host/devices/${m.device.id}/access-events?limit=100` }),
+  'devices.commands': (_b, m) => ({ method: 'get', path: `/host/devices/${m.device.id}/commands` }),
   'notifications.inbox': () => ({ method: 'get', path: '/notifications' }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'attendance.list', 'attendance.today', 'attendance.range',
+  'devices.members.list', 'devices.access-events', 'devices.branch.access-events',
 ]);
 
 const walk = (value, fn, _path = '$') => {
@@ -57,7 +62,7 @@ const walk = (value, fn, _path = '$') => {
 };
 
 describe('NEW-427 recursive restricted-staff member crawl', () => {
-  let h; let app; let personas; let branch; let plan; let members; let staff;
+  let h; let app; let personas; let branch; let plan; let members; let staff; let device;
   const today = () => computeBusinessDate(new Date(), 'Asia/Karachi');
 
   const call = (token, descriptor) => {
@@ -92,6 +97,10 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       durationType: 'MONTHLY', durationValue: 1, price: 100, joiningFee: 0, securityFee: 0,
       status: 'ACTIVE', isPublic: true,
     });
+    ({ device } = await require('../../src/services/devices/device-registry.service').createDevice({
+      organizationId: personas.owner.organizationId, tenantDb: h.tenant1, branchId: branch.id,
+      businessId: listing.id, name: 'NEW-427 crawl device', direction: 'in', createdBy: personas.owner.user.id,
+    }));
 
     const genders = [['MALE', 'male'], ['FEMALE', 'female'], [null, 'unset']];
     members = {};
@@ -123,7 +132,31 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         id: uuid(), ledgerDayId: day.id, type: 'DISCREPANCY_NOTE', relatedPaymentId: payment.id,
         amount: 0, reason: `crawl-${key}`, createdBy: personas.owner.user.id,
       });
-      members[key] = { id: user.id, user, sub, gender };
+      const now = new Date();
+      const pin = String(750000 + Object.keys(members).length);
+      await h.tenant1.sequelize.query(
+        `INSERT INTO device_member_sync (device_id, member_id, pin, desired, state, attempts, created_at, updated_at)
+         VALUES (?, ?, ?, 1, 'in_sync', 0, ?, ?)`,
+        { replacements: [device.id, user.id, Number(pin), now, now] },
+      );
+      await h.tenant1.sequelize.query(
+        `INSERT INTO device_access_events (device_id, branch_id, device_record_index, device_time, utc_time, pin, member_id, event_code, result, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'granted', ?)`,
+        { replacements: [device.id, branch.id, Number(pin), now, now, pin, user.id, now] },
+      );
+      const [event] = await h.tenant1.sequelize.query(
+        'SELECT id FROM device_access_events WHERE device_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1',
+        { replacements: [device.id, user.id], type: 'SELECT' },
+      );
+      await h.tenant1.sequelize.query(
+        `INSERT INTO device_capture_photos (device_id, branch_id, event_id, pin, storage_key, key_version, sha256, size, created_at)
+         VALUES (?, ?, ?, ?, 'unread-crawl-fixture', 1, ?, 1, ?)`,
+        { replacements: [device.id, branch.id, event.id, pin, 'b'.repeat(64), now] },
+      );
+      const [photo] = await h.tenant1.sequelize.query('SELECT id FROM device_capture_photos WHERE event_id = ? LIMIT 1', {
+        replacements: [event.id], type: 'SELECT',
+      });
+      members[key] = { id: user.id, user, sub, gender, capturePhotoId: photo.id };
     }
 
     const permissions = [
@@ -157,7 +190,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     const requests = [];
     for (const [staffName, actor] of Object.entries(staff)) {
       const out = staffName === 'male' ? members.female : members.male;
-      const view = { ...members, out };
+      const view = { ...members, out, device };
       for (const key of memberRouteRegistry) {
         const descriptor = routeDefinitions[key];
         expect(descriptor).toBeDefined();
