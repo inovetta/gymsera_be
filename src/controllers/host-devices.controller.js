@@ -5,6 +5,7 @@
 const { utc } = require('../services/devices/sql-time');
 const devices = require('../services/devices/device-registry.service');
 const { sendSuccess, createError } = require('../utils/response.utils');
+const memberGenderScope = require('../services/member-gender-scope.service');
 
 const userIdOf = (req) => req.user?.id || req.user?.sub || null;
 
@@ -93,9 +94,17 @@ const assertMember = async (tenantDb, userId) => {
   if (!found) throw createError('Member not found.', 404, 'member_not_found');
 };
 
+const assertMemberInScope = async (req, memberId) => {
+  await assertMember(req.tenantDb, memberId);
+  const branchScopes = await memberGenderScope.resolveBranchGenderScopes(req, {
+    branchIds: req.permittedBranchIds ?? null,
+  });
+  await memberGenderScope.assertMemberInBranchGenderScopes(req.tenantDb, memberId, branchScopes);
+};
+
 const getConsent = async (req, res, next) => {
   try {
-    await assertMember(req.tenantDb, req.params.memberId);
+    await assertMemberInScope(req, req.params.memberId);
     const status = await require('../services/devices/biometric.service').consentStatus(req.tenantDb, req.params.memberId);
     return sendSuccess(res, { consent: status });
   } catch (err) {
@@ -105,7 +114,7 @@ const getConsent = async (req, res, next) => {
 
 const giveConsent = async (req, res, next) => {
   try {
-    await assertMember(req.tenantDb, req.params.memberId);
+    await assertMemberInScope(req, req.params.memberId);
     await privacy().giveConsent(req.tenantDb, { memberId: req.params.memberId, byUserId: userIdOf(req), method: req.body.method || 'in_person' });
     const status = await require('../services/devices/biometric.service').consentStatus(req.tenantDb, req.params.memberId);
     return sendSuccess(res, { consent: status }, 'Biometric consent recorded.');
@@ -116,7 +125,7 @@ const giveConsent = async (req, res, next) => {
 
 const withdrawConsent = async (req, res, next) => {
   try {
-    await assertMember(req.tenantDb, req.params.memberId);
+    await assertMemberInScope(req, req.params.memberId);
     const result = await privacy().withdrawConsent(req.tenantDb, { memberId: req.params.memberId, byUserId: userIdOf(req) });
     return sendSuccess(res, { templatesDeleted: result.templatesDeleted, photosDeleted: result.photosDeleted },
       'Consent withdrawn. The member\'s face, fingerprint and palm data is deleted here and from every device.');
@@ -127,7 +136,7 @@ const withdrawConsent = async (req, res, next) => {
 
 const enroll = async (req, res, next) => {
   try {
-    await assertMember(req.tenantDb, req.body.memberId);
+    await assertMemberInScope(req, req.body.memberId);
     const result = await privacy().requestEnrollment(req.tenantDb, { deviceId: req.params.id, memberId: req.body.memberId, type: req.body.type ?? 9 });
     return sendSuccess(res, result, 'Ask the member to stand in front of the device.', 202);
   } catch (err) {
@@ -183,7 +192,7 @@ const setStaffDeviceAccess = async (req, res, next) => {
 /** 404 unless req.body.memberId is a member (or staff) of this tenant. */
 const assertBodyMember = async (req, _res, next) => {
   try {
-    await assertMember(req.tenantDb, req.body.memberId);
+    await assertMemberInScope(req, req.body.memberId);
     return next();
   } catch (err) {
     return next(err);

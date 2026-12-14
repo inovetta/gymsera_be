@@ -124,6 +124,9 @@ const whereForBranchGenderScopes = async (tenantDb, branchScopes) => {
 
 const assertMemberInBranchGenderScopes = async (tenantDb, memberId, branchScopes) => {
   if (branchScopes === null) return true;
+  // A BOTH assignment has no gender exclusion to prove. This also preserves
+  // legacy attendance-only member records that predate subscription rows.
+  if ((branchScopes || []).some((entry) => normalizeScope(entry.genderScope) === 'BOTH')) return true;
   for (const { branchId, genderScope } of branchScopes || []) {
     const rows = await findAuthoritativeSubscriptions(tenantDb, {
       where: { userId: memberId, branchId }, branchId, genderScope,

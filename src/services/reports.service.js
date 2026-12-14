@@ -199,7 +199,11 @@ const hostDashboardFiltered = async (tenantDb, { year, month, packageId, payment
   const [newSubscriptions, periodRevenue, activeMembers, checkIns, periodWaived] = await Promise.all([
     MemberSubscription.count({ where: subWhere }),
     Payment.sum('amount', { where: payWhere }),
-    MemberSubscription.count({ where: { ...scope, ...genderWhere, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } } }),
+    MemberSubscription.count({
+      where: { ...scope, ...genderWhere, status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null } },
+      distinct: true,
+      col: 'userId',
+    }),
     AttendanceLog.count({
       where: {
         ...scope,

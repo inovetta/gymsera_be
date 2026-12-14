@@ -113,6 +113,11 @@ const moveDevice = wrap(async (req, res) => {
 // ── One template ──────────────────────────────────────────────────────────────
 const deleteTemplate = wrap(async (req, res) => {
   await require('../services/devices/device-push.service').assertMember(req.tenantDb, req.params.memberId);
+  const memberGenderScope = require('../services/member-gender-scope.service');
+  const branchScopes = await memberGenderScope.resolveBranchGenderScopes(req, {
+    branchIds: req.permittedBranchIds ?? null,
+  });
+  await memberGenderScope.assertMemberInBranchGenderScopes(req.tenantDb, req.params.memberId, branchScopes);
   const out = await biometrics.deleteTemplate(req.tenantDb, { memberId: req.params.memberId, bioId: req.params.bioId });
   if (!out.deleted) throw createError('Template not found.', 404, 'template_not_found');
   // Every device drops it (no exit grace: the template is gone, the member is not).

@@ -48,7 +48,7 @@ const _upsertMemberProfile = async (tenantDb, userId, profileFields) => {
  * Paginated member search — platform DB.
  * Returns platform-level user records (no tenant DB needed for listing).
  */
-const searchUsers = async ({ q, role, status, page, limit, offset }, tenantDb = null) => {
+const searchUsers = async ({ q, role, status, page, limit, offset, scopedMemberIds = null }, tenantDb = null) => {
   const where = {};
 
   if (tenantDb) {
@@ -61,7 +61,14 @@ const searchUsers = async ({ q, role, status, page, limit, offset }, tenantDb = 
     for (const r of subs) {
       if (r.userId) idSet.add(r.userId);
     }
+    if (Array.isArray(scopedMemberIds)) {
+      const visible = new Set(scopedMemberIds);
+      for (const id of idSet) if (!visible.has(id)) idSet.delete(id);
+      for (const id of visible) idSet.add(id);
+    }
     where.id = { [Op.in]: Array.from(idSet) };
+  } else if (Array.isArray(scopedMemberIds)) {
+    where.id = { [Op.in]: scopedMemberIds };
   }
 
   if (q) {

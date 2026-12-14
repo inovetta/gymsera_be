@@ -12,6 +12,7 @@ const { getPermission } = require('../constants/permissions');
 const { buildCtx } = require('./team.controller');
 const { hasBranchAccess } = require('../utils/branchAccess.utils');
 const { redactGymGender } = require('../utils/gym-gender-response.utils');
+const memberGenderScope = require('../services/member-gender-scope.service');
 
 /**
  * Branches this caller can decide for.
@@ -74,6 +75,41 @@ const attachGenderFlags = async (items, req) => Promise.all(items.map(async (ite
   };
 }));
 
+const approvalMemberIds = (value, out = new Set()) => {
+  if (!value || typeof value !== 'object') return out;
+  for (const [key, child] of Object.entries(value)) {
+    if (['memberId', 'memberUserId', 'userId', 'customerId'].includes(key) && typeof child === 'string') out.add(child);
+    else approvalMemberIds(child, out);
+  }
+  return out;
+};
+
+const approvalInGenderScope = async (req, row) => {
+  const branchScopes = await memberGenderScope.resolveBranchGenderScopes(req, {
+    branchId: row.branchId || row.branch?.id || null,
+  });
+  if (branchScopes === null) return true;
+  const ids = approvalMemberIds(row.payload);
+  for (const memberId of ids) {
+    try {
+      await memberGenderScope.assertMemberInBranchGenderScopes(req.tenantDb, memberId, branchScopes);
+    } catch (err) {
+      if (err.status === 404 || err.statusCode === 404) return false;
+      throw err;
+    }
+  }
+  if (row.actionKey === 'members.create') {
+    const requestedGender = row.payload?.gymGender ?? row.payload?.gender ?? null;
+    return memberGenderScope.allows(branchScopes[0]?.genderScope, requestedGender);
+  }
+  return true;
+};
+
+const assertApprovalInGenderScope = async (req, requestId) => {
+  const row = await req.tenantDb.models.ApprovalRequest.findByPk(requestId);
+  if (!row || !await approvalInGenderScope(req, row)) throw createError('Approval not found', 404, 'not_found');
+};
+
 /**
  * Attach requester names, and — for an approved `members.create` request —
  * the status of the Payment it created, both in one batched query rather
@@ -130,13 +166,16 @@ const list = async (req, res, next) => {
     const { limit, offset, page } = parsePagination(req.query, 50, 200);
     const branchIds = await decidableBranchIds(req);
 
-    const { rows, count } = await approvalService.listForApprover(ctx, {
+    const result = await approvalService.listForApprover(ctx, {
       status: (req.query.status || 'PENDING').toUpperCase(),
       branchIds,
-      limit,
-      offset,
+      limit: 10000,
+      offset: 0,
     });
-
+    const visible = [];
+    for (const row of result.rows) if (await approvalInGenderScope(req, row)) visible.push(row);
+    const rows = visible.slice(offset, offset + limit);
+    const count = visible.length;
     const items = await attachGenderFlags(await withRequesterNames(rows, req.tenantDb), req);
     return sendSuccess(res, items, 'Approvals retrieved', 200, {
       total: count,
@@ -156,11 +195,15 @@ const listMine = async (req, res, next) => {
   try {
     const ctx = buildCtx(req);
     const { limit, offset, page } = parsePagination(req.query, 50, 200);
-    const { rows, count } = await approvalService.listMine(ctx, {
+    const result = await approvalService.listMine(ctx, {
       status: req.query.status ? req.query.status.toUpperCase() : null,
-      limit,
-      offset,
+      limit: 10000,
+      offset: 0,
     });
+    const visible = [];
+    for (const row of result.rows) if (await approvalInGenderScope(req, row)) visible.push(row);
+    const rows = visible.slice(offset, offset + limit);
+    const count = visible.length;
     const items = await attachGenderFlags(await withRequesterNames(rows, req.tenantDb), req);
     return sendSuccess(res, items, 'Your requests retrieved', 200, {
       total: count,
@@ -178,6 +221,7 @@ const listMine = async (req, res, next) => {
  */
 const approve = async (req, res, next) => {
   try {
+    await assertApprovalInGenderScope(req, req.params.id);
     const ctx = buildCtx(req);
     const { request, result } = await approvalService.decide(
       ctx,
@@ -201,6 +245,7 @@ const approve = async (req, res, next) => {
  */
 const reject = async (req, res, next) => {
   try {
+    await assertApprovalInGenderScope(req, req.params.id);
     if (!req.body.reason) {
       throw createError('A reason is required when rejecting a request', 400);
     }
@@ -223,6 +268,7 @@ const reject = async (req, res, next) => {
  */
 const collect = async (req, res, next) => {
   try {
+    await assertApprovalInGenderScope(req, req.params.id);
     const ctx = buildCtx(req);
     const request = await approvalService.markCollected(ctx, req.params.id, {
       method: req.body.method,
@@ -239,6 +285,7 @@ const collect = async (req, res, next) => {
  */
 const cancel = async (req, res, next) => {
   try {
+    await assertApprovalInGenderScope(req, req.params.id);
     const ctx = buildCtx(req);
     const request = await approvalService.cancel(ctx, req.params.id);
     return sendSuccess(res, { request: serialize(request) }, 'Request cancelled');

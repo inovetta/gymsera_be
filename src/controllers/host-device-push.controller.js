@@ -6,7 +6,6 @@
 const push = require('../services/devices/device-push.service');
 const screens = require('../services/devices/device-screens.service');
 const { sendSuccess, createError } = require('../utils/response.utils');
-const accessService = require('../services/access.service');
 const genderScope = require('../services/member-gender-scope.service');
 
 const userIdOf = (req) => req.user?.id || req.user?.sub || null;
@@ -15,23 +14,10 @@ const ctxOf = (req) => ({ requestedBy: userIdOf(req), roleKey: roleKeyOf(req), r
 const ids = (v) => (Array.isArray(v) && v.length ? [...new Set(v)] : null);
 
 const assertMemberInGenderScope = async (req, memberId) => {
-  const permitted = req.permittedBranchIds ?? null;
-  const { activatedWhere } = require('../services/membership-eligibility.service');
-  const rows = await req.tenantDb.models.MemberSubscription.findAll({
-    where: activatedWhere({ userId: memberId, ...(permitted?.length ? { branchId: permitted } : {}) }),
-    attributes: ['branchId', 'gymGender'],
-    order: [['endDate', 'DESC'], ['updatedAt', 'DESC']],
+  const branchScopes = await genderScope.resolveBranchGenderScopes(req, {
+    branchIds: req.permittedBranchIds ?? null,
   });
-  for (const row of rows) {
-    const grants = await accessService.resolve(
-      req.tenantDb,
-      req.user.organizationId || req.tenantDb.organizationId,
-      userIdOf(req),
-      row.branchId,
-    );
-    if (genderScope.allows(grants.genderScope, row.gymGender)) return;
-  }
-  throw createError('Member not found', 404, 'not_found');
+  return genderScope.assertMemberInBranchGenderScopes(req.tenantDb, memberId, branchScopes);
 };
 
 const pushMember = async (req, res, next) => {
@@ -77,6 +63,11 @@ const enroll = async (req, res, next) => {
 
 const requestStatus = async (req, res, next) => {
   try {
+    const [request] = await req.tenantDb.sequelize.query(
+      'SELECT member_id FROM device_push_requests WHERE id = ?',
+      { replacements: [req.params.requestId], type: 'SELECT' },
+    );
+    if (request?.member_id) await assertMemberInGenderScope(req, request.member_id);
     return sendSuccess(res, await push.statusOf(req.tenantDb, req.params.requestId, { permittedBranchIds: req.permittedBranchIds ?? null }));
   } catch (err) {
     return next(err);
@@ -105,7 +96,12 @@ const pushBranch = async (req, res, next) => {
 
 const branchAccessEvents = async (req, res, next) => {
   try {
-    return sendSuccess(res, await screens.accessEvents(req.tenantDb, { branchId: req.params.branchId, afterId: req.query.afterId, limit: req.query.limit }));
+    const scopes = await genderScope.resolveBranchGenderScopes(req, { branchId: req.params.branchId });
+    const memberIds = scopes === null ? null : [...await genderScope.visibleMemberIdsForBranch(req.tenantDb, req.params.branchId, scopes[0]?.genderScope)];
+    const result = await screens.accessEvents(req.tenantDb, {
+      branchId: req.params.branchId, afterId: req.query.afterId, limit: req.query.limit, memberIds,
+    });
+    return sendSuccess(res, result);
   } catch (err) {
     return next(err);
   }
