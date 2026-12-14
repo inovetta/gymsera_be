@@ -253,6 +253,24 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
     }
   });
 
+  test('member search, detail, account history, and biometric consent hide out-of-scope identities', async () => {
+    for (const [actor, hidden] of [[staff, members.amir], [maleStaff, members['amir-haidertest']]]) {
+      const search = await request(app).get(`/api/v1/users?q=${encodeURIComponent(hidden.user.fullName)}`)
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(search.status).toBe(200);
+      expect(search.body.data.users.map((row) => row.id)).not.toContain(hidden.user.id);
+      for (const path of [
+        `/api/v1/users/${hidden.user.id}`,
+        `/api/v1/users/${hidden.user.id}/account-statement`,
+        `/api/v1/users/${hidden.user.id}/account-statement/export`,
+        `/api/v1/host/devices/members/${hidden.user.id}/biometric-consent`,
+      ]) {
+        const response = await request(app).get(path).set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+        expect({ path, status: response.status }).toEqual({ path, status: 404 });
+      }
+    }
+  });
+
   test('reports, attendance exports and branch summaries use the members visible to the caller', async () => {
     const now = new Date();
     const year = now.getUTCFullYear();

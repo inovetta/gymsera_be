@@ -26,6 +26,23 @@ const routeDefinitions = {
   'reports.member.exports': () => ({ method: 'get', path: '/reports/monthly/export-pdf?year=2026&month=12' }),
   'devices.member.push': (b, m) => ({ method: 'get', path: `/host/members/${m.out.id}/device-status`, detail: true }),
   'approvals.list': () => ({ method: 'get', path: '/approvals' }),
+  'approvals.mine': () => ({ method: 'get', path: '/approvals/mine' }),
+  'users.member.search': (_b, m) => ({ method: 'get', path: `/users?q=${encodeURIComponent(m.out.user.fullName)}` }),
+  'attendance.list': (b) => ({ method: 'get', path: `/attendance?branchId=${b.id}&limit=100` }),
+  'attendance.today': (b) => ({ method: 'get', path: `/attendance/today?branchId=${b.id}&limit=100` }),
+  'attendance.range': (b) => ({ method: 'get', path: `/attendance/range?branchId=${b.id}&from=2026-12-01&to=2026-12-31&limit=100` }),
+  'attendance.report': (b) => ({ method: 'get', path: `/attendance/report?branchId=${b.id}&period=monthly&year=2026&month=12` }),
+  'reports.dashboard': () => ({ method: 'get', path: '/reports/dashboard' }),
+  'reports.monthly': (b) => ({ method: 'get', path: `/reports/monthly?branchId=${b.id}&year=2026&month=12` }),
+  'reports.monthly.print': (b) => ({ method: 'get', path: `/reports/monthly/print-layout?branchId=${b.id}&year=2026&month=12` }),
+  'reports.monthly.pdf': (b) => ({ method: 'get', path: `/reports/monthly/export-pdf?branchId=${b.id}&year=2026&month=12` }),
+  'reports.yearly': () => ({ method: 'get', path: '/reports/yearly?year=2026' }),
+  'reports.weekly-attendance': (b) => ({ method: 'get', path: `/reports/weekly-attendance?branchId=${b.id}` }),
+  'reports.branch': (b) => ({ method: 'get', path: `/reports/branch/${b.id}` }),
+  'devices.member.status': (b, m) => ({ method: 'get', path: `/host/members/${m.out.id}/device-status`, detail: true }),
+  'devices.member.remove': (_b, m) => ({ method: 'post', path: `/host/members/${m.out.id}/device-remove`, body: {}, detail: true }),
+  'devices.member.enroll': (_b, m) => ({ method: 'get', path: `/host/devices/members/${m.out.id}/biometric-consent`, detail: true }),
+  'devices.branch.access-events': (b) => ({ method: 'get', path: `/host/branches/${b.id}/access-events?limit=100` }),
 };
 
 const walk = (value, fn, _path = '$') => {
