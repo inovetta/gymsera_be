@@ -275,6 +275,11 @@ describe('NEW-424 no-contact member integration', () => {
 
   test('staff member detail exposes only the latest contact claim state and expiry', async () => {
     const member = await userService.createMember({ fullName: 'Claim State Member', noContact: true }, h.tenant1);
+    await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
+      startDate: daysFromToday(-5), endDate: daysFromToday(30), status: 'ACTIVE',
+      activatedAt: new Date(), sourceChannel: 'WALK_IN', newMemberRequest: false, gymGender: null,
+    });
     const issued = await contactless.issue({
       tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
       memberUserId: member.id, email: `claim-state-${uuid()}@new424.test`, delivery: 'PRINTED', actorId: personas.owner.user.id,

@@ -22,6 +22,7 @@ const routeDefinitions = {
   'host.members.gender.update': (b, m) => ({ method: 'patch', path: `/host/branches/${b.id}/members/${m.out.id}/gender`, body: { gymGender: m.out.gender } }),
   'users.member.detail': (b, m) => ({ method: 'get', path: `/users/${m.out.id}`, detail: true }),
   'users.member.contact': (_b, m) => ({ method: 'post', path: `/users/${m.out.id}/contact`, body: { email: `crawl-claim-${m.out.id}@gymseratest.com`, delivery: 'PRINTED' }, detail: true }),
+  'auth.contact-claim': () => ({ method: 'post', path: '/auth/contact-claim', body: { email: 'registry-no-claim@gymseratest.com', code: '000000' } }),
   'users.member.history': (b, m) => ({ method: 'get', path: `/users/${m.out.id}/account-statement`, detail: true }),
   'users.member.statement': (b, m) => ({ method: 'get', path: `/users/${m.out.id}/account-statement/export`, detail: true }),
   'attendance.member.history': (b, m) => ({ method: 'get', path: `/attendance/customer/${m.out.id}`, detail: true }),
@@ -70,7 +71,7 @@ const routeDefinitions = {
   'notifications.unread-count': () => ({ method: 'get', path: '/notifications/unread-count' }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
-  'gyms.members.list', 'host.members.list', 'attendance.list', 'attendance.today', 'attendance.range',
+  'gyms.members.list', 'host.members.list', 'host.members.duplicate-check', 'attendance.list', 'attendance.today', 'attendance.range',
   'devices.members.list', 'devices.access-events', 'devices.branch.access-events',
 ]);
 
@@ -233,6 +234,10 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         expect(memberRouteRegistry.classification[key]).toBeDefined();
         const response = await call(actor.token, descriptor(branch, view));
         requests.push(`${staffName} ${key} ${response.status}`);
+        if (key === 'auth.contact-claim') {
+          expect({ status: response.status, code: response.body?.error?.code || response.body?.code })
+            .toEqual({ status: 400, code: 'claim_code_invalid' });
+        }
         if (descriptor(branch, view).detail) {
           expect(response.status).toBe(404);
         } else if (response.status >= 200 && response.status < 300) {
