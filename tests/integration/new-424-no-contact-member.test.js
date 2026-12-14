@@ -16,6 +16,7 @@ const accessService = require('../../src/services/access.service');
 const { teamMember } = require('../harness/two-branch-team');
 const teamService = require('../../src/services/team.service');
 const { startTestServer, stopTestServer } = require('../harness/test-server');
+const { daysFromToday } = require('../harness/dates');
 
 describe('NEW-424 no-contact member integration', () => {
   let h;
@@ -154,8 +155,15 @@ describe('NEW-424 no-contact member integration', () => {
     const member = await userService.createMember({ fullName: `Out Of Scope ${uuid()}`, noContact: true }, h.tenant1);
     await h.tenant1.models.MemberSubscription.create({
       id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
-      startDate: '2026-12-01', endDate: '2027-01-01', status: 'ACTIVE',
+      startDate: daysFromToday(-5), endDate: daysFromToday(30), status: 'ACTIVE',
       activatedAt: new Date(), sourceChannel: 'WALK_IN', newMemberRequest: false, gymGender: 'MALE',
+    });
+
+    const inScopeMember = await userService.createMember({ fullName: `In Scope ${uuid()}`, noContact: true }, h.tenant1);
+    await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: inScopeMember.id, branchId: branch.id, membershipPlanId: plan.id,
+      startDate: daysFromToday(-5), endDate: daysFromToday(30), status: 'ACTIVE',
+      activatedAt: new Date(), sourceChannel: 'WALK_IN', newMemberRequest: false, gymGender: 'FEMALE',
     });
 
     const headers = {
@@ -167,10 +175,18 @@ describe('NEW-424 no-contact member integration', () => {
     expect(search.body.data.users.map((row) => row.id)).not.toContain(member.id);
     expect(JSON.stringify(search.body)).not.toContain(member.fullName);
 
+    const allowedIssue = await request(app).post(`/api/v1/users/${inScopeMember.id}/contact`)
+      .set(headers).send({ email: `claim-in-scope-${uuid()}@new424.test`, delivery: 'PRINTED' });
+    expect(allowedIssue.status).toBe(200);
+    expect(allowedIssue.body.data).toMatchObject({ delivery: 'PRINTED', claimCode: expect.stringMatching(/^\d{6}$/) });
+
     const issue = await request(app).post(`/api/v1/users/${member.id}/contact`)
       .set(headers).send({ email: `claim-${uuid()}@new424.test`, delivery: 'PRINTED' });
-    expect({ status: issue.status, code: issue.body.code }).toEqual({ status: 404, code: 'not_found' });
+    const errorCode = issue.body?.error?.code || issue.body?.code;
+    expect({ status: issue.status, code: errorCode }).toEqual({ status: 404, code: 'not_found' });
+    expect(issue.body?.code).not.toBe('route_not_found');
     expect(await MemberContactClaim.count({ where: { memberUserId: member.id } })).toBe(0);
+    expect(await MemberContactClaim.count({ where: { memberUserId: inScopeMember.id } })).toBe(1);
   });
 
   test('duplicate warning is advisory within the same branch', async () => {
