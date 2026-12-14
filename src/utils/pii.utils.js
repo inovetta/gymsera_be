@@ -14,4 +14,21 @@ const stripPrivateContactFields = (body) => {
   return output;
 };
 
-module.exports = { stripPrivateContactFields };
+// Contactless storage uses a reserved internal address. It is never a client
+// response value, even for callers who may normally view member PII.
+const redactContactless = (body) => {
+  if (body === undefined || body === null) return body;
+  if (Array.isArray(body)) return body.map(redactContactless);
+  if (typeof body !== 'object') return body;
+  if (body instanceof Date) return body;
+  const value = typeof body.toJSON === 'function' ? body.toJSON() : body;
+  const output = {};
+  for (const [key, child] of Object.entries(value)) output[key] = redactContactless(child);
+  if (value.contactless === true || value.noContact === true) {
+    output.noContact = true;
+    output.email = null;
+  }
+  return output;
+};
+
+module.exports = { stripPrivateContactFields, redactContactless };

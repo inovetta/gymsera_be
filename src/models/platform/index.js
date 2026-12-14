@@ -46,6 +46,7 @@ const ModerationWord = require('./ModerationWord.model')(sequelize);
 const AreaRequest = require('./AreaRequest.model')(sequelize);
 const AreaRequestLink = require('./AreaRequestLink.model')(sequelize);
 const AreaAlias = require('./AreaAlias.model')(sequelize);
+const MemberContactClaim = require('./MemberContactClaim.model')(sequelize);
 
 // ── Associations ──────────────────────────────────────────────────────────────
 
@@ -262,4 +263,5 @@ module.exports = {
   AreaRequest,
   AreaRequestLink,
   AreaAlias,
+  MemberContactClaim,
 };

@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-08 (NEW-426) |
+| Last updated | 2026-12-09 (NEW-424) |
 | Updated by | Codex (GPT-5) |
-| Current prompt | **NEW-426:** gym-managed member gender. Backend branch `feat/new-426-member-gender` from `d30eec7`. |
-| Prompt status | `DONE` |
-| Issue in progress | None |
-| Step within issue | NEW-426 and its first-approval correction are implemented and pushed. Final feature tip is `d7b5a55`; migration 036 was dry-run/applied/re-run idempotently on an isolated MySQL container. Focused NEW-426 tests pass and source lint has 0 errors (224 pre-existing warnings). CI has no workflow run for this branch yet. Legacy DB-backed approval tests were not runnable here because the checkout's harness resolved an unavailable `gymsera` credential; no harness or production database was changed. Next: owner opens/reviews the feature PR and waits for CI. |
+| Current prompt | **NEW-424:** no-contact members. Backend worktree branch `feat/new-424-no-contact-members` from `origin/main` `8a1b408`; contract commit `6cb401a` is pushed on both branch aliases. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-424 implementation and CI |
+| Step within issue | Migration 039, explicit contactless/login-disabled flags, hidden internal email redaction, claim codes, auth and notification gates, and failing-first regression/integration tests are implemented locally. Fresh MySQL 5.7 validation is 11/11; next: commit, push, open PR, wait for all five CI jobs, then close this handoff. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -895,6 +895,7 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 
 | # | Date | Agent (tool + model) | Prompt | Issues finished | Ended because | Handoff clean? |
 |---|---|---|---|---|---|---|
+| 161 | 2026-12-09 | Codex (exec + GPT-5) | NEW-424 | Contract pushed first (`6cb401a`); implementation and failing-first tests locally pass 11/11 on isolated MySQL 5.7; awaiting final commit and CI | in progress | no |
 | 0 | 2026-09-26 | Claude Code (Opus 5.5) | setup | — (created docs, AGENTS.md / CLAUDE.md / GEMINI.md in all 4 repos) | task complete | yes |
 | 1 | 2026-09-26 | Claude Code (Opus 5.5) | setup | — (recorded owner decisions R-1…R-19 in §14; DB rule R-19 in AGENTS.md; GO prompt in playbook) | task complete | yes |
 | 2 | 2026-09-26 | Claude Code (Opus 5.5) | Prompt 0 | Audit written to spec §1.8, §3.3, §12.13 (164 issues + 17 NEW) | task complete | yes |

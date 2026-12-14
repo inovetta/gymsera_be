@@ -1,4 +1,4 @@
-const { Notification, DeviceToken, User } = require('../models/platform');
+const { Notification, DeviceToken } = require('../models/platform');
 const { Sequelize } = require('sequelize');
 const pushService = require('./push.service');
 
@@ -196,6 +196,11 @@ const createNotification = async ({
   metadataJson = null,
   metadata = null, // compatibility alias
 }) => {
+  if (userId) {
+    const { User } = require('../models/platform');
+    const recipient = await User.findByPk(userId, { attributes: ['contactless', 'loginDisabled'] }).catch(() => null);
+    if (recipient?.contactless || recipient?.loginDisabled) return { skipped: true, reason: 'contactless_member' };
+  }
   const finalMessage = message || body || '';
   const finalMetadata = metadataJson || metadata || null;
 

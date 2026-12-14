@@ -2,7 +2,7 @@ const userService = require('../services/user.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const storageService = require('../services/storage.service');
 const { hasBranchAccess, canViewMemberPii } = require('../utils/branchAccess.utils');
-const { stripPrivateContactFields } = require('../utils/pii.utils');
+const { stripPrivateContactFields, redactContactless } = require('../utils/pii.utils');
 const accessService = require('../services/access.service');
 const genderScope = require('../services/member-gender-scope.service');
 
@@ -76,7 +76,9 @@ const assertUserInTenant = async (req, targetUserId) => {
             break;
           }
         }
-        if (!inGenderScope) throw createError('User not found', 404);
+        // Match the shared NEW-427 scope guards: hidden members are 404 with
+        // the stable not_found code, so clients can handle them consistently.
+        if (!inGenderScope) throw createError('User not found', 404, 'not_found');
       }
     }
   }
@@ -87,13 +89,51 @@ const search = async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const { q, role, status } = req.query;
+    let scopedMemberIds = null;
+    if (req.tenantDb && req.user?.role !== 'PLATFORM_ADMIN'
+      && req.user?.role !== 'GYM_HOST' && req.user?.isHost !== true) {
+      const { Branch, MemberSubscription } = req.tenantDb.models;
+      const branches = await Branch.findAll({ where: { status: 'ACTIVE' }, attributes: ['id'], raw: true });
+      const scopeByBranch = {};
+      for (const { id: branchId } of branches) {
+        const grants = await accessService.resolve(
+          req.tenantDb,
+          req.user.organizationId || req.tenantDb.organizationId,
+          req.user.id || req.user.sub,
+          branchId,
+        );
+        if (grants.has('members.view')) scopeByBranch[branchId] = grants.genderScope;
+      }
+      const authoritative = await genderScope.findAuthoritativeSubscriptions(req.tenantDb, {
+        where: { branchId: Object.keys(scopeByBranch) },
+        genderScope: 'BOTH',
+      });
+      const visible = authoritative.filter((row) => genderScope.allows(scopeByBranch[row.branchId], row.gymGender));
+      const visiblePairs = new Set(visible.map((row) => `${row.branchId}:${row.userId}`));
+      const activatedPairs = new Set(authoritative.map((row) => `${row.branchId}:${row.userId}`));
+      const pending = MemberSubscription ? await MemberSubscription.findAll({
+        where: { branchId: Object.keys(scopeByBranch), newMemberRequest: true },
+        attributes: ['userId', 'branchId', 'gymGender'], raw: true,
+      }) : [];
+      for (const row of pending) {
+        const key = `${row.branchId}:${row.userId}`;
+        if (visiblePairs.has(key)) continue;
+        // A pending-only request uses its submitted gender. Renewal request rows
+        // cannot replace the authoritative gender of an activated membership.
+        if (!activatedPairs.has(key) && genderScope.allows(scopeByBranch[row.branchId], row.gymGender)) {
+          visible.push(row);
+          visiblePairs.add(key);
+        }
+      }
+      scopedMemberIds = [...new Set(visible.map((row) => row.userId))];
+    }
 
     const result = await userService.searchUsers(
-      { q, role, status, page, limit, offset },
+      { q, role, status, page, limit, offset, scopedMemberIds },
       req.user?.role === 'PLATFORM_ADMIN' ? null : req.tenantDb
     );
     const data = { users: result.users };
-    return sendSuccess(res, await mayViewPii(req) ? data : stripPrivateContactFields(data), 'OK', 200, result.pagination);
+    return sendSuccess(res, redactContactless(await mayViewPii(req) ? data : stripPrivateContactFields(data)), 'OK', 200, result.pagination);
   } catch (err) {
     next(err);
   }
@@ -104,7 +144,7 @@ const getById = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
     const user = await userService.getUserById(req.params.id, req.tenantDb || null);
-    return sendSuccess(res, await mayViewPii(req) ? { user } : stripPrivateContactFields({ user }), 'User retrieved');
+    return sendSuccess(res, redactContactless(await mayViewPii(req) ? { user } : stripPrivateContactFields({ user })), 'User retrieved');
   } catch (err) {
     next(err);
   }
@@ -114,10 +154,25 @@ const getById = async (req, res, next) => {
 const create = async (req, res, next) => {
   try {
     const user = await userService.createMember(req.body, req.tenantDb || null);
-    return sendSuccess(res, { user }, 'Member account created', 201);
+    return sendSuccess(res, redactContactless({ user }), 'Member account created', 201);
   } catch (err) {
     next(err);
   }
+};
+
+const addContact = async (req, res, next) => {
+  try {
+    await assertUserInTenant(req, req.params.id);
+    const result = await require('../services/contactless-member.service').issue({
+      tenantDb: req.tenantDb,
+      organizationId: req.tenantDb.organizationId || req.user.organizationId,
+      memberUserId: req.params.id,
+      email: req.body.email,
+      delivery: req.body.delivery,
+      actorId: req.user.id || req.user.sub,
+    });
+    return sendSuccess(res, result, 'Contact claim issued');
+  } catch (err) { next(err); }
 };
 
 // ── PUT /users/:id ─────────────────────────────────────────────────────────────
@@ -250,6 +305,7 @@ module.exports = {
   search,
   getById,
   create,
+  addContact,
   update,
   setStatus,
   adminResetPassword,

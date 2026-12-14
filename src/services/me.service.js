@@ -53,7 +53,7 @@ const BCRYPT_ROUNDS = 12;
 
 const getMyProfile = async (userId, tenantDb = null) => {
   const user = await User.findByPk(userId, {
-    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'isVerified', 'status', 'profileImageUrl', 'googleId', 'appleId', 'createdAt', 'lastLoginAt'],
+    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'isVerified', 'status', 'profileImageUrl', 'googleId', 'appleId', 'createdAt', 'lastLoginAt', 'contactless', 'loginDisabled'],
   });
   if (!user) throw createError('User not found', 404);
 
@@ -94,7 +94,8 @@ const getMyProfile = async (userId, tenantDb = null) => {
   return {
     id: user.id,
     fullName: user.fullName,
-    email: user.email,
+    email: user.contactless ? null : user.email,
+    noContact: !!user.contactless,
     phone: user.phone || null,
     role: user.role,
     isVerified: user.isVerified,
