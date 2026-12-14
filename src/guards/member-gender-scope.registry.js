@@ -1,8 +1,43 @@
 /** Every staff-facing member-returning surface is an explicit NEW-427 review point. */
-module.exports = Object.freeze([
+const registry = [
   'gyms.members.list', 'gyms.members.summary', 'gyms.members.search',
   'host.members.lookup', 'host.members.list', 'host.members.summary', 'host.members.gender.update',
-  'users.member.detail', 'users.member.history', 'users.member.statement',
+  'users.member.detail', 'users.member.history', 'users.member.statement', 'users.member.contact',
   'attendance.member.history', 'reports.member.exports', 'devices.member.push',
   'approvals.list',
-]);
+  // Last-slice routes are explicit crawl entries. Keys are stable review IDs;
+  // a new member-returning handler must be added here and to the crawl table.
+  'users.member.search',
+  'attendance.list', 'attendance.today', 'attendance.range', 'attendance.report',
+  'attendance.manual', 'attendance.check-in-alias', 'attendance.qr-scan', 'attendance.check-out',
+  'reports.dashboard', 'reports.monthly', 'reports.monthly.print', 'reports.monthly.pdf', 'reports.monthly.export-alias',
+  'reports.yearly', 'reports.weekly-attendance', 'reports.branch',
+  'devices.member.status', 'devices.member.remove', 'devices.member.enroll',
+  'devices.branch.access-events',
+  'devices.branch.push',
+  'devices.member.capture-photo', 'devices.members.list', 'devices.access-events', 'devices.commands',
+  'devices.member.consent.give', 'devices.member.consent.withdraw', 'devices.member.template.delete',
+  'approvals.mine', 'approvals.approve', 'approvals.reject', 'approvals.collect', 'approvals.cancel',
+  'notifications.inbox', 'notifications.unread-count',
+];
+
+registry.classification = Object.freeze({
+  ...Object.fromEntries(registry.filter((key) => key !== 'notifications.inbox').map((key) => [key, {
+    kind: 'scoped',
+    reason: 'Returns member identity or member-derived records and must apply the shared authoritative membership selector.',
+  }])),
+  'notifications.inbox': {
+    kind: 'not_applicable',
+    reason: 'Lists only notifications addressed to the authenticated recipient; it does not enumerate tenant members or member records.',
+  },
+  'users.member.contact': {
+    kind: 'scoped',
+    reason: 'Contact claim is a member action; the route applies the shared gender-scope guard and returns coded 404 not_found for out-of-scope members.',
+  },
+  'notifications.unread-count': {
+    kind: 'not_applicable',
+    reason: 'Returns only the authenticated recipient’s own unread count and contains no member identity or records.',
+  },
+});
+
+module.exports = Object.freeze(registry);

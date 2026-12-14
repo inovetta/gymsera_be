@@ -20,13 +20,58 @@ const routeDefinitions = {
   'host.members.summary': (b) => ({ method: 'get', path: `/host/branches/${b.id}/members/summary` }),
   'host.members.gender.update': (b, m) => ({ method: 'patch', path: `/host/branches/${b.id}/members/${m.out.id}/gender`, body: { gymGender: m.out.gender } }),
   'users.member.detail': (b, m) => ({ method: 'get', path: `/users/${m.out.id}`, detail: true }),
+  'users.member.contact': (_b, m) => ({ method: 'post', path: `/users/${m.out.id}/contact`, body: { email: `crawl-claim-${m.out.id}@gymseratest.com`, delivery: 'PRINTED' }, detail: true }),
   'users.member.history': (b, m) => ({ method: 'get', path: `/users/${m.out.id}/account-statement`, detail: true }),
   'users.member.statement': (b, m) => ({ method: 'get', path: `/users/${m.out.id}/account-statement/export`, detail: true }),
   'attendance.member.history': (b, m) => ({ method: 'get', path: `/attendance/customer/${m.out.id}`, detail: true }),
   'reports.member.exports': () => ({ method: 'get', path: '/reports/monthly/export-pdf?year=2026&month=12' }),
-  'devices.member.push': (b, m) => ({ method: 'get', path: `/host/members/${m.out.id}/device-status`, detail: true }),
+  'devices.member.push': (_b, m) => ({ method: 'post', path: `/host/members/${m.out.id}/device-push`, body: {}, detail: true }),
   'approvals.list': () => ({ method: 'get', path: '/approvals' }),
+  'approvals.mine': () => ({ method: 'get', path: '/approvals/mine' }),
+  'approvals.approve': (_b, m) => ({ method: 'post', path: `/approvals/${m.out.approvalRequest.id}/approve`, body: {}, detail: true }),
+  'approvals.reject': (_b, m) => ({ method: 'post', path: `/approvals/${m.out.approvalRequest.id}/reject`, body: { reason: 'scope crawl' }, detail: true }),
+  'approvals.collect': (_b, m) => ({ method: 'post', path: `/approvals/${m.out.approvalRequest.id}/collect`, body: { method: 'CASH' }, detail: true }),
+  'approvals.cancel': (_b, m) => ({ method: 'post', path: `/approvals/${m.out.approvalRequest.id}/cancel`, body: {}, detail: true }),
+  'users.member.search': (_b, m) => ({ method: 'get', path: `/users?q=${encodeURIComponent(m.out.user.fullName)}` }),
+  'attendance.list': (b) => ({ method: 'get', path: `/attendance?branchId=${b.id}&limit=100` }),
+  'attendance.today': (b) => ({ method: 'get', path: `/attendance/today?branchId=${b.id}&limit=100` }),
+  'attendance.range': (b) => ({ method: 'get', path: `/attendance/range?branchId=${b.id}&from=2026-12-01&to=2026-12-31&limit=100` }),
+  'attendance.report': (b) => ({ method: 'get', path: `/attendance/report?branchId=${b.id}&period=monthly&year=2026&month=12` }),
+  'attendance.manual': (b, m) => ({ method: 'post', path: '/attendance/manual', body: { userId: m.out.user.id, branchId: b.id, subscriptionId: m.out.sub.id }, detail: true }),
+  'attendance.check-in-alias': (b, m) => ({ method: 'post', path: '/attendance/check-in', body: { userId: m.out.user.id, branchId: b.id, subscriptionId: m.out.sub.id }, detail: true }),
+  'attendance.qr-scan': (b, m) => ({ method: 'post', path: '/attendance/qr-scan', body: {
+    qrCode: require('../../src/utils/qr.utils').generateAttendanceQrToken({
+      subscriptionId: m.out.sub.id, userId: m.out.user.id, organizationId: m.organizationId, branchId: b.id,
+    }), branchId: b.id,
+  }, detail: true }),
+  'attendance.check-out': (_b, m) => ({ method: 'patch', path: `/attendance/${m.out.attendance.id}/check-out`, body: {}, detail: true }),
+  'reports.dashboard': () => ({ method: 'get', path: '/reports/dashboard' }),
+  'reports.monthly': (b) => ({ method: 'get', path: `/reports/monthly?branchId=${b.id}&year=2026&month=12` }),
+  'reports.monthly.print': (b) => ({ method: 'get', path: `/reports/monthly/print-layout?branchId=${b.id}&year=2026&month=12` }),
+  'reports.monthly.pdf': (b) => ({ method: 'get', path: `/reports/monthly/export-pdf?branchId=${b.id}&year=2026&month=12` }),
+  'reports.monthly.export-alias': (b) => ({ method: 'get', path: `/reports/monthly/export?branchId=${b.id}&year=2026&month=12` }),
+  'reports.yearly': () => ({ method: 'get', path: '/reports/yearly?year=2026' }),
+  'reports.weekly-attendance': (b) => ({ method: 'get', path: `/reports/weekly-attendance?branchId=${b.id}` }),
+  'reports.branch': (b) => ({ method: 'get', path: `/reports/branch/${b.id}` }),
+  'devices.member.status': (b, m) => ({ method: 'get', path: `/host/members/${m.out.id}/device-status`, detail: true }),
+  'devices.member.remove': (_b, m) => ({ method: 'post', path: `/host/members/${m.out.id}/device-remove`, body: {}, detail: true }),
+  'devices.member.enroll': (_b, m) => ({ method: 'get', path: `/host/devices/members/${m.out.id}/biometric-consent`, detail: true }),
+  'devices.member.consent.give': (_b, m) => ({ method: 'post', path: `/host/devices/members/${m.out.id}/biometric-consent`, body: { method: 'in_person' }, detail: true }),
+  'devices.member.consent.withdraw': (_b, m) => ({ method: 'delete', path: `/host/devices/members/${m.out.id}/biometric-consent`, detail: true }),
+  'devices.member.template.delete': (_b, m) => ({ method: 'delete', path: `/host/members/${m.out.id}/biometrics/${uuid()}`, detail: true }),
+  'devices.branch.access-events': (b) => ({ method: 'get', path: `/host/branches/${b.id}/access-events?limit=100` }),
+  'devices.branch.push': (b) => ({ method: 'post', path: `/host/branches/${b.id}/device-push`, body: {} }),
+  'devices.member.capture-photo': (_b, m) => ({ method: 'get', path: `/host/devices/capture-photos/${m.out.capturePhotoId}`, detail: true }),
+  'devices.members.list': (_b, m) => ({ method: 'get', path: `/host/devices/${m.device.id}/members?limit=100` }),
+  'devices.access-events': (_b, m) => ({ method: 'get', path: `/host/devices/${m.device.id}/access-events?limit=100` }),
+  'devices.commands': (_b, m) => ({ method: 'get', path: `/host/devices/${m.device.id}/commands` }),
+  'notifications.inbox': () => ({ method: 'get', path: '/notifications' }),
+  'notifications.unread-count': () => ({ method: 'get', path: '/notifications/unread-count' }),
 };
+const routeRowsThatMustIncludeNotSetMember = new Set([
+  'gyms.members.list', 'host.members.list', 'attendance.list', 'attendance.today', 'attendance.range',
+  'devices.members.list', 'devices.access-events', 'devices.branch.access-events',
+]);
 
 const walk = (value, fn, _path = '$') => {
   fn(value, _path);
@@ -35,7 +80,7 @@ const walk = (value, fn, _path = '$') => {
 };
 
 describe('NEW-427 recursive restricted-staff member crawl', () => {
-  let h; let app; let personas; let branch; let plan; let members; let staff;
+  let h; let app; let personas; let branch; let plan; let members; let staff; let device;
   const today = () => computeBusinessDate(new Date(), 'Asia/Karachi');
 
   const call = (token, descriptor) => {
@@ -46,12 +91,24 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     return req;
   };
 
-  const expectHidden = (body, out) => {
+  const expectHidden = (body, out, { staffName, routeKey }) => {
     // A response may legitimately contain another in-scope member's gender.
     // Tie the recursive gender assertion to the member identity instead of
     // rejecting every occurrence of the out-of-scope gender value.
-    expect(JSON.stringify(body)).not.toContain(out.id);
-    expect(JSON.stringify(body)).not.toContain(out.user.fullName);
+    const serialized = JSON.stringify(body);
+    expect({
+      staffName,
+      routeKey,
+      callerGenderScope: body?.data?.callerCapabilities?.genderScope,
+      leakedId: serialized.includes(out.id),
+      leakedName: serialized.includes(out.user.fullName),
+    }).toEqual({
+      staffName,
+      routeKey,
+      callerGenderScope: body?.data?.callerCapabilities?.genderScope,
+      leakedId: false,
+      leakedName: false,
+    });
     walk(body, (value) => {
       if (!value || typeof value !== 'object') return;
       const identifiesOut = [value.id, value.userId, value.memberId].includes(out.id)
@@ -70,6 +127,10 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       durationType: 'MONTHLY', durationValue: 1, price: 100, joiningFee: 0, securityFee: 0,
       status: 'ACTIVE', isPublic: true,
     });
+    ({ device } = await require('../../src/services/devices/device-registry.service').createDevice({
+      organizationId: personas.owner.organizationId, tenantDb: h.tenant1, branchId: branch.id,
+      businessId: listing.id, name: 'NEW-427 crawl device', direction: 'in', createdBy: personas.owner.user.id,
+    }));
 
     const genders = [['MALE', 'male'], ['FEMALE', 'female'], [null, 'unset']];
     members = {};
@@ -92,7 +153,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         id: uuid(), userId: user.id, branchId: branch.id, referenceEntityId: sub.id,
         paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'COMPLETED', businessDate: today(),
       });
-      await h.tenant1.models.AttendanceLog.create({
+      const attendance = await h.tenant1.models.AttendanceLog.create({
         id: uuid(), branchId: branch.id, userId: user.id, memberSubscriptionId: sub.id,
         attendanceType: 'CHECK_IN', entryMethod: 'MANUAL', checkInAt: new Date(), notes: `crawl-${key}`,
       });
@@ -101,14 +162,43 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         id: uuid(), ledgerDayId: day.id, type: 'DISCREPANCY_NOTE', relatedPaymentId: payment.id,
         amount: 0, reason: `crawl-${key}`, createdBy: personas.owner.user.id,
       });
-      members[key] = { id: user.id, user, sub, gender };
+      const now = new Date();
+      const pin = String(750000 + Object.keys(members).length);
+      await h.tenant1.sequelize.query(
+        `INSERT INTO device_member_sync (device_id, member_id, pin, desired, state, attempts, created_at, updated_at)
+         VALUES (?, ?, ?, 1, 'in_sync', 0, ?, ?)
+         ON DUPLICATE KEY UPDATE pin = VALUES(pin), desired = 1, state = 'in_sync', attempts = 0, updated_at = VALUES(updated_at)`,
+        { replacements: [device.id, user.id, Number(pin), now, now] },
+      );
+      await h.tenant1.sequelize.query(
+        `INSERT INTO device_access_events (device_id, branch_id, device_record_index, device_time, \`utc_time\`, pin, member_id, event_code, result, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'granted', ?)`,
+        { replacements: [device.id, branch.id, Number(pin), now, now, pin, user.id, now] },
+      );
+      const [event] = await h.tenant1.sequelize.query(
+        'SELECT id FROM device_access_events WHERE device_id = ? AND member_id = ? ORDER BY id DESC LIMIT 1',
+        { replacements: [device.id, user.id], type: 'SELECT' },
+      );
+      await h.tenant1.sequelize.query(
+        `INSERT INTO device_capture_photos (device_id, branch_id, event_id, pin, storage_key, key_version, sha256, size, created_at)
+         VALUES (?, ?, ?, ?, 'unread-crawl-fixture', 1, ?, 1, ?)`,
+        { replacements: [device.id, branch.id, event.id, pin, 'b'.repeat(64), now] },
+      );
+      const [photo] = await h.tenant1.sequelize.query('SELECT id FROM device_capture_photos WHERE event_id = ? LIMIT 1', {
+        replacements: [event.id], type: 'SELECT',
+      });
+      const approvalRequest = await h.tenant1.models.ApprovalRequest.create({
+        branchId: branch.id, actionKey: 'subscriptions.renew', requestedBy: personas.owner.user.id,
+        payload: { memberUserId: user.id }, status: 'PENDING',
+      });
+      members[key] = { id: user.id, user, sub, gender, attendance, capturePhotoId: photo.id, approvalRequest };
     }
 
     const permissions = [
       'members.view', 'members.create', 'members.create.direct', 'members.pii.view',
       'members.gender.view', 'members.gender.manage', 'subscriptions.view', 'payments.view',
       'checkins.view', 'dashboard.revenue.view', 'devices.view', 'devices.push',
-      'approvals.view', 'approvals.decide', 'ledger.view',
+      'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
     ];
     const makeStaff = async (scope) => {
       const result = await teamMember({
@@ -135,19 +225,20 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     const requests = [];
     for (const [staffName, actor] of Object.entries(staff)) {
       const out = staffName === 'male' ? members.female : members.male;
-      const view = { ...members, out };
+      const view = { ...members, out, device, organizationId: personas.owner.organizationId };
       for (const key of memberRouteRegistry) {
         const descriptor = routeDefinitions[key];
         expect(descriptor).toBeDefined();
+        expect(memberRouteRegistry.classification[key]).toBeDefined();
         const response = await call(actor.token, descriptor(branch, view));
         requests.push(`${staffName} ${key} ${response.status}`);
         if (descriptor(branch, view).detail) {
           expect(response.status).toBe(404);
         } else if (response.status >= 200 && response.status < 300) {
-          expectHidden(response.body, out);
+          expectHidden(response.body, out, { staffName, routeKey: key });
           if (key.endsWith('summary')) {
             expect(response.body.data.byGender.notSet).toBeGreaterThan(0);
-          } else if (!key.endsWith('exports')) {
+          } else if (routeRowsThatMustIncludeNotSetMember.has(key)) {
             expect(JSON.stringify(response.body)).toContain(members.unset.user.id);
           }
         }
@@ -163,6 +254,9 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         const response = await call(actor.token, routeDefinitions[key](branch, { out }));
         if (response.status !== 404) throw new Error(`${staffName} ${key} leaked or was not scoped: ${response.status}`);
       }
+      const contactClaim = await call(actor.token, routeDefinitions['users.member.contact'](branch, { out }));
+      expect({ status: contactClaim.status, code: contactClaim.body?.error?.code || contactClaim.body?.code })
+        .toEqual({ status: 404, code: 'not_found' });
     }
   });
 });
