@@ -206,6 +206,48 @@ describe('NEW-424 no-contact member integration', () => {
     expect(second.duplicateWarning).toBe(true);
   });
 
+  test('duplicate pre-check returns only same-branch candidates inside caller gender scope', async () => {
+    const seed = async (name, dob, gender, phone) => {
+      const member = await userService.createMember({ fullName: name, phone, noContact: true }, h.tenant1);
+      await h.tenant1.models.MemberProfile.create({ userId: member.id, dateOfBirth: dob || null });
+      await h.tenant1.models.MemberSubscription.create({
+        id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
+        startDate: daysFromToday(-5), endDate: daysFromToday(30), status: 'ACTIVE',
+        activatedAt: new Date(), sourceChannel: 'WALK_IN', newMemberRequest: false, gymGender: gender,
+      });
+      return member;
+    };
+    const name = `Duplicate Check ${uuid()}`;
+    const female = await seed(name, '1991-03-04', 'FEMALE', '03000000001');
+    const unset = await seed(name, '1991-03-04', null, '03000000002');
+    const samePhone = await seed(name, '1990-01-01', 'FEMALE', '03000000003');
+    const male = await seed(name, '1991-03-04', 'MALE', '03000000001');
+    const staff = await teamMember({
+      tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+      email: `duplicate-scope-${uuid()}@new424.test`, roleKey: 'MANAGER',
+      scopeType: 'BRANCH', branchIds: [branch.id], allow: ['members.view'],
+    });
+    await teamService.setGenderScope({
+      tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+      userId: personas.owner.user.id, grants: accessService.ownerGrants(),
+    }, staff.assignment.id, branch.id, 'FEMALE_ONLY');
+
+    const response = await request(app)
+      .get(`/api/v1/host/branches/${branch.id}/members/duplicate-check`)
+      .query({ name, dob: '1991-03-04', phone: '03000000003' })
+      .set({ Authorization: `Bearer ${staff.token}`, 'X-Organization-Id': personas.owner.organizationId });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({ branchId: branch.id });
+    expect(response.body.data.candidates).toEqual(expect.arrayContaining([
+      { memberId: female.id, name, memberCode: female.memberCode, dobMatch: true },
+      { memberId: unset.id, name, memberCode: unset.memberCode, dobMatch: true },
+      { memberId: samePhone.id, name, memberCode: samePhone.memberCode, dobMatch: false },
+    ]));
+    expect(response.body.data.candidates.map((candidate) => candidate.memberId)).not.toContain(male.id);
+    expect(Object.keys(response.body.data.candidates[0]).sort()).toEqual(['dobMatch', 'memberCode', 'memberId', 'name']);
+  });
+
   test('printed claim code is single-use, expires, and clears the explicit flags on the same user', async () => {
     const output = await userService.createMember({ fullName: 'Claim Desk Member', noContact: true }, h.tenant1);
     const issued = await contactless.issue({ tenantDb: h.tenant1, organizationId: personas.owner.organizationId, memberUserId: output.id, email: 'claim-owner@new424.test', delivery: 'PRINTED', actorId: personas.owner.user.id });
@@ -215,6 +257,25 @@ describe('NEW-424 no-contact member integration', () => {
     expect(claimed.contactless).toBe(false);
     expect(claimed.loginDisabled).toBe(false);
     await expect(contactless.confirm({ tenantDb: h.tenant1, code: issued.claimCode, email: 'claim-owner@new424.test' })).rejects.toMatchObject({ code: 'claim_code_invalid' });
+  });
+
+  test('staff member detail exposes only the latest contact claim state and expiry', async () => {
+    const member = await userService.createMember({ fullName: 'Claim State Member', noContact: true }, h.tenant1);
+    const issued = await contactless.issue({
+      tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+      memberUserId: member.id, email: `claim-state-${uuid()}@new424.test`, delivery: 'PRINTED', actorId: personas.owner.user.id,
+    });
+    const headers = { Authorization: `Bearer ${personas.owner.token}`, 'X-Organization-Id': personas.owner.organizationId };
+    const detail = () => request(app).get(`/api/v1/users/${member.id}`).set(headers);
+    const pending = await detail();
+    expect(pending.status).toBe(200);
+    expect(pending.body.data.user.contactClaim).toEqual({ state: 'PENDING', expiresAt: expect.any(String) });
+    await MemberContactClaim.update({ attempts: 5 }, { where: { id: issued.claimId } });
+    expect((await detail()).body.data.user.contactClaim.state).toBe('LOCKED');
+    await MemberContactClaim.update({ attempts: 0, expiresAt: new Date(Date.now() - 1000) }, { where: { id: issued.claimId } });
+    expect((await detail()).body.data.user.contactClaim.state).toBe('EXPIRED');
+    await MemberContactClaim.update({ expiresAt: new Date(Date.now() + 60000), usedAt: new Date() }, { where: { id: issued.claimId } });
+    expect((await detail()).body.data.user.contactClaim.state).toBe('USED');
   });
 
   test('contact claim requires a signed-in caller before accepting the code', async () => {
@@ -281,6 +342,75 @@ describe('NEW-424 no-contact member integration', () => {
     const [sameBio] = await h.tenant1.sequelize.query('SELECT member_id, template_enc FROM member_biometrics WHERE member_id = ?', { replacements: [output.id] });
     expect(sameBio[0].member_id).toBe(output.id);
     expect(Buffer.from(sameBio[0].template_enc).toString()).toBe('encrypted-template');
+  });
+
+  test('signed-in real-email claim moves this gym history, ledger, biometrics and PIN while disabling the contactless account', async () => {
+    const member = await userService.createMember({ fullName: 'Move Claim Member', noContact: true }, h.tenant1);
+    const external = await factories.createUser({ email: `move-target-${uuid()}@new424.test`, password: 'Target-123!' });
+    const subscription = await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
+      startDate: daysFromToday(-5), endDate: daysFromToday(30), status: 'ACTIVE',
+      activatedAt: new Date(), sourceChannel: 'WALK_IN', newMemberRequest: false, gymGender: 'FEMALE',
+    });
+    const profile = await h.tenant1.models.MemberProfile.create({ userId: member.id, dateOfBirth: '1991-02-03' });
+    const payment = await h.tenant1.models.Payment.create({
+      userId: member.id, branchId: branch.id, referenceEntityId: subscription.id,
+      paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'COMPLETED', businessDate: daysFromToday(0),
+    });
+    const ledgerDay = await h.tenant1.models.LedgerDay.create({ branchId: branch.id, businessDate: daysFromToday(0) });
+    const adjustment = await h.tenant1.models.LedgerAdjustment.create({
+      ledgerDayId: ledgerDay.id, type: 'REVERSAL', relatedPaymentId: payment.id,
+      amount: 0, reason: 'Claim transfer continuity assertion', createdBy: personas.owner.user.id,
+    });
+    const attendance = await h.tenant1.models.AttendanceLog.create({
+      userId: member.id, branchId: branch.id, attendanceType: 'CHECK_IN', checkInAt: new Date(),
+    });
+    await h.tenant1.sequelize.query(
+      `INSERT INTO member_biometrics
+        (id, member_id, bio_type, bio_no, bio_index, major_ver, minor_ver, format, duress, valid,
+         template_enc, key_version, template_sha256, template_size, source_device_id, consent_pending,
+         pending_until, enrolled_at, created_at, updated_at)
+       VALUES (?, ?, 1, 0, 0, '10', '0', 0, 0, 1, ?, 1, ?, 16, NULL, 0, NULL, NOW(), NOW(), NOW())`,
+      { replacements: [uuid(), member.id, Buffer.from('encrypted-template'), '1'.repeat(64)] }
+    );
+    const beforeIdentity = await h.tenant1.sequelize.query(
+      'SELECT member_id, pin FROM member_device_identity WHERE member_id = ?', { replacements: [member.id] }
+    );
+    const pin = Number(beforeIdentity[0][0].pin);
+    expect(member.memberCode).toBe(`M-${String(pin).padStart(6, '0')}`);
+
+    const sendMail = jest.spyOn(emailService, 'sendMail').mockResolvedValue(undefined);
+    await contactless.issue({
+      tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
+      memberUserId: member.id, email: external.email, delivery: 'EMAIL', actorId: personas.owner.user.id,
+    });
+    const code = sendMail.mock.calls.at(-1)[0].text.match(/code is (\d{6})/)[1];
+    const signedIn = await authService.login({ email: external.email, password: 'Target-123!' }, '127.0.0.1', 'test');
+    const response = await request(app).post('/api/v1/auth/contact-claim')
+      .set({ Authorization: `Bearer ${signedIn.accessToken}`, 'X-Organization-Id': personas.owner.organizationId })
+      .send({ email: external.email, code });
+    sendMail.mockRestore();
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({ linkedUserId: external.id, memberUserId: member.id, confirmed: true });
+    expect(await h.tenant1.models.MemberSubscription.findByPk(subscription.id)).toMatchObject({ userId: external.id, gymGender: 'FEMALE', membershipPlanId: plan.id });
+    expect(await h.tenant1.models.MemberProfile.findByPk(profile.id)).toMatchObject({ userId: external.id, dateOfBirth: '1991-02-03' });
+    expect(await h.tenant1.models.Payment.findByPk(payment.id)).toMatchObject({ userId: external.id });
+    expect(await h.tenant1.models.AttendanceLog.findByPk(attendance.id)).toMatchObject({ userId: external.id });
+    expect(await h.tenant1.models.LedgerAdjustment.findByPk(adjustment.id)).toMatchObject({ relatedPaymentId: payment.id, ledgerDayId: ledgerDay.id });
+    const [bio] = await h.tenant1.sequelize.query('SELECT member_id, template_enc FROM member_biometrics WHERE member_id = ?', { replacements: [external.id] });
+    expect(bio[0].member_id).toBe(external.id);
+    expect(Buffer.from(bio[0].template_enc).toString()).toBe('encrypted-template');
+    const [identity] = await h.tenant1.sequelize.query('SELECT member_id, pin FROM member_device_identity WHERE member_id = ?', { replacements: [external.id] });
+    expect(identity[0]).toMatchObject({ member_id: external.id, pin });
+    expect(`M-${String(identity[0].pin).padStart(6, '0')}`).toBe(member.memberCode);
+
+    const original = await User.findByPk(member.id);
+    expect(original).toMatchObject({ contactless: true, loginDisabled: true, claimedAt: null });
+    await expect(authService.login({ email: original.email, password: 'Target-123!' }, '127.0.0.1', 'test')).rejects.toMatchObject({ code: 'login_disabled' });
+    const hidden = await request(app).get(`/api/v1/users/${member.id}`)
+      .set({ Authorization: `Bearer ${personas.owner.token}`, 'X-Organization-Id': personas.owner.organizationId });
+    expect(hidden.status).toBe(404);
   });
 
   test('ordinary email accounts retain normal password login', async () => {
