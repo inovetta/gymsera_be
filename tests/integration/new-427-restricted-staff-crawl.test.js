@@ -90,12 +90,24 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     return req;
   };
 
-  const expectHidden = (body, out) => {
+  const expectHidden = (body, out, { staffName, routeKey }) => {
     // A response may legitimately contain another in-scope member's gender.
     // Tie the recursive gender assertion to the member identity instead of
     // rejecting every occurrence of the out-of-scope gender value.
-    expect(JSON.stringify(body)).not.toContain(out.id);
-    expect(JSON.stringify(body)).not.toContain(out.user.fullName);
+    const serialized = JSON.stringify(body);
+    expect({
+      staffName,
+      routeKey,
+      callerGenderScope: body?.data?.callerCapabilities?.genderScope,
+      leakedId: serialized.includes(out.id),
+      leakedName: serialized.includes(out.user.fullName),
+    }).toEqual({
+      staffName,
+      routeKey,
+      callerGenderScope: body?.data?.callerCapabilities?.genderScope,
+      leakedId: false,
+      leakedName: false,
+    });
     walk(body, (value) => {
       if (!value || typeof value !== 'object') return;
       const identifiesOut = [value.id, value.userId, value.memberId].includes(out.id)
@@ -222,7 +234,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         if (descriptor(branch, view).detail) {
           expect(response.status).toBe(404);
         } else if (response.status >= 200 && response.status < 300) {
-          expectHidden(response.body, out);
+          expectHidden(response.body, out, { staffName, routeKey: key });
           if (key.endsWith('summary')) {
             expect(response.body.data.byGender.notSet).toBeGreaterThan(0);
           } else if (routeRowsThatMustIncludeNotSetMember.has(key)) {
