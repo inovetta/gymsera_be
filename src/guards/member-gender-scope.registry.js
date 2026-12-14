@@ -13,6 +13,7 @@ const registry = [
   'reports.yearly', 'reports.weekly-attendance', 'reports.branch',
   'devices.member.status', 'devices.member.remove', 'devices.member.enroll',
   'devices.branch.access-events',
+  'devices.branch.push',
   'approvals.mine',
   'notifications.inbox',
 ];

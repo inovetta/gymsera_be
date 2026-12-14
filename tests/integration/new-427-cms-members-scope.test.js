@@ -138,7 +138,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       roleKey: 'DESK',
       scopeType: 'BRANCH',
       branchIds: [branch.id],
-      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'payments.record', 'payments.verify', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'ledger.close', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view', 'approvals.view', 'approvals.decide', 'devices.view'],
+      allow: ['members.view', 'members.pii.view', 'members.gender.view', 'subscriptions.view', 'payments.view', 'payments.record', 'payments.verify', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'ledger.close', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view', 'approvals.view', 'approvals.decide', 'devices.view', 'devices.push'],
     });
     await teamService.setGenderScope({
       tenantDb: h.tenant1,
@@ -146,7 +146,7 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       userId: personas.owner.user.id,
       grants: accessService.ownerGrants(),
     }, staff.assignment.id, branch.id, 'FEMALE_ONLY');
-    maleStaff = await teamMember({ tenantDb: h.tenant1, organizationId, email: `male-scope-${uuid()}@gymseratest.com`, roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [branch.id], allow: ['payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view', 'approvals.view', 'approvals.decide', 'devices.view'] });
+    maleStaff = await teamMember({ tenantDb: h.tenant1, organizationId, email: `male-scope-${uuid()}@gymseratest.com`, roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [branch.id], allow: ['payments.view', 'invoices.view', 'ledger.today.view', 'ledger.monthly.view', 'checkins.view', 'checkins.manual.create', 'checkins.qr.scan', 'dashboard.revenue.view', 'approvals.view', 'approvals.decide', 'devices.view', 'devices.push'] });
     await teamService.setGenderScope({ tenantDb: h.tenant1, organizationId, userId: personas.owner.user.id, grants: accessService.ownerGrants() }, maleStaff.assignment.id, branch.id, 'MALE_ONLY');
     app = await startTestServer();
   });
@@ -326,6 +326,28 @@ describe('NEW-427 CMS Members page scope and subscription contract', () => {
       expect(events.status).toBe(200);
       expect(events.body.data.events.filter((event) => hiddenIds.includes(event.memberId)).map((event) => event.memberId)).toEqual([]);
     }
+  });
+
+  test('restricted staff cannot trigger branch-wide device pushes or syncs that include hidden members', async () => {
+    const [before] = await h.tenant1.sequelize.query(
+      "SELECT COUNT(*) AS n FROM device_push_requests WHERE kind = 'branch' AND branch_id = ?",
+      { replacements: [branch.id], type: 'SELECT' },
+    );
+    for (const actor of [staff, maleStaff]) {
+      const response = await request(app).post(`/api/v1/host/branches/${branch.id}/device-push`).send({})
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(response.status).toBe(403);
+      expect(response.body.code).toBe('gender_scope_restricted');
+      const sync = await request(app).post(`/api/v1/host/devices/${device.id}/sync`).send({ mode: 'quick' })
+        .set('Authorization', `Bearer ${actor.token}`).set('X-Organization-Id', organizationId);
+      expect(sync.status).toBe(403);
+      expect(sync.body.code).toBe('gender_scope_restricted');
+    }
+    const [after] = await h.tenant1.sequelize.query(
+      "SELECT COUNT(*) AS n FROM device_push_requests WHERE kind = 'branch' AND branch_id = ?",
+      { replacements: [branch.id], type: 'SELECT' },
+    );
+    expect(Number(after.n)).toBe(Number(before.n));
   });
 
   test('reports, attendance exports and branch summaries use the members visible to the caller', async () => {

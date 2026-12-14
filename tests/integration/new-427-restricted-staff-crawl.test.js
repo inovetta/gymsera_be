@@ -24,7 +24,7 @@ const routeDefinitions = {
   'users.member.statement': (b, m) => ({ method: 'get', path: `/users/${m.out.id}/account-statement/export`, detail: true }),
   'attendance.member.history': (b, m) => ({ method: 'get', path: `/attendance/customer/${m.out.id}`, detail: true }),
   'reports.member.exports': () => ({ method: 'get', path: '/reports/monthly/export-pdf?year=2026&month=12' }),
-  'devices.member.push': (b, m) => ({ method: 'get', path: `/host/members/${m.out.id}/device-status`, detail: true }),
+  'devices.member.push': (_b, m) => ({ method: 'post', path: `/host/members/${m.out.id}/device-push`, body: {}, detail: true }),
   'approvals.list': () => ({ method: 'get', path: '/approvals' }),
   'approvals.mine': () => ({ method: 'get', path: '/approvals/mine' }),
   'users.member.search': (_b, m) => ({ method: 'get', path: `/users?q=${encodeURIComponent(m.out.user.fullName)}` }),
@@ -43,6 +43,7 @@ const routeDefinitions = {
   'devices.member.remove': (_b, m) => ({ method: 'post', path: `/host/members/${m.out.id}/device-remove`, body: {}, detail: true }),
   'devices.member.enroll': (_b, m) => ({ method: 'get', path: `/host/devices/members/${m.out.id}/biometric-consent`, detail: true }),
   'devices.branch.access-events': (b) => ({ method: 'get', path: `/host/branches/${b.id}/access-events?limit=100` }),
+  'devices.branch.push': (b) => ({ method: 'post', path: `/host/branches/${b.id}/device-push`, body: {} }),
   'notifications.inbox': () => ({ method: 'get', path: '/notifications' }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
