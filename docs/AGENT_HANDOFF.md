@@ -20,9 +20,9 @@ next agent won't know it.
 | Last updated | 2026-12-15 (NEW-429) |
 | Updated by | Codex (GPT-6) |
 | Current prompt | **NEW-429 Phase 1: traveller membership lifecycle**, isolated backend worktree `../gymsera_be_new429`, branch `feat/new-429-traveller-lifecycle` from `origin/main` `292ac5d`. |
-| Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-429 backend Phase 1 |
-| Step within issue | Phase 1 and `docs/changes/NEW-429.md` contract committed as `2c47c4b` and pushed to both `feat/new-429-traveller-lifecycle` and `feature/new-429-traveller-lifecycle`. Targeted regression/integration suites pass on the agent-owned MySQL 5.7 container; lint has 0 errors. Device sync remains untouched. GitHub Actions API currently shows no runs for the pushed branch; check again after workflow dispatch and handle any CI failures. |
+| Prompt status | `DONE` |
+| Issue in progress | — |
+| Step within issue | Phase 1 + follow-up complete. Commits `2c47c4b`, `67cc454`, `72c07a8` pushed to both aliases. Migration 038. Local shards ran; failures were repaired and their affected suites rerun green. Full GitHub run `49571387917` is green (lint + all 3 shards); duplicate run `49571370311` is still finishing shard 1. Device sync remains untouched. Next: owner review PR #275; no merge/deploy requested. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -355,6 +355,8 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 
 ## 2. Done in the current prompt (checklist)
 
+**NEW-429 Phase 1:** [contract](changes/NEW-429.md); commits `2c47c4b`, `67cc454`, `72c07a8`; migration 038; pushed to both aliases. Full CI run `49571387917` passed lint and all three shards. Duplicate alias-triggered run `49571370311` has shard 1 pending. No merge/deploy.
+
 **NEW-427 last routes (`fix/new-427-scope-last-routes`, from merged main `9221df5`):**
 - [ ] Attendance/check-in lists, history, reports and mutations use the authoritative member-gender scope; test-first commits `cdde67b`, `091a4e8` are pushed to both aliases; fix is in progress.
 - [ ] Reports/exports tests `58f1e98` and implementation are in progress; approvals, notifications, device screens, member detail/history, and registry-driven route classification remain.
@@ -612,6 +614,11 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 - [x] Backend 3× 77/77 suites 516/516; CMS 3× vitest 8/8, Playwright 1/1
 
 ## 3. Notes for the next agent
+
+### NEW-429 Phase 1 (2026-12-15)
+
+Backend branch `feat/new-429-traveller-lifecycle` in `../gymsera_be_new429`, based on `origin/main` `292ac5d`. Phase 1 is complete: tenant migration 038; contract at `docs/changes/NEW-429.md`; commits `2c47c4b` (implementation), `67cc454` (CI/contracts/follow-up), `72c07a8` (relative calendar dates in reminder regression). Both `feat/` and `feature/` aliases are pushed. Full hosted run `https://github.com/inovetta/gymsera_be/actions/runs/49571387917` passed lint and shards 1–3; duplicate run `https://github.com/inovetta/gymsera_be/actions/runs/49571370311` was still running shard 1 at checkpoint. Migration 038 is tenant-side. No merge or deploy. Device sync was not changed.
+
 
 ### NEW-427 last routes — active continuation (2026-12-14)
 
@@ -1139,4 +1146,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 214 | 2026-12-14 | Codex (Codex API + GPT-6) | NEW-427 last routes | Isolated backend worktree from merged main `9221df5`; pushed attendance/reports, user detail/search, approval, device feed, branch-wide device action, and capture-photo tests to both aliases through `5a44fc7`; implementation includes `3d6f379` plus pending branch-wide push/wipe and photo guards. CI runs 632–635 pending; `c923c14` CI identified filtered dashboard duplicate count and legacy BOTH-scope attendance-only history failures, fixed in `3d6f379`. Local DB tests unavailable because dependencies and Docker are absent. | commit photo/branch action guards, await CI and fix any remaining failures, then finish registry/route table | no |
 | 215 | 2026-12-15 | Codex (GPT-6) | NEW-429 Phase 1 traveller membership lifecycle | Step 1 read-only report completed; owner decisions received; isolated worktree from `origin/main` `292ac5d`; contract included in first push; commit `2c47c4b` pushed to both aliases. Focused tests pass on an agent-owned MySQL 5.7 container. GitHub Actions currently lists no runs for the branch. | pushed; waiting for CI to appear/check, then update §13 and close this session | no |
 
-| 216 | 2026-12-15 | Codex (Codex API + GPT-6) | NEW-429 PR #275 CI follow-up and additive contract | Updated schema-version assertions and route classification; added member freeze withdrawal, richer staff queue rows, canWithdraw parity, complete blocked-reason/payload docs, and due-reminder eligibility recheck. Local MySQL 5.7 shards: shard 1 158 suites / 1,485 tests passed; shard 2 154 suites passed and all initial failures passed focused reruns; shard 3 155 suites / 2,033 tests passed with 3 stale assertion/timing failures, then affected contract tests and load test passed using CI limits. | pushed both aliases; poll GitHub Actions and record CI run links | no |
+| 216 | 2026-12-15 | Codex (Codex API + GPT-6) | NEW-429 PR #275 CI follow-up and additive contract | Added withdrawal, queue details, canWithdraw, block-reason/payload docs, route guards, and due-reminder eligibility checks. Fixed NEW-207’s detection of hard-coded future dates. Local focused reruns: NEW-250 + NEW-207 26/26; six registry/contract suites 61/61; refund metadata 2/2; CI-equivalent ZKTeco push-load passed. Full hosted run 49571387917 passed lint and shards 1–3; duplicate run 49571370311 shard 1 pending. Commits 67cc454, 72c07a8. | task complete | yes |
