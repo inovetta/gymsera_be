@@ -44,6 +44,16 @@ const router = Router();
  */
 router.get('/', validate(validators.listPublic), controller.listPublic);
 
+// NEW-432: pricing option management and server-side CMS preview.
+const pricingManagers = [authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can.atAnyBranch('plans.pricing.manage')];
+router.get('/host/:planId/pricing-preview', ...pricingManagers, controller.previewPricingOption);
+router.get('/host/:planId/pricing-options', ...pricingManagers, controller.listPricingOptions);
+router.post('/host/:planId/pricing-options', ...pricingManagers, controller.createPricingOption);
+router.patch('/host/:planId/pricing-options/:optionId', ...pricingManagers, controller.updatePricingOption);
+router.post('/host/:planId/pricing-options/:optionId/deactivate', ...pricingManagers, controller.deactivatePricingOption);
+router.post('/host/:planId/pricing-options/:optionId/duplicate', ...pricingManagers, controller.duplicatePricingOption);
+router.post('/host/:planId/pricing-options/:optionId/archive', ...pricingManagers, controller.archivePricingOption);
+
 // ── Host routes (auth + tenantContext required) ───────────────────────────────
 
 /**

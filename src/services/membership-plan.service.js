@@ -589,3 +589,84 @@ module.exports = {
   isTravellerVisible,
   withCurrency,
 };
+
+// NEW-432 2c: tenant-scoped pricing-option administration. Historical plan fields remain intact.
+const pricingPlan = async (tenantDb, planId) => {
+  const plan = await tenantDb.models.MembershipPlan.findByPk(planId);
+  if (!plan) throw createError('Membership plan not found.', 404, 'plan_not_found');
+  return plan;
+};
+const pricingOptionPayload = (input) => {
+  const unit = input.durationUnit;
+  const value = Number(input.durationValue);
+  const priceMinor = require('../utils/money.utils').toMinorUnits(input.price);
+  if (!['DAY', 'WEEK', 'MONTH', 'YEAR'].includes(unit) || !Number.isInteger(value) || value < 1 || !['INDIVIDUAL', 'FAMILY'].includes(input.membershipType) || !String(input.label || '').trim() || priceMinor < 0 || (input.effectiveFrom && input.effectiveTo && input.effectiveFrom > input.effectiveTo)) {
+    throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
+  }
+  return { durationUnit: unit, durationValue: value, membershipType: input.membershipType, label: String(input.label).trim(), price: require('../utils/money.utils').fromMinorUnits(priceMinor), effectiveFrom: input.effectiveFrom || null, effectiveTo: input.effectiveTo || null };
+};
+const savePricingRules = async (models, optionId, rules, actorId) => {
+  if (!Array.isArray(rules)) return;
+  for (const rule of rules) {
+    if (!['PERCENT', 'FIXED'].includes(rule.kind) || !['OPTION_DURATION', 'MANUAL_CONCESSION'].includes(rule.eligibilityKind) || !Number.isFinite(Number(rule.value)) || Number(rule.value) < 0 || (rule.kind === 'PERCENT' && Number(rule.value) > 100)) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
+    await models.MembershipPricingDiscountRule.create({ pricingOptionId: optionId, kind: rule.kind, value: rule.value, eligibility: { kind: rule.eligibilityKind, ...(rule.eligibility || {}) }, priority: Number(rule.priority || 0), status: 'ACTIVE', createdBy: actorId || null });
+  }
+};
+const listPricingOptions = async (tenantDb, planId) => {
+  await pricingPlan(tenantDb, planId);
+  return tenantDb.models.MembershipPricingOption.findAll({ where: { membershipPlanId: planId }, order: [['createdAt', 'ASC']] });
+};
+const createPricingOption = async (tenantDb, planId, input, actorId) => {
+  await pricingPlan(tenantDb, planId);
+  const payload = pricingOptionPayload(input);
+  const option = await tenantDb.models.MembershipPricingOption.create({ ...payload, membershipPlanId: planId, status: input.status === 'DRAFT' ? 'DRAFT' : 'ACTIVE', createdBy: actorId || null });
+  await savePricingRules(tenantDb.models, option.id, input.discountRules, actorId);
+  return option;
+};
+const updatePricingOption = async (tenantDb, planId, optionId, input, actorId) => {
+  const { MembershipPricingOption, MembershipPricingDiscountRule } = tenantDb.models;
+  await pricingPlan(tenantDb, planId);
+  const option = await MembershipPricingOption.findOne({ where: { id: optionId, membershipPlanId: planId } });
+  if (!option) throw createError('Pricing option not found.', 404, 'pricing_option_not_found');
+  const payload = pricingOptionPayload({ ...option.get({ plain: true }), ...input });
+  await option.update({ ...payload, updatedBy: actorId || null });
+  if (input.discountRules) {
+    await MembershipPricingDiscountRule.destroy({ where: { pricingOptionId: option.id } });
+    await savePricingRules(tenantDb.models, option.id, input.discountRules, actorId);
+  }
+  return option;
+};
+const changePricingOptionStatus = async (tenantDb, planId, optionId, status) => {
+  await pricingPlan(tenantDb, planId);
+  const option = await tenantDb.models.MembershipPricingOption.findOne({ where: { id: optionId, membershipPlanId: planId } });
+  if (!option) throw createError('Pricing option not found.', 404, 'pricing_option_not_found');
+  if (status === 'ARCHIVED') {
+    const [quoteCount, snapshotCount] = await Promise.all([
+      tenantDb.models.MembershipPriceQuote.count({ where: { pricingOptionId: optionId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } } }),
+      tenantDb.models.MembershipPricingSnapshot.count({ where: { pricingOptionId: optionId } }),
+    ]);
+    if (quoteCount || snapshotCount) throw createError('This pricing option is still referenced.', 409, 'pricing_option_in_use');
+  }
+  await option.update({ status });
+  return option;
+};
+const duplicatePricingOption = async (tenantDb, planId, optionId, input, actorId) => {
+  await pricingPlan(tenantDb, planId);
+  const original = await tenantDb.models.MembershipPricingOption.findOne({ where: { id: optionId, membershipPlanId: planId } });
+  if (!original) throw createError('Pricing option not found.', 404, 'pricing_option_not_found');
+  return createPricingOption(tenantDb, planId, { ...original.get({ plain: true }), ...input, label: input.label || `${original.label} copy`, status: 'DRAFT', discountRules: [] }, actorId);
+};
+const previewPricingOption = async (tenantDb, planId, optionId, branchId) => {
+  await pricingPlan(tenantDb, planId);
+  const option = optionId ? await tenantDb.models.MembershipPricingOption.findOne({ where: { id: optionId, membershipPlanId: planId, status: 'ACTIVE' } }) : await tenantDb.models.MembershipPricingOption.findOne({ where: { membershipPlanId: planId, status: 'ACTIVE' }, order: [['price', 'ASC']] });
+  if (!option) throw createError(optionId ? 'This pricing option is not available for purchase.' : 'Pricing option not found.', 409, 'pricing_option_inactive');
+  const branch = branchId ? await tenantDb.models.Branch.findByPk(branchId) : null;
+  const result = require('./membership-pricing.service').calculateQuote({ option: { ...option.get({ plain: true }), currency: branch?.currency || 'PKR' } });
+  return { ...result, pricingOptionId: option.id, planId };
+};
+module.exports.listPricingOptions = listPricingOptions;
+module.exports.createPricingOption = createPricingOption;
+module.exports.updatePricingOption = updatePricingOption;
+module.exports.changePricingOptionStatus = changePricingOptionStatus;
+module.exports.duplicatePricingOption = duplicatePricingOption;
+module.exports.previewPricingOption = previewPricingOption;

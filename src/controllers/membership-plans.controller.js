@@ -117,3 +117,18 @@ const uploadPoster = async (req, res, next) => {
 };
 
 module.exports = { listPublic, getPublic, listForHost, createPlan, updatePlan, deletePlan, toggleStatus, togglePublic, setFeatured, uploadPoster };
+
+
+const listPricingOptions = async (req, res, next) => { try { const pricingOptions = await membershipPlanService.listPricingOptions(req.tenantDb, req.params.planId); return sendSuccess(res, { pricingOptions }); } catch (err) { next(err); } };
+const createPricingOption = async (req, res, next) => { try { const pricingOption = await membershipPlanService.createPricingOption(req.tenantDb, req.params.planId, req.body, req.user?.id); return sendSuccess(res, { pricingOption }, 'Pricing option created', 201); } catch (err) { next(err); } };
+const updatePricingOption = async (req, res, next) => { try { const pricingOption = await membershipPlanService.updatePricingOption(req.tenantDb, req.params.planId, req.params.optionId, req.body, req.user?.id); return sendSuccess(res, { pricingOption }); } catch (err) { next(err); } };
+const statusPricingOption = (status) => async (req, res, next) => { try { const pricingOption = await membershipPlanService.changePricingOptionStatus(req.tenantDb, req.params.planId, req.params.optionId, status); return sendSuccess(res, { pricingOption }); } catch (err) { next(err); } };
+const duplicatePricingOption = async (req, res, next) => { try { const pricingOption = await membershipPlanService.duplicatePricingOption(req.tenantDb, req.params.planId, req.params.optionId, req.body, req.user?.id); return sendSuccess(res, { pricingOption }, 'Pricing option duplicated', 201); } catch (err) { next(err); } };
+const previewPricingOption = async (req, res, next) => { try { const quote = await membershipPlanService.previewPricingOption(req.tenantDb, req.params.planId, req.query.pricingOptionId, req.query.branchId); return sendSuccess(res, { quote }); } catch (err) { next(err); } };
+module.exports.listPricingOptions = listPricingOptions;
+module.exports.createPricingOption = createPricingOption;
+module.exports.updatePricingOption = updatePricingOption;
+module.exports.deactivatePricingOption = statusPricingOption('INACTIVE');
+module.exports.archivePricingOption = statusPricingOption('ARCHIVED');
+module.exports.duplicatePricingOption = duplicatePricingOption;
+module.exports.previewPricingOption = previewPricingOption;

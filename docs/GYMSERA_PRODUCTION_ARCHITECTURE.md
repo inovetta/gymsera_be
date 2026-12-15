@@ -5099,6 +5099,16 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Result:** Utility behavior verified; route integration not yet included by design.
 
 
+### NEW-432 2c: option administration and CMS preview (IN PROGRESS, 2026-12-16)
+
+- **Issue:** Hosts have no tenant-scoped routes to manage pricing options or preview server-computed line items.
+- **Root cause:** `membership-plans.routes.js` only exposes legacy plan CRUD; no pricing-option service or permission key existed.
+- **Pattern reused:** Existing membership-plan service/controller/router, `can.atAnyBranch`, and the shared permissions registry.
+- **Fix:** Added `plans.pricing.manage` and host routes for list, add, edit, deactivate, duplicate, archive, and CMS pricing preview. Add defaults to ACTIVE; duplicate creates DRAFT. Option edits do not rewrite pricing snapshots or invoice history.
+- **Regression test:** `tests/regression/new-432-pricing-option-routes.test.js` passes 8/8; changed-file ESLint has zero errors (five existing warnings in `membership-plan.service.js`). The related `new-49-branch-scoped-lists` and `sec-06-stage2c-tier2` suites were attempted but setup failed because local MySQL is unavailable on ports 3308/3388 (81 setup failures); these are infrastructure failures, not reproduced baseline assertions. Run again when test DB is available.
+- **Result:** Route registration and registry coverage green; DB-backed authorization/service paths await local MySQL and hosted CI.
+
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
