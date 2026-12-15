@@ -139,6 +139,14 @@ describe('SEC-16: source guard', () => {
     expect(offenders).toEqual([]);
   });
 
+  test('NEW-429 lifecycle routes use model-bound queries and add no raw route SQL', () => {
+    for (const rel of ['src/services/membership-lifecycle.service.js', 'src/controllers/subscriptions.controller.js']) {
+      const file = files.find((entry) => entry.rel === rel);
+      expect(file).toBeDefined();
+      expect(file.text).not.toMatch(/\.query\s*\(|\bliteral\s*\(/);
+    }
+  });
+
   // Raw SQL strings that interpolate a value. Each is reviewed: the value is a constant, or validated first.
   const REVIEWED_INTERPOLATION = [
     { file: 'src/services/orphan-database.service.js', fragment: '${dbName}', reason: 'dbName must match /^gymsera_[A-Za-z0-9_]+$/ (SAFE_NAME) before any query; CLI tool, not a route' },

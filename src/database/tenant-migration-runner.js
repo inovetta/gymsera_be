@@ -1813,6 +1813,88 @@ const MIGRATIONS = [
       return null;
     },
   },
+  {
+    version: 38,
+    name: '038_traveller_membership_lifecycle',
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const qi = sequelize.getQueryInterface();
+      const tables = await qi.showAllTables();
+      if (!tables.includes('membership_freezes')) {
+        await sequelize.query(`CREATE TABLE membership_freezes (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          subscription_id CHAR(36) NOT NULL,
+          branch_id CHAR(36) NOT NULL,
+          source ENUM('MEMBER','STAFF','LEGACY') NOT NULL,
+          requested_by CHAR(36) NULL,
+          requested_at DATETIME NOT NULL,
+          start_date DATE NOT NULL,
+          requested_days INT NOT NULL,
+          approved_days INT NULL,
+          actual_days INT NULL,
+          reason VARCHAR(500) NOT NULL,
+          status ENUM('PENDING','APPROVED','REJECTED','WITHDRAWN','ENDED_EARLY','COMPLETED','CANCELLED') NOT NULL,
+          reviewed_by CHAR(36) NULL,
+          reviewed_at DATETIME NULL,
+          review_note VARCHAR(500) NULL,
+          idempotency_key VARCHAR(128) NULL,
+          pending_subscription_id CHAR(36) NULL,
+          created_at DATETIME NOT NULL,
+          updated_at DATETIME NOT NULL,
+          UNIQUE KEY uq_membership_freezes_pending (pending_subscription_id),
+          UNIQUE KEY uq_membership_freezes_idempotency (idempotency_key),
+          KEY membership_freezes_subscription_status (subscription_id, status),
+          KEY membership_freezes_branch (branch_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      }
+      // The model sync used by local migration tests may have created this table
+      // before the migration runner. Keep the pending key as a nullable value
+      // maintained transactionally by the service; the unique index enforces it
+      // without rebuilding existing foreign keys on MySQL 5.7.
+      let freezeCols = await qi.describeTable('membership_freezes').catch(() => ({}));
+      if (!freezeCols.pending_subscription_id) {
+        await sequelize.query('ALTER TABLE `membership_freezes` ADD COLUMN `pending_subscription_id` CHAR(36) NULL');
+      }
+      const freezeIndexes = await sequelize.query('SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'membership_freezes\'', { type: QueryTypes.SELECT });
+      const freezeIndexNames = new Set(freezeIndexes.map((row) => row.INDEX_NAME));
+      if (!freezeIndexNames.has('uq_membership_freezes_pending')) await sequelize.query('ALTER TABLE `membership_freezes` ADD UNIQUE KEY `uq_membership_freezes_pending` (`pending_subscription_id`)');
+      // Preserve the existing interval as a legacy audit record, whether the
+      // table was created by sync or by this migration.
+      await sequelize.query(`INSERT INTO membership_freezes
+        (id, subscription_id, branch_id, source, requested_by, requested_at, start_date, requested_days,
+         approved_days, actual_days, reason, status, reviewed_by, reviewed_at, review_note, created_at, updated_at)
+        SELECT UUID(), ms.id, ms.branch_id, 'LEGACY', ms.created_by, COALESCE(ms.updated_at, ms.created_at),
+          ms.freeze_from, GREATEST(1, DATEDIFF(ms.freeze_to, ms.freeze_from)),
+          GREATEST(1, DATEDIFF(ms.freeze_to, ms.freeze_from)), GREATEST(1, DATEDIFF(ms.freeze_to, ms.freeze_from)),
+          'Legacy freeze history', IF(ms.status = 'FROZEN', 'APPROVED', 'COMPLETED'), NULL, NULL,
+          'Backfilled from member_subscriptions.freeze_from/freeze_to', COALESCE(ms.created_at, NOW()), NOW()
+        FROM member_subscriptions ms
+        WHERE ms.freeze_from IS NOT NULL AND ms.freeze_to IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM membership_freezes mf WHERE mf.subscription_id = ms.id AND mf.source = 'LEGACY')`);
+      if (!tables.includes('membership_reminders')) {
+        await sequelize.query(`CREATE TABLE membership_reminders (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          subscription_id CHAR(36) NOT NULL,
+          user_id CHAR(36) NOT NULL,
+          branch_id CHAR(36) NOT NULL,
+          days_before INT NOT NULL,
+          remind_at DATETIME NOT NULL,
+          end_date DATE NOT NULL,
+          sent_at DATETIME NULL,
+          status ENUM('SCHEDULED','SENT','CANCELLED') NOT NULL DEFAULT 'SCHEDULED',
+          created_at DATETIME NOT NULL,
+          updated_at DATETIME NOT NULL,
+          UNIQUE KEY uq_membership_reminders_subscription (subscription_id),
+          KEY membership_reminders_due (status, remind_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      }
+      const cols = await qi.describeTable('member_subscriptions').catch(() => ({}));
+      if (!cols.expiry_warning_end_date) {
+        await sequelize.query('ALTER TABLE `member_subscriptions` ADD COLUMN `expiry_warning_end_date` DATE NULL');
+      }
+      return null;
+    },
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

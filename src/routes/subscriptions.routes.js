@@ -241,6 +241,8 @@ router.get('/:id/detail', controller.getMySubscriptionDetail);
  */
 router.get('/:id/refund-request', validate(validators.cancel), controller.myRefundStatus);
 router.post('/:id/refund-request', validate.strict(validators.refundRequest), controller.requestMyRefund);
+router.put('/:id/reminder', validate.strict(validators.expiryReminder), controller.setExpiryReminder);
+router.delete('/:id/reminder', validate(validators.cancel), controller.removeExpiryReminder);
 router.get('/:id/qr-token', controller.getSubscriptionQrToken);
 
 // ── Member: upload payment proof for a pending subscription ───────────────────
@@ -350,6 +352,8 @@ router.get('/staff/refund-requests', tenantContext, authorize(...staffRoles), ca
 router.post('/staff/refund-requests/:requestId/decide', tenantContext, authorize(...staffRoles), validate.strict(validators.decideRefund), controller.decideRefundRequest);
 router.get('/staff/refund-policy', tenantContext, authorize(...staffRoles), controller.getRefundPolicy);
 router.put('/staff/refund-policy', tenantContext, authorize(...staffRoles), validate.strict(validators.refundPolicy), controller.updateRefundPolicy);
+router.get('/staff/freeze-requests', tenantContext, authorize(...staffRoles), controller.listFreezeRequests);
+router.post('/staff/freeze-requests/:requestId/decide', tenantContext, authorize(...staffRoles), validate.strict(validators.freezeDecision), controller.decideFreezeRequest);
 router.get('/staff/:id', tenantContext, controller.getForStaff);
 router.post('/staff/:id/collection-preview', tenantContext, authorize(...staffRoles), validate.allowBody(['waiveJoiningFee', 'startDate', 'reason']), controller.collectionPreview);
 
@@ -415,7 +419,11 @@ router.post('/staff', tenantContext, authorize(...staffRoles), validate.strict(v
  */
 router.post('/staff/:id/freeze', tenantContext, authorize(...staffRoles), validate.strict(validators.freeze), controller.staffFreeze);
 router.post('/staff/:id/cancel', tenantContext, authorize(...staffRoles), validate.strict(validators.staffCancel), controller.staffCancel);
+router.post('/staff/:id/freezes/:freezeId/end-early', tenantContext, authorize(...staffRoles), validate.allowBody(['reason']), controller.endFreezeEarly);
 // NEW-253: what the cancel dialog may offer (policy, suggested and maximum refund, the caller's refund tier).
 router.get('/staff/:id/refund-quote', tenantContext, authorize(...staffRoles), validate(validators.cancel), controller.staffRefundQuote);
+
+// NEW-429 additive member detail alias. Kept last so the static staff routes above win.
+router.get('/:id', validate(validators.cancel), controller.getMySubscriptionDetail);
 
 module.exports = router;

@@ -1,10 +1,8 @@
 /**
- * NEW-336 (owner 2026-12-02): a traveller cancels their own subscription (POST /subscriptions/:id/cancel) and the
- * host side is told: owner and staff with `subscriptions.view` at that branch, on the three channels of
- * notifications.service#createNotification (row, socket `new_notification`, push). A staff cancel tells nobody, and
- * a failing notification never undoes the cancel.
+ * NEW-336 / NEW-429: active member cancellations are refused with the lifecycle code/message, so no cancellation
+ * notice is sent. Staff cancellation still tells nobody; the notification service failure boundary remains covered.
  *
- * Before: the cancel sent nothing.
+ * The member may still withdraw an unpaid PENDING request; active/frozen memberships may not be cancelled.
  */
 const request = require('supertest');
 const { signToken } = require('../../src/utils/jwt.utils');
@@ -13,12 +11,10 @@ const { personaManager } = require('../harness/personas');
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { daysFromToday } = require('../harness/dates');
 const { Notification, UserGymMembership, GymListing } = require('../../src/models/platform');
-const socketGateway = require('../../src/socket');
-const pushService = require('../../src/services/push.service');
 const notificationsService = require('../../src/services/notifications.service');
 
 const TYPE = 'subscription_cancelled_by_member';
-let app; let personas; let ctx; let db1; let plan; let emit; let push;
+let app; let personas; let ctx; let db1; let plan;
 let seq = 0;
 const T1 = () => personas.owner.organizationId;
 
@@ -34,8 +30,6 @@ beforeAll(async () => {
   });
 });
 beforeEach(async () => {
-  emit = jest.spyOn(socketGateway, 'emitToUser').mockImplementation(() => {});
-  push = jest.spyOn(pushService, 'sendToUser').mockResolvedValue({ sent: 1 });
   await Notification.destroy({ where: { type: TYPE } });
 });
 afterEach(() => jest.restoreAllMocks());
@@ -61,49 +55,15 @@ const makeSub = async ({ fullName = 'Ayesha Noor Khan' } = {}) => {
 };
 const memberCancel = (member, sub) => request(app).post(`/api/v1/subscriptions/${sub.id}/cancel`).set('Authorization', `Bearer ${member.token}`).send({});
 const rows = () => Notification.findAll({ where: { type: TYPE } });
-const idsOf = (names) => names.map((n) => personas[n].user.id);
 
-test('a member cancel notifies the owner and the staff with subscriptions.view at the branch, once each', async () => {
+test('an active member cannot cancel directly and no cancellation notice is sent', async () => {
   const { member, sub } = await makeSub();
   const res = await memberCancel(member, sub);
-  expect(res.status).toBe(200);
-
-  const sent = await rows();
-  const recipients = sent.map((r) => r.userId);
-  expect(new Set(recipients).size).toBe(recipients.length);
-  expect(recipients).toEqual(expect.arrayContaining(idsOf(['owner', 'manager', 'frontDesk'])));
-  expect(recipients).not.toContain(member.id);
-  expect(recipients).not.toContain(personas.trainer.user.id); // no subscriptions.view
-
-  await sub.reload();
-  const metadata = {
-    event: 'subscription_updated',
-    organizationId: T1(),
-    businessId: ctx.branch1.businessId,
-    branchId: ctx.branch1.id,
-    subscriptionId: sub.id,
-    planName: 'Standard 336',
-    memberName: 'Ayesha K.',
-    endDate: sub.endDate,
-    refundRequestable: false,
-    cancelledAt: sub.cancelledAt.toISOString(),
-  };
-  const ownerId = personas.owner.user.id;
-  const row = sent.find((r) => r.userId === ownerId);
-  expect(row).toMatchObject({ role: 'host', deepLink: '/host/subscriptions' });
-  expect(row.metadataJson).toEqual(metadata);
-  expect(`${row.title} ${row.message}`).not.toMatch(/Noor|Khan/);
-
-  const live = emit.mock.calls.filter(([id, event, p]) => id === ownerId && event === 'new_notification' && p.type === TYPE);
-  expect(live).toHaveLength(1);
-  expect(live[0][2]).toMatchObject({ event: 'subscription_updated', metadataJson: metadata });
-  const pushed = push.mock.calls.filter(([id, p]) => id === ownerId && p.data.type === TYPE);
-  expect(pushed).toHaveLength(1);
-  expect(pushed[0][1].data).toMatchObject({ event: 'subscription_updated', subscriptionId: sub.id, refundRequestable: false });
-
-  // A repeat is 409 and tells nobody again.
-  expect((await memberCancel(member, sub)).status).toBe(409);
-  expect(await rows()).toHaveLength(sent.length);
+  expect(res.status).toBe(403);
+  expect(res.body.code).toBe('member_cancel_not_allowed');
+  expect(res.body.message).toBe('Cancellation is no longer available. Ask for a refund if you are eligible, or contact the gym.');
+  expect((await sub.reload()).status).toBe('ACTIVE');
+  expect(await rows()).toHaveLength(0);
 });
 
 test('refundRequestable is true when the branch refunds and there is a refundable payment', async () => {
@@ -115,10 +75,8 @@ test('refundRequestable is true when the branch refunds and there is a refundabl
       userId: member.id, branchId: ctx.branch1.id, paymentFor: 'MEMBERSHIP', referenceEntityId: sub.id,
       amount: '3000.00', currency: 'PKR', method: 'CASH', status: 'COMPLETED', paidAt: new Date(), businessDate: daysFromToday(0),
     });
-    expect((await memberCancel(member, sub)).status).toBe(200);
-    const sent = await rows();
-    expect(sent.length).toBeGreaterThan(0);
-    expect(sent[0].metadataJson.refundRequestable).toBe(true);
+    expect((await memberCancel(member, sub)).status).toBe(403);
+    expect(await rows()).toHaveLength(0);
   } finally {
     await gym.update({ refundsAllowed: false });
   }
@@ -134,17 +92,14 @@ test('a staff cancel notifies nobody about it', async () => {
   expect(await rows()).toHaveLength(0);
 });
 
-test('a failing notification does not undo or fail the cancel', async () => {
+test('a notification failure is irrelevant when an active member cancel is refused', async () => {
   const spy = jest.spyOn(notificationsService, 'createNotification').mockRejectedValue(new Error('notifications down'));
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   const { member, sub } = await makeSub({ fullName: 'Bilal' });
   const res = await memberCancel(member, sub);
-  expect(res.status).toBe(200);
-  expect(res.body.data.subscription.status).toBe('CANCELLED');
+  expect(res.status).toBe(403);
   await sub.reload();
-  expect(sub.status).toBe('CANCELLED');
-  expect((await UserGymMembership.findOne({ where: { subscriptionId: sub.id } })).status).toBe('CANCELLED');
-  // One failure does not stop the other recipients being tried.
-  expect(spy.mock.calls.length).toBeGreaterThan(1);
-  expect(spy.mock.calls[0][0].metadataJson.memberName).toBe('Bilal');
+  expect(sub.status).toBe('ACTIVE');
+  expect((await UserGymMembership.findOne({ where: { subscriptionId: sub.id } })).status).toBe('ACTIVE');
+  expect(spy).not.toHaveBeenCalled();
 });

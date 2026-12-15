@@ -466,19 +466,35 @@ const listMySubscriptions = async (userId, { status, page, limit, offset }) => {
     offset,
   });
 
-  return {
-    memberships: rows,
-    pagination: buildPagination(count, page, limit),
-  };
+  const enriched = await Promise.all(rows.map(async (row) => {
+    try {
+      const tenant = await Tenant.findByPk(row.organizationId, { attributes: ['id', 'connectionStringEncrypted'] });
+      if (!tenant?.connectionStringEncrypted || tenant.connectionStringEncrypted === 'PENDING_PROVISIONING') return row;
+      const tenantDb = await TenantDbManager.getConnection(tenant.id, tenant.connectionStringEncrypted);
+      const sub = await tenantDb.models.MemberSubscription.findByPk(row.subscriptionId || row.id);
+      if (!sub) return row;
+      const lifecycle = await require('./membership-lifecycle.service').describe(tenantDb, sub);
+      for (const [key, value] of Object.entries(lifecycle)) row.setDataValue(key, value);
+      return row;
+    } catch (err) { console.warn(`[Subscription] lifecycle enrichment skipped: ${err.message}`); return row; }
+  }));
+  return { memberships: enriched, pagination: buildPagination(count, page, limit) };
 };
 
 // ── POST /subscriptions/:id/freeze ────────────────────────────────────────────
-const freeze = async (userId, subscriptionId, optsOrFrom, maybeTo) => {
+const freeze = async (userId, subscriptionId, optsOrFrom, maybeTo, requestContext = {}) => {
   const freezeFrom = typeof optsOrFrom === 'object' && optsOrFrom !== null ? optsOrFrom.freezeFrom : optsOrFrom;
   const freezeTo = typeof optsOrFrom === 'object' && optsOrFrom !== null ? optsOrFrom.freezeTo : maybeTo;
+  const startDate = typeof optsOrFrom === 'object' && optsOrFrom !== null ? (optsOrFrom.startDate || freezeFrom) : freezeFrom;
 
   const { models, index, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
-  return _freezeRow(models, resolvedSubscriptionId, freezeFrom, freezeTo, { index, notFound: 'Subscription not found in tenant database' });
+  const sub = await models.MemberSubscription.findByPk(resolvedSubscriptionId);
+  if (!sub) throw createError('Subscription not found in tenant database', 404);
+  return require('./membership-lifecycle.service').requestFreeze({ models }, sub, {
+    freezeFrom, freezeTo, startDate,
+    days: optsOrFrom && typeof optsOrFrom === 'object' && optsOrFrom.days,
+    reason: optsOrFrom && typeof optsOrFrom === 'object' ? optsOrFrom.reason : null,
+  }, { ...requestContext, tenantDb: { models }, index, idempotencyKey: requestContext.idempotencyKey });
 };
 
 /**
@@ -588,7 +604,25 @@ const _cancelRow = async (models, subscriptionId, {
   });
 
   await _syncIndex(sub.id, { status: SubscriptionStatus.CANCELLED }, index);
+  await models.MembershipReminder?.update({ status: 'CANCELLED' }, { where: { subscriptionId: sub.id } });
   return sub.reload();
+};
+
+// NEW-429: transaction participant for the member cancel-and-refund operation.
+// Caller has already locked the subscription row and will insert RefundRequest
+// in the same transaction; collected money is preserved for the refund ledger flow.
+const cancelForRefund = async (tenantDb, subscriptionId, transaction) => {
+  const { MemberSubscription, Payment, Invoice } = tenantDb.models;
+  const sub = await MemberSubscription.findByPk(subscriptionId, { transaction, lock: transaction.LOCK.UPDATE });
+  if (!sub) throw createError('Subscription not found', 404);
+  if ([SubscriptionStatus.CANCELLED, SubscriptionStatus.EXPIRED].includes(sub.status)) throw createError('This membership cannot be cancelled for refund', 409, 'refund_membership_not_cancellable');
+  await sub.update({ status: SubscriptionStatus.CANCELLED, cancelledAt: new Date() }, { transaction });
+  const pending = await Payment.findAll({ where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP', status: 'PENDING' }, transaction, lock: transaction.LOCK.UPDATE });
+  for (const payment of pending) await payment.update({ status: 'CANCELLED', notes: `${payment.notes || ''}\nCancelled with member refund request` }, { transaction });
+  if (Invoice) await Invoice.update({ status: InvoiceStatus.CANCELLED }, { where: { referenceEntityId: subscriptionId, status: InvoiceStatus.ISSUED }, transaction });
+  if (tenantDb.models.MembershipFreeze) await tenantDb.models.MembershipFreeze.update({ status: 'WITHDRAWN', pendingSubscriptionId: null }, { where: { subscriptionId, status: 'PENDING' }, transaction });
+  if (tenantDb.models.MembershipReminder) await tenantDb.models.MembershipReminder.update({ status: 'CANCELLED' }, { where: { subscriptionId }, transaction });
+  return sub;
 };
 
 /**
@@ -596,8 +630,8 @@ const _cancelRow = async (models, subscriptionId, {
  * through the platform index the member routes use (NEW-08: those only find the caller's own
  * subscriptions). Run by the approval commands `subscriptions.pause` / `subscriptions.cancel`.
  */
-const staffFreeze = (tenantDb, subscriptionId, { freezeFrom, freezeTo }) =>
-  _freezeRow(tenantDb.models, subscriptionId, freezeFrom, freezeTo);
+const staffFreeze = (tenantDb, subscriptionId, input, actor = {}) =>
+  require('./membership-lifecycle.service').staffFreeze(tenantDb, subscriptionId, input, actor);
 
 const staffCancel = (tenantDb, subscriptionId, { withinTransaction = null, voidReason = null, deferPaymentVoid = false } = {}) =>
   _cancelRow(tenantDb.models, subscriptionId, {
@@ -642,7 +676,14 @@ const unfreeze = async (userId, subscriptionId) => {
 // ── POST /subscriptions/:id/cancel ────────────────────────────────────────────
 const cancel = async (userId, subscriptionId) => {
   const { models, index, resolvedSubscriptionId, tenantDb, organizationId } = await _resolveBySubscriptionId(subscriptionId, userId);
+  const currentSub = await models.MemberSubscription.findByPk(resolvedSubscriptionId);
+  if (!currentSub) throw createError('Subscription not found', 404);
+  if (currentSub.status !== SubscriptionStatus.PENDING) throw createError('Cancellation is no longer available. Ask for a refund if you are eligible, or contact the gym.', 403, 'member_cancel_not_allowed');
+  const settled = await models.Payment.findOne({ where: { referenceEntityId: currentSub.id, paymentFor: 'MEMBERSHIP', status: { [Op.in]: [PaymentStatus.STAFF_COLLECTED, PaymentStatus.COMPLETED] } } });
+  if (settled) throw createError('Cancellation is no longer available. Ask for a refund if you are eligible, or contact the gym.', 403, 'member_cancel_not_allowed');
   const sub = await _cancelRow(models, resolvedSubscriptionId, { index, notFound: 'Subscription not found in tenant database' });
+  await models.MembershipFreeze?.update({ status: 'WITHDRAWN', pendingSubscriptionId: null }, { where: { subscriptionId: sub.id, status: 'PENDING' } });
+  await models.MembershipReminder?.update({ status: 'CANCELLED' }, { where: { subscriptionId: sub.id } });
   // NEW-336: the host side is told only about a member's own cancel (staffCancel sends nothing). Never throws.
   await require('./member-cancel-notice.service').notifyHostOfMemberCancel({ tenantDb, organizationId, subscription: sub, businessId: index.businessId });
   return sub;
@@ -785,18 +826,8 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
   const effectivePlanId = targetPlanId || sub.membershipPlanId;
   let plan = await models.MembershipPlan.findByPk(effectivePlanId);
 
-  // If plan is not found or inactive, fallback to any active plan for this branch/gym
   if (!plan || plan.status !== 'ACTIVE') {
-    if (sub.branchId) {
-      plan = await models.MembershipPlan.findOne({
-        where: { branchId: sub.branchId, status: 'ACTIVE' },
-        order: [['createdAt', 'DESC']],
-      });
-    }
-  }
-
-  if (!plan || plan.status !== 'ACTIVE') {
-    throw createError('The associated membership plan is no longer available', 409);
+    throw createError('The associated membership plan is no longer available. Choose another plan.', 409, 'plan_inactive');
   }
 
   // NEW-369: before the host path too, or a renewal would activate a membership nobody has paid for.
@@ -1095,6 +1126,8 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     payment: paymentsWithFlags[0] || null,
     permissions,
   });
+  allowedActions.freezeReview = { allowed: permissions.freezeReview === true,
+    ...(permissions.freezeReview === true ? {} : { reason: 'permission_denied' }) };
   const staffDetail = {
     requestStatus: paymentsWithFlags[0]?.status === 'FAILED' ? 'REJECTED' : String(sub.status || 'PENDING').toUpperCase(),
     subscription: {
@@ -1212,12 +1245,8 @@ const previewCancel = async (userId, subscriptionId, { now = new Date() } = {}) 
 
   const refundService = require('./subscription-refund.service');
   const policy = await refundService.policyFor(tenantDb, sub.branchId);
-  let canCancel = true;
-  try {
-    assertCancellable(sub);
-  } catch (_) {
-    canCancel = false;
-  }
+  const unsettled = await models.Payment.findOne({ where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP', status: { [Op.in]: [PaymentStatus.STAFF_COLLECTED, PaymentStatus.COMPLETED] } } });
+  const canCancel = sub.status === SubscriptionStatus.PENDING && !unsettled;
   const base = {
     canCancel,
     status: sub.status,
@@ -1228,26 +1257,36 @@ const previewCancel = async (userId, subscriptionId, { now = new Date() } = {}) 
     windowEndsAt: null,
     suggestedRefund: null,
   };
-  if (!canCancel) return { ...base, message: `This subscription is already ${sub.status.toLowerCase()}.` };
-
   // Days of access left in the branch's calendar, counted as quote() counts the unused days.
   const today = require('./ledger.service').computeBusinessDate(now, policy.timezone);
   const from = today > sub.startDate ? today : sub.startDate;
-  const daysLeft = Math.max(0, Math.round((Date.parse(`${sub.endDate}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000));
+  const daysLeft = [SubscriptionStatus.CANCELLED, SubscriptionStatus.REFUNDED, SubscriptionStatus.EXPIRED].includes(sub.status)
+    ? 0
+    : Math.max(0, Math.round((Date.parse(`${sub.endDate}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000));
 
   const q = await refundService.quote(tenantDb, sub, { now });
-  const suggestedRefund = q.eligible && Number(q.suggestedAmount) > 0 ? { amount: q.suggestedAmount, currency: q.currency } : null;
+  const freeze = await models.MembershipFreeze.findOne({ where: { subscriptionId: sub.id, status: { [Op.in]: ['APPROVED', 'COMPLETED', 'ENDED_EARLY'] } } });
+  const refundEligible = q.eligible && !freeze && sub.status !== SubscriptionStatus.EXPIRED && sub.status !== SubscriptionStatus.CANCELLED;
+  const suggestedRefund = refundEligible && Number(q.suggestedAmount) > 0 ? { amount: q.suggestedAmount, currency: q.currency } : null;
 
   const lost = `Cancelling ends your access now and cannot be undone. You have ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left.`;
   let refund;
   if (suggestedRefund) {
     refund = `After cancelling you can ask for a refund (suggested ${require('../utils/currency.utils').moneyText(suggestedRefund.amount, suggestedRefund.currency)}). The branch decides and returns the money itself.`;
-  } else if (q.eligible) {
+  } else if (refundEligible) {
     refund = 'There is no unused amount to suggest as a refund.';
   } else {
     refund = `No refund: ${q.reason}.`;
   }
-  return { ...base, daysLeft, windowEndsAt: q.windowEndsAt || null, suggestedRefund, message: `${lost} ${refund}` };
+  const refundText = freeze ? 'No refund: a freeze has been approved for this membership.' : refund;
+  const message = [SubscriptionStatus.CANCELLED, SubscriptionStatus.REFUNDED].includes(sub.status)
+    ? 'This membership is already cancelled.'
+    : sub.status === SubscriptionStatus.EXPIRED ? 'This membership has expired.'
+      : canCancel ? `${lost} ${refundText}` : (sub.status === SubscriptionStatus.PENDING
+      ? 'This request can no longer be withdrawn after payment is collected.'
+      : `${lost} ${refundText}`);
+  return { ...base, canCancel, daysLeft, windowEndsAt: q.windowEndsAt || null, suggestedRefund,
+    refundEligible, message };
 };
 
 // ── GET /subscriptions/:id/detail ─────────────────────────────────────────────
@@ -1286,6 +1325,8 @@ const getMySubscriptionDetail = async (userId, subscriptionId) => {
     sub.setDataValue('qrToken', rotatingToken);
   }
 
+  const lifecycle = await require('./membership-lifecycle.service').describe({ models }, sub);
+  for (const [key, value] of Object.entries(lifecycle)) sub.setDataValue(key, value);
   return { subscription: sub, gymMembership: index, payment: latestPayment, invoice };
 };
 
@@ -1616,4 +1657,5 @@ module.exports = {
   staffFreeze, staffCancel, assertFreezable, assertCancellable,
   // NEW-253: the member's own subscription (the NEW-08 ownership lookup) with its tenant connection.
   resolveOwnSubscription: _resolveBySubscriptionId,
+  cancelForRefund,
 };

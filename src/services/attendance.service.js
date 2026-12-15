@@ -50,7 +50,15 @@ const _validateSubscription = async (models, subscription) => {
     throw createError(`Subscription is ${subscription.status.toLowerCase()}`, 403);
   }
 
-  const today = new Date().toISOString().split('T')[0];
+  // NEW-429: entitlement boundaries follow the member's branch calendar. This
+  // replaces the old UTC-date comparison only for expiry/freeze eligibility.
+  const branch = subscription.branch || (subscription.branchId && await models.Branch.findByPk(subscription.branchId, { attributes: ['id', 'timezone'] }));
+  const today = require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+  const freezeFrom = subscription.freezeFrom && String(subscription.freezeFrom).slice(0, 10);
+  const freezeTo = subscription.freezeTo && String(subscription.freezeTo).slice(0, 10);
+  if (freezeFrom && freezeTo && freezeFrom <= today && today <= freezeTo) {
+    throw createError('Membership is frozen', 403, 'membership_frozen');
+  }
   if (today > subscription.endDate) {
     await subscription.update({ status: SubscriptionStatus.EXPIRED });
     throw createError('Subscription has expired', 403);

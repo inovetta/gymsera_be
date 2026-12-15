@@ -50,6 +50,8 @@ const registerTenantModels = (sequelize) => {
   const InvoiceSequence = require('./InvoiceSequence.model')(sequelize);
   // NEW-253: members' refund requests (tenant migration 028).
   const RefundRequest = require('./RefundRequest.model')(sequelize);
+  const MembershipFreeze = require('./MembershipFreeze.model')(sequelize);
+  const MembershipReminder = require('./MembershipReminder.model')(sequelize);
 
   // ── My Committee (personal tracker, tenant migration 033) ────────────────────
   const Committee = require('./Committee.model')(sequelize);
@@ -91,6 +93,10 @@ const registerTenantModels = (sequelize) => {
   MembershipPlan.hasMany(MemberSubscription, { foreignKey: 'membershipPlanId', as: 'subscriptions' });
   MemberSubscription.belongsTo(MembershipPlan, { foreignKey: 'membershipPlanId', as: 'plan' });
   MemberSubscription.belongsTo(MembershipPlan, { foreignKey: 'pendingPlanId', as: 'pendingPlan' });
+  MemberSubscription.hasMany(MembershipFreeze, { foreignKey: 'subscriptionId', as: 'freezeRequests', onDelete: 'CASCADE' });
+  MembershipFreeze.belongsTo(MemberSubscription, { foreignKey: 'subscriptionId', as: 'subscription' });
+  MemberSubscription.hasOne(MembershipReminder, { foreignKey: 'subscriptionId', as: 'expiryReminder', onDelete: 'CASCADE' });
+  MembershipReminder.belongsTo(MemberSubscription, { foreignKey: 'subscriptionId', as: 'subscription' });
 
   // MemberSubscription ↔ AttendanceLog
   MemberSubscription.hasMany(AttendanceLog, { foreignKey: 'memberSubscriptionId', as: 'attendanceLogs' });
@@ -197,6 +203,8 @@ const registerTenantModels = (sequelize) => {
     Payout,
     InvoiceSequence,
     RefundRequest,
+    MembershipFreeze,
+    MembershipReminder,
     Committee,
     CommitteeRound,
     CommitteePayment,

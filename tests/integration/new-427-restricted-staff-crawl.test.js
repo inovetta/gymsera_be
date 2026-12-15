@@ -69,6 +69,8 @@ const routeDefinitions = {
   'devices.commands': (_b, m) => ({ method: 'get', path: `/host/devices/${m.device.id}/commands` }),
   'notifications.inbox': () => ({ method: 'get', path: '/notifications' }),
   'notifications.unread-count': () => ({ method: 'get', path: '/notifications/unread-count' }),
+  'subscriptions.freeze-requests.list': (b) => ({ method: 'get', path: `/subscriptions/staff/freeze-requests?branchId=${b.id}` }),
+  'subscriptions.freeze-requests.decide': (_b, m) => ({ method: 'post', path: `/subscriptions/staff/freeze-requests/${m.out.freezeRequestId}/decide`, body: { decision: 'APPROVE' }, detail: true }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'host.members.duplicate-check', 'attendance.list', 'attendance.today', 'attendance.range',
@@ -194,6 +196,11 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         payload: { memberUserId: user.id }, status: 'PENDING',
       });
       members[key] = { id: user.id, user, sub, gender, attendance, capturePhotoId: photo.id, approvalRequest };
+      const freezeRequest = await h.tenant1.models.MembershipFreeze.create({
+        subscriptionId: sub.id, branchId: branch.id, source: 'MEMBER', requestedBy: user.id, requestedAt: new Date(),
+        startDate: today(), requestedDays: 1, reason: 'Scope crawl fixture', status: 'PENDING',
+      });
+      members[key].freezeRequestId = freezeRequest.id;
     }
 
     const permissions = [
@@ -201,6 +208,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       'members.gender.view', 'members.gender.manage', 'subscriptions.view', 'payments.view',
       'checkins.view', 'dashboard.revenue.view', 'devices.view', 'devices.push',
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
+      'subscriptions.freeze.request.review',
     ];
     const makeStaff = async (scope) => {
       const result = await teamMember({

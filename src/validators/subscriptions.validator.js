@@ -51,18 +51,18 @@ const listMySubscriptions = [
 // ── POST /subscriptions/:id/freeze ────────────────────────────────────────────
 const freeze = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
-  body('freezeFrom')
-    .notEmpty().withMessage('freezeFrom is required')
-    .isISO8601().withMessage('freezeFrom must be a valid date (YYYY-MM-DD)'),
-  body('freezeTo')
-    .notEmpty().withMessage('freezeTo is required')
-    .isISO8601().withMessage('freezeTo must be a valid date (YYYY-MM-DD)')
-    .custom((to, { req }) => {
-      if (new Date(to) <= new Date(req.body.freezeFrom)) {
-        throw new Error('freezeTo must be after freezeFrom');
-      }
-      return true;
-    }),
+  body('startDate').optional().isISO8601().withMessage('startDate must be a valid date (YYYY-MM-DD)'),
+  body('days').optional().isInt({ min: 1 }).withMessage('days must be a positive integer'),
+  body('freezeFrom').optional().isISO8601().withMessage('freezeFrom must be a valid date (YYYY-MM-DD)'),
+  body('freezeTo').optional().isISO8601().withMessage('freezeTo must be a valid date (YYYY-MM-DD)'),
+  body('reason').optional().isString().trim().isLength({ min: 3, max: 500 }).withMessage('reason must be 3 to 500 characters'),
+  body().custom((body) => {
+    const newShape = body.startDate && body.days;
+    const legacyShape = body.freezeFrom && body.freezeTo;
+    if (!newShape && !legacyShape) throw new Error('startDate and days (or freezeFrom and freezeTo) are required');
+    if (newShape && !String(body.reason || '').trim()) throw new Error('reason is required for a freeze request');
+    return true;
+  }),
 ];
 
 // ── POST /subscriptions/:id/cancel ────────────────────────────────────────────
@@ -95,6 +95,18 @@ const staffCancel = [
 const refundRequest = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
   body('reason').optional({ values: 'null' }).isString().isLength({ max: 500 }).withMessage('reason is at most 500 characters'),
+];
+
+const freezeDecision = [
+  param('requestId').isUUID(4).withMessage('requestId must be a valid UUID'),
+  body('decision').isIn(['APPROVE', 'REJECT']).withMessage('decision must be APPROVE or REJECT'),
+  body('approvedDays').optional().isInt({ min: 1 }).withMessage('approvedDays must be a positive integer'),
+  body('reason').optional().isString().trim().isLength({ max: 500 }).withMessage('reason must be at most 500 characters'),
+];
+
+const expiryReminder = [
+  param('id').isUUID(4).withMessage('id must be a valid UUID'),
+  body('daysBefore').isIn([1, 3, 7]).withMessage('daysBefore must be 1, 3, or 7'),
 ];
 
 const decideRefund = [
@@ -149,4 +161,4 @@ const staffCreate = [
   ...manualJoiningFeeFields,
 ];
 
-module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, changePlan, staffCancel, refundRequest, decideRefund, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate };
+module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, changePlan, staffCancel, refundRequest, decideRefund, freezeDecision, expiryReminder, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate };

@@ -67,6 +67,15 @@ const startOfBusinessDay = (dateStr, timezone = DEFAULT_TIMEZONE) => {
   return new Date(ms);
 };
 
+/** Convert a branch-local wall-clock time on a calendar date to its UTC instant. */
+const businessTimeInstant = (dateStr, hour, minute = 0, timezone = DEFAULT_TIMEZONE) => {
+  const { y, m, d } = _parts(dateStr);
+  const guess = Date.UTC(y, m - 1, d, Number(hour), Number(minute));
+  let ms = guess - _offsetMs(guess, timezone);
+  ms = guess - _offsetMs(ms, timezone);
+  return new Date(ms);
+};
+
 /** [start, end) UTC instants of the local day `dateStr`. End is the next local midnight. */
 const businessDayRange = (dateStr, timezone = DEFAULT_TIMEZONE) => ({
   start: startOfBusinessDay(dateStr, timezone),
@@ -80,5 +89,6 @@ module.exports = {
   monthStartOf,
   monthEndOf,
   startOfBusinessDay,
+  businessTimeInstant,
   businessDayRange,
 };

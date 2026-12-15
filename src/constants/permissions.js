@@ -123,6 +123,7 @@ const CATALOGUE = [
         tiers: ['D', 'D', 'R', 'R', 'x', 'x', 'x'],
       },
       { key: 'members.freeze', label: 'Freeze membership', approvable: true, tiers: ['D', 'D', 'D', 'R', 'R', 'x', 'x'] },
+      { key: 'subscriptions.freeze.request.review', label: 'Review member freeze requests', tiers: ['D', 'D', 'D', 'x', 'x', 'x', 'x'] },
       {
         key: 'members.transfer',
         label: 'Transfer between branches',
