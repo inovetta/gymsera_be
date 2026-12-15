@@ -1931,7 +1931,7 @@ const MIGRATIONS = [
           quote_id CHAR(36) NOT NULL PRIMARY KEY, user_id CHAR(36) NOT NULL, member_id CHAR(36) NULL,
           branch_id CHAR(36) NOT NULL, membership_plan_id CHAR(36) NOT NULL, pricing_option_id CHAR(36) NOT NULL,
           membership_type ENUM('INDIVIDUAL','FAMILY') NOT NULL, currency CHAR(3) NOT NULL, amount DECIMAL(12,2) NOT NULL,
-          lines JSON NOT NULL, pricing_snapshot JSON NOT NULL, expires_at DATETIME NOT NULL, consumed_at DATETIME NULL,
+          \`lines\` JSON NOT NULL, pricing_snapshot JSON NOT NULL, expires_at DATETIME NOT NULL, consumed_at DATETIME NULL,
           idempotency_key VARCHAR(128) NULL, created_at DATETIME NOT NULL,
           UNIQUE KEY uq_membership_quote_idempotency (idempotency_key), KEY ix_membership_quotes_user_expiry (user_id,expires_at),
           KEY ix_membership_quotes_branch_created (branch_id,created_at)
@@ -1941,7 +1941,7 @@ const MIGRATIONS = [
           quote_id CHAR(36) NOT NULL, pricing_option_id CHAR(36) NOT NULL, membership_type ENUM('INDIVIDUAL','FAMILY') NOT NULL,
           duration_unit ENUM('DAY','WEEK','MONTH','YEAR') NOT NULL, duration_value INT NOT NULL, unit_amount DECIMAL(12,2) NOT NULL,
           effective_monthly DECIMAL(12,2) NULL, joining_fee_included TINYINT(1) NOT NULL DEFAULT 0,
-          lines JSON NOT NULL, currency CHAR(3) NOT NULL, created_at DATETIME NOT NULL,
+          \`lines\` JSON NOT NULL, currency CHAR(3) NOT NULL, created_at DATETIME NOT NULL,
           KEY ix_pricing_snapshot_subscription (subscription_id), KEY ix_pricing_snapshot_payment (payment_id), KEY ix_pricing_snapshot_invoice (invoice_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
         `CREATE TABLE IF NOT EXISTS invoice_lines (
@@ -1951,7 +1951,31 @@ const MIGRATIONS = [
           KEY ix_invoice_lines_invoice (invoice_id), KEY ix_invoice_lines_type (type)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
       ];
-      for (const ddl of tables) await sequelize.query(ddl);
+      for (const ddl of tables) {
+        try { await sequelize.query(ddl); } catch (err) { throw new Error(`039 schema DDL failed: ${err.message}`); }
+      }
+      // Model sync may have created these new tables in a test/provisioning path before migrations.
+      // Reconcile generated identity and indexes explicitly so both shapes enforce the same invariant.
+      const optionCols = await sequelize.getQueryInterface().describeTable('membership_pricing_options');
+      if (!optionCols.active_identity) await sequelize.query('ALTER TABLE membership_pricing_options ADD COLUMN active_identity VARCHAR(191) GENERATED ALWAYS AS (IF(status=\'ACTIVE\', CONCAT(membership_plan_id,\'|\',duration_unit,\'|\',duration_value,\'|\',membership_type), NULL)) STORED');
+      const ensureIndex = async (table, name, ddl) => {
+        const found = await sequelize.query('SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?', { replacements: [table, name], type: QueryTypes.SELECT });
+        if (!found.length) await sequelize.query(ddl);
+      };
+      for (const [table, name, ddl] of [
+        ['membership_pricing_options','uq_pricing_options_active_identity','ALTER TABLE membership_pricing_options ADD UNIQUE KEY uq_pricing_options_active_identity (active_identity)'],
+        ['membership_pricing_options','ix_pricing_options_plan_status','ALTER TABLE membership_pricing_options ADD KEY ix_pricing_options_plan_status (membership_plan_id,status)'],
+        ['membership_pricing_options','ix_pricing_options_effective','ALTER TABLE membership_pricing_options ADD KEY ix_pricing_options_effective (effective_from,effective_to)'],
+        ['membership_pricing_discount_rules','ix_pricing_discount_option_status','ALTER TABLE membership_pricing_discount_rules ADD KEY ix_pricing_discount_option_status (pricing_option_id,status)'],
+        ['membership_price_quotes','uq_membership_quote_idempotency','ALTER TABLE membership_price_quotes ADD UNIQUE KEY uq_membership_quote_idempotency (idempotency_key)'],
+        ['membership_price_quotes','ix_membership_quotes_user_expiry','ALTER TABLE membership_price_quotes ADD KEY ix_membership_quotes_user_expiry (user_id,expires_at)'],
+        ['membership_price_quotes','ix_membership_quotes_branch_created','ALTER TABLE membership_price_quotes ADD KEY ix_membership_quotes_branch_created (branch_id,created_at)'],
+        ['membership_pricing_snapshots','ix_pricing_snapshot_subscription','ALTER TABLE membership_pricing_snapshots ADD KEY ix_pricing_snapshot_subscription (subscription_id)'],
+        ['membership_pricing_snapshots','ix_pricing_snapshot_payment','ALTER TABLE membership_pricing_snapshots ADD KEY ix_pricing_snapshot_payment (payment_id)'],
+        ['membership_pricing_snapshots','ix_pricing_snapshot_invoice','ALTER TABLE membership_pricing_snapshots ADD KEY ix_pricing_snapshot_invoice (invoice_id)'],
+        ['invoice_lines','ix_invoice_lines_invoice','ALTER TABLE invoice_lines ADD KEY ix_invoice_lines_invoice (invoice_id)'],
+        ['invoice_lines','ix_invoice_lines_type','ALTER TABLE invoice_lines ADD KEY ix_invoice_lines_type (type)'],
+      ]) await ensureIndex(table, name, ddl);
       const plans = await sequelize.query('SELECT id, duration_type, duration_value, price, status, is_deactivated FROM membership_plans', { type: QueryTypes.SELECT });
       for (const p of plans) {
         const duration = ({ DAILY: ['DAY', Number(p.duration_value)], WEEKLY: ['WEEK', Number(p.duration_value)], MONTHLY: ['MONTH', Number(p.duration_value)], QUARTERLY: ['MONTH', Number(p.duration_value) * 3], YEARLY: ['YEAR', Number(p.duration_value)] })[p.duration_type];

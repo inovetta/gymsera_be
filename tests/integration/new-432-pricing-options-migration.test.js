@@ -16,6 +16,10 @@ beforeAll(async () => {
   for (const m of MIGRATIONS.filter((x) => x.version <= 38)) await tenant.query('INSERT INTO schema_migrations VALUES (?, ?, NOW())', { replacements: [m.version, m.name] });
   await tenant.query('CREATE TABLE membership_plans (id CHAR(36) PRIMARY KEY, duration_type VARCHAR(20) NOT NULL, duration_value INT NOT NULL, price DECIMAL(10,2) NOT NULL, status VARCHAR(20) NOT NULL, is_deactivated TINYINT(1) NOT NULL DEFAULT 0)');
   await tenant.query('INSERT INTO membership_plans VALUES (\'11111111-1111-4111-8111-111111111111\',\'QUARTERLY\',1,120.00,\'ACTIVE\',0),(\'22222222-2222-4222-8222-222222222222\',\'YEARLY\',2,800.00,\'INACTIVE\',0)');
+  for (const name of ['MembershipPricingOption', 'MembershipPricingDiscountRule', 'MembershipPriceQuote', 'MembershipPricingSnapshot', 'InvoiceLine']) {
+    const model = require(`../../src/models/tenant/${name}.model`)(tenant);
+    await model.sync();
+  }
 });
 afterAll(async () => { if (tenant) await tenant.close().catch(() => {}); const a = await getAdminConnection(); await a.query(`DROP DATABASE IF EXISTS \`${TENANT_DB}\``).catch(() => {}); await teardownTestDatabases(); });
 test('039 dry-run, apply/backfill, idempotency, baseline and documented safe rollback', async () => {
@@ -23,10 +27,10 @@ test('039 dry-run, apply/backfill, idempotency, baseline and documented safe rol
   expect(ADDS[39].tables).toHaveLength(5);
   expect(typeof PROBES[39]).toBe('function');
   const source = require('fs').readFileSync(require.resolve('../../src/database/tenant-migration-runner'), 'utf8');
-  expect(source).toMatch(/039 rollback/);
+  expect(source).toMatch(/Rollback before use: drop invoice_lines/);
   const dry = await runTenantMigrations(tenant, { targetVersion: 39, dryRun: true });
   expect(dry.wouldRun).toContain('039_membership_pricing_options');
-  expect(await tenant.query('SHOW TABLES LIKE \'membership_pricing_options\'', { type: QueryTypes.SELECT })).toHaveLength(0);
+  expect((await tenant.getQueryInterface().describeTable('membership_pricing_options')).active_identity).toBeUndefined();
   const result = await runTenantMigrations(tenant, { targetVersion: 39 });
   expect(result.applied).toContain('039_membership_pricing_options');
   const rows = await tenant.query('SELECT duration_unit,duration_value,membership_type,price,status FROM membership_pricing_options ORDER BY membership_plan_id', { type: QueryTypes.SELECT });
@@ -35,5 +39,7 @@ test('039 dry-run, apply/backfill, idempotency, baseline and documented safe rol
     expect.objectContaining({ duration_unit: 'YEAR', duration_value: 2, membership_type: 'INDIVIDUAL', price: '800.00', status: 'INACTIVE' }),
   ]));
   expect((await PROBES[39](await readSnapshot(tenant))).state).toBe('present');
+  const indexes = await tenant.query('SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=\'membership_pricing_options\'', { type: QueryTypes.SELECT });
+  expect(indexes.map((row) => row.INDEX_NAME)).toContain('uq_pricing_options_active_identity');
   expect((await runTenantMigrations(tenant, { targetVersion: 39 })).applied).toEqual([]);
 });
