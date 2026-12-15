@@ -379,12 +379,14 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
   });
 
   test('due reminders require an ACTIVE or FROZEN membership with the same future end date', () => {
-    const reminder = { endDate: '2026-12-20' };
-    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate: '2026-12-20' }, reminder, '2026-12-19')).toBe(true);
-    expect(membershipLifecycle.reminderEligible({ status: 'FROZEN', endDate: '2026-12-20' }, reminder, '2026-12-19')).toBe(true);
-    expect(membershipLifecycle.reminderEligible({ status: 'EXPIRED', endDate: '2026-12-20' }, reminder, '2026-12-19')).toBe(false);
-    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate: '2026-12-20' }, reminder, '2026-12-20')).toBe(false);
-    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate: '2026-12-21' }, reminder, '2026-12-19')).toBe(false);
+    const endDate = daysFromToday(5);
+    const dayBeforeEnd = daysFromToday(4);
+    const reminder = { endDate };
+    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate }, reminder, dayBeforeEnd)).toBe(true);
+    expect(membershipLifecycle.reminderEligible({ status: 'FROZEN', endDate }, reminder, dayBeforeEnd)).toBe(true);
+    expect(membershipLifecycle.reminderEligible({ status: 'EXPIRED', endDate }, reminder, dayBeforeEnd)).toBe(false);
+    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate }, reminder, endDate)).toBe(false);
+    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate: daysFromToday(6) }, reminder, dayBeforeEnd)).toBe(false);
   });
 
   test('check-in is blocked during the branch-local approved freeze date range and allowed after it', async () => {
