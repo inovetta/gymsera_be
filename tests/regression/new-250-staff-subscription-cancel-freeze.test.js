@@ -375,8 +375,10 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
     expect(queued).toMatchObject({
       memberName: personas.member.user.fullName,
       branchName: ctx.branch1.branchName,
-      startDate: sub.startDate,
-      endDate: sub.endDate,
+      startDate: daysFromToday(1),
+      freezeEndDate: daysFromToday(4),
+      membershipStartDate: sub.startDate,
+      membershipEndDate: sub.endDate,
     });
     expect(queued).toHaveProperty('memberCode');
 

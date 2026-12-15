@@ -161,6 +161,22 @@ describe('SEC-16: source guard', () => {
     expect(routeFile.text.indexOf("router.get('/staff/freeze-requests'")).toBeLessThan(routeFile.text.indexOf("router.get('/staff/:id'"));
   });
 
+  test('staff freeze queue keeps freeze dates distinct from membership dates', () => {
+    const controller = files.find((entry) => entry.rel === 'src/controllers/subscriptions.controller.js');
+    expect(controller).toBeDefined();
+    const queue = controller.text.slice(
+      controller.text.indexOf('const listFreezeRequests'),
+      controller.text.indexOf('const decideFreezeRequest'),
+    );
+    expect(queue).toContain('const freezeStartDate = String(row.startDate).slice(0, 10)');
+    expect(queue).toContain('startDate: freezeStartDate');
+    expect(queue).toContain('freezeEndDate');
+    expect(queue).toContain('membershipStartDate: sub.startDate');
+    expect(queue).toContain('membershipEndDate: sub.endDate');
+    expect(queue).not.toContain('startDate: sub.startDate');
+    expect(queue).not.toContain('endDate: sub.endDate');
+  });
+
   // Raw SQL strings that interpolate a value. Each is reviewed: the value is a constant, or validated first.
   const REVIEWED_INTERPOLATION = [
     { file: 'src/services/orphan-database.service.js', fragment: '${dbName}', reason: 'dbName must match /^gymsera_[A-Za-z0-9_]+$/ (SAFE_NAME) before any query; CLI tool, not a route' },

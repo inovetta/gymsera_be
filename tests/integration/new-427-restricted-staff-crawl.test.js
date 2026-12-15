@@ -253,6 +253,16 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
           expectHidden(response.body, out, { staffName, routeKey: key });
           if (key.endsWith('summary')) {
             expect(response.body.data.byGender.notSet).toBeGreaterThan(0);
+          } else if (key === 'subscriptions.freeze-requests.list') {
+            const unsetFreeze = response.body.data.requests.find((row) => row.memberId === members.unset.id);
+            expect(unsetFreeze).toMatchObject({
+              startDate: today(),
+              freezeEndDate: today(),
+              membershipStartDate: members.unset.sub.startDate,
+              membershipEndDate: members.unset.sub.endDate,
+            });
+            expect(unsetFreeze).not.toHaveProperty('endDate');
+            expect(response.body.data.requests.some((row) => row.memberId === out.id)).toBe(false);
           } else if (routeRowsThatMustIncludeNotSetMember.has(key)) {
             expect(JSON.stringify(response.body)).toContain(members.unset.user.id);
           }

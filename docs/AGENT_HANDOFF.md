@@ -20,9 +20,9 @@ next agent won't know it.
 | Last updated | 2026-12-15 (NEW-429) |
 | Updated by | Codex (GPT-6) |
 | Current prompt | **NEW-429 Phase 1: traveller membership lifecycle**, isolated backend worktree `../gymsera_be_new429`, branch `feat/new-429-traveller-lifecycle` from `origin/main` `292ac5d`. |
-| Prompt status | `DONE` |
-| Issue in progress | — |
-| Step within issue | Four contract points implemented and documented in `18391bc`; affected `new-250-staff-subscription-cancel-freeze.test.js` passed 28/28 on private MySQL 5.7. Changed-file lint: 0 errors (7 existing warnings); `git diff --check` clean. Full local shard reruns stopped at owner direction; hosted CI is authoritative. Follow-up and handoff closeout are on both aliases. Migration 038; device sync remains untouched. Next: owner review and hosted CI for the follow-up; no merge/deploy requested. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | NEW-429 staff freeze queue date naming |
+| Step within issue | Verified queue currently overwrote the freeze request `startDate` with membership start and used ambiguous `endDate` for membership expiry. Projection now keeps freeze `startDate` and names `freezeEndDate`, `membershipStartDate`, `membershipEndDate`; contract, response regression, NEW-427 gender-scope crawl, and SEC-16 source guard are updated. The three affected suites pass 52/52 on private MySQL 5.7. Next: commit and push both aliases; hosted CI remains authoritative. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -617,7 +617,7 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 
 ### NEW-429 Phase 1 (2026-12-15)
 
-Backend branch `feat/new-429-traveller-lifecycle` in `../gymsera_be_new429`, based on `origin/main` `292ac5d`. Phase 1 has tenant migration 038; contract at `docs/changes/NEW-429.md`; prior commits `2c47c4b`, `67cc454`, `72c07a8`. Follow-up behavior, tests, and contract were added in `18391bc`. Both branch aliases point to the follow-up. The affected regression suite passed 28/28 on private MySQL 5.7. Owner directed that full local shard reruns stop; hosted CI is authoritative. Previous hosted run `https://github.com/inovetta/gymsera_be/actions/runs/49571387917` passed lint and shards 1–3. Await hosted CI for this follow-up push. No merge or deploy. Device sync was not changed.
+Backend branch `feat/new-429-traveller-lifecycle` in `../gymsera_be_new429`, based on `origin/main` `292ac5d`. Phase 1 has tenant migration 038; contract at `docs/changes/NEW-429.md`; prior commits `2c47c4b`, `67cc454`, `72c07a8`, `18391bc`, `80b51e3`. Current work resolves the freeze queue date-name clash. Owner directed that full local shard reruns stop; hosted CI is authoritative. Run only the affected lifecycle, gender-scope crawl, and SEC-16 guard suites. No merge or deploy. Device sync was not changed.
 
 
 ### NEW-427 last routes — active continuation (2026-12-14)
@@ -1148,3 +1148,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 
 | 216 | 2026-12-15 | Codex (Codex API + GPT-6) | NEW-429 PR #275 CI follow-up and additive contract | Added withdrawal, queue details, canWithdraw, block-reason/payload docs, route guards, and due-reminder eligibility checks. Fixed NEW-207’s detection of hard-coded future dates. Local focused reruns: NEW-250 + NEW-207 26/26; six registry/contract suites 61/61; refund metadata 2/2; CI-equivalent ZKTeco push-load passed. Full hosted run 49571387917 passed lint and shards 1–3; duplicate run 49571370311 shard 1 pending. Commits 67cc454, 72c07a8. | task complete | yes |
 | 217 | 2026-12-15 | Codex (GPT-6) | NEW-429 four contract-point follow-up | Added member freeze date bounds, member ID/detail-route contract and route coverage, staff freeze history/allowance figures and list review capability, and structured `remainingDays`. `new-250-staff-subscription-cancel-freeze.test.js` 28/28 on private MySQL 5.7; changed-file lint has 0 errors (7 existing warnings). Owner instructed stopping full local shards; hosted CI is authoritative. Behavior/tests/contract commit `18391bc` pushed to both aliases. | task complete; owner review and hosted CI | yes |
+| 218 | 2026-12-15 | Codex (GPT-6) | NEW-429 freeze queue date names | Verified response collision: request `startDate` was overwritten by membership `startDate`; membership `endDate` was returned under a generic name. Updated queue response/contract and added queue payload regression, NEW-427 restricted-staff crawl assertion, and SEC-16 source guard. | run only the three affected suites, then commit and push both aliases | no |

@@ -5,6 +5,7 @@ const { stripPrivateContactFields, redactContactless } = require('../utils/pii.u
 const refundService = require('../services/subscription-refund.service');
 const { refundPaymentInTransaction } = require('../services/commands/payment.commands');
 const { redactGymGender } = require('../utils/gym-gender-response.utils');
+const { addDays } = require('../utils/business-date.utils');
 
 const subscriptionForCaller = async (req, subscription, branchId) =>
   redactGymGender(subscription, await hasBranchAccess(req, branchId, 'members.gender.view'));
@@ -637,9 +638,13 @@ const listFreezeRequests = async (req, res, next) => {
       const plan = sub && await req.tenantDb.models.MembershipPlan.findByPk(sub.membershipPlanId, { attributes: ['name', 'freezeLimitDays'] });
       const history = await req.tenantDb.models.MembershipFreeze.findAll({ where: { subscriptionId: row.subscriptionId, status: { [require('sequelize').Op.in]: ['APPROVED', 'COMPLETED', 'ENDED_EARLY'] } }, attributes: ['approvedDays', 'actualDays'] });
       const used = history.reduce((total, freeze) => total + Number(freeze.actualDays ?? freeze.approvedDays ?? 0), 0);
+      const frozenDays = Number(row.actualDays ?? row.approvedDays ?? row.requestedDays ?? 0);
+      const freezeStartDate = String(row.startDate).slice(0, 10);
+      const freezeEndDate = frozenDays === 1 ? freezeStartDate : frozenDays > 1 ? addDays(freezeStartDate, frozenDays - 1) : null;
       visible.push({ ...row.toJSON(), memberId: sub.userId, memberName: member?.fullName || null,
         memberCode: deviceMember?.zkPin == null ? null : `M-${String(deviceMember.zkPin).padStart(6, '0')}`,
-        branchName: branch?.branchName || null, startDate: sub.startDate, endDate: sub.endDate,
+        branchName: branch?.branchName || null, startDate: freezeStartDate, freezeEndDate,
+        membershipStartDate: sub.startDate, membershipEndDate: sub.endDate,
         planName: plan?.name || null, allowanceDays: Number(plan?.freezeLimitDays || 0), usedDays: Number(used) });
     }
     return sendSuccess(res, { requests: visible });
