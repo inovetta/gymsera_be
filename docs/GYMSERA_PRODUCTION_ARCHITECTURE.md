@@ -5120,6 +5120,16 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Result:** Initial purchase, renewal, scheduled change, and upgrade quote consumption implemented. Manual-concession authorization/audit and plan/invoice/report response aggregates remain for 2e.
 
 
+### NEW-432 2e: plan presentation and transaction reports (IN PROGRESS, 2026-12-16)
+
+- **Issue:** New pricing options need server-generated plan display fields; option aggregates, manual-concession audit/authorization and complete invoice read exposure remain outstanding.
+- **Root cause:** Plan serializers expose only legacy plan columns, and report aggregation has no pricing-snapshot grouping.
+- **Pattern reused:** `membership-plan.service` serializers, `membership-pricing.service` duration and money helpers, existing report routes.
+- **Fix:** Added additive `pricingOptions[]`, `startingPrice`, `savings`, `durationLabel`, and `effectiveMonthly` to public and host plan reads. Existing plan fields remain present.
+- **Regression test:** Pricing engine, quote purchase, route, and migration suites pass 20/20; ESLint reports 0 errors (5 existing warnings).
+- **Remaining:** Implement/test subscriptions.discount.apply authorization and immutable concession audit; explicit invoice read lines/taxLine; branch-filtered snapshot aggregates; allowedActions and notification contract behavior. Do not mark Phase 2 complete until these are implemented and guarded.
+
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

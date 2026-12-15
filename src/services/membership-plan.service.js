@@ -157,6 +157,29 @@ const withCurrency = async (tenantDb, plans, branchId = null) => {
   return plans;
 };
 
+// NEW-432 2e: additive plan presentation fields; legacy plan fields remain intact.
+const withPricingSummary = async (tenantDb, plans) => {
+  const list = (Array.isArray(plans) ? plans : [plans]).filter(Boolean);
+  if (!tenantDb.models.MembershipPricingOption) return plans;
+  const pricing = require('./membership-pricing.service');
+  for (const plan of list) {
+    const options = await tenantDb.models.MembershipPricingOption.findAll({ where: { membershipPlanId: plan.id, status: 'ACTIVE' }, order: [['price', 'ASC']] });
+    const serialized = options.map((option) => {
+      const value = option.toJSON();
+      return { ...value, durationLabel: pricing.durationLabel(value), effectiveMonthly: value.durationUnit === 'MONTH' ? pricing.effectiveMonthlyMinor(require('../utils/money.utils').toMinorUnits(value.price), value) / 100 : null };
+    });
+    const monthly = serialized.find((option) => option.durationUnit === 'MONTH' && option.durationValue === 1);
+    const savingsOption = monthly && serialized.find((option) => option.durationUnit === 'MONTH' && option.durationValue > 1 && Math.round(Number(monthly.price) * option.durationValue * 100) > Math.round(Number(option.price) * 100));
+    const savings = savingsOption ? { amount: Number((Number(monthly.price) * savingsOption.durationValue - Number(savingsOption.price)).toFixed(2)), percent: Number((((Number(monthly.price) * savingsOption.durationValue - Number(savingsOption.price)) / (Number(monthly.price) * savingsOption.durationValue)) * 100).toFixed(2)), comparisonLabel: `${savingsOption.durationValue} months at monthly price` } : null;
+    if (typeof plan.setDataValue === 'function') {
+      plan.setDataValue('pricingOptions', serialized);
+      plan.setDataValue('startingPrice', serialized.length ? serialized[0].price : null);
+      plan.setDataValue('savings', savings);
+    } else Object.assign(plan, { pricingOptions: serialized, startingPrice: serialized.length ? serialized[0].price : null, savings });
+  }
+  return plans;
+};
+
 // ── Public: list active + public plans for a gym ──────────────────────────────
 const listPublic = async (businessId, branchId) => {
   const { tenantDb, models, branchId: resolvedBranchId } = await _tenantFromGymListing(businessId);
@@ -172,7 +195,8 @@ const listPublic = async (businessId, branchId) => {
   }
   // Gym-wide plans OR branch-specific plans for the requested branch
   const plans = await models.MembershipPlan.findAll({ where, order: [['price', 'ASC']] });
-  return withCurrency(tenantDb, plans, targetBranchId);
+  await withCurrency(tenantDb, plans, targetBranchId);
+  return withPricingSummary(tenantDb, plans);
 };
 
 // ── Public: single plan ───────────────────────────────────────────────────────
@@ -182,7 +206,8 @@ const getPublic = async (planId, businessId) => {
     where: { id: planId, status: 'ACTIVE', isDeactivated: false, isPublic: true },
   });
   if (!plan) throw createError('Plan not found', 404);
-  return withCurrency(tenantDb, plan, branchId);
+  await withCurrency(tenantDb, plan, branchId);
+  return withPricingSummary(tenantDb, plan);
 };
 
 const _ensureTenantOnboardingPlans = async (tenantDb, organizationId) => {
@@ -321,7 +346,8 @@ const listForHost = async (tenantDb, branchId, organizationId, branchIds) => {
     };
   }
   const plans = await MembershipPlan.findAll({ where, order: [['createdAt', 'DESC']] });
-  return withCurrency(tenantDb, plans, branchId);
+  await withCurrency(tenantDb, plans, branchId);
+  return withPricingSummary(tenantDb, plans);
 };
 
 // ── Host: create plan ─────────────────────────────────────────────────────────
