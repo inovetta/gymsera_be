@@ -162,6 +162,7 @@ const listForStaff = async (req, res, next) => {
       pii: await hasBranchAccess(req, id, 'members.pii.view'),
       genderView: await hasBranchAccess(req, id, 'members.gender.view'),
       genderManage: await hasBranchAccess(req, id, 'members.gender.manage'),
+      freezeReview: await hasBranchAccess(req, id, 'subscriptions.freeze.request.review'),
       genderScope: (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, id)).genderScope,
     }]));
     const permissionsByBranch = Object.fromEntries(permissionRows);
@@ -179,9 +180,29 @@ const listForStaff = async (req, res, next) => {
       genderScopes: Object.fromEntries(permissionRows.map(([id, value]) => [id, value.genderScope])),
     });
 
-    const response = ownerOrOrg
-      ? result
-      : { ...result, subscriptions: result.subscriptions.map((subscription) => permissionsByBranch[subscription.branchId]?.pii ? subscription : stripPrivateContactFields(subscription)) };
+    const rowBranchIds = [...new Set(result.subscriptions.map((subscription) => subscription.branchId).filter(Boolean))];
+    const freezeReviewByBranch = { ...Object.fromEntries(Object.entries(permissionsByBranch).map(([id, permissions]) => [id, permissions.freezeReview])) };
+    for (const id of rowBranchIds) {
+      if (freezeReviewByBranch[id] === undefined) freezeReviewByBranch[id] = await hasBranchAccess(req, id, 'subscriptions.freeze.request.review');
+    }
+    const response = {
+      ...result,
+      subscriptions: result.subscriptions.map((subscription) => {
+        const shaped = permissionsByBranch[subscription.branchId]?.pii || ownerOrOrg
+          ? subscription
+          : stripPrivateContactFields(subscription);
+        return {
+          ...shaped,
+          allowedActions: {
+            ...(shaped.allowedActions || {}),
+            freezeReview: {
+              allowed: freezeReviewByBranch[subscription.branchId] === true,
+              ...(freezeReviewByBranch[subscription.branchId] === true ? {} : { reason: 'permission_denied' }),
+            },
+          },
+        };
+      }),
+    };
     return sendSuccess(
       res,
       { subscriptions: response.subscriptions },

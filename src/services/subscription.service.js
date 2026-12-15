@@ -1128,6 +1128,7 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
   });
   allowedActions.freezeReview = { allowed: permissions.freezeReview === true,
     ...(permissions.freezeReview === true ? {} : { reason: 'permission_denied' }) };
+  const freezeHistory = await require('./membership-lifecycle.service').staffFreezeSummary(tenantDb, sub);
   const staffDetail = {
     requestStatus: paymentsWithFlags[0]?.status === 'FAILED' ? 'REJECTED' : String(sub.status || 'PENDING').toUpperCase(),
     subscription: {
@@ -1144,6 +1145,7 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     payments: paymentsWithFlags,
     invoice: invoiceWithPaymentStatus,
     allowedActions,
+    ...freezeHistory,
   };
   if (permissions.genderView !== true) delete staffDetail.subscription.gymGender;
   return staffDetail;

@@ -7,7 +7,11 @@ const { likeContains } = require('../utils/sql-like');
 
 const FREEZE_ACTIVE = ['APPROVED'];
 const FREEZE_USED = ['APPROVED', 'COMPLETED', 'ENDED_EARLY'];
-const coded = (message, status, code) => createError(message, status, code);
+const coded = (message, status, code, details = null) => {
+  const err = createError(message, status, code);
+  if (details) err.details = details;
+  return err;
+};
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
 const dateOnly = (d) => String(d).slice(0, 10);
 const reminderEligible = (sub, reminder, branchToday) => Boolean(sub
@@ -99,6 +103,10 @@ const describe = async (tenantDb, sub, { now = new Date(), price = null } = {}) 
   const pendingFreeze = await MembershipFreeze.findOne({ where: { subscriptionId: sub.id, status: 'PENDING' } });
   const allowanceDays = Number(plan?.freezeLimitDays || 0);
   const remainingFreezeDays = Math.max(0, allowanceDays - usedFreezeDays);
+  const minStartDate = today;
+  const latestByNotice = addDays(today, 30);
+  const latestBeforeExpiry = addDays(dateOnly(sub.endDate), -1);
+  const maxStartDate = latestBeforeExpiry < latestByNotice ? latestBeforeExpiry : latestByNotice;
   const payment = await Payment.findOne({ where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP', status: 'COMPLETED' }, order: [['paidAt', 'DESC'], ['createdAt', 'DESC']] });
   const refundRequest = await RefundRequest.findOne({ where: { subscriptionId: sub.id } });
   const refundService = require('./subscription-refund.service');
@@ -130,6 +138,7 @@ const describe = async (tenantDb, sub, { now = new Date(), price = null } = {}) 
     priceChanged: Boolean(payment && plan && Math.round(Number(payment.amount) * 100) !== Math.round((Number(plan.price) + Number(plan.joiningFee || 0) + Number(plan.securityFee || 0)) * 100)),
     reminder: notificationCard(reminder),
     freeze: { allowed: allowanceDays > 0, allowanceDays, usedDays: usedFreezeDays, remainingDays: remainingFreezeDays,
+      minStartDate, maxStartDate,
       pendingRequest: pendingFreeze ? { id: pendingFreeze.id, startDate: pendingFreeze.startDate, days: pendingFreeze.requestedDays, status: pendingFreeze.status } : null,
       activeFreeze: activeFreeze ? { id: activeFreeze.id, startDate: activeFreeze.startDate, endDate: sub.freezeTo } : null,
       canRequest: !freezeBlockedReason, blockedReason: freezeBlockedReason },
@@ -138,6 +147,36 @@ const describe = async (tenantDb, sub, { now = new Date(), price = null } = {}) 
       amountPreview: refundEligible ? refundQuote.suggestedAmount : null,
       blockedReason: refundBlockedReason },
   };
+};
+
+const staffFreezeSummary = async (tenantDb, sub, { now = new Date() } = {}) => {
+  const { Branch, MembershipPlan, MembershipFreeze } = tenantDb.models;
+  const [branch, plan, rows] = await Promise.all([
+    Branch.findByPk(sub.branchId, { attributes: ['timezone'] }),
+    MembershipPlan.findByPk(sub.membershipPlanId, { attributes: ['freezeLimitDays'] }),
+    MembershipFreeze.findAll({ where: { subscriptionId: sub.id }, order: [['startDate', 'DESC'], ['createdAt', 'DESC']] }),
+  ]);
+  const today = computeBusinessDate(now, branch?.timezone || 'Asia/Karachi');
+  const freezes = rows.map((row) => {
+    const duration = Number(row.actualDays ?? row.approvedDays ?? row.requestedDays ?? 0);
+    const endDate = duration > 0 ? addDays(dateOnly(row.startDate), duration - 1) : null;
+    return {
+      id: row.id,
+      status: row.status,
+      source: row.source,
+      startDate: dateOnly(row.startDate),
+      endDate,
+      requestedDays: row.requestedDays,
+      approvedDays: row.approvedDays,
+      actualDays: row.actualDays,
+      reason: row.reason,
+      reviewNote: row.reviewNote,
+      isActive: row.status === 'APPROVED' && dateOnly(row.startDate) <= today && endDate >= today,
+    };
+  });
+  const usedDays = rows.reduce((total, row) => total + (FREEZE_USED.includes(row.status) ? Number(row.actualDays ?? row.approvedDays ?? 0) : 0), 0);
+  const allowanceDays = Number(plan?.freezeLimitDays || 0);
+  return { freezes, freeze: { allowanceDays, usedDays, remainingDays: Math.max(0, allowanceDays - usedDays) } };
 };
 
 const withdrawFreezeRequest = async (tenantDb, subscriptionId, memberId, actor = {}) => tenantDb.sequelize.transaction(async (tx) => {
@@ -168,7 +207,9 @@ const validateFreeze = async (tenantDb, sub, startDate, days, reason, { excludeI
   const previous = await MembershipFreeze.findAll({ where: { subscriptionId: sub.id, status: { [Op.in]: FREEZE_USED }, ...(excludeId ? { id: { [Op.ne]: excludeId } } : {}) }, transaction });
   const used = previous.reduce((n, f) => n + Number(f.actualDays ?? f.approvedDays ?? 0), 0);
   const remaining = Math.max(0, allowance - used);
-  if (!Number.isInteger(Number(days)) || Number(days) < 1 || Number(days) > remaining) throw coded(`Freeze days exceed the ${remaining}-day remaining allowance`, 422, 'freeze_allowance_exceeded');
+  if (!Number.isInteger(Number(days)) || Number(days) < 1 || Number(days) > remaining) {
+    throw coded(`Freeze days exceed the ${remaining}-day remaining allowance`, 422, 'freeze_allowance_exceeded', { remainingDays: remaining });
+  }
   const conflicting = await MembershipFreeze.findOne({ where: { subscriptionId: sub.id, status: { [Op.in]: [...FREEZE_ACTIVE, 'PENDING'] }, ...(excludeId ? { id: { [Op.ne]: excludeId } } : {}) }, transaction });
   if (conflicting) throw coded('There is already a pending or approved freeze', 409, 'freeze_request_exists');
   return { remaining, approvedDays: Number(days), branch };
@@ -323,4 +364,4 @@ const runReminders = async () => {
   });
 };
 
-module.exports = { describe, scheduleReminder, refreshReminderForEndDateChange, requestFreeze, withdrawFreezeRequest, staffFreeze, validateFreeze, reviewFreeze, earlyEnd, runReminders, notificationCard, reminderEligible, addDays, daysBetween, FREEZE_USED };
+module.exports = { describe, staffFreezeSummary, scheduleReminder, refreshReminderForEndDateChange, requestFreeze, withdrawFreezeRequest, staffFreeze, validateFreeze, reviewFreeze, earlyEnd, runReminders, notificationCard, reminderEligible, addDays, daysBetween, FREEZE_USED };

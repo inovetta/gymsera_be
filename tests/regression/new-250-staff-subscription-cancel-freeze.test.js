@@ -26,6 +26,7 @@ const registry = require('../../src/services/devices/device-registry.service');
 const triggers = require('../../src/services/devices/device-triggers');
 const attendanceService = require('../../src/services/attendance.service');
 const membershipLifecycle = require('../../src/services/membership-lifecycle.service');
+const { computeBusinessDate } = require('../../src/services/ledger.service');
 
 let app;
 let personas;
@@ -299,6 +300,65 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
     expect(cancelled.body.code).toBe('member_cancel_not_allowed');
     expect((await reload(sub)).status).toBe('ACTIVE');
     expect((await indexOf(sub)).status).toBe('ACTIVE');
+  });
+
+  test('member lifecycle detail aliases accept either subscription id and return branch-local freeze dates', async () => {
+    const { sub } = await makeSub({ user: personas.member.user });
+    const index = await indexOf(sub);
+    const routes = [
+      `/api/v1/me/subscriptions/${sub.id}`,
+      `/api/v1/me/subscriptions/${index.id}`,
+      `/api/v1/subscriptions/${sub.id}`,
+      `/api/v1/subscriptions/${sub.id}/detail`,
+    ];
+    for (const route of routes) {
+      const response = await request(app).get(route).set('Authorization', `Bearer ${personas.member.token}`);
+      expect(response.status).toBe(200);
+      const branch = await db1.models.Branch.findByPk(sub.branchId);
+      const today = computeBusinessDate(new Date(), branch.timezone || 'Asia/Karachi');
+      expect(response.body.data.subscription.freeze.minStartDate).toBe(today);
+      expect(response.body.data.subscription.freeze.maxStartDate).toBe(
+        [membershipLifecycle.addDays(today, 30), membershipLifecycle.addDays(String(sub.endDate).slice(0, 10), -1)].sort()[0],
+      );
+    }
+  });
+
+  test('freeze allowance error includes remainingDays details', async () => {
+    const { sub } = await makeSub({ user: personas.member.user });
+    const response = await request(app).post(`/api/v1/subscriptions/${sub.id}/freeze`)
+      .set('Authorization', `Bearer ${personas.member.token}`)
+      .send({ startDate: daysFromToday(1), days: 15, reason: 'Travel' });
+    expect(response.status).toBe(422);
+    expect(response.body.code).toBe('freeze_allowance_exceeded');
+    expect(response.body.error.details.remainingDays).toBe(14);
+  });
+
+  test('staff detail includes freeze history and list rows expose freeze review action', async () => {
+    const { sub } = await makeSub({ user: personas.member.user });
+    const started = await staff(personas.owner, `${sub.id}/freeze`, {
+      startDate: daysFromToday(0), days: 3, reason: 'Staff approved freeze',
+    });
+    expect(started.status).toBe(200);
+
+    const detail = await request(app).get(`/api/v1/subscriptions/staff/${sub.id}`)
+      .set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', T1());
+    expect(detail.status).toBe(200);
+    expect(detail.body.data).toMatchObject({
+      freeze: { allowanceDays: 14, usedDays: 3, remainingDays: 11 },
+      allowedActions: { freezeReview: { allowed: true } },
+    });
+    expect(detail.body.data.freezes[0]).toMatchObject({
+      status: 'APPROVED', source: 'STAFF', startDate: daysFromToday(0), endDate: daysFromToday(2),
+      requestedDays: 3, approvedDays: 3, actualDays: null, reason: 'Staff approved freeze', isActive: true,
+    });
+    expect(detail.body.data.freezes[0]).toHaveProperty('id');
+    expect(detail.body.data.freezes[0]).toHaveProperty('reviewNote');
+
+    const list = await request(app).get(`/api/v1/subscriptions/staff?branchId=${ctx.branch1.id}`)
+      .set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', T1());
+    expect(list.status).toBe(200);
+    const row = list.body.data.subscriptions.find((item) => item.id === sub.id);
+    expect(row.allowedActions.freezeReview).toEqual({ allowed: true });
   });
 
   test('staff reviews a pending freeze with audit and an exact end-date extension', async () => {
