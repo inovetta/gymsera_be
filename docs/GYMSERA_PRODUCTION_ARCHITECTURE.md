@@ -5079,6 +5079,16 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Result:** NEW-430 plus existing attendance focused suites passed 49/49. Owner-directed full local run was stopped after ~34 minutes; its summary was not produced. Four pre-existing failing suites reproduced on the same `origin/main` baseline: `new-250-staff-subscription-cancel-freeze`, `new-47-owner-member-role-access`, `new-423-hotfix-round9-rejected-request-http`, `new-52-host-branch-routes-scope` (the same 17 failures); the copied NEW-430 regression failed on baseline as expected. `zkteco-p4-push-load` failed during the interrupted full run (9.8s vs 5s) but passed in the baseline selection. No device code changed. Hosted CI is authoritative; no staging or production access.
 
 
+### NEW-432 2a: pricing schema foundation (IN PROGRESS, 2026-12-16)
+
+- **Issue:** Pricing options, immutable quote/snapshot storage, discount-rule storage, and explicit invoice lines have no tenant schema.
+- **Root cause:** Tenant migrations stop at version 038; legacy plan prices and durations live directly on `membership_plans`.
+- **Pattern reused:** Additive tenant migrations and schema-baseline probes in `tenant-migration-runner.js` / `tenant-schema-baseline.js`; tenant Sequelize models are registered by `models/tenant/index.js`.
+- **Fix:** Added tenant migration 039 creating five additive tables and backfilling one INDIVIDUAL Default option per legacy plan, mapping QUARTERLY to three months while preserving plan fields and all historical transaction data. Added five tenant models and schema baseline coverage. Rollback is safe only before use; populated financial history is retained.
+- **Regression test:** `tests/integration/new-432-pricing-options-migration.test.js` covers dry-run, backfill, rerun, and the schema probe. Local execution is currently blocked because no MySQL is listening at 127.0.0.1:3388; ESLint initially found only quote-style errors in the new test, fixed with `--fix`. Need rerun focused tests when the Docker test DB is available. The intended companion guards are NEW-127 schema completeness, NEW-127 schema repair, NEW-424 route registry, NEW-427 member route registry/crawl, and SEC-16 SQL guard as later slices introduce route/service code.
+- **Result:** Implementation in progress; no commit or hosted CI result yet.
+
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

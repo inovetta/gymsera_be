@@ -130,6 +130,7 @@ const ADDS = {
       membership_reminders: ['uq_membership_reminders_subscription', 'membership_reminders_due'],
     },
   },
+  39: { tables: ['membership_pricing_options', 'membership_pricing_discount_rules', 'membership_price_quotes', 'membership_pricing_snapshots', 'invoice_lines'] },
 };
 
 // R-120: a table renamed by a later migration, looked up under its old name on a database before that
@@ -435,6 +436,7 @@ const PROBES = {
       && c.IS_NULLABLE === 'YES'
   ),
   38: async (s) => allAdded(s, ADDS[38]),
+  39: async (s) => allAdded(s, ADDS[39]),
 };
 
 /** Tables and columns the tenant models read (Sequelize field names, no VIRTUAL attributes). */

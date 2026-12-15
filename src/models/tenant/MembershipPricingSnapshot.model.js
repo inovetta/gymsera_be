@@ -1,0 +1,7 @@
+const { DataTypes } = require('sequelize');
+module.exports = (sequelize) => sequelize.define('MembershipPricingSnapshot', {
+  id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4 }, subscriptionId: { field: 'subscription_id', type: DataTypes.UUID, allowNull: true }, paymentId: { field: 'payment_id', type: DataTypes.UUID, allowNull: true }, invoiceId: { field: 'invoice_id', type: DataTypes.UUID, allowNull: true },
+  quoteId: { field: 'quote_id', type: DataTypes.UUID, allowNull: false }, pricingOptionId: { field: 'pricing_option_id', type: DataTypes.UUID, allowNull: false }, membershipType: { field: 'membership_type', type: DataTypes.ENUM('INDIVIDUAL', 'FAMILY'), allowNull: false },
+  durationUnit: { field: 'duration_unit', type: DataTypes.ENUM('DAY', 'WEEK', 'MONTH', 'YEAR'), allowNull: false }, durationValue: { field: 'duration_value', type: DataTypes.INTEGER, allowNull: false }, unitAmount: { field: 'unit_amount', type: DataTypes.DECIMAL(12, 2), allowNull: false },
+  effectiveMonthly: { field: 'effective_monthly', type: DataTypes.DECIMAL(12, 2), allowNull: true }, joiningFeeIncluded: { field: 'joining_fee_included', type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }, lines: { type: DataTypes.JSON, allowNull: false }, currency: { type: DataTypes.STRING(3), allowNull: false },
+}, { tableName: 'membership_pricing_snapshots', underscored: true, timestamps: true, updatedAt: false });

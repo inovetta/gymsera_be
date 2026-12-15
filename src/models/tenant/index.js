@@ -52,6 +52,11 @@ const registerTenantModels = (sequelize) => {
   const RefundRequest = require('./RefundRequest.model')(sequelize);
   const MembershipFreeze = require('./MembershipFreeze.model')(sequelize);
   const MembershipReminder = require('./MembershipReminder.model')(sequelize);
+  const MembershipPricingOption = require('./MembershipPricingOption.model')(sequelize);
+  const MembershipPricingDiscountRule = require('./MembershipPricingDiscountRule.model')(sequelize);
+  const MembershipPriceQuote = require('./MembershipPriceQuote.model')(sequelize);
+  const MembershipPricingSnapshot = require('./MembershipPricingSnapshot.model')(sequelize);
+  const InvoiceLine = require('./InvoiceLine.model')(sequelize);
 
   // ── My Committee (personal tracker, tenant migration 033) ────────────────────
   const Committee = require('./Committee.model')(sequelize);
@@ -205,6 +210,11 @@ const registerTenantModels = (sequelize) => {
     RefundRequest,
     MembershipFreeze,
     MembershipReminder,
+    MembershipPricingOption,
+    MembershipPricingDiscountRule,
+    MembershipPriceQuote,
+    MembershipPricingSnapshot,
+    InvoiceLine,
     Committee,
     CommitteeRound,
     CommitteePayment,
