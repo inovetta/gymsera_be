@@ -138,6 +138,20 @@ const renew = async (req, res, next) => {
   }
 };
 
+const renewQuote = async (req, res, next) => {
+  try {
+    const result = await subscriptionService.quoteRenewal(req.user.id, req.params.id, req.query.planId || null);
+    return sendSuccess(res, result, 'Renewal price calculated');
+  } catch (err) { next(err); }
+};
+
+const changePlanQuote = async (req, res, next) => {
+  try {
+    const result = await subscriptionService.quotePlanChange(req.user.id, req.params.id, req.query.planId);
+    return sendSuccess(res, result, 'Plan change price calculated');
+  } catch (err) { next(err); }
+};
+
 // ── POST /subscriptions/:id/change-plan ───────────────────────────────────────
 const changePlan = async (req, res, next) => {
   try {
@@ -790,7 +804,7 @@ module.exports = {
   staffFreeze, staffCancel,
   setExpiryReminder, removeExpiryReminder, withdrawFreezeRequest, listFreezeRequests, decideFreezeRequest, endFreezeEarly,
   staffRefundQuote, myRefundStatus, requestMyRefund, listRefundRequests, decideRefundRequest, getRefundPolicy, updateRefundPolicy,
-  subscribe, quote, listMySubscriptions, freeze, cancel, cancelPreview, renew, changePlan,
+  subscribe, quote, listMySubscriptions, freeze, cancel, cancelPreview, renew, renewQuote, changePlanQuote, changePlan,
   listForStaff, getForStaff, collectionPreview, preview, createStaffSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
   getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeSubscription,

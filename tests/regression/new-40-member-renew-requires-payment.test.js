@@ -43,6 +43,8 @@ describe('NEW-40: member self-renew waits for a verified payment', () => {
     .set('Authorization', `Bearer ${token}`)
     .set('Accept', 'application/json')
     .send({});
+  const api = () => request(require('../harness/personas').personaManager.server);
+  const auth = (token) => ({ Authorization: `Bearer ${token}`, Accept: 'application/json' });
   const reloadSub = (id) => ctx.tenant1Db.models.MemberSubscription.findByPk(id);
 
   beforeAll(async () => {
@@ -74,6 +76,37 @@ describe('NEW-40: member self-renew waits for a verified payment', () => {
     const pending = await ctx.tenant1Db.models.Payment.findAll({ where: { referenceEntityId: sub.id, status: 'PENDING' } });
     expect(pending).toHaveLength(1);
     expect(String(pending[0].amount)).toBe('2000.15');
+  });
+
+  test('renew quote returns the server plan price and posted client prices cannot alter it', async () => {
+    const m = await activeMember();
+    const quote = await api().get(`/api/v1/subscriptions/${m.subscription.id}/renew-quote`).set(auth(m.token));
+    expect(quote.status).toBe(200);
+    expect(quote.body.data).toMatchObject({ operation: 'RENEW', amount: 2000.15, currency: expect.any(String) });
+
+    const res = await api().post(`/api/v1/subscriptions/${m.subscription.id}/renew`).set(auth(m.token))
+      .send({ amount: 0.01, price: 0.02 });
+    expect(res.status).toBe(200);
+    const payment = await ctx.tenant1Db.models.Payment.findOne({ where: { referenceEntityId: m.subscription.id, status: 'PENDING' } });
+    expect(String(payment.amount)).toBe('2000.15');
+  });
+
+  test('change-plan quote prices the target plan and scheduled mutation ignores client prices', async () => {
+    const m = await activeMember();
+    const target = await ctx.tenant1Db.models.MembershipPlan.create({
+      businessId: ctx.branch1.businessId, branchId: ctx.branch1.id, name: 'New40 Target',
+      price: '3210.45', joiningFee: '0.00', durationType: 'MONTHLY', durationValue: 3, status: 'ACTIVE', isPublic: true,
+    });
+    const quote = await api().get(`/api/v1/subscriptions/${m.subscription.id}/change-plan-quote?planId=${target.id}`).set(auth(m.token));
+    expect(quote.status).toBe(200);
+    expect(quote.body.data).toMatchObject({ operation: 'CHANGE_PLAN', amount: 3210.45, plan: { id: target.id } });
+
+    const changed = await api().post(`/api/v1/subscriptions/${m.subscription.id}/change-plan`).set(auth(m.token))
+      .send({ planId: target.id, amount: 0.01, price: 0.02 });
+    expect(changed.status).toBe(200);
+    const updated = await reloadSub(m.subscription.id);
+    expect(updated.pendingPlanId).toBe(target.id);
+    expect(await ctx.tenant1Db.models.Payment.count({ where: { referenceEntityId: m.subscription.id, status: 'PENDING' } })).toBe(0);
   });
 
   test('2. host verifies the renewal payment → extended by one period from the old end date', async () => {
