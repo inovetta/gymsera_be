@@ -1913,7 +1913,7 @@ const MIGRATIONS = [
           id CHAR(36) NOT NULL PRIMARY KEY, membership_plan_id CHAR(36) NOT NULL,
           duration_unit ENUM('DAY','WEEK','MONTH','YEAR') NOT NULL, duration_value INT NOT NULL,
           membership_type ENUM('INDIVIDUAL','FAMILY') NOT NULL, label VARCHAR(120) NOT NULL,
-          price DECIMAL(12,2) NOT NULL, status ENUM('DRAFT','ACTIVE','INACTIVE','ARCHIVED') NOT NULL,
+          price DECIMAL(12,2) NOT NULL, max_discount_amount DECIMAL(12,2) NULL, status ENUM('DRAFT','ACTIVE','INACTIVE','ARCHIVED') NOT NULL,
           effective_from DATE NULL, effective_to DATE NULL, created_by CHAR(36) NULL, updated_by CHAR(36) NULL,
           created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
           active_identity VARCHAR(191) GENERATED ALWAYS AS (IF(status='ACTIVE', CONCAT(membership_plan_id,'|',duration_unit,'|',duration_value,'|',membership_type), NULL)) STORED,
@@ -1957,6 +1957,7 @@ const MIGRATIONS = [
       // Model sync may have created these new tables in a test/provisioning path before migrations.
       // Reconcile generated identity and indexes explicitly so both shapes enforce the same invariant.
       const optionCols = await sequelize.getQueryInterface().describeTable('membership_pricing_options');
+      if (!optionCols.max_discount_amount) await sequelize.query('ALTER TABLE membership_pricing_options ADD COLUMN max_discount_amount DECIMAL(12,2) NULL');
       if (!optionCols.active_identity) await sequelize.query('ALTER TABLE membership_pricing_options ADD COLUMN active_identity VARCHAR(191) GENERATED ALWAYS AS (IF(status=\'ACTIVE\', CONCAT(membership_plan_id,\'|\',duration_unit,\'|\',duration_value,\'|\',membership_type), NULL)) STORED');
       const ensureIndex = async (table, name, ddl) => {
         const found = await sequelize.query('SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?', { replacements: [table, name], type: QueryTypes.SELECT });

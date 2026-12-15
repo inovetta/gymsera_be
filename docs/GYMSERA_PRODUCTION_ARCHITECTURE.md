@@ -5109,6 +5109,17 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Result:** Route registration and registry coverage green; DB-backed authorization/service paths await local MySQL and hosted CI.
 
 
+### NEW-432 2d: quote-bound membership purchase (IN PROGRESS, 2026-12-16)
+
+- **Issue:** A new pricing option could not be quoted or consumed by a purchase; payment/invoice amounts and lines were not tied to an immutable option snapshot.
+- **Root cause:** `GET /subscriptions/quote` and `POST /subscriptions` read only legacy plan fields; `POST /payments` recomputed only from plan fields.
+- **Pattern reused:** Existing membership quote and payment lifecycle, `priceFirstPayment`, tenant `Payment`/`Invoice`, invoice sequence, minor-unit money utilities, and quote/payment status guards.
+- **Fix:** `GET /subscriptions/quote` accepts pricingOptionId and membershipType, creates a 10-minute tenant quote, includes server duration/effective-monthly, joining-fee and deposit line items, and preserves the selected calendar period. `POST /subscriptions` requires a matching owner/branch/plan/option/type quote for option-backed purchases, conditionally consumes it once, fixes the payment amount, writes explicit invoice lines and an immutable pricing snapshot. Payment amount guards use that snapshot and reject non-exact client amounts. First-ever joining fee detection is business-wide across the branch set. Approval recalculates the selected option duration from the snapshot.
+- **Regression test:** `tests/integration/new-432-pricing-quote-purchase.test.js` verifies quote output, server-priced payment/invoice, line and pricing snapshots, and stale reuse. Together with the 2a migration test, pricing engine, pricing-option route registry, legacy NEW-40 renewals and P7a checkout: 6 suites / 44 tests pass on local MySQL 9.7. Full MySQL 5.7 CI remains authoritative.
+- **Baseline:** `new-127-tenant-schema-complete` has 2 provisioning assertions failing on the implementation branch (`POST /admin/organizations/:id/approve` gets 502; provisioningState remains REQUESTED) and the exact same two assertions fail on clean `origin/main`; recorded as pre-existing baseline failures. `new-127-repair-tenant-schema`, NEW-424/427 route registry/crawl, and SEC-16 passed in the selected run; `new-127-tenant-schema-complete` otherwise passed 5/7.
+- **Result:** Initial membership purchase path verified; renewal, scheduled change, upgrade quote consumption, manual-concession authorization, and final plan/report serializers remain in 2d/2e work.
+
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

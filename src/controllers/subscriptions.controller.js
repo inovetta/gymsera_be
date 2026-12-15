@@ -23,8 +23,8 @@ const subscribe = async (req, res, next) => {
 // ── GET /subscriptions/quote ──────────────────────────────────────────────────
 const quote = async (req, res, next) => {
   try {
-    const { planId, businessId, branchId } = req.query;
-    const result = await subscriptionService.quoteFirstPayment(req.user.id, { planId, businessId, branchId });
+    const { planId, businessId, branchId, pricingOptionId, membershipType } = req.query;
+    const result = await subscriptionService.quoteFirstPayment(req.user.id, { planId, businessId, branchId, pricingOptionId, membershipType });
     return sendSuccess(res, result);
   } catch (err) {
     next(err);

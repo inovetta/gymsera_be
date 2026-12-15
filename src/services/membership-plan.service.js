@@ -603,7 +603,7 @@ const pricingOptionPayload = (input) => {
   if (!['DAY', 'WEEK', 'MONTH', 'YEAR'].includes(unit) || !Number.isInteger(value) || value < 1 || !['INDIVIDUAL', 'FAMILY'].includes(input.membershipType) || !String(input.label || '').trim() || priceMinor < 0 || (input.effectiveFrom && input.effectiveTo && input.effectiveFrom > input.effectiveTo)) {
     throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
   }
-  return { durationUnit: unit, durationValue: value, membershipType: input.membershipType, label: String(input.label).trim(), price: require('../utils/money.utils').fromMinorUnits(priceMinor), effectiveFrom: input.effectiveFrom || null, effectiveTo: input.effectiveTo || null };
+  return { durationUnit: unit, durationValue: value, membershipType: input.membershipType, maxDiscountAmount: input.maxDiscountAmount == null ? null : require('../utils/money.utils').fromMinorUnits(require('../utils/money.utils').toMinorUnits(input.maxDiscountAmount)), label: String(input.label).trim(), price: require('../utils/money.utils').fromMinorUnits(priceMinor), effectiveFrom: input.effectiveFrom || null, effectiveTo: input.effectiveTo || null };
 };
 const savePricingRules = async (models, optionId, rules, actorId) => {
   if (!Array.isArray(rules)) return;

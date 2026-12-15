@@ -13,6 +13,9 @@ const subscribe = [
   body('branchId')
     .notEmpty().withMessage('branchId is required')
     .isUUID(4).withMessage('branchId must be a valid UUID'),
+  body('pricingOptionId').optional().isUUID(4),
+  body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']),
+  body('quoteId').optional().isUUID(4),
   body('autoRenew')
     .optional()
     .isBoolean(),
@@ -32,6 +35,8 @@ const quote = [
   query('branchId')
     .notEmpty().withMessage('branchId is required')
     .isUUID(4).withMessage('branchId must be a valid UUID'),
+  query('pricingOptionId').optional().isUUID(4).withMessage('pricingOptionId must be a valid UUID'),
+  query('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']),
 ];
 
 // ── GET /me/subscriptions ─────────────────────────────────────────────────────

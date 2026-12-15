@@ -216,6 +216,13 @@ const _assertPendingMembershipAmount = async (tenantDb, data, transaction = null
   const { MemberSubscription, MembershipPlan } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(data.referenceEntityId, transaction ? { transaction } : {});
   if (!sub || sub.status !== 'PENDING') return 0;
+  const pricingSnapshot = await tenantDb.models.MembershipPricingSnapshot?.findOne({ where: { subscriptionId: sub.id }, ...(transaction ? { transaction } : {}) });
+  if (pricingSnapshot) {
+    const expectedMinor = (pricingSnapshot.lines || []).reduce((sum, line) => sum + toMinorUnits(line.amount), 0);
+    if (toMinorUnits(data.amount) !== expectedMinor) throw createError('Payment amount does not match the quoted amount.', 409, 'quote_amount_mismatch');
+    data.amount = fromMinorUnits(expectedMinor);
+    return 0;
+  }
   const plan = await MembershipPlan.findByPk(sub.membershipPlanId, transaction ? { transaction } : {});
   if (!plan) return 0;
 
@@ -247,6 +254,12 @@ const _assertPendingMembershipAmount = async (tenantDb, data, transaction = null
 };
 
 const _assertOpenMembershipPaymentAmount = async (tenantDb, subscription, amount, transaction = null) => {
+  const pricingSnapshot = await tenantDb.models.MembershipPricingSnapshot?.findOne({ where: { subscriptionId: subscription.id }, ...(transaction ? { transaction } : {}) });
+  if (pricingSnapshot) {
+    const expectedMinor = (pricingSnapshot.lines || []).reduce((sum, line) => sum + toMinorUnits(line.amount), 0);
+    if (toMinorUnits(amount) !== expectedMinor) throw createError('Payment amount does not match the quoted amount.', 409, 'quote_amount_mismatch');
+    return;
+  }
   const plan = await tenantDb.models.MembershipPlan.findByPk(subscription.membershipPlanId, transaction ? { transaction } : {});
   if (!plan) return;
   const expectedMinor = subscription.status === PaymentStatus.PENDING
