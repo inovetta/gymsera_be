@@ -1858,9 +1858,15 @@ const MIGRATIONS = [
       const freezeIndexes = await sequelize.query('SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'membership_freezes\'', { type: QueryTypes.SELECT });
       const freezeIndexNames = new Set(freezeIndexes.map((row) => row.INDEX_NAME));
       if (!freezeIndexNames.has('uq_membership_freezes_pending')) await sequelize.query('ALTER TABLE `membership_freezes` ADD UNIQUE KEY `uq_membership_freezes_pending` (`pending_subscription_id`)');
+      if (!freezeIndexNames.has('uq_membership_freezes_idempotency')) await sequelize.query('ALTER TABLE `membership_freezes` ADD UNIQUE KEY `uq_membership_freezes_idempotency` (`idempotency_key`)');
+      const hasSubscriptions = await hasTable(sequelize, 'member_subscriptions');
+      const cols = hasSubscriptions ? await qi.describeTable('member_subscriptions').catch(() => ({})) : {};
+      if (hasSubscriptions && !cols.freeze_from) await sequelize.query('ALTER TABLE `member_subscriptions` ADD COLUMN `freeze_from` DATE NULL');
+      if (hasSubscriptions && !cols.freeze_to) await sequelize.query('ALTER TABLE `member_subscriptions` ADD COLUMN `freeze_to` DATE NULL');
+      if (hasSubscriptions && !cols.expiry_warning_end_date) await sequelize.query('ALTER TABLE `member_subscriptions` ADD COLUMN `expiry_warning_end_date` DATE NULL');
       // Preserve the existing interval as a legacy audit record, whether the
       // table was created by sync or by this migration.
-      await sequelize.query(`INSERT INTO membership_freezes
+      if (hasSubscriptions) await sequelize.query(`INSERT INTO membership_freezes
         (id, subscription_id, branch_id, source, requested_by, requested_at, start_date, requested_days,
          approved_days, actual_days, reason, status, reviewed_by, reviewed_at, review_note, created_at, updated_at)
         SELECT UUID(), ms.id, ms.branch_id, 'LEGACY', ms.created_by, COALESCE(ms.updated_at, ms.created_at),
@@ -1888,10 +1894,9 @@ const MIGRATIONS = [
           KEY membership_reminders_due (status, remind_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
       }
-      const cols = await qi.describeTable('member_subscriptions').catch(() => ({}));
-      if (!cols.expiry_warning_end_date) {
-        await sequelize.query('ALTER TABLE `member_subscriptions` ADD COLUMN `expiry_warning_end_date` DATE NULL');
-      }
+      const reminderIndexes = await sequelize.query('SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'membership_reminders\'', { type: QueryTypes.SELECT });
+      const reminderIndexNames = new Set(reminderIndexes.map((row) => row.INDEX_NAME));
+      if (!reminderIndexNames.has('uq_membership_reminders_subscription')) await sequelize.query('ALTER TABLE `membership_reminders` ADD UNIQUE KEY `uq_membership_reminders_subscription` (`subscription_id`)');
       return null;
     },
   },

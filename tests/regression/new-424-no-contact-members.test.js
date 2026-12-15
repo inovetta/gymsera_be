@@ -17,7 +17,7 @@ describe('NEW-424 no-contact member contract', () => {
 
   test('keeps contactless account flags on platform schema and tenant target at NEW-427 v37', () => {
     expect(PLATFORM_TARGET_VERSION).toBe(39);
-    expect(TARGET_SCHEMA_VERSION).toBe(37);
+    expect(TARGET_SCHEMA_VERSION).toBeGreaterThanOrEqual(37);
     expect(PLATFORM_MIGRATIONS.map((item) => item.version)).toContain(39);
   });
 

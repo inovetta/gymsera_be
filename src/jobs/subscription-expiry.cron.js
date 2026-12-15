@@ -104,7 +104,8 @@ const _processTenant = async (organizationId, tenantDb) => {
     for (const sub of startingFreezes) {
       await sub.update({ status: SubscriptionStatus.FROZEN });
       await UserGymMembership.update({ status: SubscriptionStatus.FROZEN, endDate: sub.endDate }, { where: { subscriptionId: sub.id } });
-      await require('../services/membership-lifecycle.service').addStatus(tenantDb, sub.id, 'freeze_started', 'Membership freeze started', 'Your approved membership freeze has started.', `/traveler/subscriptions/${sub.id}`, 'freeze_started');
+      const freeze = await tenantDb.models.MembershipFreeze.findOne({ where: { subscriptionId: sub.id, status: 'APPROVED' }, order: [['createdAt', 'DESC']] });
+      await require('../services/membership-lifecycle.service').addStatus(tenantDb, sub.id, 'freeze_started', 'Membership freeze started', 'Your approved membership freeze has started.', `/traveler/subscriptions/${sub.id}`, 'freeze_started', { freezeRequestId: freeze?.id || null });
     }
 
     // ── 2. Unfreeze / transition elapsed FROZEN subscriptions (FLOW-06) ────────
@@ -130,7 +131,7 @@ const _processTenant = async (organizationId, tenantDb) => {
         { status: nextStatus, endDate: sub.endDate },
         { where: { subscriptionId: sub.id } }
       );
-      await require('../services/membership-lifecycle.service').addStatus(tenantDb, sub.id, 'freeze_ended', 'Membership freeze ended', 'Your membership freeze has ended and access is available again.', `/traveler/subscriptions/${sub.id}`, 'freeze_ended');
+      await require('../services/membership-lifecycle.service').addStatus(tenantDb, sub.id, 'freeze_ended', 'Membership freeze ended', 'Your membership freeze has ended and access is available again.', `/traveler/subscriptions/${sub.id}`, 'freeze_ended', { freezeRequestId: freeze?.id || null });
       console.log(`[Cron] Tenant ${organizationId} (${tz}): unfroze subscription ${sub.id} -> ${nextStatus}`);
     }
 

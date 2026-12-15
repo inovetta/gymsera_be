@@ -357,7 +357,7 @@ const notifyMember = async (request, outcome, reason) => {
       ? `Your refund of ${request.currency} ${request.approvedAmount} was approved. The gym will return the money to you.`
       : `Your refund request was declined.${reason ? ` Reason: ${reason}` : ''}`,
     deepLink: `/traveler/subscriptions/${request.subscriptionId}`,
-    metadataJson: { event: `refund_${outcome}`, refundRequestId: request.id, subscriptionId: request.subscriptionId },
+    metadataJson: { event: `refund_${outcome}`, type: `refund_${outcome}`, route: `/traveler/subscriptions/${request.subscriptionId}`, refundRequestId: request.id, subscriptionId: request.subscriptionId },
   }).catch(() => {});
 };
 

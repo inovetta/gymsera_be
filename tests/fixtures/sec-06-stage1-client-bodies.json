@@ -317,9 +317,36 @@
    "method": "POST",
    "path": "/api/v1/subscriptions/:p/freeze",
    "clientKeys": [
+    "days",
     "freezeFrom",
-    "freezeTo"
+    "freezeTo",
+    "reason",
+    "startDate"
    ]
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/subscriptions/:p/freeze/withdraw",
+   "clientKeys": []
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/subscriptions/:p/refund-request",
+   "clientKeys": [
+    "reason"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/api/v1/subscriptions/:p/reminder",
+   "clientKeys": [
+    "daysBefore"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/v1/subscriptions/:p/reminder",
+   "clientKeys": []
   },
   {
    "method": "POST",

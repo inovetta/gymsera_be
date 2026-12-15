@@ -25,6 +25,7 @@ const { UserGymMembership, GymListing } = require('../../src/models/platform');
 const registry = require('../../src/services/devices/device-registry.service');
 const triggers = require('../../src/services/devices/device-triggers');
 const attendanceService = require('../../src/services/attendance.service');
+const membershipLifecycle = require('../../src/services/membership-lifecycle.service');
 
 let app;
 let personas;
@@ -310,6 +311,14 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
       .set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', T1());
     expect(queue.status).toBe(200);
     expect(queue.body.data.requests.map((r) => r.id)).toContain(freezeId);
+    const queued = queue.body.data.requests.find((r) => r.id === freezeId);
+    expect(queued).toMatchObject({
+      memberName: personas.member.user.fullName,
+      branchName: ctx.branch1.branchName,
+      startDate: sub.startDate,
+      endDate: sub.endDate,
+    });
+    expect(queued).toHaveProperty('memberCode');
 
     const decision = await request(app).post(`/api/v1/subscriptions/staff/freeze-requests/${freezeId}/decide`)
       .set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', T1())
@@ -319,6 +328,24 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
     expect(String((await reload(sub)).endDate).slice(0, 10)).toBe(daysFromToday(33));
     const audit = await db1.models.AuditLog.findOne({ where: { action: 'membership.freeze.approve', targetId: freezeId } });
     expect(audit).toBeTruthy();
+  });
+
+  test('member can withdraw only their own pending freeze request', async () => {
+    const { sub } = await makeSub({ user: personas.member.user });
+    const created = await request(app).post(`/api/v1/subscriptions/${sub.id}/freeze`)
+      .set('Authorization', `Bearer ${personas.member.token}`).send({ startDate: daysFromToday(1), days: 2, reason: 'Travel' });
+    expect(created.status).toBe(202);
+    const route = `/api/v1/subscriptions/${sub.id}/freeze/withdraw`;
+    const withdrawn = await request(app).post(route).set('Authorization', `Bearer ${personas.member.token}`).send({});
+    expect(withdrawn.status).toBe(200);
+    expect(withdrawn.body.data.request.status).toBe('WITHDRAWN');
+    expect(await db1.models.MembershipFreeze.count({ where: { subscriptionId: sub.id, pendingSubscriptionId: sub.id } })).toBe(0);
+    const repeated = await request(app).post(route).set('Authorization', `Bearer ${personas.member.token}`).send({});
+    expect(repeated.status).toBe(409);
+    expect(repeated.body.code).toBe('freeze_request_decided');
+    const notMine = await request(app).post(`/api/v1/subscriptions/${sub.id}/freeze/withdraw`)
+      .set('Authorization', `Bearer ${personas.trainer.token}`).send({});
+    expect(notMine.status).toBe(404);
   });
 
   test('member expiry reminder uses branch 10:00 and follows an end-date change', async () => {
@@ -341,6 +368,23 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
     await first.reload();
     expect(first.remindAt.getTime()).not.toBe(firstAt);
     expect(String(first.endDate).slice(0, 10)).toBe(daysFromToday(39));
+  });
+
+  test('reminder is rejected unless ACTIVE or FROZEN and not yet expired', async () => {
+    const { sub: pending } = await makeSub({ status: 'PENDING', user: personas.member.user });
+    const path = `/api/v1/subscriptions/${pending.id}/reminder`;
+    const res = await request(app).put(path).set('Authorization', `Bearer ${personas.member.token}`).send({ daysBefore: 3 });
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('reminder_not_available');
+  });
+
+  test('due reminders require an ACTIVE or FROZEN membership with the same future end date', () => {
+    const reminder = { endDate: '2026-12-20' };
+    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate: '2026-12-20' }, reminder, '2026-12-19')).toBe(true);
+    expect(membershipLifecycle.reminderEligible({ status: 'FROZEN', endDate: '2026-12-20' }, reminder, '2026-12-19')).toBe(true);
+    expect(membershipLifecycle.reminderEligible({ status: 'EXPIRED', endDate: '2026-12-20' }, reminder, '2026-12-19')).toBe(false);
+    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate: '2026-12-20' }, reminder, '2026-12-20')).toBe(false);
+    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate: '2026-12-21' }, reminder, '2026-12-19')).toBe(false);
   });
 
   test('check-in is blocked during the branch-local approved freeze date range and allowed after it', async () => {

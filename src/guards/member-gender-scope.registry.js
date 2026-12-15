@@ -20,6 +20,7 @@ const registry = [
   'approvals.mine', 'approvals.approve', 'approvals.reject', 'approvals.collect', 'approvals.cancel',
   'notifications.inbox', 'notifications.unread-count',
   'subscriptions.freeze-requests.list', 'subscriptions.freeze-requests.decide',
+  'subscriptions.freeze-request.withdraw',
 ];
 
 registry.classification = Object.freeze({
@@ -54,6 +55,10 @@ registry.classification = Object.freeze({
   'subscriptions.freeze-requests.decide': {
     kind: 'scoped',
     reason: 'A decision reloads the target member in the requested branch; an out-of-scope target returns coded 404 not_found.',
+  },
+  'subscriptions.freeze-request.withdraw': {
+    kind: 'not_applicable',
+    reason: 'The authenticated member can withdraw only their own pending request; staff callers and other members get 404, and no tenant member list is exposed.',
   },
 });
 

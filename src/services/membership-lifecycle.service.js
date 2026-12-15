@@ -10,6 +10,11 @@ const FREEZE_USED = ['APPROVED', 'COMPLETED', 'ENDED_EARLY'];
 const coded = (message, status, code) => createError(message, status, code);
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
 const dateOnly = (d) => String(d).slice(0, 10);
+const reminderEligible = (sub, reminder, branchToday) => Boolean(sub
+  && branchToday
+  && ['ACTIVE', 'FROZEN'].includes(sub.status)
+  && dateOnly(sub.endDate) === dateOnly(reminder.endDate)
+  && dateOnly(sub.endDate) > branchToday);
 
 const addStatus = async (tenantDb, subscriptionId, type, title, message, deepLink, event, extra = {}) => {
   const { MembershipFreeze, MemberSubscription } = tenantDb.models;
@@ -19,7 +24,7 @@ const addStatus = async (tenantDb, subscriptionId, type, title, message, deepLin
   const notifications = require('./notifications.service');
   if (userId) await notifications.createNotification({
     userId, role: 'traveler', type, title, message, deepLink,
-    metadataJson: { event, subscriptionId, ...extra },
+    metadataJson: { event, type, route: deepLink, subscriptionId, ...extra },
   }).catch(() => {});
   if (type !== 'freeze_requested') return;
   const request = await MembershipFreeze.findOne({ where: { subscriptionId, status: 'PENDING' }, order: [['createdAt', 'DESC']] });
@@ -35,7 +40,7 @@ const addStatus = async (tenantDb, subscriptionId, type, title, message, deepLin
   for (const staffId of recipients) await notifications.createNotification({
     userId: staffId, role: 'staff', type: 'freeze_requested', title: 'Freeze request received',
     message: 'A member requested a membership freeze. Review it in Subscriptions.',
-    deepLink: '/host/subscriptions', metadataJson: { event: 'freeze_requested', subscriptionId, freezeRequestId: request.id, branchId: sub.branchId },
+    deepLink: '/host/subscriptions', metadataJson: { event: 'freeze_requested', type: 'freeze_requested', route: '/host/subscriptions', subscriptionId, freezeRequestId: request.id, branchId: sub.branchId },
   }).catch(() => {});
 };
 
@@ -52,6 +57,10 @@ const scheduleReminder = async (tenantDb, sub, daysBefore) => {
   if (daysBefore == null) {
     if (existing) await existing.update({ status: 'CANCELLED' });
     return null;
+  }
+  const today = computeBusinessDate(new Date(), timezone);
+  if (!['ACTIVE', 'FROZEN'].includes(sub.status) || !sub.endDate || dateOnly(sub.endDate) <= today) {
+    throw coded('Reminders are available only for active or frozen memberships with an end date in the future', 422, 'reminder_not_available');
   }
   if (![1, 3, 7].includes(Number(daysBefore))) throw coded('daysBefore must be 1, 3, or 7', 422, 'invalid_reminder_days');
   const values = { userId: sub.userId, branchId: sub.branchId, daysBefore: Number(daysBefore), endDate: dateOnly(sub.endDate), remindAt: reminderAt(dateOnly(sub.endDate), Number(daysBefore), timezone), sentAt: null, status: 'SCHEDULED' };
@@ -94,6 +103,8 @@ const describe = async (tenantDb, sub, { now = new Date(), price = null } = {}) 
   const refundRequest = await RefundRequest.findOne({ where: { subscriptionId: sub.id } });
   const refundService = require('./subscription-refund.service');
   const refundQuote = await refundService.quote(tenantDb, sub, { now });
+  const unsettledPayment = await Payment.findOne({ where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP', status: { [Op.in]: ['STAFF_COLLECTED', 'COMPLETED'] } } });
+  const canWithdraw = sub.status === 'PENDING' && !unsettledPayment;
   const liveRenewal = await Payment.findOne({ where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP', status: { [Op.in]: ['PENDING', 'STAFF_COLLECTED'] }, pendingChangeJson: { [Op.like]: likeContains('"type":"RENEW"') } } });
   const buyAgainBlockedReason = sub.status === 'PENDING' ? 'first_payment_pending'
     : liveRenewal ? 'renewal_pending'
@@ -110,8 +121,9 @@ const describe = async (tenantDb, sub, { now = new Date(), price = null } = {}) 
         : ['CANCELLED', 'REFUNDED'].includes(sub.status) ? 'refund_already_requested'
           : refundQuote.reasonCode;
   const refundEligible = refundQuote.eligible && !refundRequest && !['EXPIRED', 'CANCELLED', 'REFUNDED', 'FROZEN'].includes(sub.status) && usedFreezeDays === 0;
+  const deadlineDate = refundQuote.windowEndsAt ? computeBusinessDate(refundQuote.windowEndsAt, timezone) : null;
   return {
-    status: activeFreeze ? 'FROZEN' : sub.status, startDate: dateOnly(sub.startDate), endDate, totalDays,
+    status: activeFreeze ? 'FROZEN' : sub.status, startDate: dateOnly(sub.startDate), endDate, totalDays, canWithdraw,
     usedDays, remainingDays: Math.max(0, totalDays - usedDays), frozenDays: usedFreezeDays,
     canBuyAgain: !buyAgainBlockedReason, buyAgainBlockedReason,
     currentPrice: price ?? (plan?.price == null ? null : String(plan.price)),
@@ -122,10 +134,26 @@ const describe = async (tenantDb, sub, { now = new Date(), price = null } = {}) 
       activeFreeze: activeFreeze ? { id: activeFreeze.id, startDate: activeFreeze.startDate, endDate: sub.freezeTo } : null,
       canRequest: !freezeBlockedReason, blockedReason: freezeBlockedReason },
     refund: { eligible: refundEligible,
-      deadline: refundQuote.windowEndsAt || null, amountPreview: refundEligible ? refundQuote.suggestedAmount : null,
+      deadline: refundQuote.windowEndsAt ? new Date(refundQuote.windowEndsAt).toISOString() : null, deadlineDate,
+      amountPreview: refundEligible ? refundQuote.suggestedAmount : null,
       blockedReason: refundBlockedReason },
   };
 };
+
+const withdrawFreezeRequest = async (tenantDb, subscriptionId, memberId, actor = {}) => tenantDb.sequelize.transaction(async (tx) => {
+  const sub = await tenantDb.models.MemberSubscription.findOne({ where: { id: subscriptionId, userId: memberId }, transaction: tx, lock: tx.LOCK.UPDATE });
+  if (!sub) throw createError('Subscription not found', 404, 'not_found');
+  const row = await tenantDb.models.MembershipFreeze.findOne({ where: { subscriptionId, source: 'MEMBER', status: 'PENDING' }, transaction: tx, lock: tx.LOCK.UPDATE });
+  if (!row) {
+    const prior = await tenantDb.models.MembershipFreeze.findOne({ where: { subscriptionId, source: 'MEMBER' }, order: [['createdAt', 'DESC']], transaction: tx });
+    if (prior) throw coded('Freeze request is no longer pending', 409, 'freeze_request_decided');
+    throw createError('Freeze request not found', 404, 'not_found');
+  }
+  await row.update({ status: 'WITHDRAWN', pendingSubscriptionId: null, reviewedBy: memberId, reviewedAt: new Date(), reviewNote: 'Withdrawn by member' }, { transaction: tx });
+  await audit.record({ ...actor, tenantDb, branchId: sub.branchId }, { action: 'membership.freeze.withdraw', targetType: 'membership_freeze', targetId: row.id,
+    before: { status: 'PENDING' }, after: { status: 'WITHDRAWN', subscriptionId } });
+  return row;
+});
 
 const validateFreeze = async (tenantDb, sub, startDate, days, reason, { excludeId = null, now = new Date(), transaction = null } = {}) => {
   if (sub.status !== 'ACTIVE') throw coded('Only an active membership can be frozen', 409, 'freeze_membership_not_active');
@@ -156,7 +184,18 @@ const requestFreeze = async (tenantDb, sub, input, ctx = {}) => {
     if (hit && hit.subscriptionId === sub.id) return { request: hit, duplicate: true };
     if (hit) throw coded('Idempotency key was already used for a different subscription', 409, 'idempotency_key_reused');
   }
-  await validateFreeze(tenantDb, sub, input.startDate || input.freezeFrom, days, reason);
+  try {
+    await validateFreeze(tenantDb, sub, input.startDate || input.freezeFrom, days, reason);
+  } catch (err) {
+    // Two retries carrying the same key can both pass the initial lookup. If
+    // one commits while the other is checking the pending-request invariant,
+    // replay the committed request instead of surfacing a false conflict.
+    if (key && err.code === 'freeze_request_exists') {
+      const hit = await tenantDb.models.MembershipFreeze.findOne({ where: { idempotencyKey: key } });
+      if (hit && hit.subscriptionId === sub.id) return { request: hit, duplicate: true };
+    }
+    throw err;
+  }
   try {
     const request = await tenantDb.models.MembershipFreeze.create({ subscriptionId: sub.id, pendingSubscriptionId: sub.id, branchId: sub.branchId, source: 'MEMBER', requestedBy: sub.userId, requestedAt: new Date(), startDate: input.startDate || input.freezeFrom, requestedDays: days, reason, status: 'PENDING', idempotencyKey: key });
     await audit.record({ ...ctx, tenantDb, branchId: sub.branchId }, { action: 'membership.freeze.request', targetType: 'membership_freeze', targetId: request.id, after: { subscriptionId: sub.id, startDate: request.startDate, requestedDays: days, reason } });
@@ -268,8 +307,14 @@ const runReminders = async () => {
           const claimed = await db.models.MembershipReminder.update({ status: 'SENT', sentAt: new Date() }, { where: { id: reminder.id, status: 'SCHEDULED' } });
           if (!claimed[0]) continue;
           const sub = await db.models.MemberSubscription.findByPk(reminder.subscriptionId);
-          if (!sub || sub.status === 'CANCELLED' || sub.endDate !== dateOnly(reminder.endDate)) continue;
-          await require('./notifications.service').createNotification({ userId: reminder.userId, role: 'traveler', type: 'membership_expiry_reminder', title: 'Membership expiring soon', message: `Your membership expires on ${sub.endDate}.`, deepLink: `/traveler/subscriptions/${sub.id}`, metadataJson: { event: 'membership_expiry_reminder', subscriptionId: sub.id, endDate: sub.endDate, daysBefore: reminder.daysBefore } }).catch(() => {});
+          const branch = sub && await db.models.Branch.findByPk(sub.branchId, { attributes: ['timezone'] });
+          const branchToday = branch && computeBusinessDate(new Date(), branch.timezone);
+          if (!reminderEligible(sub, reminder, branchToday)) {
+            await db.models.MembershipReminder.update({ status: 'CANCELLED', sentAt: null }, { where: { id: reminder.id, status: 'SENT' } });
+            continue;
+          }
+          const route = `/traveler/subscriptions/${sub.id}`;
+          await require('./notifications.service').createNotification({ userId: reminder.userId, role: 'traveler', type: 'membership_expiry_reminder', title: 'Membership expiring soon', message: `Your membership expires on ${sub.endDate}.`, deepLink: route, metadataJson: { event: 'membership_expiry_reminder', type: 'membership_expiry_reminder', route, subscriptionId: sub.id, endDate: sub.endDate, daysBefore: reminder.daysBefore } }).catch(() => {});
           sent += 1;
         }
       } catch (err) { console.warn(`[membership-reminders] tenant processing failed: ${err.message}`); }
@@ -278,4 +323,4 @@ const runReminders = async () => {
   });
 };
 
-module.exports = { describe, scheduleReminder, refreshReminderForEndDateChange, requestFreeze, staffFreeze, validateFreeze, reviewFreeze, earlyEnd, runReminders, notificationCard, addDays, daysBetween, FREEZE_USED };
+module.exports = { describe, scheduleReminder, refreshReminderForEndDateChange, requestFreeze, withdrawFreezeRequest, staffFreeze, validateFreeze, reviewFreeze, earlyEnd, runReminders, notificationCard, reminderEligible, addDays, daysBetween, FREEZE_USED };

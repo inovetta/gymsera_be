@@ -92,6 +92,17 @@ const removeExpiryReminder = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+const withdrawFreezeRequest = async (req, res, next) => {
+  try {
+    const { tenantDb, resolvedSubscriptionId } = await subscriptionService.resolveOwnSubscription(req.params.id, req.user.id);
+    const request = await require('../services/membership-lifecycle.service').withdrawFreezeRequest(
+      tenantDb, resolvedSubscriptionId, req.user.id,
+      { userId: req.user.id, roleKey: 'MEMBER', req }
+    );
+    return sendSuccess(res, { request }, 'Freeze request withdrawn');
+  } catch (err) { next(err); }
+};
+
 // ── POST /subscriptions/:id/cancel ────────────────────────────────────────────
 const cancel = async (req, res, next) => {
   try {
@@ -590,15 +601,25 @@ const listFreezeRequests = async (req, res, next) => {
     const genderScopeService = require('../services/member-gender-scope.service');
     const access = require('../services/access.service');
     const visible = [];
+    const { User, DeviceMember } = require('../models/platform');
     for (const row of rows) {
       const grants = await access.resolve(req.tenantDb, req.organizationId, req.user.id || req.user.sub, row.branchId);
       try { await genderScopeService.assertInScope(req.tenantDb, { memberId: row.requestedBy, branchId: row.branchId, genderScope: grants.genderScope }); }
       catch { continue; }
       const sub = await req.tenantDb.models.MemberSubscription.findByPk(row.subscriptionId, { attributes: ['id', 'userId', 'membershipPlanId', 'startDate', 'endDate'] });
+      if (!sub) continue;
+      const [member, branch, deviceMember] = await Promise.all([
+        User.findByPk(sub.userId, { attributes: ['fullName'] }),
+        req.tenantDb.models.Branch.findByPk(row.branchId, { attributes: ['branchName'] }),
+        DeviceMember.findOne({ where: { userId: sub.userId, organizationId: req.organizationId }, order: [['createdAt', 'ASC']], attributes: ['zkPin'] }),
+      ]);
       const plan = sub && await req.tenantDb.models.MembershipPlan.findByPk(sub.membershipPlanId, { attributes: ['name', 'freezeLimitDays'] });
       const history = await req.tenantDb.models.MembershipFreeze.findAll({ where: { subscriptionId: row.subscriptionId, status: { [require('sequelize').Op.in]: ['APPROVED', 'COMPLETED', 'ENDED_EARLY'] } }, attributes: ['approvedDays', 'actualDays'] });
       const used = history.reduce((total, freeze) => total + Number(freeze.actualDays ?? freeze.approvedDays ?? 0), 0);
-      visible.push({ ...row.toJSON(), memberId: sub?.userId, planName: plan?.name || null, allowanceDays: Number(plan?.freezeLimitDays || 0), usedDays: Number(used) });
+      visible.push({ ...row.toJSON(), memberId: sub.userId, memberName: member?.fullName || null,
+        memberCode: deviceMember?.zkPin == null ? null : `M-${String(deviceMember.zkPin).padStart(6, '0')}`,
+        branchName: branch?.branchName || null, startDate: sub.startDate, endDate: sub.endDate,
+        planName: plan?.name || null, allowanceDays: Number(plan?.freezeLimitDays || 0), usedDays: Number(used) });
     }
     return sendSuccess(res, { requests: visible });
   } catch (err) { next(err); }
@@ -628,7 +649,7 @@ const endFreezeEarly = async (req, res, next) => {
     await require('../models/platform').UserGymMembership.update({ status: outcome.sub.status, endDate: outcome.sub.endDate }, { where: { subscriptionId: outcome.sub.id } });
     await require('../services/audit.service').record({ tenantDb: req.tenantDb, branchId: outcome.sub.branchId, userId: req.user.id || req.user.sub, roleKey: 'STAFF', req },
       { action: 'membership.freeze.end_early', targetType: 'membership_freeze', targetId: row.id, before: outcome.before, after: { status: outcome.sub.status, actualDays: outcome.row.actualDays, startDate: outcome.sub.startDate, endDate: outcome.sub.endDate, freezeFrom: null, freezeTo: null } });
-    await require('../services/membership-lifecycle.service').addStatus(req.tenantDb, outcome.sub.id, 'freeze_ended', 'Membership freeze ended', 'The gym ended your membership freeze early. Access is available again.', `/traveler/subscriptions/${outcome.sub.id}`, 'freeze_ended');
+    await require('../services/membership-lifecycle.service').addStatus(req.tenantDb, outcome.sub.id, 'freeze_ended', 'Membership freeze ended', 'The gym ended your membership freeze early. Access is available again.', `/traveler/subscriptions/${outcome.sub.id}`, 'freeze_ended', { freezeRequestId: outcome.row.id });
     return sendSuccess(res, { freeze: outcome.row, subscription: outcome.sub }, 'Freeze ended early');
   } catch (err) { next(err); }
 };
@@ -741,7 +762,7 @@ const staffCancel = (req, res, next) =>
 
 module.exports = {
   staffFreeze, staffCancel,
-  setExpiryReminder, removeExpiryReminder, listFreezeRequests, decideFreezeRequest, endFreezeEarly,
+  setExpiryReminder, removeExpiryReminder, withdrawFreezeRequest, listFreezeRequests, decideFreezeRequest, endFreezeEarly,
   staffRefundQuote, myRefundStatus, requestMyRefund, listRefundRequests, decideRefundRequest, getRefundPolicy, updateRefundPolicy,
   subscribe, quote, listMySubscriptions, freeze, cancel, cancelPreview, renew, changePlan,
   listForStaff, getForStaff, collectionPreview, preview, createStaffSubscription,

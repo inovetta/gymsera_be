@@ -71,6 +71,7 @@ const routeDefinitions = {
   'notifications.unread-count': () => ({ method: 'get', path: '/notifications/unread-count' }),
   'subscriptions.freeze-requests.list': (b) => ({ method: 'get', path: `/subscriptions/staff/freeze-requests?branchId=${b.id}` }),
   'subscriptions.freeze-requests.decide': (_b, m) => ({ method: 'post', path: `/subscriptions/staff/freeze-requests/${m.out.freezeRequestId}/decide`, body: { decision: 'APPROVE' }, detail: true }),
+  'subscriptions.freeze-request.withdraw': (_b, m) => ({ method: 'post', path: `/subscriptions/${m.out.sub.id}/freeze/withdraw`, body: {}, detail: true }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'host.members.duplicate-check', 'attendance.list', 'attendance.today', 'attendance.range',

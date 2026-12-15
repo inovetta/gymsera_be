@@ -10,7 +10,7 @@ const teamService = require('../../src/services/team.service');
 describe('NEW-427 staff member gender scope contract', () => {
   test('adds migration 037 for a per-assignment branch scope with BOTH default', () => {
     const migration = MIGRATIONS.find((item) => item.version === 37);
-    expect(TARGET_SCHEMA_VERSION).toBe(37);
+    expect(TARGET_SCHEMA_VERSION).toBeGreaterThanOrEqual(37);
     expect(migration.name).toBe('037_staff_member_gender_scope');
     expect(migration.up.toString()).toMatch(/gender_scope/);
     expect(migration.up.toString()).toMatch(/BOTH/);
