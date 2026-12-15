@@ -15,6 +15,7 @@ beforeAll(async () => {
   await tenant.query('CREATE TABLE schema_migrations (version INT NOT NULL PRIMARY KEY, name VARCHAR(191) NOT NULL, applied_at DATETIME NOT NULL) ENGINE=InnoDB');
   for (const m of MIGRATIONS.filter((x) => x.version <= 38)) await tenant.query('INSERT INTO schema_migrations VALUES (?, ?, NOW())', { replacements: [m.version, m.name] });
   await tenant.query('CREATE TABLE membership_plans (id CHAR(36) PRIMARY KEY, duration_type VARCHAR(20) NOT NULL, duration_value INT NOT NULL, price DECIMAL(10,2) NOT NULL, status VARCHAR(20) NOT NULL, is_deactivated TINYINT(1) NOT NULL DEFAULT 0)');
+  await tenant.query('CREATE TABLE member_subscriptions (id CHAR(36) PRIMARY KEY)');
   await tenant.query('INSERT INTO membership_plans VALUES (\'11111111-1111-4111-8111-111111111111\',\'QUARTERLY\',1,120.00,\'ACTIVE\',0),(\'22222222-2222-4222-8222-222222222222\',\'YEARLY\',2,800.00,\'INACTIVE\',0)');
   for (const name of ['MembershipPricingOption', 'MembershipPricingDiscountRule', 'MembershipPriceQuote', 'MembershipPricingSnapshot', 'InvoiceLine']) {
     const model = require(`../../src/models/tenant/${name}.model`)(tenant);

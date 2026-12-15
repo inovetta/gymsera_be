@@ -1956,6 +1956,12 @@ const MIGRATIONS = [
       }
       // Model sync may have created these new tables in a test/provisioning path before migrations.
       // Reconcile generated identity and indexes explicitly so both shapes enforce the same invariant.
+      const subscriptionCols = await sequelize.getQueryInterface().describeTable('member_subscriptions').catch(() => ({}));
+      if (Object.keys(subscriptionCols).length) {
+        if (!subscriptionCols.pricing_option_id) await sequelize.query('ALTER TABLE member_subscriptions ADD COLUMN pricing_option_id CHAR(36) NULL');
+        if (!subscriptionCols.membership_type) await sequelize.query('ALTER TABLE member_subscriptions ADD COLUMN membership_type ENUM(\'INDIVIDUAL\',\'FAMILY\') NULL');
+        if (!subscriptionCols.pending_pricing_option_id) await sequelize.query('ALTER TABLE member_subscriptions ADD COLUMN pending_pricing_option_id CHAR(36) NULL');
+      }
       const optionCols = await sequelize.getQueryInterface().describeTable('membership_pricing_options');
       if (!optionCols.max_discount_amount) await sequelize.query('ALTER TABLE membership_pricing_options ADD COLUMN max_discount_amount DECIMAL(12,2) NULL');
       if (!optionCols.active_identity) await sequelize.query('ALTER TABLE membership_pricing_options ADD COLUMN active_identity VARCHAR(191) GENERATED ALWAYS AS (IF(status=\'ACTIVE\', CONCAT(membership_plan_id,\'|\',duration_unit,\'|\',duration_value,\'|\',membership_type), NULL)) STORED');

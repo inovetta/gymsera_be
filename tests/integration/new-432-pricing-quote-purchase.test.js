@@ -30,4 +30,27 @@ test('purchase requires an owned unexpired quote and snapshots exact server line
   const snapshot = await context.tenant2Db.models.MembershipPricingSnapshot.findOne({ where: { subscriptionId: created.subscription.id } });
   expect(snapshot).toMatchObject({ pricingOptionId: option.id, membershipType: 'INDIVIDUAL', joiningFeeIncluded: true });
   await expect(pricing.subscribe(member.id, { ...params, quoteId: quote.quoteId })).rejects.toMatchObject({ statusCode: 409, code: 'stale_quote' });
+
+  await created.subscription.update({ status: 'ACTIVE' });
+  await created.payment.update({ status: 'COMPLETED' });
+  const quarterly = await context.tenant2Db.models.MembershipPricingOption.create({ membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 3, membershipType: 'INDIVIDUAL', label: 'Quarterly', price: '5100.00', status: 'ACTIVE' });
+  const changeQuote = await pricing.quotePlanChange(member.id, created.subscription.id, null, quarterly.id, 'INDIVIDUAL');
+  expect(changeQuote).toMatchObject({ operation: 'CHANGE_PLAN', pricingOptionId: quarterly.id, amount: 5100, quoteId: expect.any(String) });
+  const changed = await pricing.changePlan(member.id, created.subscription.id, null, { pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL', quoteId: changeQuote.quoteId });
+  expect(changed.subscription.pendingPricingOptionId).toBe(quarterly.id);
+  const renewalQuote = await pricing.quoteRenewal(member.id, created.subscription.id, plan.id, quarterly.id, 'INDIVIDUAL');
+  expect(renewalQuote).toMatchObject({ operation: 'RENEW', durationLabel: '3 months', amount: 5100, quoteId: expect.any(String) });
+  const renewal = await pricing.renew(member.id, created.subscription.id, plan.id, null, { pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL', quoteId: renewalQuote.quoteId });
+  expect(Number(renewal.payment.amount)).toBe(5100);
+  expect(JSON.parse(renewal.payment.pendingChangeJson)).toMatchObject({ durationUnit: 'MONTH', durationValue: 3 });
+  const renewalSnapshot = await context.tenant2Db.models.MembershipPricingSnapshot.findOne({ where: { paymentId: renewal.payment.id } });
+  expect(renewalSnapshot).toMatchObject({ pricingOptionId: quarterly.id, durationUnit: 'MONTH', durationValue: 3 });
+  await renewal.payment.update({ status: 'COMPLETED' });
+  const upgradeQuote = await pricing.quoteUpgrade(member.id, created.subscription.id, { pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
+  expect(upgradeQuote).toMatchObject({ operation: 'UPGRADE', pricingOptionId: quarterly.id, quoteId: expect.any(String), creditAmount: expect.any(Number), priceDifference: expect.any(Number) });
+  expect(upgradeQuote.amount).toBe(upgradeQuote.priceDifference);
+  const upgrade = await pricing.upgradeSubscription(member.id, created.subscription.id, null, { pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL', quoteId: upgradeQuote.quoteId });
+  expect(Number(upgrade.amountToPay)).toBe(upgradeQuote.amount);
+  const upgradeSnapshot = await context.tenant2Db.models.MembershipPricingSnapshot.findOne({ where: { paymentId: upgrade.paymentId } });
+  expect(upgradeSnapshot).toMatchObject({ pricingOptionId: quarterly.id, durationValue: 3 });
 });

@@ -84,6 +84,10 @@ router.post('/', validate.strict(validators.subscribe), controller.subscribe);
  *       409:
  *         description: gym_not_bookable (the gym is not live for travellers)
  */
+// NEW-432: quote-bound upgrade endpoints on the subscription route namespace.
+router.get('/:id/upgrade-quote', tenantContext.forMemberRoutes, controller.upgradeQuote);
+router.post('/:id/upgrade', tenantContext.forMemberRoutes, validate.allowBody(['newPlanId', 'planId', 'pricingOptionId', 'membershipType', 'quoteId']), controller.upgradeSubscription);
+
 router.get('/quote', validate(validators.quote), controller.quote);
 
 /**

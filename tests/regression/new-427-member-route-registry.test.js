@@ -50,7 +50,7 @@ describe('NEW-427 member route registry guard', () => {
       'notifications.routes.js': [directRoutes('notifications.routes.js'), 8],
       'host-device-push.routes.js': [directRoutes('host-device-push.routes.js'), 8],
       'host-devices.routes.js': [directRoutes('host-devices.routes.js'), 20],
-      'subscriptions.routes.js': [directRoutes('subscriptions.routes.js'), 34],
+      'subscriptions.routes.js': [directRoutes('subscriptions.routes.js'), 36],
       'host-devices view handlers': [helperRoutes('host-devices.routes.js'), 11],
       'users.routes.js': [directRoutes('users.routes.js'), 10],
       'host.routes.js': [directRoutes('host.routes.js'), 66],

@@ -603,7 +603,7 @@ const pricingOptionPayload = (input) => {
   if (!['DAY', 'WEEK', 'MONTH', 'YEAR'].includes(unit) || !Number.isInteger(value) || value < 1 || !['INDIVIDUAL', 'FAMILY'].includes(input.membershipType) || !String(input.label || '').trim() || priceMinor < 0 || (input.effectiveFrom && input.effectiveTo && input.effectiveFrom > input.effectiveTo)) {
     throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
   }
-  return { durationUnit: unit, durationValue: value, membershipType: input.membershipType, maxDiscountAmount: input.maxDiscountAmount == null ? null : require('../utils/money.utils').fromMinorUnits(require('../utils/money.utils').toMinorUnits(input.maxDiscountAmount)), label: String(input.label).trim(), price: require('../utils/money.utils').fromMinorUnits(priceMinor), effectiveFrom: input.effectiveFrom || null, effectiveTo: input.effectiveTo || null };
+  return { durationUnit: unit, durationValue: value, membershipType: input.membershipType, status: input.status && ['DRAFT', 'ACTIVE', 'INACTIVE'].includes(input.status) ? input.status : 'ACTIVE', maxDiscountAmount: input.maxDiscountAmount == null ? null : require('../utils/money.utils').fromMinorUnits(require('../utils/money.utils').toMinorUnits(input.maxDiscountAmount)), label: String(input.label).trim(), price: require('../utils/money.utils').fromMinorUnits(priceMinor), effectiveFrom: input.effectiveFrom || null, effectiveTo: input.effectiveTo || null };
 };
 const savePricingRules = async (models, optionId, rules, actorId) => {
   if (!Array.isArray(rules)) return;
@@ -619,7 +619,7 @@ const listPricingOptions = async (tenantDb, planId) => {
 const createPricingOption = async (tenantDb, planId, input, actorId) => {
   await pricingPlan(tenantDb, planId);
   const payload = pricingOptionPayload(input);
-  const option = await tenantDb.models.MembershipPricingOption.create({ ...payload, membershipPlanId: planId, status: input.status === 'DRAFT' ? 'DRAFT' : 'ACTIVE', createdBy: actorId || null });
+  const option = await tenantDb.models.MembershipPricingOption.create({ ...payload, membershipPlanId: planId, status: input.status || 'ACTIVE', createdBy: actorId || null });
   await savePricingRules(tenantDb.models, option.id, input.discountRules, actorId);
   return option;
 };

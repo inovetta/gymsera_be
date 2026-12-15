@@ -11,6 +11,7 @@ router.use(authenticate, tenantContext.forMemberRoutes);
 
 router.get('/branches/:branchId/subscription-status', controller.getMemberBranchSubscriptionStatus);
 router.get('/subscriptions/:id/upgrade-options', controller.getUpgradeOptions);
-router.post('/subscriptions/:id/upgrade', validate.allowBody(['newPlanId']), controller.upgradeSubscription);
+router.get('/subscriptions/:id/upgrade-quote', controller.upgradeQuote);
+router.post('/subscriptions/:id/upgrade', validate.allowBody(['newPlanId', 'planId', 'pricingOptionId', 'membershipType', 'quoteId']), controller.upgradeSubscription);
 
 module.exports = router;

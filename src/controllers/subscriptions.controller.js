@@ -130,7 +130,8 @@ const renew = async (req, res, next) => {
       req.user.id,
       req.params.id,
       req.body.planId,
-      req.body.startDate
+      req.body.startDate,
+      { pricingOptionId: req.body.pricingOptionId, membershipType: req.body.membershipType || 'INDIVIDUAL', quoteId: req.body.quoteId }
     );
     return sendSuccess(res, await subscriptionForCaller(req, result, result.branchId), 'Renewal requested — it starts once the payment is verified');
   } catch (err) {
@@ -140,14 +141,14 @@ const renew = async (req, res, next) => {
 
 const renewQuote = async (req, res, next) => {
   try {
-    const result = await subscriptionService.quoteRenewal(req.user.id, req.params.id, req.query.planId || null);
+    const result = await subscriptionService.quoteRenewal(req.user.id, req.params.id, req.query.planId || null, req.query.pricingOptionId || null, req.query.membershipType || 'INDIVIDUAL');
     return sendSuccess(res, result, 'Renewal price calculated');
   } catch (err) { next(err); }
 };
 
 const changePlanQuote = async (req, res, next) => {
   try {
-    const result = await subscriptionService.quotePlanChange(req.user.id, req.params.id, req.query.planId);
+    const result = await subscriptionService.quotePlanChange(req.user.id, req.params.id, req.query.planId || null, req.query.pricingOptionId || null, req.query.membershipType || 'INDIVIDUAL');
     return sendSuccess(res, result, 'Plan change price calculated');
   } catch (err) { next(err); }
 };
@@ -155,7 +156,7 @@ const changePlanQuote = async (req, res, next) => {
 // ── POST /subscriptions/:id/change-plan ───────────────────────────────────────
 const changePlan = async (req, res, next) => {
   try {
-    const result = await subscriptionService.changePlan(req.user.id, req.params.id, req.body.planId);
+    const result = await subscriptionService.changePlan(req.user.id, req.params.id, req.body.planId || null, { pricingOptionId: req.body.pricingOptionId, membershipType: req.body.membershipType || 'INDIVIDUAL', quoteId: req.body.quoteId });
     return sendSuccess(res, result, 'Plan change registered');
   } catch (err) {
     next(err);
@@ -387,11 +388,18 @@ const getUpgradeOptions = async (req, res, next) => {
   }
 };
 
+const upgradeQuote = async (req, res, next) => {
+  try {
+    const result = await subscriptionService.quoteUpgrade(req.user.id, req.params.id, { planId: req.query.planId, pricingOptionId: req.query.pricingOptionId, membershipType: req.query.membershipType || 'INDIVIDUAL' });
+    return sendSuccess(res, result, 'Upgrade price calculated');
+  } catch (err) { next(err); }
+};
+
 // ── POST /member/subscriptions/:id/upgrade ───────────────────────────────────
 const upgradeSubscription = async (req, res, next) => {
   try {
     const userId = req.user.id;
-    const result = await subscriptionService.upgradeSubscription(userId, req.params.id, req.body.newPlanId);
+    const result = await subscriptionService.upgradeSubscription(userId, req.params.id, req.body.newPlanId || req.body.planId, { pricingOptionId: req.body.pricingOptionId, membershipType: req.body.membershipType || 'INDIVIDUAL', quoteId: req.body.quoteId });
     return sendSuccess(res, result, 'Upgrade requested — the new plan starts once the payment is verified');
   } catch (err) {
     next(err);
@@ -807,6 +815,6 @@ module.exports = {
   subscribe, quote, listMySubscriptions, freeze, cancel, cancelPreview, renew, renewQuote, changePlanQuote, changePlan,
   listForStaff, getForStaff, collectionPreview, preview, createStaffSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
-  getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeSubscription,
+  getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeQuote, upgradeSubscription,
   getSubscriptionQrToken,
 };

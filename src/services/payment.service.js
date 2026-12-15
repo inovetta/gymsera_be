@@ -216,7 +216,7 @@ const _assertPendingMembershipAmount = async (tenantDb, data, transaction = null
   const { MemberSubscription, MembershipPlan } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(data.referenceEntityId, transaction ? { transaction } : {});
   if (!sub || sub.status !== 'PENDING') return 0;
-  const pricingSnapshot = await tenantDb.models.MembershipPricingSnapshot?.findOne({ where: { subscriptionId: sub.id }, ...(transaction ? { transaction } : {}) });
+  const pricingSnapshot = await tenantDb.models.MembershipPricingSnapshot?.findOne({ where: { subscriptionId: sub.id }, order: [['createdAt', 'DESC']], ...(transaction ? { transaction } : {}) });
   if (pricingSnapshot) {
     const expectedMinor = (pricingSnapshot.lines || []).reduce((sum, line) => sum + toMinorUnits(line.amount), 0);
     if (toMinorUnits(data.amount) !== expectedMinor) throw createError('Payment amount does not match the quoted amount.', 409, 'quote_amount_mismatch');
@@ -254,7 +254,7 @@ const _assertPendingMembershipAmount = async (tenantDb, data, transaction = null
 };
 
 const _assertOpenMembershipPaymentAmount = async (tenantDb, subscription, amount, transaction = null) => {
-  const pricingSnapshot = await tenantDb.models.MembershipPricingSnapshot?.findOne({ where: { subscriptionId: subscription.id }, ...(transaction ? { transaction } : {}) });
+  const pricingSnapshot = await tenantDb.models.MembershipPricingSnapshot?.findOne({ where: { subscriptionId: subscription.id }, order: [['createdAt', 'DESC']], ...(transaction ? { transaction } : {}) });
   if (pricingSnapshot) {
     const expectedMinor = (pricingSnapshot.lines || []).reduce((sum, line) => sum + toMinorUnits(line.amount), 0);
     if (toMinorUnits(amount) !== expectedMinor) throw createError('Payment amount does not match the quoted amount.', 409, 'quote_amount_mismatch');
@@ -1018,7 +1018,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
 
       // FLOW-08: the change this payment paid for applies only now.
       if (change && change.type === 'UPGRADE') {
-        await subscriptionService.applyUpgrade(tenantDb.models, payment.referenceEntityId, change.planId);
+        await subscriptionService.applyUpgrade(tenantDb.models, payment.referenceEntityId, change.planId, null, change.pricingOptionId ? { pricingOptionId: change.pricingOptionId, membershipType: change.membershipType } : null);
       } else if (change && change.type === 'RENEW') {
         await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change.planId);
         await payment.update({ pendingChangeJson: null });
@@ -1320,7 +1320,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       }
       if (!shouldActivate && gymGender !== undefined) await _applyGymGender(tenantDb, payment.referenceEntityId, gymGender, actorUserId, actorRole, req);
       if (appliesRenewal) {
-        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId, change?.startDate || null, null, change?.reason || null);
+        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId, change?.startDate || null, null, change?.reason || null, change?.durationUnit ? { durationUnit: change.durationUnit, durationValue: change.durationValue, pricingOptionId: change.pricingOptionId, membershipType: change.membershipType } : null);
         await payment.update({ pendingChangeJson: null });
       }
     }

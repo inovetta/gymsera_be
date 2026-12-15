@@ -83,22 +83,27 @@ const renew = [
   // Legacy clients may still send these. The server deliberately ignores both.
   body('amount').optional().isFloat({ min: 0 }).withMessage('amount must be a non-negative number'),
   body('price').optional().isFloat({ min: 0 }).withMessage('price must be a non-negative number'),
+  body('pricingOptionId').optional().isUUID(4), body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']), body('quoteId').optional().isUUID(4),
 ];
 
 const renewQuote = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
   query('planId').optional().isUUID(4).withMessage('planId must be a valid UUID'),
+  query('pricingOptionId').optional().isUUID(4), query('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']),
 ];
 
 const changePlanQuote = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
-  query('planId').isUUID(4).withMessage('planId must be a valid UUID'),
+  query('planId').optional().isUUID(4).withMessage('planId must be a valid UUID'),
+  query('pricingOptionId').optional().isUUID(4), query('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']),
 ];
 
 // ── POST /subscriptions/:id/change-plan ─────────────────────────────────────────────
 const changePlan = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
-  body('planId').isUUID(4).withMessage('planId must be a valid UUID'),
+  body('planId').optional().isUUID(4).withMessage('planId must be a valid UUID'),
+  body('pricingOptionId').optional().isUUID(4), body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']), body('quoteId').optional().isUUID(4),
+  body().custom((body) => { if (!body.planId && !body.pricingOptionId) throw new Error('planId or pricingOptionId is required'); return true; }),
   // Accepted for compatibility and ignored; a scheduled change has no payment.
   body('amount').optional().isFloat({ min: 0 }).withMessage('amount must be a non-negative number'),
   body('price').optional().isFloat({ min: 0 }).withMessage('price must be a non-negative number'),

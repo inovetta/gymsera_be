@@ -48,11 +48,11 @@ router.get('/', validate(validators.listPublic), controller.listPublic);
 const pricingManagers = [authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can.atAnyBranch('plans.pricing.manage')];
 router.get('/host/:planId/pricing-preview', ...pricingManagers, controller.previewPricingOption);
 router.get('/host/:planId/pricing-options', ...pricingManagers, controller.listPricingOptions);
-router.post('/host/:planId/pricing-options', ...pricingManagers, controller.createPricingOption);
-router.patch('/host/:planId/pricing-options/:optionId', ...pricingManagers, controller.updatePricingOption);
-router.post('/host/:planId/pricing-options/:optionId/deactivate', ...pricingManagers, controller.deactivatePricingOption);
-router.post('/host/:planId/pricing-options/:optionId/duplicate', ...pricingManagers, controller.duplicatePricingOption);
-router.post('/host/:planId/pricing-options/:optionId/archive', ...pricingManagers, controller.archivePricingOption);
+router.post('/host/:planId/pricing-options', ...pricingManagers, validate.allowBody(['durationUnit', 'durationValue', 'membershipType', 'label', 'price', 'currency', 'effectiveFrom', 'effectiveTo', 'discountRules', 'maxDiscountAmount', 'status']), controller.createPricingOption);
+router.patch('/host/:planId/pricing-options/:optionId', ...pricingManagers, validate.allowBody(['durationUnit', 'durationValue', 'membershipType', 'label', 'price', 'currency', 'effectiveFrom', 'effectiveTo', 'discountRules', 'maxDiscountAmount', 'reason', 'status']), controller.updatePricingOption);
+router.post('/host/:planId/pricing-options/:optionId/deactivate', ...pricingManagers, validate.allowBody(['reason']), controller.deactivatePricingOption);
+router.post('/host/:planId/pricing-options/:optionId/duplicate', ...pricingManagers, validate.allowBody(['label', 'price', 'durationValue', 'membershipType']), controller.duplicatePricingOption);
+router.post('/host/:planId/pricing-options/:optionId/archive', ...pricingManagers, validate.allowBody(['reason']), controller.archivePricingOption);
 
 // ── Host routes (auth + tenantContext required) ───────────────────────────────
 
