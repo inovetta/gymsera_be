@@ -5089,6 +5089,16 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Result:** Implementation in progress; no commit or hosted CI result yet.
 
 
+### NEW-432 2b: central quote arithmetic (IN PROGRESS, 2026-12-16)
+
+- **Issue:** Membership price calculations are embedded in lifecycle code and cannot consistently represent option durations, discounts, line items, tax presence, or effective-monthly values.
+- **Root cause:** `subscription.service.priceFirstPayment` reads only legacy plan fields; no shared option quote calculator exists.
+- **Pattern reused:** `utils/money.utils.js` integer minor-unit conversions and the existing response `createError` helper.
+- **Fix:** Added `membership-pricing.service.js` to normalize legacy durations, generate server duration/effective-monthly fields, select the single highest OPTION_DURATION/MANUAL_CONCESSION discount, and return explicit membership/joining/deposit/discount/tax lines. No existing checkout flow is switched over until quote/payment enforcement in 2d.
+- **Regression test:** `tests/regression/new-432-pricing-engine.test.js` passes 9/9; ESLint passes without findings in changed files. Migration integration remains blocked by local MySQL service availability.
+- **Result:** Utility behavior verified; route integration not yet included by design.
+
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.
