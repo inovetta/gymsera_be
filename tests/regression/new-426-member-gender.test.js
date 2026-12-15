@@ -6,7 +6,7 @@ const path = require('path');
 describe('NEW-426 gym-managed member gender contract', () => {
   test('keeps the gym-managed gender migration intact and never backfills profile gender', () => {
     const migration = MIGRATIONS.find((item) => item.version === 36);
-    expect(TARGET_SCHEMA_VERSION).toBe(37);
+    expect(TARGET_SCHEMA_VERSION).toBeGreaterThanOrEqual(37);
     expect(migration.name).toBe('036_add_member_gym_gender');
     expect(migration.up.toString()).toMatch(/gym_gender/);
     expect(migration.up.toString()).not.toMatch(/member_profiles|profile.*gender|UPDATE\s+member_subscriptions/i);

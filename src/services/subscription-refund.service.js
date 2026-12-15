@@ -233,9 +233,11 @@ const memberStatus = async (tenantDb, sub) => {
   const { RefundRequest } = tenantDb.models;
   const request = await RefundRequest.findOne({ where: { subscriptionId: sub.id } });
   const q = await quote(tenantDb, sub);
-  let canRequest = q.eligible && !request && sub.status === SubscriptionStatus.CANCELLED;
+  const freeze = await tenantDb.models.MembershipFreeze.findOne({ where: { subscriptionId: sub.id, status: { [Op.in]: ['APPROVED', 'COMPLETED', 'ENDED_EARLY'] } } });
+  let canRequest = q.eligible && !request && !freeze && sub.status !== SubscriptionStatus.EXPIRED && sub.status !== SubscriptionStatus.FROZEN;
   let reasonCode = q.reasonCode;
-  if (q.eligible && sub.status !== SubscriptionStatus.CANCELLED) { canRequest = false; reasonCode = 'not_cancelled'; }
+  if (freeze || sub.status === SubscriptionStatus.FROZEN) { canRequest = false; reasonCode = 'refund_after_freeze'; }
+  if (sub.status === SubscriptionStatus.EXPIRED) { canRequest = false; reasonCode = 'refund_membership_expired'; }
   if (request) reasonCode = 'already_requested';
   return {
     refundsAllowed: q.refundsAllowed,
@@ -262,6 +264,9 @@ const notifyDeciders = async (ctx, request, summary) => {
  */
 const requestRefund = async (ctx, sub, { reason = null } = {}) => {
   const { RefundRequest } = ctx.tenantDb.models;
+  const approvedFreeze = await ctx.tenantDb.models.MembershipFreeze.findOne({ where: { subscriptionId: sub.id, status: { [Op.in]: ['APPROVED', 'COMPLETED', 'ENDED_EARLY'] } } });
+  if (approvedFreeze || sub.status === SubscriptionStatus.FROZEN) throw coded('A refund is not available after a freeze was approved', 422, 'refund_after_freeze');
+  if (sub.status === SubscriptionStatus.EXPIRED) throw coded('Expired memberships cannot be refunded', 422, 'refund_membership_expired');
   const existing = await RefundRequest.findOne({ where: { subscriptionId: sub.id } });
   if (existing) {
     if (existing.status === 'PENDING') return { request: existing, duplicate: true };
@@ -300,6 +305,45 @@ const requestRefund = async (ctx, sub, { reason = null } = {}) => {
   return { request, duplicate: false };
 };
 
+/** NEW-429: cancel and create the existing member refund request as one tenant transaction. */
+const requestRefundAndCancel = async (ctx, subscriptionId, { reason = null } = {}) => {
+  const { MemberSubscription, MembershipFreeze, RefundRequest } = ctx.tenantDb.models;
+  let duplicate = false;
+  let refundRequest;
+  const cancelled = await ctx.tenantDb.sequelize.transaction(async (tx) => {
+    const sub = await MemberSubscription.findByPk(subscriptionId, { transaction: tx, lock: tx.LOCK.UPDATE });
+    if (!sub) throw createError('Subscription not found', 404, 'not_found');
+    const existing = await RefundRequest.findOne({ where: { subscriptionId }, transaction: tx, lock: tx.LOCK.UPDATE });
+    if (existing) { duplicate = true; refundRequest = existing; return sub; }
+    if (sub.status === SubscriptionStatus.EXPIRED) throw coded('Expired memberships cannot be refunded', 422, 'refund_membership_expired');
+    if ([SubscriptionStatus.CANCELLED, SubscriptionStatus.REFUNDED].includes(sub.status)) throw coded('This membership is already cancelled or refunded', 409, 'refund_already_requested');
+    if (![SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN].includes(sub.status)) throw coded('Only an active or frozen membership can request a refund', 409, 'refund_membership_not_active');
+    if (sub.status === SubscriptionStatus.FROZEN) throw coded('A refund is not available after a freeze was approved', 422, 'refund_after_freeze');
+    const freeze = await MembershipFreeze.findOne({ where: { subscriptionId, status: { [Op.in]: ['APPROVED', 'COMPLETED', 'ENDED_EARLY'] } }, transaction: tx });
+    if (freeze) throw coded('A refund is not available after a freeze was approved', 422, 'refund_after_freeze');
+    const q = await quote(ctx.tenantDb, sub, { transaction: tx });
+    assertEligible(q);
+    const cancel = await require('../services/subscription.service').cancelForRefund(ctx.tenantDb, sub.id, tx);
+    try {
+      refundRequest = await RefundRequest.create({ subscriptionId: sub.id, paymentId: q.paymentId, userId: sub.userId, branchId: sub.branchId, status: 'PENDING', currency: q.currency, suggestedAmount: q.suggestedAmount, reason: reason ? String(reason).slice(0, 500) : null }, { transaction: tx });
+    } catch (err) {
+      if (!(err instanceof UniqueConstraintError)) throw err;
+      const winner = await RefundRequest.findOne({ where: { subscriptionId }, transaction: tx, lock: tx.LOCK.UPDATE });
+      if (winner) { duplicate = true; refundRequest = winner; return cancel; }
+      throw err;
+    }
+    return cancel;
+  });
+  const { UserGymMembership } = require('../models/platform');
+  await UserGymMembership.update({ status: SubscriptionStatus.CANCELLED }, { where: { subscriptionId } });
+  if (!duplicate) {
+    await auditService.record(ctx, { action: 'refunds.request.create', targetType: 'refund_request', targetId: refundRequest.id,
+      after: { subscriptionId, paymentId: refundRequest.paymentId, suggestedAmount: refundRequest.suggestedAmount, currency: refundRequest.currency, reason: refundRequest.reason, cancelled: true } });
+    await notifyDeciders(ctx, refundRequest, `Member refund request: ${refundRequest.currency} ${refundRequest.suggestedAmount}`);
+  }
+  return { request: refundRequest, duplicate, subscription: cancelled };
+};
+
 // ── Staff: decide a member request ─────────────────────────────────────────────
 
 const notifyMember = async (request, outcome, reason) => {
@@ -312,7 +356,8 @@ const notifyMember = async (request, outcome, reason) => {
     message: outcome === 'approved'
       ? `Your refund of ${request.currency} ${request.approvedAmount} was approved. The gym will return the money to you.`
       : `Your refund request was declined.${reason ? ` Reason: ${reason}` : ''}`,
-    metadataJson: { refundRequestId: request.id, subscriptionId: request.subscriptionId },
+    deepLink: `/traveler/subscriptions/${request.subscriptionId}`,
+    metadataJson: { event: `refund_${outcome}`, type: `refund_${outcome}`, route: `/traveler/subscriptions/${request.subscriptionId}`, refundRequestId: request.id, subscriptionId: request.subscriptionId },
   }).catch(() => {});
 };
 
@@ -383,5 +428,5 @@ const listRequests = async (tenantDb, { branchIds = null, status = null } = {}) 
 };
 
 module.exports = {
-  REASONS, policyFor, updatePolicy, updatePolicyForAll, listPolicies, quote, assertEligible, pickAmount, memberStatus, requestRefund, decide, listRequests, serializeRequest,
+  REASONS, policyFor, updatePolicy, updatePolicyForAll, listPolicies, quote, assertEligible, pickAmount, memberStatus, requestRefund, requestRefundAndCancel, decide, listRequests, serializeRequest,
 };

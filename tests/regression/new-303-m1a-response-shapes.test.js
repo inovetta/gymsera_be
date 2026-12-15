@@ -116,6 +116,7 @@ test('G11 source deep links all use the contract paths', () => {
   walk(root);
   const allowed = new Set([
     '/traveler/subscriptions', '/traveler/inbox',
+    '/traveler/subscriptions/<id>',
     '/traveler/staff-invite-confirmation?staffId=<id>&organizationId=<id>',
     '/host/subscriptions', '/host/businesses', '/host/businesses/<id>', '/host/businesses/<id>/documents',
     '/host/profile', '/host/branches', '/host/today',

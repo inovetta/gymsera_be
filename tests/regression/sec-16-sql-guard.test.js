@@ -139,6 +139,44 @@ describe('SEC-16: source guard', () => {
     expect(offenders).toEqual([]);
   });
 
+  test('NEW-429 lifecycle routes use model-bound queries and add no raw route SQL', () => {
+    for (const rel of ['src/services/membership-lifecycle.service.js', 'src/controllers/subscriptions.controller.js']) {
+      const file = files.find((entry) => entry.rel === rel);
+      expect(file).toBeDefined();
+      expect(file.text).not.toMatch(/\.query\s*\(|\bliteral\s*\(/);
+    }
+  });
+
+  test('NEW-429 routes are registered and the literal freeze queue precedes the staff id route', () => {
+    const routeFile = files.find((entry) => entry.rel === 'src/routes/subscriptions.routes.js');
+    expect(routeFile).toBeDefined();
+    for (const path of [
+      "router.post('/:id/freeze/withdraw'",
+      "router.get('/staff/freeze-requests'",
+      "router.post('/staff/freeze-requests/:requestId/decide'",
+      "router.put('/:id/reminder'",
+      "router.delete('/:id/reminder'",
+      "router.post('/:id/refund-request'",
+    ]) expect(routeFile.text).toContain(path);
+    expect(routeFile.text.indexOf("router.get('/staff/freeze-requests'")).toBeLessThan(routeFile.text.indexOf("router.get('/staff/:id'"));
+  });
+
+  test('staff freeze queue keeps freeze dates distinct from membership dates', () => {
+    const controller = files.find((entry) => entry.rel === 'src/controllers/subscriptions.controller.js');
+    expect(controller).toBeDefined();
+    const queue = controller.text.slice(
+      controller.text.indexOf('const listFreezeRequests'),
+      controller.text.indexOf('const decideFreezeRequest'),
+    );
+    expect(queue).toContain('const freezeStartDate = String(row.startDate).slice(0, 10)');
+    expect(queue).toContain('startDate: freezeStartDate');
+    expect(queue).toContain('freezeEndDate');
+    expect(queue).toContain('membershipStartDate: sub.startDate');
+    expect(queue).toContain('membershipEndDate: sub.endDate');
+    expect(queue).not.toContain('startDate: sub.startDate');
+    expect(queue).not.toContain('endDate: sub.endDate');
+  });
+
   // Raw SQL strings that interpolate a value. Each is reviewed: the value is a constant, or validated first.
   const REVIEWED_INTERPOLATION = [
     { file: 'src/services/orphan-database.service.js', fragment: '${dbName}', reason: 'dbName must match /^gymsera_[A-Za-z0-9_]+$/ (SAFE_NAME) before any query; CLI tool, not a route' },

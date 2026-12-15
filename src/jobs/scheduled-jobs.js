@@ -25,6 +25,7 @@ const JOBS = {
   'device-retention': () => deviceJob('device-retention', 3500000, (j) => j.runRetention()), // daily
   // Hourly across owner timezones (idempotent per round): committee due-soon and due-today reminders to owner only.
   'committee-reminders': () => require('./committee-reminders.cron').runCommitteeReminders(),
+  'membership-reminders': () => require('../services/membership-lifecycle.service').runReminders(),
 };
 
 async function deviceJob(name, ttlMs, fn) {

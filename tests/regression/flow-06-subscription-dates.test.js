@@ -94,17 +94,24 @@ describe('FLOW-06: Subscription Dates, Freeze Extension & Branch Timezone Expiry
     await teardownTestDatabases();
   });
 
-  describe('Freeze: extends endDate by frozen days', () => {
-    test('freezing extends endDate by the exact freezeDays', async () => {
+  describe('Member freeze request lifecycle', () => {
+    test('member freeze request stays pending without extending the membership', async () => {
       const { MemberSubscription } = models;
       const { UserGymMembership } = platformModels;
+      const startDate = computeBusinessDate(new Date(), 'Asia/Karachi');
+      const endDate = new Date(`${startDate}T00:00:00Z`);
+      endDate.setUTCDate(endDate.getUTCDate() + 60);
+      const membershipEnd = endDate.toISOString().slice(0, 10);
+      const freezeTo = new Date(`${startDate}T00:00:00Z`);
+      freezeTo.setUTCDate(freezeTo.getUTCDate() + 10);
+      const freezeEnd = freezeTo.toISOString().slice(0, 10);
 
       const sub = await MemberSubscription.create({
         userId: user.id,
         membershipPlanId: plan.id,
         branchId: branch.id,
-        startDate: '2026-05-01',
-        endDate: '2026-05-31',
+        startDate,
+        endDate: membershipEnd,
         status: SubscriptionStatus.ACTIVE,
       });
 
@@ -115,25 +122,29 @@ describe('FLOW-06: Subscription Dates, Freeze Extension & Branch Timezone Expiry
         subscriptionId: sub.id,
         businessName: 'Flow06 Fitness',
         planName: plan.name,
-        startDate: '2026-05-01',
-        endDate: '2026-05-31',
+        startDate,
+        endDate: membershipEnd,
         status: SubscriptionStatus.ACTIVE,
       });
 
-      // Freeze for 10 days: 2026-05-10 to 2026-05-20
-      const frozen = await subscriptionService.freeze(user.id, sub.id, '2026-05-10', '2026-05-20');
-
-      expect(frozen.status).toBe(SubscriptionStatus.FROZEN);
-      expect(frozen.freezeFrom).toBe('2026-05-10');
-      expect(frozen.freezeTo).toBe('2026-05-20');
-
-      // End date MUST be extended from 2026-05-31 by 10 days -> 2026-06-10
-      expect(frozen.endDate).toBe('2026-06-10');
-
-      // Platform index must also be updated
+      // Member requests await staff review; approval is the point at which
+      // the interval is scheduled and the end date is extended.
+      const result = await subscriptionService.freeze(user.id, sub.id, {
+        startDate,
+        freezeFrom: startDate,
+        freezeTo: freezeEnd,
+        days: 10,
+        reason: 'Travel',
+      });
+      expect(result.request.status).toBe('PENDING');
+      const unchanged = await MemberSubscription.findByPk(sub.id);
+      expect(unchanged.status).toBe(SubscriptionStatus.ACTIVE);
+      expect(unchanged.endDate).toBe(membershipEnd);
+      expect(unchanged.freezeFrom).toBeNull();
+      expect(unchanged.freezeTo).toBeNull();
       const index = await UserGymMembership.findOne({ where: { subscriptionId: sub.id } });
-      expect(index.status).toBe(SubscriptionStatus.FROZEN);
-      expect(index.endDate).toBe('2026-06-10');
+      expect(index.status).toBe(SubscriptionStatus.ACTIVE);
+      expect(index.endDate).toBe(membershipEnd);
     });
   });
 

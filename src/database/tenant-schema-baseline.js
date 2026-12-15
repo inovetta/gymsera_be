@@ -119,6 +119,17 @@ const ADDS = {
   35: {
     columns: { payments: ['verified_by', 'verified_at'] },
   },
+  38: {
+    tables: ['membership_freezes', 'membership_reminders'],
+    columns: {
+      membership_freezes: ['pending_subscription_id'],
+      member_subscriptions: ['freeze_from', 'freeze_to', 'expiry_warning_end_date'],
+    },
+    indexes: {
+      membership_freezes: ['uq_membership_freezes_pending', 'uq_membership_freezes_idempotency', 'membership_freezes_subscription_status', 'membership_freezes_branch'],
+      membership_reminders: ['uq_membership_reminders_subscription', 'membership_reminders_due'],
+    },
+  },
 };
 
 // R-120: a table renamed by a later migration, looked up under its old name on a database before that
@@ -423,6 +434,7 @@ const PROBES = {
       && String(c.COLUMN_TYPE).includes('\'FEMALE\'')
       && c.IS_NULLABLE === 'YES'
   ),
+  38: async (s) => allAdded(s, ADDS[38]),
 };
 
 /** Tables and columns the tenant models read (Sequelize field names, no VIRTUAL attributes). */

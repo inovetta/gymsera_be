@@ -19,6 +19,8 @@ const registry = [
   'devices.member.consent.give', 'devices.member.consent.withdraw', 'devices.member.template.delete',
   'approvals.mine', 'approvals.approve', 'approvals.reject', 'approvals.collect', 'approvals.cancel',
   'notifications.inbox', 'notifications.unread-count',
+  'subscriptions.freeze-requests.list', 'subscriptions.freeze-requests.decide',
+  'subscriptions.freeze-request.withdraw',
 ];
 
 registry.classification = Object.freeze({
@@ -45,6 +47,18 @@ registry.classification = Object.freeze({
   'notifications.unread-count': {
     kind: 'not_applicable',
     reason: 'Returns only the authenticated recipient’s own unread count and contains no member identity or records.',
+  },
+  'subscriptions.freeze-requests.list': {
+    kind: 'scoped',
+    reason: 'The queue contains member identity and is filtered by branch plus the NEW-427 gender scope before serialization.',
+  },
+  'subscriptions.freeze-requests.decide': {
+    kind: 'scoped',
+    reason: 'A decision reloads the target member in the requested branch; an out-of-scope target returns coded 404 not_found.',
+  },
+  'subscriptions.freeze-request.withdraw': {
+    kind: 'not_applicable',
+    reason: 'The authenticated member can withdraw only their own pending request; staff callers and other members get 404, and no tenant member list is exposed.',
   },
 });
 

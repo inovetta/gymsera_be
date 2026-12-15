@@ -1,7 +1,6 @@
 /**
- * NEW-338 (owner 2026-12-02): GET /subscriptions/:id/cancel-preview shows a member what cancelling now would lose.
- * Same ownership lookup as POST /:id/cancel (another user's subscription is 404); figures from
- * subscription-refund.service#quote; changes nothing.
+ * NEW-338 / NEW-429: GET /subscriptions/:id/cancel-preview returns the existing refund quote and indicates
+ * that only an unpaid PENDING request can be withdrawn. Same ownership lookup; changes nothing.
  *
  * Before: the route did not exist.
  */
@@ -18,7 +17,7 @@ const spec = require('../../src/config/swagger.config');
 let app; let personas; let ctx; let db1; let plan; let gym;
 let seq = 0;
 const T1 = () => personas.owner.organizationId;
-const KEYS = ['canCancel', 'daysLeft', 'endDate', 'message', 'refundWindowDays', 'refundsAllowed', 'status', 'suggestedRefund', 'windowEndsAt'];
+const KEYS = ['canCancel', 'daysLeft', 'endDate', 'message', 'refundEligible', 'refundWindowDays', 'refundsAllowed', 'status', 'suggestedRefund', 'windowEndsAt'];
 
 beforeAll(async () => {
   const h = await setupTestDatabases();
@@ -70,7 +69,7 @@ test('refunds on: days left, window end and the quote\'s suggested refund; nothi
   const p = res.body.data;
   expect(Object.keys(p).sort()).toEqual(KEYS);
   expect(p).toMatchObject({
-    canCancel: true, status: 'ACTIVE', endDate: sub.endDate, refundsAllowed: true, refundWindowDays: 30,
+    canCancel: false, refundEligible: true, status: 'ACTIVE', endDate: sub.endDate, refundsAllowed: true, refundWindowDays: 30,
     suggestedRefund: { amount: q.suggestedAmount, currency: 'PKR' },
   });
   // 29 days ahead of today; one day either side for the branch's timezone.
@@ -96,7 +95,7 @@ test.each([
   const { member, sub } = await makeSub(subOpts);
   const res = await preview(member, sub.id);
   expect(res.status).toBe(200);
-  expect(res.body.data).toMatchObject({ canCancel: true, suggestedRefund: null, refundsAllowed: policy[0] });
+  expect(res.body.data).toMatchObject({ canCancel: false, suggestedRefund: null, refundsAllowed: policy[0] });
   expect(res.body.data.message).toMatch(why);
 });
 

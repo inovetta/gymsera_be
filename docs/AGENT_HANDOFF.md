@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-14 (NEW-427 last routes, refreshed after NEW-424 merge) |
+| Last updated | 2026-12-15 (NEW-429) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | **NEW-424 contract CI #665 fixes:** update compatibility assertion and narrowly review SQL identifier interpolation on `fix/new-424-contract`. |
-| Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-424 CI #665 fixes |
-| Step within issue | Changes are locally tested: 195 regression suites (2247 tests), targeted NEW-424/NEW-427 tests, and lint pass. Commit and push to `fix/`, `feat/`, and `feature/new-424-contract`; then report the new CI job results. Temporary MySQL container `gymsera-agent-a-new424-sec16` at 127.0.0.1:3337 must be removed after completion. |
+| Current prompt | **NEW-429 Phase 1: traveller membership lifecycle**, isolated backend worktree `../gymsera_be_new429`, branch `feat/new-429-traveller-lifecycle` from `origin/main` `292ac5d`. |
+| Prompt status | `DONE` |
+| Issue in progress | — |
+| Step within issue | Queue `startDate` now means freeze start; `freezeEndDate`, `membershipStartDate`, and `membershipEndDate` are explicit. Contract, response regression, NEW-427 gender-scope crawl, and SEC-16 source guard updated in `7aea701`, pushed to both aliases. Affected suites passed 52/52 on private MySQL 5.7. Hosted CI is authoritative; no full local shard rerun per owner instruction. No merge/deploy. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -355,6 +355,8 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 
 ## 2. Done in the current prompt (checklist)
 
+**NEW-429 Phase 1:** [contract](changes/NEW-429.md); commits `2c47c4b`, `67cc454`, `72c07a8`; migration 038; pushed to both aliases. Full CI run `49571387917` passed lint and all three shards. Duplicate alias-triggered run `49571370311` has shard 1 pending. No merge/deploy.
+
 **NEW-427 last routes (`fix/new-427-scope-last-routes`, from merged main `9221df5`):**
 - [ ] Attendance/check-in lists, history, reports and mutations use the authoritative member-gender scope; test-first commits `cdde67b`, `091a4e8` are pushed to both aliases; fix is in progress.
 - [ ] Reports/exports tests `58f1e98` and implementation are in progress; approvals, notifications, device screens, member detail/history, and registry-driven route classification remain.
@@ -612,6 +614,11 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 - [x] Backend 3× 77/77 suites 516/516; CMS 3× vitest 8/8, Playwright 1/1
 
 ## 3. Notes for the next agent
+
+### NEW-429 Phase 1 (2026-12-15)
+
+Backend branch `feat/new-429-traveller-lifecycle` in `../gymsera_be_new429`, based on `origin/main` `292ac5d`. Phase 1 has tenant migration 038; contract at `docs/changes/NEW-429.md`; queue date-name fix is `7aea701`, pushed to both aliases. Affected suites (`new-250-staff-subscription-cancel-freeze`, `new-427-restricted-staff-crawl`, and `sec-16-sql-guard`) passed 52/52 on private MySQL 5.7. Owner directed that full local shard reruns stop; hosted CI is authoritative. No merge or deploy. Device sync was not changed.
+
 
 ### NEW-427 last routes — active continuation (2026-12-14)
 
@@ -1137,3 +1144,8 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 212 | 2026-12-08 | Codex (Codex API + GPT-5) | NEW-426 gym-managed member gender | Isolated backend branch from `d30eec7`; added tenant migration 036, nullable `gymGender`, RBAC defaults, approval/manual/direct/list/detail/summary/edit paths, audit, contract, permissions doc, change log and runbook; focused regression assertions added. | implementation in progress; runtime/CI verification pending | no |
 | 213 | 2026-12-08 | Codex (Codex API + GPT-5) | NEW-426 first-approval correction | Added `gymGender` to payment action (`collect`, `recordCollection`, `collectAndVerify`, first-approval `verify`), staff activation, and approval; added manage gating, pre-write invalid/missing-target validation, later-action explicit update behavior, docs and route-contract tests. Commit `d7b5a55` pushed to `feat/new-426-member-gender`. | task complete; focused tests/lint passed; CI not started for branch | no |
 | 214 | 2026-12-14 | Codex (Codex API + GPT-6) | NEW-427 last routes | Isolated backend worktree from merged main `9221df5`; pushed attendance/reports, user detail/search, approval, device feed, branch-wide device action, and capture-photo tests to both aliases through `5a44fc7`; implementation includes `3d6f379` plus pending branch-wide push/wipe and photo guards. CI runs 632–635 pending; `c923c14` CI identified filtered dashboard duplicate count and legacy BOTH-scope attendance-only history failures, fixed in `3d6f379`. Local DB tests unavailable because dependencies and Docker are absent. | commit photo/branch action guards, await CI and fix any remaining failures, then finish registry/route table | no |
+| 215 | 2026-12-15 | Codex (GPT-6) | NEW-429 Phase 1 traveller membership lifecycle | Step 1 read-only report completed; owner decisions received; isolated worktree from `origin/main` `292ac5d`; contract included in first push; commit `2c47c4b` pushed to both aliases. Focused tests pass on an agent-owned MySQL 5.7 container. GitHub Actions currently lists no runs for the branch. | pushed; waiting for CI to appear/check, then update §13 and close this session | no |
+
+| 216 | 2026-12-15 | Codex (Codex API + GPT-6) | NEW-429 PR #275 CI follow-up and additive contract | Added withdrawal, queue details, canWithdraw, block-reason/payload docs, route guards, and due-reminder eligibility checks. Fixed NEW-207’s detection of hard-coded future dates. Local focused reruns: NEW-250 + NEW-207 26/26; six registry/contract suites 61/61; refund metadata 2/2; CI-equivalent ZKTeco push-load passed. Full hosted run 49571387917 passed lint and shards 1–3; duplicate run 49571370311 shard 1 pending. Commits 67cc454, 72c07a8. | task complete | yes |
+| 217 | 2026-12-15 | Codex (GPT-6) | NEW-429 four contract-point follow-up | Added member freeze date bounds, member ID/detail-route contract and route coverage, staff freeze history/allowance figures and list review capability, and structured `remainingDays`. `new-250-staff-subscription-cancel-freeze.test.js` 28/28 on private MySQL 5.7; changed-file lint has 0 errors (7 existing warnings). Owner instructed stopping full local shards; hosted CI is authoritative. Behavior/tests/contract commit `18391bc` pushed to both aliases. | task complete; owner review and hosted CI | yes |
+| 218 | 2026-12-15 | Codex (GPT-6) | NEW-429 freeze queue date names | Verified response collision: request `startDate` was overwritten by membership `startDate`; membership `endDate` was returned under a generic name. Queue now retains freeze `startDate`, adds `freezeEndDate`, `membershipStartDate`, and `membershipEndDate`. Updated contract and queue payload regression, NEW-427 restricted-staff crawl, and SEC-16 source guard. Affected suites passed 52/52; commit `7aea701` pushed to both aliases. | task complete; hosted CI pending | yes |

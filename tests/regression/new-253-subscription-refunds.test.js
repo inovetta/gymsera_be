@@ -4,7 +4,8 @@
  *  A. Staff cancel with refund: POST /subscriptions/staff/:id/cancel { refund: true, refundAmount?, refundReason? }.
  *     Owner (payments.refund DIRECT): cancel + PAY-07 refund in one transaction. Manager (REQUEST): cancel
  *     now, refund to the approval inbox. Front desk (refund OFF): 403, nothing changes.
- *  B. Member: cancel first, then GET / POST /subscriptions/:id/refund-request; a DIRECT refunder decides
+ *  B. Member (NEW-429): GET / POST /subscriptions/:id/refund-request; POST atomically cancels and creates
+ *     the request. A DIRECT refunder decides
  *     (POST /subscriptions/staff/refund-requests/:requestId/decide).
  *  C. Policy per branch (D12): GET / PUT /subscriptions/staff/refund-policy (off by default; window in days).
  *
@@ -282,21 +283,20 @@ describe('NEW-253 A: staff cancel with refund', () => {
 describe('NEW-253 B: member asks for a refund', () => {
   beforeEach(() => setPolicy(true));
   const memberSub = (opts = {}) => makeSub({ user: personas.member.user, ...opts });
-  const memberCancel = (sub) => request(app).post(`/api/v1/subscriptions/${sub.id}/cancel`).set('Authorization', `Bearer ${personas.member.token}`).send({});
 
-  test('before cancelling: not offered (not_cancelled), POST 409', async () => {
+  test('an active membership can request a refund atomically; repeat returns the existing request', async () => {
     const { sub } = await memberSub();
     const st = await memberCall(personas.member, 'get', sub);
     expect(st.status).toBe(200);
-    expect(st.body.data).toMatchObject({ refundsAllowed: true, canRequest: false, reasonCode: 'not_cancelled' });
+    expect(st.body.data).toMatchObject({ refundsAllowed: true, canRequest: true, reasonCode: null });
     const res = await memberCall(personas.member, 'post', sub, {});
-    expect(res.status).toBe(409);
-    expect(res.body.code).toBe('not_cancelled');
+    expect(res.status).toBe(201);
+    expect((await sub.reload()).status).toBe('CANCELLED');
+    expect((await db1.models.RefundRequest.findOne({ where: { subscriptionId: sub.id } })).status).toBe('PENDING');
   });
 
-  test('after cancelling: offered; request 201 PENDING, repeat answers the same request; audited; no money moves yet', async () => {
+  test('request is audited and repeat answers the same request; no money moves until approval', async () => {
     const { sub, payment } = await memberSub();
-    expect((await memberCancel(sub)).status).toBe(200);
     const st = (await memberCall(personas.member, 'get', sub)).body.data;
     expect(st).toMatchObject({ canRequest: true, reasonCode: null, currency: 'PKR' });
     expect(Number(st.suggestedAmount)).toBeGreaterThan(0);
@@ -317,7 +317,6 @@ describe('NEW-253 B: member asks for a refund', () => {
 
   test('two requests at the same time keep one row', async () => {
     const { sub } = await memberSub();
-    await memberCancel(sub);
     const [a, b] = await Promise.all([memberCall(personas.member, 'post', sub, {}), memberCall(personas.member, 'post', sub, {})]);
     expect([a.status, b.status].sort()).toEqual([200, 201]);
     expect(await db1.models.RefundRequest.count({ where: { subscriptionId: sub.id } })).toBe(1);
@@ -325,7 +324,6 @@ describe('NEW-253 B: member asks for a refund', () => {
 
   test('policy off: not offered (refunds_disabled) and POST 422', async () => {
     const { sub } = await memberSub();
-    await memberCancel(sub);
     await setPolicy(false);
     expect((await memberCall(personas.member, 'get', sub)).body.data).toMatchObject({ refundsAllowed: false, canRequest: false, reasonCode: 'refunds_disabled' });
     const res = await memberCall(personas.member, 'post', sub, {});
@@ -341,7 +339,6 @@ describe('NEW-253 B: member asks for a refund', () => {
 
   test('decide: listed for the owner; a manager cannot decide; owner approves a lower amount once; ledger and audit follow', async () => {
     const { sub, payment } = await memberSub();
-    await memberCancel(sub);
     const reqId = (await memberCall(personas.member, 'post', sub, { reason: 'Travel' })).body.data.request.id;
 
     const list = await as(personas.owner, 'get', 'staff/refund-requests?status=PENDING');
@@ -377,7 +374,6 @@ describe('NEW-253 B: member asks for a refund', () => {
 
   test('two approvals at the same time refund once', async () => {
     const { sub, payment } = await memberSub();
-    await memberCancel(sub);
     const reqId = (await memberCall(personas.member, 'post', sub, {})).body.data.request.id;
     const [a, b] = await Promise.all([
       as(personas.owner, 'post', `staff/refund-requests/${reqId}/decide`, { decision: 'APPROVE' }),
@@ -389,7 +385,6 @@ describe('NEW-253 B: member asks for a refund', () => {
 
   test('reject: no money moves; the member cannot ask again', async () => {
     const { sub, payment } = await memberSub();
-    await memberCancel(sub);
     const reqId = (await memberCall(personas.member, 'post', sub, {})).body.data.request.id;
     const res = await as(personas.owner, 'post', `staff/refund-requests/${reqId}/decide`, { decision: 'REJECT', reason: 'Outside policy' });
     expect(res.status).toBe(200);
@@ -402,7 +397,6 @@ describe('NEW-253 B: member asks for a refund', () => {
 
   test('approval after the owner turned refunds off: 422, request stays pending', async () => {
     const { sub } = await memberSub();
-    await memberCancel(sub);
     const reqId = (await memberCall(personas.member, 'post', sub, {})).body.data.request.id;
     await setPolicy(false);
     const res = await as(personas.owner, 'post', `staff/refund-requests/${reqId}/decide`, { decision: 'APPROVE' });
@@ -412,7 +406,6 @@ describe('NEW-253 B: member asks for a refund', () => {
 
   test('another tenant cannot see or decide the request', async () => {
     const { sub } = await memberSub();
-    await memberCancel(sub);
     const reqId = (await memberCall(personas.member, 'post', sub, {})).body.data.request.id;
     const other = await as(personas.owner, 'post', `staff/refund-requests/${reqId}/decide`, { decision: 'APPROVE' }, { organizationId: ctx.tenant2.id });
     expect([403, 404]).toContain(other.status);

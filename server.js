@@ -148,6 +148,11 @@ async function bootstrap() {
       cron.schedule(COMMITTEE_REMINDERS_CRON, () => {
         runScheduledJob('committee-reminders').catch((err) => console.error('[Cron] committee-reminders error:', err.message));
       });
+
+      // NEW-429: traveller expiry reminders at 10:00 branch-local time, polled every 15 minutes.
+      cron.schedule('*/15 * * * *', () => {
+        runScheduledJob('membership-reminders').catch((err) => console.error('[Cron] membership-reminders error:', err.message));
+      });
     } else {
       console.log('[Cron] SCHEDULED_JOBS=external: the daily job and the billing inbox retry run from Task Scheduler');
     }

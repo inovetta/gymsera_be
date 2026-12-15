@@ -95,6 +95,19 @@ const _processTenant = async (organizationId, tenantDb) => {
       console.log(`[Cron] Tenant ${organizationId} (${tz}): expired ${subIds.length} subscription(s)`);
     }
 
+    // NEW-429: an approved future freeze becomes FROZEN on its first local day.
+    // Device reconciliation already excludes freezeFrom..freezeTo while ACTIVE;
+    // this state transition keeps attendance and subscription APIs aligned.
+    const startingFreezes = await MemberSubscription.findAll({
+      where: { status: SubscriptionStatus.ACTIVE, activatedAt: { [Op.ne]: null }, freezeFrom: { [Op.lte]: todayInTz }, freezeTo: { [Op.gte]: todayInTz }, ...branchCondition },
+    });
+    for (const sub of startingFreezes) {
+      await sub.update({ status: SubscriptionStatus.FROZEN });
+      await UserGymMembership.update({ status: SubscriptionStatus.FROZEN, endDate: sub.endDate }, { where: { subscriptionId: sub.id } });
+      const freeze = await tenantDb.models.MembershipFreeze.findOne({ where: { subscriptionId: sub.id, status: 'APPROVED' }, order: [['createdAt', 'DESC']] });
+      await require('../services/membership-lifecycle.service').addStatus(tenantDb, sub.id, 'freeze_started', 'Membership freeze started', 'Your approved membership freeze has started.', `/traveler/subscriptions/${sub.id}`, 'freeze_started', { freezeRequestId: freeze?.id || null });
+    }
+
     // ── 2. Unfreeze / transition elapsed FROZEN subscriptions (FLOW-06) ────────
     const elapsedFrozen = await MemberSubscription.findAll({
       where: {
@@ -107,13 +120,18 @@ const _processTenant = async (organizationId, tenantDb) => {
 
     for (const sub of elapsedFrozen) {
       const nextStatus = sub.endDate < todayInTz ? SubscriptionStatus.EXPIRED : SubscriptionStatus.ACTIVE;
+      const freeze = await tenantDb.models.MembershipFreeze.findOne({ where: { subscriptionId: sub.id, status: 'APPROVED' }, order: [['createdAt', 'DESC']] });
+      if (freeze) await freeze.update({ status: 'COMPLETED', actualDays: freeze.approvedDays, reviewedAt: freeze.reviewedAt || new Date() });
       await sub.update({
         status: nextStatus,
+        freezeFrom: null,
+        freezeTo: null,
       });
       await UserGymMembership.update(
         { status: nextStatus, endDate: sub.endDate },
         { where: { subscriptionId: sub.id } }
       );
+      await require('../services/membership-lifecycle.service').addStatus(tenantDb, sub.id, 'freeze_ended', 'Membership freeze ended', 'Your membership freeze has ended and access is available again.', `/traveler/subscriptions/${sub.id}`, 'freeze_ended', { freezeRequestId: freeze?.id || null });
       console.log(`[Cron] Tenant ${organizationId} (${tz}): unfroze subscription ${sub.id} -> ${nextStatus}`);
     }
 
@@ -133,6 +151,10 @@ const _processTenant = async (organizationId, tenantDb) => {
     });
 
     for (const sub of expiringSoon) {
+      const [claimed] = await MemberSubscription.update({ expiryWarningEndDate: sub.endDate }, {
+        where: { id: sub.id, [Op.or]: [{ expiryWarningEndDate: null }, { expiryWarningEndDate: { [Op.ne]: sub.endDate } }] },
+      });
+      if (!claimed) continue;
       // Load user from platform DB to get email
       const user = await User.findByPk(sub.userId, {
         attributes: ['id', 'email', 'fullName'],

@@ -90,12 +90,12 @@ register({
   validate: async (ctx, payload) => {
     if (!payload.freezeFrom || !payload.freezeTo) throw createError('freezeFrom and freezeTo are required', 400);
     const sub = await requireSubscriptionAtBranch(ctx, payload);
-    const subscriptionService = require('../subscription.service');
-    await subscriptionService.assertFreezable(ctx.tenantDb.models, sub, payload.freezeFrom, payload.freezeTo);
+    await require('../membership-lifecycle.service').validateFreeze(ctx.tenantDb, sub, payload.freezeFrom,
+      Math.max(1, require('../membership-lifecycle.service').daysBetween(payload.freezeFrom, payload.freezeTo)), payload.reason || 'Staff freeze');
   },
   execute: async (ctx, payload) => {
     const subscriptionService = require('../subscription.service');
-    return subscriptionService.staffFreeze(ctx.tenantDb, payload.subscriptionId, payload);
+    return subscriptionService.staffFreeze(ctx.tenantDb, payload.subscriptionId, payload, ctx);
   },
 });
 

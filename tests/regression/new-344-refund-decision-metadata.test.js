@@ -73,7 +73,13 @@ test.each([
     .set('Authorization', `Bearer ${personas.owner.token}`).set('X-Organization-Id', T1()).send({ decision });
   expect(res.status).toBe(200);
 
-  const ids = { refundRequestId: requestId, subscriptionId: sub.id };
+  const ids = {
+    refundRequestId: requestId,
+    subscriptionId: sub.id,
+    event: type,
+    type,
+    route: `/traveler/subscriptions/${sub.id}`,
+  };
   const rows = await Notification.findAll({ where: { userId: member.id, type } });
   expect(rows).toHaveLength(1);
   expect(rows[0].role).toBe('traveler');

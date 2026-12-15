@@ -54,6 +54,7 @@ module.exports = (sequelize) => {
         type: DataTypes.DATE,
         allowNull: true,
       },
+      expiryWarningEndDate: { field: 'expiry_warning_end_date', type: DataTypes.DATEONLY, allowNull: true },
       freezeFrom: {
         type: DataTypes.DATEONLY,
         allowNull: true,
@@ -121,8 +122,19 @@ module.exports = (sequelize) => {
         beforeCreate: (subscription) => {
           if ([SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.EXPIRED].includes(subscription.status) && !subscription.activatedAt) subscription.activatedAt = new Date();
         },
-        beforeUpdate: (subscription) => {
+        beforeUpdate: (subscription, options) => {
+          if (subscription.changed('endDate') || options.fields?.some((field) => field === 'endDate' || field === 'end_date')) {
+            subscription._lifecycleEndDateChanged = true;
+          }
           if ([SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.EXPIRED].includes(subscription.status) && !subscription.activatedAt) subscription.activatedAt = new Date();
+        },
+        afterUpdate: (subscription, options) => {
+          if (!subscription._lifecycleEndDateChanged) return;
+          delete subscription._lifecycleEndDateChanged;
+          const refresh = () => require('../../services/membership-lifecycle.service')
+            .refreshReminderForEndDateChange(subscription).catch((err) => console.warn('[Subscription] reminder reschedule failed:', err.message));
+          if (options.transaction) options.transaction.afterCommit(refresh);
+          else return refresh();
         },
       },
     }
@@ -131,6 +143,7 @@ module.exports = (sequelize) => {
   // Bulk status transitions do not invoke beforeUpdate. Preserve the same
   // first-activation invariant for legacy callers that use Model.update().
   MemberSubscription.addHook('beforeBulkUpdate', async (options) => {
+    options.lifecycleEndDateChanged = Object.prototype.hasOwnProperty.call(options.attributes || {}, 'endDate');
     const nextStatus = options.attributes?.status;
     if (![SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.EXPIRED].includes(nextStatus)) return;
     await MemberSubscription.update(
@@ -141,6 +154,15 @@ module.exports = (sequelize) => {
         hooks: false,
       }
     );
+  });
+  MemberSubscription.addHook('afterBulkUpdate', async (options) => {
+    if (!options.lifecycleEndDateChanged) return;
+    const refreshAll = async () => {
+      const rows = await MemberSubscription.findAll({ where: options.where || {} });
+      await Promise.all(rows.map((row) => require('../../services/membership-lifecycle.service').refreshReminderForEndDateChange(row)));
+    };
+    if (options.transaction) options.transaction.afterCommit(refreshAll);
+    else await refreshAll();
   });
 
   return MemberSubscription;
