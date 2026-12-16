@@ -400,13 +400,36 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
 
   let implicitRenewalPlanId = null;
   let targetPeriod = { startDate: null, endDate: null };
+  let servicePurchase = null;
+  let serviceQuote = null;
   const runTransaction = () => tenantDb.sequelize.transaction(async (tx) => {
     implicitRenewalPlanId = null;
     waivedJoiningMinor = await _assertPendingMembershipAmount(tenantDb, data, tx);
     // Never let a request occupy a scarce pool connection for the default
     // MySQL lock timeout while another payment owns the membership row.
     await tenantDb.sequelize.query('SET SESSION innodb_lock_wait_timeout = 1', { transaction: tx });
-    if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
+    if (data.paymentFor === 'SERVICE') {
+      servicePurchase = await tenantDb.models.ServicePurchase.findByPk(data.referenceEntityId, { transaction: tx, lock: tx.LOCK.UPDATE });
+      serviceQuote = await tenantDb.models.ServicePriceQuote.findOne({ where: { quoteId: data.quoteId, userId: data.userId, branchId: targetBranchId }, transaction: tx, lock: tx.LOCK.UPDATE });
+      if (!servicePurchase || !serviceQuote || servicePurchase.userId !== data.actorUserId || servicePurchase.quoteId !== data.quoteId) {
+        throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+      }
+      if (servicePurchase.paymentId) throw createError('This service purchase already has a payment.', 409, 'pending_payment_exists');
+      if (serviceQuote.serviceId !== servicePurchase.serviceId || serviceQuote.optionId !== servicePurchase.optionId
+        || toMinorUnits(serviceQuote.amount) !== toMinorUnits(servicePurchase.amount)
+        || toMinorUnits(data.amount) !== toMinorUnits(serviceQuote.amount)) {
+        throw createError('This quote expired or no longer matches the service price. Request a new quote.', 409, 'stale_quote');
+      }
+    }
+    if (data.paymentFor === 'SERVICE') {
+      const { invoice } = await require('./service-invoice.service').createServiceInvoice(
+        tenantDb.models,
+        { purchase: servicePurchase, quote: serviceQuote, payment: createdPayment, createdBy: staffUserId, createdByRole: resolvedRole },
+        tx
+      );
+      await servicePurchase.update({ paymentId: createdPayment.id, invoiceId: invoice.id }, { transaction: tx });
+      createdInvoice = invoice;
+    } else if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
       // Serialize requests for one membership before checking its open payment.
       // This closes the race between two direct/staff submissions.
       const lockedSubscription = await MemberSubscription.findByPk(data.referenceEntityId, { transaction: tx, lock: tx.LOCK.UPDATE });
