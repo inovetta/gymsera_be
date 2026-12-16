@@ -188,7 +188,7 @@ const uploadPoster = async (req, res, next) => {
   }
 };
 
-module.exports = { listPublic, getPublic, listForHost, createPlan, updatePlan, deletePlan, toggleStatus, togglePublic, setFeatured, uploadPoster };
+module.exports = { listPublic, getPublic, listForHost, createPlan, updatePlan, deletePlan, toggleStatus, togglePublic, setFeatured, uploadPoster, planAudienceScope, assertPlanAudienceScope };
 
 
 const attachOptionAudience = async (req, option) => {

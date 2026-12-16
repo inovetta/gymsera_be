@@ -4,6 +4,9 @@ const fs = require('fs');
 const path = require('path');
 const source = (file) => fs.readFileSync(path.resolve(__dirname, '../../src', file), 'utf8');
 const reportsService = require('../../src/services/reports.service');
+const planController = require('../../src/controllers/membership-plans.controller');
+const accessService = require('../../src/services/access.service');
+const membershipService = require('../../src/services/membership.service');
 
 describe('NEW-432 plan audience', () => {
   const plan = (audienceValue) => ({ id: 'p1', audience: audienceValue });
@@ -30,6 +33,27 @@ describe('NEW-432 plan audience', () => {
     await expect(audience.assertAudience(modelsFor('FEMALE', 'MALE'), plan('WOMEN'), 'u1', { staffManaged: true })).rejects.toMatchObject({ code: 'plan_audience_mismatch' });
     await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'u1', { staffManaged: true, gymGender: 'FEMALE' })).resolves.toBe(true);
     await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'u1', { allowSamePlanRenewal: true, currentPlanId: 'p1' })).resolves.toBe(true);
+    await expect(audience.assertAudience(modelsFor('MALE'), plan('MEN'), 'u1')).resolves.toBe(true);
+  });
+
+  test('restricted women and men can read matching plus EVERYONE plans and write only their own audience; owner sees all', async () => {
+    const owned = jest.spyOn(membershipService, 'listOwnedTenants').mockResolvedValue([]);
+    const resolve = jest.spyOn(accessService, 'resolve').mockImplementation(async (_db, _org, _user, _branch) => ({ genderScope: _user === 'women' ? 'FEMALE_ONLY' : 'MALE_ONLY' }));
+    const makeReq = (id) => ({ user: { id, organizationId: 'org' }, tenantDb: { organizationId: 'org', models: { Branch: { findAll: jest.fn(async () => [{ id: 'b1' }]) } } } });
+    const women = makeReq('women');
+    await expect(planController.assertPlanAudienceScope(women, plan('WOMEN'))).resolves.toBe(true);
+    await expect(planController.assertPlanAudienceScope(women, plan('EVERYONE'))).resolves.toBe(true);
+    await expect(planController.assertPlanAudienceScope(women, plan('MEN'))).rejects.toMatchObject({ statusCode: 404, code: 'not_found' });
+    await expect(planController.assertPlanAudienceScope(women, plan('EVERYONE'), 'EVERYONE')).rejects.toMatchObject({ statusCode: 404, code: 'not_found' });
+    const men = makeReq('men');
+    await expect(planController.assertPlanAudienceScope(men, plan('MEN'))).resolves.toBe(true);
+    await expect(planController.assertPlanAudienceScope(men, plan('EVERYONE'))).resolves.toBe(true);
+    await expect(planController.assertPlanAudienceScope(men, plan('WOMEN'))).rejects.toMatchObject({ statusCode: 404, code: 'not_found' });
+    const owner = { user: { id: 'owner', organizationId: 'org', isOwner: true }, tenantDb: { organizationId: 'org' } };
+    await expect(planController.assertPlanAudienceScope(owner, plan('WOMEN'), 'WOMEN')).resolves.toBe(true);
+    await expect(planController.assertPlanAudienceScope(owner, plan('MEN'), 'MEN')).resolves.toBe(true);
+    owned.mockRestore();
+    resolve.mockRestore();
   });
 
   test.each([
@@ -48,7 +72,9 @@ describe('NEW-432 plan audience', () => {
     expect(audience.allowedAudiences('WOMEN')).toEqual(['EVERYONE', 'WOMEN']);
     expect(audience.allowedAudiences('MEN')).toEqual(['EVERYONE', 'MEN']);
     expect(audience.allowedAudiences(null)).toEqual(['EVERYONE']);
-    expect(['EVERYONE', 'WOMEN', 'MEN']).toHaveLength(3); // logged-out visitor receives every audience
+    expect(source('services/membership-plan.service.js')).toMatch(/if \(userId\)[\s\S]*where\.audience = \{ \[Op\.in\]/);
+    expect(source('routes/membership-plans.routes.js')).toMatch(/optionalAuthenticate/);
+    expect(source('routes/discovery.routes.js')).toMatch(/optionalAuthenticate/);
     expect(source('services/membership-plan.service.js')).toMatch(/if \(userId\)[\s\S]*where\.audience = \{ \[Op\.in\]/);
     expect(source('services/discovery.service.js')).toMatch(/if \(userId\)[\s\S]*membershipPlans = membershipPlans\.filter/);
   });
