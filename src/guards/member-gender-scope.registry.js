@@ -61,6 +61,18 @@ registry.classification = Object.freeze({
     kind: 'not_applicable',
     reason: 'The authenticated member can withdraw only their own pending request; staff callers and other members get 404, and no tenant member list is exposed.',
   },
+  'host.subscriptions.renew': {
+    kind: 'scoped', permissionKey: 'subscriptions.extend', scope: 'subscription.branchId', tier: 'DIRECT',
+    reason: 'Targets one subscription in its stored branch; direct application requires subscriptions.extend.direct and the shared gender-scope selector returns 404 for an out-of-scope member.',
+  },
+  'host.subscriptions.change-plan': {
+    kind: 'scoped', permissionKey: 'subscriptions.plan.change', scope: 'subscription.branchId', tier: 'DIRECT',
+    reason: 'Targets one subscription in its stored branch; direct application requires subscriptions.plan.change.direct and the shared gender-scope selector returns 404 for an out-of-scope member.',
+  },
+  'host.subscriptions.upgrade': {
+    kind: 'scoped', permissionKey: 'subscriptions.plan.change', scope: 'subscription.branchId', tier: 'DIRECT',
+    reason: 'Targets one subscription in its stored branch; direct application requires subscriptions.plan.change.direct and the shared gender-scope selector returns 404 for an out-of-scope member.',
+  },
 });
 
 module.exports = Object.freeze(registry);

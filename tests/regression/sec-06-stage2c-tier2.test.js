@@ -45,6 +45,13 @@ describe('declared fields per route (fixture)', () => {
       .sort();
     expect(missing).toEqual([]);
   });
+
+  test.each(['renew', 'change-plan', 'upgrade'])('quoted host %s apply route declares the quote-bound body', (action) => {
+    const route = fixture.routes.find((r) => r.method === 'POST' && r.path === `/api/v1/host/subscriptions/:p/${action}`);
+    expect(route).toBeDefined();
+    expect(route.allowed).toEqual(expect.arrayContaining(['pricingOptionId', 'membershipType', 'quoteId']));
+    expect(route.clientKeys).toEqual(expect.arrayContaining(['pricingOptionId', 'membershipType', 'quoteId']));
+  });
 });
 
 describe('an undeclared field on a tier-2 route', () => {
