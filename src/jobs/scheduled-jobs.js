@@ -26,6 +26,7 @@ const JOBS = {
   // Hourly across owner timezones (idempotent per round): committee due-soon and due-today reminders to owner only.
   'committee-reminders': () => require('./committee-reminders.cron').runCommitteeReminders(),
   'membership-reminders': () => require('../services/membership-lifecycle.service').runReminders(),
+  'referral-expiry': () => require('./referral-expiry.cron').runReferralExpiry(),
 };
 
 async function deviceJob(name, ttlMs, fn) {

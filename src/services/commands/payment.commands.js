@@ -96,6 +96,9 @@ const refundPaymentInTransaction = async (ctx, payload, tx) => {
     updateData.status = PaymentStatus.REFUNDED;
   }
   await payment.update(updateData, { transaction: tx });
+  if (isFullRefund && payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId) {
+    await require('../referral.service').transitionForPayment(ctx.tenantDb, payment, { action: 'REFUND', actorId: ctx.requestedBy || ctx.userId, transaction: tx });
+  }
 
   // 3. Adjust membership if full refund
   if (isFullRefund && payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId && MemberSubscription) {

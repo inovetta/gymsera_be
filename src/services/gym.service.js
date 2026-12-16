@@ -1978,6 +1978,10 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     priced.joiningFeeWaived = Boolean(boundPricingQuote.pricingSnapshot?.joiningFeeWaived);
     priced.waivedJoiningMinor = Number(boundPricingQuote.pricingSnapshot?.waivedJoiningMinor || 0);
   }
+  const boundReferral = boundPricingQuote?.pricingSnapshot?.referral || null;
+  if (boundReferral && (boundReferral.source !== 'DESK' || !boundReferral.invitationId || boundReferral.partnerId == null)) {
+    throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+  }
   // A historical period still blocks an overlapping back-dated approval even
   // after its row has transitioned to EXPIRED. Do not limit this guard to the
   // currently active/pending states used by the entitlement guard below.
@@ -2134,11 +2138,37 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     ? PaymentStatus.STAFF_COLLECTED
     : (verifiesPayment ? PaymentStatus.COMPLETED : PaymentStatus.PENDING);
 
-  if (boundPricingQuote) {
+  if (boundPricingQuote && !boundReferral) {
     const [claimed] = await tenantDb.models.MembershipPriceQuote.update({ userId: user.id, memberId: user.id, consumedAt: new Date() }, {
       where: { quoteId: boundPricingQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } },
     });
     if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+  }
+  let reservedDeskReferral = null;
+  if (boundReferral) {
+    reservedDeskReferral = await tenantDb.sequelize.transaction(async (transaction) => {
+      const [claimed] = await tenantDb.models.MembershipPriceQuote.update({ userId: user.id, memberId: user.id, consumedAt: new Date() }, {
+        where: { quoteId: boundPricingQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } }, transaction,
+      });
+      if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+      const partner = await tenantDb.models.ReferralPartner.findByPk(boundReferral.partnerId, { transaction, lock: transaction.LOCK.UPDATE });
+      const invitation = await tenantDb.models.ReferralInvitation.findByPk(boundReferral.invitationId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!partner || partner.status !== 'ACTIVE' || !invitation || invitation.source !== 'DESK' || invitation.status !== 'PENDING' || new Date(invitation.expiresAt) <= new Date()) {
+        throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+      }
+      await require('./referral.service').assertProgrammeAllowsPartner(tenantDb.models, partner, branchId, transaction);
+      const referralService = require('./referral.service');
+      const branchRows = await tenantDb.models.Branch.findAll({ where: { businessId: partner.businessId }, attributes: ['id'], transaction });
+      const priorMembership = await MemberSubscription.findOne({ where: { userId: user.id, id: { [Op.ne]: subscription.id }, branchId: { [Op.in]: branchRows.map((row) => row.id) } }, attributes: ['id'], transaction });
+      const priorReferral = await tenantDb.models.ReferralInvitation.findOne({ where: { invitedUserId: user.id, businessId: partner.businessId, status: 'CONFIRMED' }, attributes: ['id'], transaction });
+      if (priorMembership || priorReferral) throw createError('This member is not eligible for a referral.', 409, 'referral_member_ineligible');
+      const limitCounts = await referralService.countPartnerSlots(tenantDb.models, partner, { timezone: branch.timezone, transaction });
+      if ((limitCounts.totalLimit != null && limitCounts.totalUsed > limitCounts.totalLimit) || (limitCounts.yearlyLimit != null && limitCounts.yearlyUsed > limitCounts.yearlyLimit)) throw createError('This referral partner has reached the referral limit.', 409, 'referral_limit_reached');
+      invitation.status = 'RESERVED'; invitation.invitedUserId = user.id; invitation.reservedAt = new Date(); invitation.slotDate = today; invitation.expiresAt = boundPricingQuote.expiresAt;
+      invitation.subscriptionId = subscription.id; await invitation.save({ transaction });
+      await referralService.event(tenantDb.models, { businessId: invitation.businessId, branchId, partnerId: partner.id, invitationId: invitation.id, eventType: 'INVITATION_RESERVED', actorId: enrollerId, reason: invitation.reason }, transaction);
+      return invitation;
+    });
   }
 
   const payment = await Payment.create({
@@ -2162,9 +2192,15 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     collectedAt: preCollected ? collection.collectedAt : null,
     periodStartDate: subscription.startDate,
     periodEndDate: subscription.endDate,
+    ...(boundReferral ? { expiresAt: require('./payment.service').memberPaymentExpiresAt() } : {}),
     notes: preCollected ? 'Collected prior to member approval' : null,
     businessDate,
   });
+  if (reservedDeskReferral) {
+    await reservedDeskReferral.update({ paymentId: payment.id, expiresAt: payment.expiresAt || boundPricingQuote.expiresAt });
+    await require('./referral.service').notifyPartnerJoined(tenantDb.models, reservedDeskReferral.partnerId, reservedDeskReferral.id);
+    if (paymentStatus === PaymentStatus.COMPLETED) await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'CONFIRM', actorId: enrollerId });
+  }
   if (activatesMembership || preCollected) ledgerService.notifyLedgerUpdated(organizationId, branchId, businessDate);
 
   const invoiceNo = await getNextInvoiceNumber(tenantDb, branchId);
@@ -2175,7 +2211,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     referenceEntityId: subscription.id,
     branchId,
     subtotal,
-    discountAmount: fromMinorUnits(priced.waivedJoiningMinor),
+    discountAmount: fromMinorUnits(priced.waivedJoiningMinor + (boundPricingQuote ? require('../utils/money.utils').toMinorUnits(boundPricingQuote.pricingSnapshot?.discountTotal || 0) : 0)),
     taxAmount: 0,
     totalAmount,
     dueDate: today,

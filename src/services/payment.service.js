@@ -990,7 +990,13 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     }
   }
 
+  if (payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId) {
+    await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'CHECK', actorId: verifiedByUserId });
+  }
   await payment.update(updatePayload, { fromPaymentServiceTransition: true });
+  if (payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId) {
+    await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'CONFIRM', actorId: verifiedByUserId });
+  }
 
   const finalBusinessDate = payment.businessDate || updatePayload.businessDate;
   if (payment.branchId && finalBusinessDate) {
@@ -1410,6 +1416,9 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       rejectedReason: effectiveRejectedReason,
       notes: notes || payment.notes,
     });
+    if (payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId) {
+      await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'RELEASE', actorId: actorUserId });
+    }
     await require('./audit.service').record(
       { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: payment.branchId },
       {

@@ -13,6 +13,7 @@ const normalizeContact = (contact) => {
   const email = String(contact?.email || '').trim().toLowerCase();
   const phone = String(contact?.phone || '').replace(/[\s().-]/g, '');
   if (Boolean(email) === Boolean(phone)) fail('validation_failed', 400, 'Provide exactly one email or phone contact.');
+  if (phone) fail('validation_failed', 400, 'Phone referrals are unavailable until phone ownership can be verified.');
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('validation_failed', 400, 'Referral fields are invalid.');
   if (phone && !/^\+[1-9]\d{7,14}$/.test(phone)) fail('validation_failed', 400, 'Referral fields are invalid.');
   return { type: email ? 'EMAIL' : 'PHONE', value: email || phone };
@@ -79,6 +80,40 @@ const getProgramme = async (models, { branchId = null, transaction = null } = {}
 };
 
 const event = (models, values, transaction) => models.ReferralEvent.create({ id: crypto.randomUUID(), ...values }, { transaction });
+const notify = async ({ userId, role, type, title, message, deepLink, metadataJson }) => {
+  if (!userId) return;
+  try {
+    await require('./notifications.service').createNotification({ userId, role, type, title, message, deepLink, metadataJson });
+  } catch (err) {
+    console.warn(`[ReferralNotification] ${type} dispatch failed:`, err.message);
+  }
+};
+const notifyPartnerJoined = async (models, partnerId, invitationId) => {
+  const partner = await models.ReferralPartner.findByPk(partnerId, { attributes: ['id', 'userId'] });
+  await notify({ userId: partner?.userId, role: 'host', type: 'referral_invitation_joined', title: 'Your referral joined', message: 'A friend has started the referral membership process.', deepLink: `/host/referrals/partners/${partnerId}`, metadataJson: { partnerId, invitationId } });
+};
+const notifyNearLimit = async (tenantDb, partnerId, timezone) => {
+  const { models, sequelize } = tenantDb;
+  const year = nowBusinessDate(timezone).slice(0, 4);
+  const shouldNotify = [];
+  await sequelize.transaction(async (transaction) => {
+    const partner = await models.ReferralPartner.findByPk(partnerId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!partner) return;
+    const counts = await countPartnerSlots(models, partner, { timezone, transaction });
+    const candidates = [
+      { type: 'TOTAL', limit: counts.totalLimit, used: counts.totalUsed, eventType: 'LIMIT_NEAR_TOTAL' },
+      { type: 'YEARLY', limit: counts.yearlyLimit, used: counts.yearlyUsed, eventType: `LIMIT_NEAR_YEAR_${year}` },
+    ];
+    for (const candidate of candidates) {
+      if (candidate.limit == null || candidate.used / candidate.limit < 0.8) continue;
+      const prior = await models.ReferralEvent.findOne({ where: { partnerId, eventType: candidate.eventType }, attributes: ['id'], transaction });
+      if (prior) continue;
+      await event(models, { businessId: partner.businessId, branchId: partner.branchId, partnerId, eventType: candidate.eventType, metadata: { limit: candidate.limit, used: candidate.used, year } }, transaction);
+      shouldNotify.push({ partnerId, userId: partner.userId, type: candidate.type });
+    }
+  });
+  for (const item of shouldNotify) await notify({ userId: item.userId, role: 'host', type: 'referral_limit_nearly_reached', title: 'Referral limit nearly reached', message: `Your ${item.type.toLowerCase()} referral limit is at least 80% used.`, deepLink: `/host/referrals/partners/${partnerId}`, metadataJson: { partnerId, limitType: item.type, year } });
+};
 
 const countPartnerSlots = async (models, partner, { timezone = 'Asia/Karachi', transaction = null } = {}) => {
   const businessDate = nowBusinessDate(timezone);
@@ -205,6 +240,7 @@ const createPartner = async (tenantDb, actorId, data) => {
     await event(models, { businessId, branchId: branch?.id || null, partnerId: row.id, eventType: 'PARTNER_ADDED', actorId }, transaction);
     return row;
   });
+  await notify({ userId: partner.userId, role: 'traveler', type: 'referral_partner_added', title: 'You are a referral partner', message: 'You can now invite friends to your gym.', deepLink: `/host/referrals/partners/${partner.id}`, metadataJson: { partnerId: partner.id, businessId: partner.businessId, branchId: partner.branchId } });
   return { partner: partnerDto(partner), counts: await countPartnerSlots(models, partner, { timezone: branch?.timezone }) };
 };
 
@@ -253,17 +289,31 @@ const changePartnerStatus = async (tenantDb, actorId, partnerId, status, reason)
   if (normalizedReason.length < 10 || normalizedReason.length > 500) fail('validation_failed', 400, 'A reason of 10 to 500 characters is required.');
   if (!['SUSPENDED', 'ENDED'].includes(status)) fail('validation_failed', 400, 'Referral partner status is invalid.');
   const { models, sequelize } = tenantDb;
-  return sequelize.transaction(async (transaction) => {
+  let didChange = false;
+  const result = await sequelize.transaction(async (transaction) => {
     const partner = await models.ReferralPartner.findByPk(partnerId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!partner) fail('not_found', 404, 'Not found.');
     if (partner.status === status) return { partner: partnerDto(partner), counts: await countPartnerSlots(models, partner, { transaction }), cancelledPendingCount: 0, releasedReservedCount: 0 };
     const at = new Date();
-    const [cancelledPendingCount] = await models.ReferralInvitation.update({ status: 'CANCELLED', releasedAt: at }, { where: { partnerId, status: 'PENDING' }, transaction });
-    const [releasedReservedCount] = await models.ReferralInvitation.update({ status: 'RELEASED', releasedAt: at }, { where: { partnerId, status: 'RESERVED' }, transaction });
+    const pending = await models.ReferralInvitation.findAll({ where: { partnerId, status: 'PENDING' }, transaction, lock: transaction.LOCK.UPDATE });
+    const reserved = await models.ReferralInvitation.findAll({ where: { partnerId, status: 'RESERVED' }, transaction, lock: transaction.LOCK.UPDATE });
+    for (const invitation of pending) {
+      invitation.status = 'CANCELLED'; invitation.releasedAt = at; await invitation.save({ transaction });
+      await event(models, { businessId: partner.businessId, branchId: invitation.branchId, partnerId, invitationId: invitation.id, eventType: 'INVITATION_CANCELLED', actorId, reason: normalizedReason }, transaction);
+    }
+    for (const invitation of reserved) {
+      invitation.status = 'RELEASED'; invitation.releasedAt = at; await invitation.save({ transaction });
+      await event(models, { businessId: partner.businessId, branchId: invitation.branchId, partnerId, invitationId: invitation.id, eventType: 'INVITATION_RELEASED', actorId, reason: normalizedReason }, transaction);
+    }
+    const cancelledPendingCount = pending.length;
+    const releasedReservedCount = reserved.length;
     partner.status = status; await partner.save({ transaction });
+    didChange = true;
     await event(models, { businessId: partner.businessId, branchId: partner.branchId, partnerId, eventType: status === 'SUSPENDED' ? 'PARTNER_SUSPENDED' : 'PARTNER_ENDED', actorId, reason: normalizedReason }, transaction);
     return { partner: partnerDto(partner), counts: await countPartnerSlots(models, partner, { transaction }), cancelledPendingCount, releasedReservedCount };
   });
+  if (didChange && result.partner.status === 'SUSPENDED') await notify({ userId: result.partner.userId, role: 'traveler', type: 'referral_partner_suspended', title: 'Referral partner status updated', message: 'Your referral partner access has been suspended.', deepLink: `/host/referrals/partners/${result.partner.id}`, metadataJson: { partnerId: result.partner.id, businessId: result.partner.businessId, branchId: result.partner.branchId } });
+  return result;
 };
 
 const findUser = async (userId) => {
@@ -292,7 +342,7 @@ const createInvitation = async (tenantDb, actorId, data, { selfService = false }
   const { models, sequelize } = tenantDb;
   const contact = normalizeContact(data.contact);
   const hash = contactHash(contact.value);
-  return sequelize.transaction(async (transaction) => {
+  const result = await sequelize.transaction(async (transaction) => {
     const partner = selfService
       ? await models.ReferralPartner.findOne({ where: { userId: actorId }, transaction, lock: transaction.LOCK.UPDATE })
       : await models.ReferralPartner.findByPk(data.partnerId, { transaction, lock: transaction.LOCK.UPDATE });
@@ -303,7 +353,7 @@ const createInvitation = async (tenantDb, actorId, data, { selfService = false }
     const businessDate = nowBusinessDate(branch?.timezone);
     if (partner.userId) {
       const owner = await findUser(partner.userId);
-      const ownerContacts = [owner?.email && normalizeContact({ email: owner.email }).value, owner?.phone && normalizeContact({ phone: owner.phone }).value].filter(Boolean);
+      const ownerContacts = [owner?.email && normalizeContact({ email: owner.email }).value].filter(Boolean);
       if (ownerContacts.includes(contact.value)) fail('referral_member_ineligible', 409, 'This referral is not available.');
     }
     const slots = await assertSlotAvailable(models, partner, { timezone: branch?.timezone, transaction });
@@ -319,6 +369,17 @@ const createInvitation = async (tenantDb, actorId, data, { selfService = false }
     await event(models, { businessId: partner.businessId, branchId, partnerId: partner.id, invitationId: invitation.id, eventType: 'INVITATION_CREATED', actorId }, transaction);
     return { invitation: { id: invitation.id, status: invitation.status, createdAt: invitation.createdAt, expiresAt: invitation.expiresAt }, counts: { ...slots, totalUsed: slots.totalUsed + 1, totalRemaining: slots.totalLimit == null ? null : Math.max(0, slots.totalRemaining - 1) } };
   });
+  const { User } = require('../models/platform');
+  const recipient = contact.type === 'EMAIL' ? await User.findOne({ where: { email: contact.value, isVerified: true, status: 'ACTIVE' }, attributes: ['id'] }) : null;
+  await require('./email.service').sendReferralInvitationEmail(contact.value, result.invitation.id);
+  const storedInvitation = await models.ReferralInvitation.findByPk(result.invitation.id, { attributes: ['businessId', 'branchId'] });
+  await notify({ userId: recipient?.id, role: 'traveler', type: 'referral_invitation_received', title: 'You have a gym referral invitation', message: 'A gym member invited you to join their gym.', deepLink: `/referrals/${result.invitation.id}`, metadataJson: { invitationId: result.invitation.id, businessId: storedInvitation?.businessId, branchId: storedInvitation?.branchId, expiresAt: result.invitation.expiresAt } });
+  const partner = selfService
+    ? await models.ReferralPartner.findOne({ where: { userId: actorId }, attributes: ['id', 'branchId'] })
+    : await models.ReferralPartner.findByPk(data.partnerId, { attributes: ['id', 'branchId'] });
+  const { branch: notificationBranch } = await businessForBranch(models, storedInvitation?.branchId || partner?.branchId || null);
+  if (partner) await notifyNearLimit(tenantDb, partner.id, notificationBranch?.timezone || 'Asia/Karachi');
+  return result;
 };
 
 const cancelInvitation = async (tenantDb, actorId, invitationId, reason = null) => {
@@ -340,7 +401,7 @@ const resolveInvitationForUser = async (models, user, invitationId, transaction 
   const invitations = await models.ReferralInvitation.findAll({ where: { status: 'PENDING', expiresAt: { [Op.gt]: new Date() }, ...(invitationId ? { id: invitationId } : {}) }, order: [['createdAt', 'DESC']], limit: invitationId ? 1 : 100, transaction });
   const email = user.email ? normalizeContact({ email: user.email }) : null;
   const emailHash = email ? contactHash(email.value) : null;
-  // Phone invitations require a verified-phone source; the platform user model currently stores no phone-verification field.
+  // Phone invitations remain disabled until the platform has a verified-phone source.
   return invitations.find((invitation) => invitation.invitedContactType === 'EMAIL' && invitation.invitedContactHash === emailHash) || null;
 };
 
@@ -367,6 +428,79 @@ const getOffer = async (tenantDb, userId, query) => {
   const nameParts = String(partnerOwner?.fullName || 'Referral partner').trim().split(/\s+/);
   const display = nameParts.length > 1 ? `${nameParts[0]} ${nameParts[nameParts.length - 1][0]}.` : nameParts[0];
   return { eligible: true, invitationId: invitation.id, partnerDisplayName: display, discountPreview: { ...effectiveDiscount(partner, programme) } };
+};
+
+const candidateForQuote = async (tenantDb, userId, invitationId, { businessId, branchId, pricingOptionId, membershipType, transaction = null } = {}) => {
+  const unavailable = () => fail('referral_invitation_unavailable', 409, 'This referral invitation is unavailable.');
+  const { models } = tenantDb;
+  if (!invitationId) return null;
+  if (membershipType !== 'INDIVIDUAL') fail('referral_option_ineligible', 409, 'This pricing option is not eligible for referral.');
+  const { User } = require('../models/platform');
+  const user = await User.findByPk(userId, { attributes: ['id', 'email', 'isVerified', 'status'] });
+  if (!user?.isVerified || user.status !== 'ACTIVE' || !user.email) unavailable();
+  const invitation = await models.ReferralInvitation.findByPk(invitationId, { transaction });
+  const emailHash = contactHash(normalizeContact({ email: user.email }).value);
+  if (!invitation || invitation.status !== 'PENDING' || new Date(invitation.expiresAt) <= new Date()
+    || invitation.invitedContactType !== 'EMAIL' || invitation.invitedContactHash !== emailHash
+    || invitation.businessId !== businessId || (invitation.branchId && invitation.branchId !== branchId)) unavailable();
+  const branch = await models.Branch.findOne({ where: { id: branchId, businessId, status: 'ACTIVE' }, transaction });
+  const option = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipType: 'INDIVIDUAL', status: 'ACTIVE' }, transaction });
+  if (!branch || !option) fail('referral_option_ineligible', 409, 'This pricing option is not eligible for referral.');
+  const partner = await models.ReferralPartner.findByPk(invitation.partnerId, { transaction });
+  if (!partner || partner.userId === userId || partner.status !== 'ACTIVE'
+    || (partner.validUntil && String(partner.validUntil) < nowBusinessDate(branch.timezone))) fail('referral_partner_inactive', 409, 'This referral partner is not active.');
+  const { programme } = await getProgramme(models, { branchId, transaction });
+  if (!programme?.enabled) fail('referral_programme_disabled', 409, 'Referrals are not enabled for this branch.');
+  if (programme.eligiblePricingOptionIds?.length && !programme.eligiblePricingOptionIds.includes(option.id)) fail('referral_option_ineligible', 409, 'This pricing option is not eligible for referral.');
+  const branches = await models.Branch.findAll({ where: { businessId }, attributes: ['id'], transaction });
+  const priorMembership = await models.MemberSubscription.findOne({ where: { userId, branchId: { [Op.in]: branches.map((row) => row.id) } }, attributes: ['id'], transaction });
+  const confirmed = await models.ReferralInvitation.findOne({ where: { invitedUserId: userId, businessId, status: 'CONFIRMED' }, attributes: ['id'], transaction });
+  if (priorMembership || confirmed) fail('referral_member_ineligible', 409, 'This referral is unavailable.');
+  const partnerOwner = partner.userId ? await User.findByPk(partner.userId, { attributes: ['id', 'fullName'] }) : null;
+  const nameParts = String(partnerOwner?.fullName || 'Referral partner').trim().split(/\s+/);
+  const display = nameParts.length > 1 ? `${nameParts[0]} ${nameParts[nameParts.length - 1][0]}.` : nameParts[0];
+  const rule = invitation.pricingRuleSnapshot || effectiveDiscount(partner, programme);
+  const candidate = {
+    eligibilityKind: 'REFERRAL', kind: rule.type === 'PERCENT' ? 'PERCENT' : 'FIXED', value: rule.value,
+    maxDiscountMinor: rule.maxDiscountAmount == null ? null : require('../utils/money.utils').toMinorUnits(rule.maxDiscountAmount),
+    description: `Referral discount (referred by ${display})`,
+    metadata: { eligibilityKind: 'REFERRAL', partnerId: partner.id, invitationId: invitation.id, ruleSnapshot: rule },
+  };
+  return { candidate, invitation, partner, programme, partnerDisplayName: display };
+};
+
+const createDeskQuoteUse = async (tenantDb, actorId, partnerId, reason, { businessId, branchId, pricingOptionId, membershipType, memberId = null } = {}) => {
+  const { models, sequelize } = tenantDb;
+  const normalizedReason = String(reason || '').trim();
+  if (normalizedReason.length < 10 || normalizedReason.length > 500) fail('referral_reason_required', 422, 'A referral reason of 10 to 500 characters is required.');
+  if (membershipType !== 'INDIVIDUAL') fail('referral_option_ineligible', 409, 'This pricing option is not eligible for referral.');
+  return sequelize.transaction(async (transaction) => {
+    const partner = await models.ReferralPartner.findByPk(partnerId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!partner || partner.businessId !== businessId || (partner.branchId && partner.branchId !== branchId)) fail('not_found', 404, 'Not found.');
+    const programme = await assertProgrammeAllowsPartner(models, partner, branchId, transaction);
+    const option = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipType: 'INDIVIDUAL', status: 'ACTIVE' }, transaction });
+    if (!option || (programme.eligiblePricingOptionIds?.length && !programme.eligiblePricingOptionIds.includes(option.id))) fail('referral_option_ineligible', 409, 'This pricing option is not eligible for referral.');
+    if (memberId) {
+      const branches = await models.Branch.findAll({ where: { businessId }, attributes: ['id'], transaction });
+      const history = await models.MemberSubscription.findOne({ where: { userId: memberId, branchId: { [Op.in]: branches.map((row) => row.id) } }, attributes: ['id'], transaction });
+      if (history || await models.ReferralInvitation.findOne({ where: { invitedUserId: memberId, businessId, status: 'CONFIRMED' }, attributes: ['id'], transaction })) fail('referral_member_ineligible', 409, 'This member is not eligible for a referral.');
+    }
+    const { branch } = await businessForBranch(models, branchId, transaction);
+    const slots = await assertSlotAvailable(models, partner, { timezone: branch?.timezone, transaction });
+    const rule = effectiveDiscount(partner, programme);
+    const invitationId = crypto.randomUUID();
+    const invitation = await models.ReferralInvitation.create({ id: invitationId, businessId, branchId, partnerId: partner.id,
+      invitedContactType: null, invitedContactHash: null, invitedUserId: memberId, source: 'DESK', status: 'PENDING',
+      createdAt: new Date(), expiresAt: new Date(Date.now() + 10 * 60 * 1000), slotDate: nowBusinessDate(branch?.timezone),
+      createdBy: actorId, pricingRuleSnapshot: rule, reason: normalizedReason }, { transaction });
+    await event(models, { businessId, branchId, partnerId: partner.id, invitationId, eventType: 'DESK_REFERRAL_ATTACHED', actorId, reason: normalizedReason, metadata: { quoteId: null } }, transaction);
+    const nameParts = String((await findUser(partner.userId))?.fullName || 'Referral partner').trim().split(/\s+/);
+    const display = nameParts.length > 1 ? `${nameParts[0]} ${nameParts[nameParts.length - 1][0]}.` : nameParts[0];
+    const candidate = { eligibilityKind: 'REFERRAL', kind: rule.type === 'PERCENT' ? 'PERCENT' : 'FIXED', value: rule.value,
+      maxDiscountMinor: rule.maxDiscountAmount == null ? null : require('../utils/money.utils').toMinorUnits(rule.maxDiscountAmount),
+      description: `Referral discount (referred by ${display})`, metadata: { eligibilityKind: 'REFERRAL', partnerId: partner.id, invitationId, ruleSnapshot: rule } };
+    return { candidate, invitation, partner, programme, partnerDisplayName: display, source: 'DESK', reason: normalizedReason, slots };
+  });
 };
 
 const report = async (tenantDb, query = {}, branchIds = null) => {
@@ -427,10 +561,64 @@ const report = async (tenantDb, query = {}, branchIds = null) => {
   return { rows, totals };
 };
 
+const transitionForPayment = async (tenantDb, payment, { action, actorId = null, transaction: suppliedTransaction = null } = {}) => {
+  const { models, sequelize } = tenantDb;
+  const run = async (transaction) => {
+    const invitation = await models.ReferralInvitation.findOne({ where: { subscriptionId: payment.referenceEntityId, status: action === 'REFUND' ? 'CONFIRMED' : 'RESERVED' }, transaction, lock: transaction.LOCK.UPDATE });
+    if (!invitation) return null;
+    const partner = await models.ReferralPartner.findByPk(invitation.partnerId, { transaction, lock: transaction.LOCK.UPDATE });
+    const branch = await models.Branch.findByPk(invitation.branchId, { transaction, attributes: ['id', 'timezone'] });
+    if (action === 'CHECK' || action === 'CONFIRM') {
+      const { programme } = await getProgramme(models, { branchId: invitation.branchId, transaction });
+      if (!partner || partner.status !== 'ACTIVE' || !programme?.enabled || new Date(invitation.expiresAt) <= new Date()
+        || (partner.validUntil && String(partner.validUntil) < nowBusinessDate(branch?.timezone))) {
+        if (action === 'CHECK') fail('stale_quote', 409, 'The referral is no longer eligible for payment verification.');
+        invitation.status = 'RELEASED'; invitation.releasedAt = new Date(); await invitation.save({ transaction });
+        await event(models, { businessId: invitation.businessId, branchId: invitation.branchId, partnerId: invitation.partnerId, invitationId: invitation.id, eventType: 'INVITATION_RELEASED', actorId, reason: 'Eligibility ended before payment verification.' }, transaction);
+        return null;
+      }
+      if (action === 'CHECK') return invitation;
+      invitation.status = 'CONFIRMED'; invitation.confirmedAt = new Date(); invitation.paymentId = payment.id;
+      await invitation.save({ transaction });
+      await event(models, { businessId: invitation.businessId, branchId: invitation.branchId, partnerId: invitation.partnerId, invitationId: invitation.id, eventType: 'INVITATION_CONFIRMED', actorId, metadata: { paymentId: payment.id } }, transaction);
+    } else {
+      invitation.status = 'RELEASED'; invitation.releasedAt = new Date(); await invitation.save({ transaction });
+      await event(models, { businessId: invitation.businessId, branchId: invitation.branchId, partnerId: invitation.partnerId, invitationId: invitation.id, eventType: 'INVITATION_RELEASED', actorId, reason: action }, transaction);
+    }
+    return invitation;
+  };
+  const changed = suppliedTransaction ? await run(suppliedTransaction) : await sequelize.transaction(run);
+  if (changed && action === 'CONFIRM') await notifyPartnerJoined(models, changed.partnerId, changed.id);
+  return changed;
+};
+
+const expireInvitations = async (tenantDb, { now = new Date() } = {}) => {
+  const { models, sequelize } = tenantDb;
+  return sequelize.transaction(async (transaction) => {
+    const expired = await models.ReferralInvitation.findAll({ where: { status: 'PENDING', expiresAt: { [Op.lte]: now } }, transaction, lock: transaction.LOCK.UPDATE, limit: 500 });
+    for (const invitation of expired) {
+      invitation.status = 'EXPIRED'; invitation.releasedAt = now; await invitation.save({ transaction });
+      await event(models, { businessId: invitation.businessId, branchId: invitation.branchId, partnerId: invitation.partnerId, invitationId: invitation.id, eventType: 'INVITATION_EXPIRED' }, transaction);
+    }
+    const reserved = await models.ReferralInvitation.findAll({ where: { status: 'RESERVED' }, transaction, lock: transaction.LOCK.UPDATE, limit: 500 });
+    let released = 0;
+    for (const invitation of reserved) {
+      const payment = invitation.paymentId ? await models.Payment.findByPk(invitation.paymentId, { transaction }) : null;
+      const subscription = invitation.subscriptionId ? await models.MemberSubscription.findByPk(invitation.subscriptionId, { transaction }) : null;
+      const expiredReservation = new Date(invitation.expiresAt) <= now || ['FAILED', 'CANCELLED', 'EXPIRED', 'REFUNDED'].includes(payment?.status) || ['CANCELLED', 'REJECTED', 'FAILED', 'EXPIRED'].includes(subscription?.status);
+      if (!expiredReservation) continue;
+      invitation.status = new Date(invitation.expiresAt) <= now && !payment ? 'EXPIRED' : 'RELEASED'; invitation.releasedAt = now; await invitation.save({ transaction }); released += 1;
+      await event(models, { businessId: invitation.businessId, branchId: invitation.branchId, partnerId: invitation.partnerId, invitationId: invitation.id, eventType: invitation.status === 'EXPIRED' ? 'INVITATION_EXPIRED' : 'INVITATION_RELEASED', reason: 'Reservation/payment expired.' }, transaction);
+    }
+    return { expiredPending: expired.length, releasedReserved: released };
+  });
+};
+
 module.exports = {
   COUNTED, UUID_RE, normalizeContact, contactHash, effectiveDiscount, nowBusinessDate,
   getProgramme, readProgramme, saveProgramme, countPartnerSlots, assertSlotAvailable,
   createPartner, listPartners, getPartner, updatePartner, changePartnerStatus,
-  getPartnerForUser, createInvitation, cancelInvitation, getOffer, report, resolveInvitationForUser,
-  programmeDto, partnerDto, event, currentYearRange, assertDiscount,
+  getPartnerForUser, createInvitation, cancelInvitation, getOffer, candidateForQuote, createDeskQuoteUse, report, resolveInvitationForUser,
+  programmeDto, partnerDto, event, currentYearRange, assertDiscount, assertProgrammeAllowsPartner, notifyPartnerJoined,
+  transitionForPayment, expireInvitations, notifyNearLimit,
 };

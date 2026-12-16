@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-16 (NEW-432 staff quote/payment read corrections) |
+| Last updated | 2026-12-17 (NEW-435 invitation, quote binding, and desk attach checkpoint) |
 | Updated by | Codex (GPT-6.3) |
-| Current prompt | Owner-approved membership sequence; NEW-432 Phase 2 implementation on `feat/new-432-pricing-options` / `feature/new-432-pricing-options`. |
+| Current prompt | Agent A2 NEW-435 referral partners on `feat/new-435-referral` / `feature/new-435-referral`, based on `origin/main` `2e176b2`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-432 Phase 2 (2a–2e) |
-| Step within issue | Latest pushed fix is `2d5b66d`. Follow-up alignment makes renew quote/apply use `subscriptions.create`, matching `GET /actions/available` and the renewal command; change-plan/upgrade use `subscriptions.plan.change`. Added action-list tier checks, direct renewal success, REQUEST-tier direct denial, and approval request-path assertions. The updated pricing integration, route registry, and route middleware tests pass. The local restricted-staff crawl and SEC-16 database portions fail with a temporary-container `root` authentication error; their guard/source checks pass. Next: commit and push this alignment, then wait for hosted CI. Phase 3/4 remain unstarted.
+| Issue in progress | NEW-435 |
+| Step within issue | Contract `8f94df0`, migration/models `ad2bd2e`, and partner/programme routes `5a0910c` are pushed to both aliases. Invitation quote binding, payment/refund lifecycle, desk attach, expiry job, and notification wiring are in progress and not yet committed. Phone invitation decision is recorded as R-146: verified email only. Focused pricing, migration 043, route registry, restricted-staff crawl, SEC-16, and referral regression suites passed 57/57; NEW-127 schema test is 5/7 with its two provisioning failures reproduced identically on clean `origin/main`. Changed-file ESLint reports 0 errors (existing warnings). Next: commit the implementation slice, push both aliases, then report hosted CI status. No merge, deploy, or shared-database migration. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -259,14 +259,14 @@ P5 branches (from `origin/main` `e5cb373` / `origin/master` `a0ba3af`): be `fix/
 
 ### Next action (exact, so another agent can do it without guessing)
 
-> 1. Check hosted Backend CI run `49777078848` and secret scan `49777078751` for commit `c5f655d` on both `feat/new-432-pricing-options` and `feature/new-432-pricing-options`; also check contract docs run `49774540482` for `44324f8`.
-> 2. If any suite fails, record the suite and exact error; run that suite once on a clean `origin/main` worktree and compare the failure. Do not investigate the previously identified night-date or emulator timing flakes unless the daytime re-run still fails differently.
-> 3. Update the delivery report in `docs/changes/NEW-432.md` and this handoff with final CI results and links. Mark this prompt DONE only after the backend test shards, lint, and secret scan finish successfully. Vercel preview failures due to build-rate limits are not backend CI failures, but record current status.
-> 4. Keep Phase 3/4, merge-to-main, deployment, and device code changes out of scope.
+> 1. Finish NEW-435 invitation quote binding and desk attach, then commit the related lifecycle and expiry changes with focused tests. Keep the already-pushed contract, schema, and routes commits separate.
+> 2. Push each NEW-435 sub-commit to both aliases and record commit IDs and branch-filtered GitHub Actions URLs in `docs/changes/NEW-435.md` and this handoff. `gh` is unavailable locally; hosted CI has not yet been observed.
+> 3. Complete the required report, notification, route-scope, SQL guard, tier guard, schema-version, migration, and payment/refund tests. Record any unverified requirement explicitly; do not call partial local coverage a full pass.
+> 4. Keep merge-to-main, deployment, shared-database migration, and unrelated work out of scope.
 
 ### Work in progress that is NOT committed
 
-- (none)
+- `src/services/referral.service.js`, `src/services/subscription.service.js`, `src/services/membership-pricing.service.js`, `src/services/gym.service.js`, `src/services/payment.service.js`, `src/services/commands/payment.commands.js`, `src/controllers/subscriptions.controller.js`, `src/validators/subscriptions.validator.js`, `src/routes/host.routes.js`, `src/jobs/scheduled-jobs.js`, new `src/jobs/referral-expiry.cron.js`, `src/services/email.service.js`, `tests/regression/new-435-referral-contract.test.js`, `docs/changes/NEW-435.md`, and `docs/GYMSERA_PRODUCTION_ARCHITECTURE.md` have quote, desk attach, payment/refund, expiry, notification, phone-verification decision, and regression coverage edits. These are uncommitted in the isolated NEW-435 worktree.
 
 ### Blocked / waiting on the owner
 
@@ -615,6 +615,12 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 - [x] Backend 3× 77/77 suites 516/516; CMS 3× vitest 8/8, Playwright 1/1
 
 ## 3. Notes for the next agent
+
+### NEW-435 Agent A2 referral partner continuation (2026-12-17)
+
+Backend worktree: `/private/tmp/gymera-new435`, branch `feat/new-435-referral`, forked from `origin/main` `2e176b2`. Both aliases currently point to `5a0910c`; prior pushed commits are contract `8f94df0` and schema/models `ad2bd2e`. No changes were made in the owner checkout; its untracked `.vscode/` remains untouched. Temporary MySQL 5.7 container `gyms-era-new435-test` is on `127.0.0.1:3312`; remove it when verification is complete. Latest focused run: 5 suites / 31 tests passed (NEW-435 contract, NEW-427 route registry/crawl, NEW-432 plan audience, migration 043, SEC-16); ESLint had 0 errors and existing warnings. Test output included known async DeviceToken/environment warnings after Jest teardown; no suite failed.
+
+Next: focused coverage after the final schema index passed 10/10; the combined route/security/migration suite passed 57/57 before that index-only change. Pricing/purchase/refund regressions passed 48/48. NEW-127 schema test passed 5/7 and the same two provisioning failures reproduced on clean `origin/main` `2e176b2`. Commit quote/invitation + desk attach + lifecycle work, then push both aliases. CI cannot be queried with `gh`; use the branch-filtered Actions page and report as pending until observed. Do not run migration outside the private harness. Phone invitations are disabled by owner decision R-146; only verified email can redeem.
 
 ### NEW-432 Phase 2 audience / final CI continuation (2026-12-16)
 
@@ -1177,3 +1183,5 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 230 | 2026-12-16 | Codex (functions.exec + GPT-6) | NEW-432 host apply approval-tier check | Found and fixed a real bypass: `canSubscriptionBranch` accepted the permission base key for direct apply routes, so REQUEST-tier Front Desk staff could execute renew/change-plan/upgrade without approval. Apply routes now require `.direct`; quote and action-request paths remain available. MySQL 5.7 integration verified REQUEST tiers, 403 for each apply, and successful quote-bound action requests for all three actions. Committed and pushed as `b1249e1`; hosted CI is running. | awaiting hosted CI | no |
 | 231 | 2026-12-16 | Codex (functions.exec + GPT-6) | PR #279 CI failure follow-up | Corrected host route inventory and DIRECT-tier metadata, restricted crawl grants, SEC-06/SEC-16 guards, and legacy unquoted waiver validation. Branch affected suites: 9/9, 145 tests. Clean-main comparison: `new-424-member-route-registry`, `new-360-staff-request-waiver`, and `new-365-cross-branch-actions` pass; the first two remain five previously compared suites / 91 tests, plus 15 cross-branch tests. CI's public job pages expose shard failures but not private logs; the three shard-1 failures identified locally are covered by these passing regressions. | commit/push, then inspect hosted CI head | no |
 | 232 | 2026-12-16 | Codex (functions.exec + GPT-6) | NEW-432 lifecycle permission-key alignment | Aligned staff renewal quote/apply to `subscriptions.create`, the key exposed for renewal by `/actions/available`; change-plan and upgrade use `subscriptions.plan.change`. Added route/registry/source guard assertions and integration coverage for advertised tiers, direct application, REQUEST-tier 403, and action-request submission. Pricing integration, route registry, and route middleware tests pass. Restricted-staff crawl and SEC-16 database calls fail locally because the temporary container rejects the app's root connection; static guards pass. | commit/push both aliases, then wait for hosted CI | no |
+
+| 233 | 2026-12-17 | Codex (functions.exec + GPT-6.3) | NEW-435 Agent A2 implementation checkpoint | Contract `8f94df0`, migration/models `ad2bd2e`, partner/programme routes `5a0910c` pushed to both aliases. Quote candidate, desk attach, reservation/payment/refund lifecycle, expiry job, safe email/in-app notifications and email-only decision in progress; latest focused run 5 suites / 31 tests passed on private MySQL 5.7; changed-file lint 0 errors. `gh` unavailable; hosted CI pending. | continue implementation and commit the current invite/quote/desk/lifecycle work, push both aliases, then report hosted CI | no |

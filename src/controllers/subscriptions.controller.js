@@ -23,8 +23,8 @@ const subscribe = async (req, res, next) => {
 // ── GET /subscriptions/quote ──────────────────────────────────────────────────
 const quote = async (req, res, next) => {
   try {
-    const { planId, businessId, branchId, pricingOptionId, membershipType } = req.query;
-    const result = await subscriptionService.quoteFirstPayment(req.user.id, { planId, businessId, branchId, pricingOptionId, membershipType });
+    const { planId, businessId, branchId, pricingOptionId, membershipType, referralInvitationId } = req.query;
+    const result = await subscriptionService.quoteFirstPayment(req.user.id, { planId, businessId, branchId, pricingOptionId, membershipType, referralInvitationId });
     return sendSuccess(res, result);
   } catch (err) {
     next(err);
@@ -524,9 +524,14 @@ const createStaffSubscription = async (req, res, next) => {
 
 const staffFirstPaymentQuote = async (req, res, next) => {
   try {
-    const { memberId = null, newMember = null, planId, branchId, pricingOptionId, membershipType = 'INDIVIDUAL', concession = null, waiveJoiningFee = false, reason = null } = req.body || {};
+    const { memberId = null, newMember = null, planId, branchId, pricingOptionId, membershipType = 'INDIVIDUAL', concession = null, waiveJoiningFee = false, reason = null, referralPartnerId = null, referralReason = null } = req.body || {};
     if (Boolean(memberId) === Boolean(newMember) || !branchId || !planId || !pricingOptionId) throw createError('Provide exactly one of memberId or newMember, plus branchId, planId, and pricingOptionId.', 400, 'validation_failed');
     if (!(await hasBranchAccess(req, branchId, 'members.create'))) throw createError('You do not have permission to add members at this branch', 403, 'permission_denied');
+    if (Boolean(referralPartnerId) !== Boolean(referralReason)) throw createError('referralPartnerId and referralReason must be provided together.', 400, 'validation_failed');
+    if (referralPartnerId) {
+      if (!(await hasBranchAccess(req, branchId, 'referrals.attach'))) throw createError('You do not have permission to attach a referral at this branch.', 403, 'permission_denied');
+      if (String(referralReason).trim().length < 10) throw createError('A referral reason of at least 10 characters is required.', 422, 'referral_reason_required');
+    }
     const { User } = require('../models/platform');
     let memberUserId = null;
     if (memberId) {
@@ -550,7 +555,7 @@ const staffFirstPaymentQuote = async (req, res, next) => {
     const plan = await req.tenantDb.models.MembershipPlan.findByPk(planId, { attributes: ['id', 'branchId', 'audience'] });
     if (!plan) throw createError('Not found', 404, 'not_found');
     await assertStaffCanUsePlanAudience({ ...req, subscriptionBranchId: branchId }, plan, true);
-    const quote = await subscriptionService.quoteFirstPayment(memberUserId, { planId, branchId, pricingOptionId, membershipType, tenantDb: req.tenantDb, concession, actorId: req.user.id, req, newMember, waiveJoiningFee, waiverReason: reason });
+    const quote = await subscriptionService.quoteFirstPayment(memberUserId, { planId, branchId, pricingOptionId, membershipType, tenantDb: req.tenantDb, concession, actorId: req.user.id, req, newMember, waiveJoiningFee, waiverReason: reason, referralPartnerId, referralReason });
     return sendSuccess(res, quote, 'Membership price quoted');
   } catch (err) { next(err); }
 };

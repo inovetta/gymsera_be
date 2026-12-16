@@ -16,6 +16,7 @@ const subscribe = [
   body('pricingOptionId').optional().isUUID(4),
   body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']),
   body('quoteId').optional().isUUID(4),
+  body('referralInvitationId').optional().isUUID(4),
   body('autoRenew')
     .optional()
     .isBoolean(),
@@ -37,6 +38,7 @@ const quote = [
     .isUUID(4).withMessage('branchId must be a valid UUID'),
   query('pricingOptionId').optional().isUUID(4).withMessage('pricingOptionId must be a valid UUID'),
   query('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']),
+  query('referralInvitationId').optional().isUUID(4),
 ];
 
 // ── GET /me/subscriptions ─────────────────────────────────────────────────────
@@ -191,6 +193,12 @@ const pricingQuoteFields = [
   body('pricingOptionId').optional().isUUID(4).withMessage('pricingOptionId must be a valid UUID'),
   body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']).withMessage('membershipType must be INDIVIDUAL or FAMILY'),
   body('quoteId').optional().isUUID(4).withMessage('quoteId must be a valid UUID'),
+  body('referralPartnerId').optional().isUUID(4).withMessage('referralPartnerId must be a valid UUID'),
+  body('referralReason').optional().isString().trim().isLength({ min: 10, max: 500 }).withMessage('referralReason must be 10 to 500 characters'),
+  body().custom((value) => {
+    if (Boolean(value.referralPartnerId) !== Boolean(value.referralReason)) throw new Error('referralPartnerId and referralReason must be provided together');
+    return true;
+  }),
 ];
 const staffLifecycleApply = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),

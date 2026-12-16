@@ -2054,7 +2054,9 @@ const MIGRATIONS = [
           released_at DATETIME NULL, slot_date DATE NOT NULL, subscription_id CHAR(36) NULL, payment_id CHAR(36) NULL,
           pricing_rule_snapshot JSON NULL, created_by CHAR(36) NULL, reason TEXT NULL,
           active_contact_key VARCHAR(110) GENERATED ALWAYS AS (IF(invited_contact_hash IS NOT NULL AND status IN ('PENDING','RESERVED','CONFIRMED'), CONCAT(business_id,'|',invited_contact_hash), NULL)) STORED,
+          active_referred_user_key VARCHAR(110) GENERATED ALWAYS AS (IF(invited_user_id IS NOT NULL AND (status IN ('RESERVED','CONFIRMED') OR confirmed_at IS NOT NULL), CONCAT(business_id,'|',invited_user_id), NULL)) STORED,
           UNIQUE KEY uq_referral_active_contact (active_contact_key),
+          UNIQUE KEY uq_referral_active_referred_user (active_referred_user_key),
           KEY ix_referral_partner_state (partner_id,status,slot_date), KEY ix_referral_invited_user (invited_user_id,business_id,status),
           KEY ix_referral_subscription (subscription_id), KEY ix_referral_payment (payment_id), KEY ix_referral_expiry (status,expires_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
@@ -2068,6 +2070,23 @@ const MIGRATIONS = [
       ];
       for (const ddl of tables) await sequelize.query(ddl);
       return null;
+    },
+    down: async (sequelize) => {
+      const tableNames = ['referral_events', 'referral_invitations', 'referral_partners', 'referral_programmes'];
+      const existing = [];
+      for (const table of tableNames) if (await hasTable(sequelize, table)) existing.push(table);
+      if (!existing.length) return { dropped: [], retained: false };
+      let hasHistory = false;
+      for (const table of existing) {
+        const rows = await sequelize.query(`SELECT COUNT(*) AS n FROM \`${table}\``, { type: QueryTypes.SELECT });
+        if (Number(rows[0]?.n || 0) > 0) { hasHistory = true; break; }
+      }
+      if (hasHistory) {
+        if (existing.includes('referral_programmes')) await sequelize.query('UPDATE referral_programmes SET enabled=0');
+        return { dropped: [], retained: true, disabled: existing.includes('referral_programmes') };
+      }
+      for (const table of tableNames) if (existing.includes(table)) await sequelize.query(`DROP TABLE \`${table}\``);
+      return { dropped: existing, retained: false };
     },
   }
 ];

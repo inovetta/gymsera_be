@@ -24,7 +24,7 @@ const router = Router();
 
 // NEW-432: staff lifecycle quotes resolve the subscription's real branch before
 // checking the matching command permission; body/query branch IDs cannot widen scope.
-router.post('/subscriptions/quote', authenticate, tenantContext, validate.strict([...subscriptionsValidators.pricingQuoteFields, ...subscriptionsValidators.manualJoiningFeeFields], { allow: ['memberId', 'newMember', 'planId', 'branchId', 'concession'], stage: 2 }), require('../controllers/subscriptions.controller').staffFirstPaymentQuote);
+router.post('/subscriptions/quote', authenticate, tenantContext, validate.strict([...subscriptionsValidators.pricingQuoteFields, ...subscriptionsValidators.manualJoiningFeeFields], { allow: ['memberId', 'newMember', 'planId', 'branchId', 'concession', 'referralPartnerId', 'referralReason'], stage: 2 }), require('../controllers/subscriptions.controller').staffFirstPaymentQuote);
 router.post('/subscriptions/:id/renew-quote', authenticate, tenantContext, canSubscriptionBranch('subscriptions.create'), validate.allowBody(['planId', 'pricingOptionId', 'membershipType']), require('../controllers/subscriptions.controller').staffRenewQuote);
 router.post('/subscriptions/:id/change-plan-quote', authenticate, tenantContext, canSubscriptionBranch('subscriptions.plan.change'), validate.allowBody(['planId', 'pricingOptionId', 'membershipType']), require('../controllers/subscriptions.controller').staffChangePlanQuote);
 router.post('/subscriptions/:id/upgrade-quote', authenticate, tenantContext, canSubscriptionBranch('subscriptions.plan.change'), validate.allowBody(['planId', 'pricingOptionId', 'membershipType']), require('../controllers/subscriptions.controller').staffUpgradeQuote);
