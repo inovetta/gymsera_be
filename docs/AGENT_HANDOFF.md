@@ -259,11 +259,10 @@ P5 branches (from `origin/main` `e5cb373` / `origin/master` `a0ba3af`): be `fix/
 
 ### Next action (exact, so another agent can do it without guessing)
 
-> 1. **Owner:** merge app `feat/release-app-env-guard` (`5672417`), then this docs branch. Deploy the backend for NEW-107 (no migration, no env variable). Check every store-upload script passes `--dart-define=APP_ENV=production`.
-> 2. **Decisions recorded today:** R-70 (GLB-09 consent and cookie banner deferred to 2027-01-31) and R-71 (six CMS / web build-tool highs accepted until 2027-01-31, scope only those six). Both need a new date or a fix by 2027-01-31.
-> 3. **Mobile before 2026-12-05:** everything merged is in `master` (UX-08, GLB-09, NEW-104). Cut the store build from `master` after the owner's device checks.
-> 4. **Agent, next:** SEC-06 tier 4 (`POST /actions/:actionKey`) and the generated persona x route matrix (criterion 3); NEW-87; NEW-102.
-> 5. **Launch blockers (spec §17, 2026-10-23):** criteria 1, 2 (until the open branches are merged), 4, 6, 9 (SAST, DAST, `secret-scan` evidence). Owner actions: sandbox purchases (11-25), staging run of `scripts/staging/staging-check.js`, mail deliverability (NEW-73; also needed for team welcome e-mails), Sentry, metrics scraper, the SEC-06 reject flip on 12-20.
+> 1. Check hosted Backend CI run `49777078848` and secret scan `49777078751` for commit `c5f655d` on both `feat/new-432-pricing-options` and `feature/new-432-pricing-options`; also check contract docs run `49774540482` for `44324f8`.
+> 2. If any suite fails, record the suite and exact error; run that suite once on a clean `origin/main` worktree and compare the failure. Do not investigate the previously identified night-date or emulator timing flakes unless the daytime re-run still fails differently.
+> 3. Update the delivery report in `docs/changes/NEW-432.md` and this handoff with final CI results and links. Mark this prompt DONE only after the backend test shards, lint, and secret scan finish successfully. Vercel preview failures due to build-rate limits are not backend CI failures, but record current status.
+> 4. Keep Phase 3/4, merge-to-main, deployment, and device code changes out of scope.
 
 ### Work in progress that is NOT committed
 
@@ -354,6 +353,8 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 ---
 
 ## 2. Done in the current prompt (checklist)
+
+**NEW-432 Phase 2 audience and revenue closure:** implementation commits `5bb7093` and `c5f655d` are pushed to both aliases. Focused MySQL 5.7 run: 9 suites / 84 tests passed; strengthened audience unit run: 17/17; changed-file ESLint 0 errors / 47 existing warnings. Backend CI run `49777078848` and secret scan `49777078751` were still running; check Next action above. Staff contract amendment `44324f8` is pushed to both docs aliases. Do not begin Phase 3/4.
 
 **NEW-429 Phase 1:** [contract](changes/NEW-429.md); commits `2c47c4b`, `67cc454`, `72c07a8`; migration 038; pushed to both aliases. Full CI run `49571387917` passed lint and all three shards. Duplicate alias-triggered run `49571370311` has shard 1 pending. No merge/deploy.
 
@@ -614,6 +615,10 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 - [x] Backend 3× 77/77 suites 516/516; CMS 3× vitest 8/8, Playwright 1/1
 
 ## 3. Notes for the next agent
+
+### NEW-432 Phase 2 audience / final CI continuation (2026-12-16)
+
+Server work is on `/tmp/gymera-new432`, branch `feat/new-432-pricing-options`, clean after `c5f655d`; both remote aliases point there. Plan audience migration 040 is additive and defaults/backfills EVERYONE; staff gender source is the NEW-426 `MemberSubscription.gymGender`, not `MemberProfile`. Report aggregate route is `GET /reports/membership-revenue`. Staff lifecycle quote paths: `POST /host/subscriptions/:id/renew-quote`, `/change-plan-quote`, `/upgrade-quote`; staff enrolment quote: `POST /host/subscriptions/quote`. Full request/response contracts and verification matrix are in `docs/changes/NEW-432.md` §10. Private MySQL 5.7 container was removed. No Phase 3/4 or device code touched. Current CI: Backend `49777078848`, secret scan `49777078751`; contract docs commit `44324f8`, CI `49774540482`; all were running when last checked. Continue polling, compare any failing suite with clean origin/main, then update §10 and handoff.
 
 ### NEW-429 Phase 1 (2026-12-15)
 
@@ -1166,3 +1171,5 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 226 | 2026-12-16 | Codex (GPT-6) | NEW-432 audience enforcement and 2e revenue aggregate | Added tenant 040 audience column/backfill, traveller/staff visibility and purchase rules, gym compatibility, active subscription count, audience report filters, and revenue aggregation by option/duration/audience. During verification found and corrected a source mismatch: NEW-426 stores staff gymGender on member_subscriptions, not MemberProfile. Targeted selection passed 5 suites / 62 tests before that correction; rerun is pending. Changed-file lint was 0 errors / 47 existing warnings before correction. No device code changed. Not yet committed or pushed. | in progress; rerun regression/guard suites, commit, push aliases, check hosted CI | no |
 
 | 227 | 2026-12-16 | Codex (GPT-6) | NEW-432 audience scope regression coverage | Strengthened `new-432-plan-audience.test.js` to exercise actual restricted WOMEN/MEN read/write scope and unrestricted owner behavior, added matching male-plan validation and explicit optional-auth route wiring for logged-out listings. Unit suite passes 17/17; changed-file ESLint 0 errors. This is a small follow-up to `5bb7093`; full CI for that commit was still running when recorded. | in progress; commit/push test addendum and monitor hosted CI | no |
+
+| 228 | 2026-12-16 | Codex (GPT-6) | NEW-432 audience/revenue final delivery report | Added the exact request/response fields, staff quote paths, report filters, error codes, CI history, and PASS/FAIL verification matrix to `docs/changes/NEW-432.md` §10. Implementation `5bb7093`, test addendum `c5f655d`; 9 MySQL 5.7 suites / 84 tests plus audience unit 17/17; ESLint 0 errors. Backend CI `49777078848` and secret scan `49777078751` were in progress; awaiting completion before marking prompt DONE. No device changes; Phase 3/4 unstarted. | in progress; verify current hosted CI and update final outcome | no |
