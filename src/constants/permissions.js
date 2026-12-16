@@ -287,6 +287,16 @@ const CATALOGUE = [
   },
 
   {
+    module: 'referrals',
+    label: 'Referral partners',
+    permissions: [
+      { key: 'referrals.view', label: 'View referral programme and partners', tiers: ['F', 'F', 'F', 'F', 'V', 'x', 'x'] },
+      { key: 'referrals.manage', label: 'Manage referral programme and partners', tiers: ['D', 'D', 'D', 'x', 'x', 'x', 'x'] },
+      { key: 'referrals.attach', label: 'Attach a referral at the desk', dangerous: true, tiers: ['D', 'D', 'D', 'D', 'D', 'x', 'x'] },
+    ],
+  },
+
+  {
     module: 'payments',
     label: 'Payments',
     permissions: [

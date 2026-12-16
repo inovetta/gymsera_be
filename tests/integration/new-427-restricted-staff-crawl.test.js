@@ -75,6 +75,10 @@ const routeDefinitions = {
   'host.subscriptions.renew': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/renew`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.change-plan': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/change-plan`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.upgrade': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/upgrade`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
+  'referrals.partner.list': (b) => ({ method: 'get', path: `/host/referrals/partners?branchId=${b.id}` }),
+  'referrals.partner.detail': (_b, m) => ({ method: 'get', path: `/host/referrals/partners/${m.out.referralPartner.id}`, detail: true }),
+  'referrals.report': (b) => ({ method: 'get', path: `/host/referrals/report?branchId=${b.id}` }),
+  'referrals.me': () => ({ method: 'get', path: '/me/referrals' }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'host.members.duplicate-check', 'attendance.list', 'attendance.today', 'attendance.range',
@@ -206,6 +210,18 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       });
       members[key].freezeRequestId = freezeRequest.id;
     }
+    for (const key of ['male', 'female']) {
+      const referralPartner = await h.tenant1.models.ReferralPartner.create({
+        id: uuid(), businessId: listing.id, branchId: branch.id, userId: members[key].user.id,
+        status: 'ACTIVE', createdBy: personas.owner.user.id,
+      });
+      members[key].referralPartner = referralPartner;
+      await h.tenant1.models.ReferralInvitation.create({
+        id: uuid(), businessId: listing.id, branchId: branch.id, partnerId: referralPartner.id,
+        invitedContactType: 'EMAIL', invitedContactHash: `${key === 'male' ? 'd' : 'c'}`.repeat(64), source: 'INVITATION', status: 'PENDING',
+        createdAt: new Date(), expiresAt: new Date(Date.now() + 86400000), slotDate: today(), createdBy: personas.owner.user.id,
+      });
+    }
 
     const permissions = [
       'members.view', 'members.create', 'members.create.direct', 'members.pii.view',
@@ -214,6 +230,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
       'subscriptions.freeze.request.review',
       'subscriptions.plan.change', 'subscriptions.plan.change.direct',
+      'referrals.view', 'referrals.manage',
     ];
     const makeStaff = async (scope) => {
       const result = await teamMember({

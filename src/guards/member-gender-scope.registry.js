@@ -22,6 +22,7 @@ const registry = [
   'subscriptions.freeze-requests.list', 'subscriptions.freeze-requests.decide',
   'subscriptions.freeze-request.withdraw',
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
+  'referrals.partner.list', 'referrals.partner.detail', 'referrals.report', 'referrals.me',
 ];
 
 registry.classification = Object.freeze({
@@ -72,6 +73,22 @@ registry.classification = Object.freeze({
   'host.subscriptions.upgrade': {
     kind: 'scoped', permissionKey: 'subscriptions.plan.change', scope: 'subscription.branchId', tier: 'DIRECT',
     reason: 'Targets one subscription in its stored branch; direct application requires subscriptions.plan.change.direct and the shared gender-scope selector returns 404 for an out-of-scope member.',
+  },
+  'referrals.partner.list': {
+    kind: 'scoped',
+    reason: 'Referral partner rows identify members; listing is filtered by branch permission and NEW-427 authoritative membership gender scope.',
+  },
+  'referrals.partner.detail': {
+    kind: 'scoped',
+    reason: 'Partner detail is returned only after branch and NEW-427 authoritative membership gender scope checks; out-of-scope targets return 404 not_found.',
+  },
+  'referrals.report': {
+    kind: 'scoped',
+    reason: 'Referral report partner rows are filtered to the caller’s branch permission and NEW-427 authoritative membership gender scope.',
+  },
+  'referrals.me': {
+    kind: 'not_applicable',
+    reason: 'Returns only the authenticated partner’s own referral status and aggregate counts; it accepts no member or partner identifier from the caller.',
   },
 });
 
