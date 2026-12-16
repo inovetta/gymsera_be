@@ -2017,6 +2017,35 @@ const MIGRATIONS = [
       if (Object.keys(plans).length) await sequelize.query('UPDATE membership_plans SET audience=\'EVERYONE\' WHERE audience IS NULL OR audience=\'\'');
       return null;
     },
+  },
+  {
+    version: 41,
+    name: '041_additional_services',
+    // NEW-433: rollback before SERVICE data exists may restore the exact previous enum definitions.
+    // Once any SERVICE payment/invoice exists, retain SERVICE permanently; never rewrite financial history.
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const ensureEnumValue = async (table, column, requiredValue) => {
+        const rows = await sequelize.query(
+          'SELECT COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+          { replacements: [table, column], type: QueryTypes.SELECT }
+        );
+        if (!rows.length) return; // Older schema variant without this table/column: report via migration runner's schema probe.
+        const current = String(rows[0].COLUMN_TYPE || '');
+        if (!/^enum\(/i.test(current)) throw new Error(`041 expected ${table}.${column} ENUM, found ${current || 'unknown'}`);
+        if (current.includes(`'${requiredValue}'`)) return;
+        const values = [...current.matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((match) => match[1].replaceAll("\\'", "'"));
+        if (!values.length) throw new Error(`041 could not parse ${table}.${column} enum definition`);
+        const escaped = [...values, requiredValue].map((value) => `'${value.replaceAll("'", "\\'")}'`).join(',');
+        const nullable = rows[0].IS_NULLABLE === 'YES' ? 'NULL' : 'NOT NULL';
+        const defaultSql = rows[0].COLUMN_DEFAULT === null ? '' : ` DEFAULT '${String(rows[0].COLUMN_DEFAULT).replaceAll("'", "\\'")}'`;
+        const commentSql = rows[0].COLUMN_COMMENT ? ` COMMENT '${String(rows[0].COLUMN_COMMENT).replaceAll("'", "\\'")}'` : '';
+        await sequelize.query(`ALTER TABLE \`${table}\` MODIFY COLUMN \`${column}\` ENUM(${escaped}) ${nullable}${defaultSql}${commentSql}`);
+      };
+      await ensureEnumValue('payments', 'payment_for', 'SERVICE');
+      await ensureEnumValue('invoices', 'invoice_type', 'SERVICE');
+      return null;
+    },
   }
 ];
 

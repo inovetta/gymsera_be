@@ -21,7 +21,7 @@ module.exports = (sequelize) => {
         unique: true,
       },
       invoiceType: {
-        type: DataTypes.ENUM('MEMBERSHIP', 'TRAINER', 'PRODUCT'),
+        type: DataTypes.ENUM('MEMBERSHIP', 'TRAINER', 'PRODUCT', 'SERVICE'),
         allowNull: false,
         defaultValue: 'MEMBERSHIP',
       },
