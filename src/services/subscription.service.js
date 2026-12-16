@@ -228,7 +228,7 @@ const assertPlanBookableAt = (plan, branch) => {
  * BUG-34 / NEW-150: what POST /subscriptions will charge this traveller, so the order
  * screen shows the server's price (no platform fee, R-74; no promo code) instead of its own.
  */
-const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricingOptionId = null, membershipType = 'INDIVIDUAL', tenantDb: suppliedTenantDb = null, concession = null, actorId = null, req = null, newMember = null }) => {
+const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricingOptionId = null, membershipType = 'INDIVIDUAL', tenantDb: suppliedTenantDb = null, concession = null, actorId = null, req = null, newMember = null, waiveJoiningFee = false, waiverReason = null }) => {
   const resolved = suppliedTenantDb ? { tenantDb: suppliedTenantDb, models: suppliedTenantDb.models } : await _resolveTenant(businessId);
   const { models, tenantDb } = resolved;
 
@@ -251,7 +251,7 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
     const option = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
     if (!option) throw createError('This pricing option is not available for purchase.', 409, 'pricing_option_inactive');
     const rules = await models.MembershipPricingDiscountRule.findAll({ where: { pricingOptionId: option.id, status: 'ACTIVE' } });
-    const priced = await priceFirstPayment(models, plan, userId, branch.id);
+    const priced = await priceFirstPayment(models, plan, userId, branch.id, { waiveJoiningFee });
     const discountCandidates = rules.map((rule) => ({ eligibilityKind: 'OPTION_DURATION', kind: rule.kind, value: rule.value }));
     if (concession) {
       if (!String(concession.reason || '').trim() || String(concession.reason).trim().length > 500) throw createError('A reason is required for a manual concession.', 422, 'manual_concession_reason_required');
@@ -264,15 +264,17 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
       discountCandidates,
       maxDiscountMinor: option.maxDiscountAmount == null ? null : toMinorUnits(option.maxDiscountAmount),
     });
+    if (priced.joiningFeeWaived) quote.lines.push({ type: 'JOINING_FEE', description: 'Joining fee (waived)', quantity: 1, unitAmount: toMajorUnitsNumber(toMinorUnits(plan.joiningFee || 0)), amount: 0, waived: true });
     const startDate = require('./ledger.service').computeBusinessDate(new Date(), branch.timezone);
     const durationType = { DAY: 'DAILY', WEEK: 'WEEKLY', MONTH: 'MONTHLY', YEAR: 'YEARLY' }[option.durationUnit];
     const period = { startDate, endDate: _calcEndDate(startDate, durationType, option.durationValue) };
     const quoteId = require('crypto').randomUUID();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     const intendedMemberHash = newMember ? require('crypto').createHash('sha256').update([newMember.email || '', newMember.phone || '', String(newMember.fullName || '').trim().toLowerCase()].map((v) => String(v).trim().toLowerCase()).join('|')).digest('hex') : null;
-    await models.MembershipPriceQuote.create({ quoteId, userId: userId || actorId, memberId: userId || null, branchId: branch.id, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType, currency: branch.currency || 'PKR', amount: quote.total, lines: quote.lines, pricingSnapshot: { ...quote, audience: plan.audience || 'EVERYONE', option: option.get({ plain: true }), period, staffCreated: Boolean(suppliedTenantDb), intendedMemberId: userId || null, intendedMemberHash }, expiresAt });
+    await models.MembershipPriceQuote.create({ quoteId, userId: userId || actorId, memberId: userId || null, branchId: branch.id, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType, currency: branch.currency || 'PKR', amount: quote.total, lines: quote.lines, pricingSnapshot: { ...quote, audience: plan.audience || 'EVERYONE', option: option.get({ plain: true }), period, joiningFeeWaived: priced.joiningFeeWaived, waiverReason: priced.joiningFeeWaived ? String(waiverReason || '').trim() : null, waivedJoiningMinor: priced.waivedJoiningMinor || 0, staffCreated: Boolean(suppliedTenantDb), intendedMemberId: userId || null, intendedMemberHash }, expiresAt });
     if (concession) await require('./audit.service').record({ tenantDb, userId: actorId, branchId: branch.id, req }, { action: 'subscriptions.discount.concession.quote', targetType: 'membership_price_quote', targetId: quoteId, after: { memberId: userId || null, planId: plan.id, pricingOptionId: option.id, membershipType, type: concession.type, value: concession.value, amount: quote.selectedDiscount?.amountMinor ?? null, reason: String(concession.reason).trim() } });
-    return { ...quote, quoteId, expiresAt, pricingOptionId: option.id, membershipType, planId: plan.id, branchId: branch.id, period };
+    if (priced.joiningFeeWaived) await require('./audit.service').record({ tenantDb, userId: actorId, branchId: branch.id, req }, { action: 'payments.waive_joining_fee.quote', targetType: 'membership_price_quote', targetId: quoteId, after: { memberId: userId || null, planId: plan.id, pricingOptionId: option.id, waivedAmount: toMajorUnitsNumber(priced.waivedJoiningMinor), reason: String(waiverReason || '').trim() } });
+    return { ...quote, quoteId, expiresAt, pricingOptionId: option.id, membershipType, joiningFeeWaived: priced.joiningFeeWaived, planId: plan.id, branchId: branch.id, period };
   }
   const { subtotalMinor, joiningMinor, securityMinor, totalAmountMinor } = await priceFirstPayment(models, plan, userId, branch.id);
   return {
@@ -976,7 +978,7 @@ const quotePlanChange = async (userId, subscriptionId, newPlanId = null, pricing
 // Member path (NEW-40): records a PENDING renewal payment at the server price;
 // the extension applies only when that payment is verified. `approvedByHost`
 // is the host approving a staff renewal request, which applies at once.
-const renew = async (userId, subscriptionId, targetPlanId = null, customStartDate = null, { approvedByHost = false, reason = null, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null } = {}) => {
+const renew = async (userId, subscriptionId, targetPlanId = null, customStartDate = null, { approvedByHost = false, staffManaged = false, reason = null, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null } = {}) => {
   const { models, resolvedSubscriptionId, sub: resolvedSub } = await _memberSubscriptionContext(userId, subscriptionId);
   const { MemberSubscription, Payment, Invoice } = models;
 
@@ -1000,7 +1002,7 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
   if (!plan || plan.status !== 'ACTIVE') {
     throw createError('The associated membership plan is no longer available. Choose another plan.', 409, 'plan_inactive');
   }
-  await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: Boolean(approvedByHost), gymGender: sub.gymGender, allowSamePlanRenewal: true, currentPlanId: sub.membershipPlanId });
+  await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: Boolean(approvedByHost || staffManaged), gymGender: sub.gymGender, allowSamePlanRenewal: true, currentPlanId: sub.membershipPlanId });
   let renewalQuote = null;
   let renewalOption = null;
   if (pricingOptionId) {
@@ -1017,12 +1019,8 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
     return applyRenewal(models, sub.id, plan.id, customStartDate, null, reason);
   }
 
-  const openPayment = await Payment.findOne({
-    where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES },
-  });
-  if (openPayment) {
-    throw createError('This membership already has a payment awaiting verification', 409);
-  }
+  const openPayment = await Payment.findOne({ where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES } });
+  if (openPayment) throw createError('This membership already has a payment awaiting verification', 409);
 
   // One period of the plan, integer minor units (PAY-02). The period is fixed
   // at request time so duplicate-payment protection uses the same identity
@@ -1077,7 +1075,7 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
 };
 
 // ── POST /subscriptions/:id/change-plan ──────────────────────────────────────────
-const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, staffManaged = false } = {}) => {
+const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, staffManaged = false, collectNow = false } = {}) => {
   const { models, resolvedSubscriptionId, sub: resolvedSub } = await _memberSubscriptionContext(userId, subscriptionId);
   const { MemberSubscription, MembershipPlan } = models;
 
@@ -1104,12 +1102,24 @@ const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOpt
   if (pricingOptionId) {
     consumedQuote = quoteId && await models.MembershipPriceQuote.findOne({ where: { quoteId, userId: sub.userId, branchId: sub.branchId, membershipPlanId: newPlan.id, pricingOptionId, membershipType, consumedAt: null } });
     if (!option || option.status !== 'ACTIVE' || option.membershipPlanId !== newPlan.id || option.membershipType !== membershipType || !consumedQuote || new Date(consumedQuote.expiresAt) <= new Date() || consumedQuote.pricingSnapshot?.operation !== 'CHANGE_PLAN') throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    if (staffManaged && collectNow && await models.Payment.findOne({ where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES } })) throw createError('This membership already has a payment awaiting verification', 409, 'pending_payment_exists');
     const [claimed] = await models.MembershipPriceQuote.update({ consumedAt: new Date() }, { where: { quoteId: consumedQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } } });
     if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
   }
-  // Scheduled changes take effect at the next cycle; no collection is initiated here.
+  if (staffManaged && collectNow && consumedQuote && option) {
+    const { Payment, Invoice } = models;
+    const amount = fromMinorUnits(toMinorUnits(consumedQuote.amount));
+    const period = consumedQuote.pricingSnapshot?.period || await paymentPeriodFor(models, sub, newPlan.id);
+    const businessDate = await require('./ledger.service').stampBusinessDate({ models }, sub.branchId);
+    const payment = await Payment.create({ userId: sub.userId, paymentFor: 'MEMBERSHIP', referenceEntityId: sub.id, branchId: sub.branchId, method: 'CASH', amount, currency: consumedQuote.currency, status: PaymentStatus.PENDING, notes: `Plan change to ${newPlan.name}`, businessDate, periodStartDate: period.startDate, periodEndDate: period.endDate, pendingChangeJson: JSON.stringify({ type: 'CHANGE_PLAN', planId: newPlan.id, pricingOptionId: option.id, membershipType }), expiresAt: require('./payment.service').memberPaymentExpiresAt() });
+    const invoiceNo = await getNextInvoiceNumber(Invoice.sequelize, sub.branchId);
+    const dueDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    const invoice = await Invoice.create({ userId: sub.userId, invoiceNo, invoiceType: 'MEMBERSHIP', referenceEntityId: sub.id, branchId: sub.branchId, subtotal: amount, discountAmount: 0, taxAmount: 0, totalAmount: amount, dueDate, status: InvoiceStatus.ISSUED });
+    for (const line of consumedQuote.lines || []) await models.InvoiceLine.create({ invoiceId: invoice.id, type: line.type, description: line.description, quantity: line.quantity || 1, unitAmount: line.unitAmount, amount: line.amount, currency: consumedQuote.currency, snapshot: line });
+    await models.MembershipPricingSnapshot.create({ subscriptionId: sub.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: consumedQuote.quoteId, pricingOptionId: option.id, membershipType, durationUnit: option.durationUnit, durationValue: option.durationValue, audience: newPlan.audience || 'EVERYONE', unitAmount: option.price, effectiveMonthly: consumedQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: false, lines: consumedQuote.lines, currency: consumedQuote.currency });
+    return { subscription: await sub.reload(), payment, invoice, amount, applied: false };
+  }
   await sub.update({ pendingPlanId: newPlan.id, pendingPricingOptionId: option?.id || null, pendingChangeEffectiveDate: sub.endDate });
-
   return { subscription: await sub.reload() };
 };
 
@@ -1216,7 +1226,9 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
         // subscription detail route. No audit enrichment for it.
         attributes: ['id', 'referenceEntityId', 'status', 'method', 'amount', 'proofUrl', 'verifiedAt', 'createdAt', 'createdByRole', 'collectedBy', 'staffCollectedBy', 'collectedAt', 'rejectedReason'],
         order: [['createdAt', 'DESC']],
+        include: [{ model: tenantDb.models.MembershipPricingSnapshot, as: 'membershipPricingSnapshot', required: false, attributes: ['audience'] }],
         raw: true,
+        nest: true,
       })
       : [],
     userIds.length
@@ -1230,8 +1242,18 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
 
   // Keep only the latest payment per subscription
   const paymentMap = {};
+  payments.sort((a, b) => {
+    const byCreated = new Date(b.createdAt) - new Date(a.createdAt);
+    if (byCreated) return byCreated;
+    return Number(b.status === 'PENDING' && b.membershipPricingSnapshot) - Number(a.status === 'PENDING' && a.membershipPricingSnapshot);
+  });
   for (const p of payments) {
-    if (!paymentMap[p.referenceEntityId]) paymentMap[p.referenceEntityId] = p;
+    if (!paymentMap[p.referenceEntityId]) {
+      if (p.membershipPricingSnapshot?.audience) audienceBySubscription.set(p.referenceEntityId, p.membershipPricingSnapshot.audience);
+      const paymentDto = { ...p };
+      delete paymentDto.membershipPricingSnapshot;
+      paymentMap[p.referenceEntityId] = paymentDto;
+    }
   }
 
   const userMap = new Map(users.map((u) => [u.id, u]));
@@ -1261,8 +1283,6 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   const pricingIds = [...new Set(enrichedSubs.map((s) => s.pricingOptionId).filter(Boolean))];
   const pricingOptions = pricingIds.length ? await tenantDb.models.MembershipPricingOption.findAll({ where: { id: { [Op.in]: pricingIds } }, attributes: ['id', 'durationUnit', 'durationValue', 'membershipType'], raw: true }) : [];
   const pricingMap = new Map(pricingOptions.map((option) => [option.id, option]));
-  if (rows.length && !audienceSnapshots.length) audienceSnapshots = await tenantDb.models.MembershipPricingSnapshot.findAll({ where: { subscriptionId: { [Op.in]: rows.map((row) => row.id) } }, attributes: ['subscriptionId', 'audience'], raw: true });
-  for (const row of audienceSnapshots) audienceBySubscription.set(row.subscriptionId, row.audience || 'EVERYONE');
   const subscriptions = enrichedSubs.map((s) => {
     const shaped = {
       ...s,
@@ -1320,6 +1340,15 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     order: [['createdAt', 'DESC']],
   });
   const enrichedPayments = await enrichAuditDetails(tenantDb, payments);
+  const paymentSnapshots = payments.length ? await tenantDb.models.MembershipPricingSnapshot.findAll({ where: { paymentId: { [Op.in]: payments.map((row) => row.id) } } }) : [];
+  const snapshotByPayment = new Map(paymentSnapshots.map((row) => [row.paymentId, row]));
+  payments.sort((a, b) => {
+    const byCreated = new Date(b.createdAt) - new Date(a.createdAt);
+    if (byCreated) return byCreated;
+    return Number(b.status === 'PENDING' && snapshotByPayment.has(b.id)) - Number(a.status === 'PENDING' && snapshotByPayment.has(a.id));
+  });
+  const paymentOrder = new Map(payments.map((row, index) => [row.id, index]));
+  enrichedPayments.sort((a, b) => paymentOrder.get(a.id) - paymentOrder.get(b.id));
 
   const invoice = await Invoice.findOne({
     where: { referenceEntityId: subscriptionId },
@@ -1341,7 +1370,11 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
       canReject: unverified && permissions.verify !== false,
     };
   };
-  const paymentsWithFlags = enrichedPayments.map((payment) => ({ ...payment, ...paymentFlags(payment) }));
+  const paymentsWithFlags = enrichedPayments.map((payment) => {
+    const snapshot = snapshotByPayment.get(payment.id);
+    const pending = String(payment.status || '').toUpperCase() === 'PENDING';
+    return { ...payment, ...(pending && snapshot ? { quotedTotal: toMajorUnitsNumber(toMinorUnits(payment.amount)), quotedLines: snapshot.lines } : {}), ...paymentFlags(payment) };
+  });
   const subscriptionFlags = (() => {
     const flags = paymentFlags(paymentsWithFlags[0] || { status: null });
     delete flags.status;
@@ -1371,6 +1404,7 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
         : null,
       ...subscriptionFlags,
       paymentRejected: paymentsWithFlags[0]?.status === 'FAILED',
+      ...(paymentsWithFlags[0]?.quotedTotal !== undefined ? { quotedTotal: paymentsWithFlags[0].quotedTotal, quotedLines: paymentsWithFlags[0].quotedLines } : {}),
     },
     payments: paymentsWithFlags,
     invoice: invoiceWithPaymentStatus,
@@ -1425,10 +1459,14 @@ const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = f
   if (!plan) throw createError('Membership plan not found', 404);
   const branch = sub.branchId ? await Branch.findByPk(sub.branchId, { attributes: ['timezone', 'currency'] }) : null;
   const dates = await datesOnApproval(tenantDb.models, sub, null, startDate, reason);
-  const recordedPayment = Payment && await Payment.findOne({
-    where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP' },
-    order: [['createdAt', 'DESC']],
-  });
+  let recordedPayment = Payment && await Payment.findOne({ where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP', status: 'PENDING' }, order: [['createdAt', 'DESC']] });
+  if (!recordedPayment) recordedPayment = Payment && await Payment.findOne({ where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP' }, order: [['createdAt', 'DESC']] });
+  const pendingPricingSnapshot = recordedPayment?.status === 'PENDING' && recordedPayment.id
+    ? await tenantDb.models.MembershipPricingSnapshot.findOne({ where: { paymentId: recordedPayment.id } }) : null;
+  if (pendingPricingSnapshot) {
+    const quotedTotal = toMajorUnitsNumber(toMinorUnits(recordedPayment.amount));
+    return { quotedTotal, quotedLines: pendingPricingSnapshot.lines, total: quotedTotal, currency: recordedPayment.currency || branch?.currency || 'PKR', startDate: dates?.startDate || sub.startDate, endDate: dates?.endDate || sub.endDate };
+  }
   // A PENDING row is only a payment intent and has not recorded a collection.
   // It must still be repriced for the requested waiver. Once staff has
   // collected it (or it is verified), the recorded breakdown is immutable.
@@ -1814,7 +1852,7 @@ const applyUpgrade = async (models, subscriptionId, planId, transaction = null, 
 // Member path: the new plan waits for the payment (FLOW-08); until then the
 // member keeps the old plan exactly as it was. `approvedByHost` is the host
 // approving a staff upgrade request, which applies at once as before.
-const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approvedByHost = false, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null } = {}) => {
+const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approvedByHost = false, staffManaged = false, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null } = {}) => {
   const { models, index, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
   const { MemberSubscription, MembershipPlan, Payment, Invoice } = models;
 
@@ -1825,13 +1863,6 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
   if (!sub) throw createError('Subscription not found', 404);
   if (![SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN].includes(sub.status)) {
     throw createError('Only an active membership can be upgraded', 409);
-  }
-
-  const openPayment = await Payment.findOne({
-    where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES },
-  });
-  if (openPayment) {
-    throw createError('This membership already has a payment awaiting verification', 409);
   }
 
   if (sub.branchId && models.Branch) {
@@ -1847,7 +1878,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
 
   let targetOption = pricingOptionId ? await models.MembershipPricingOption.findByPk(pricingOptionId) : null;
   const newPlan = await MembershipPlan.findByPk(newPlanId || targetOption?.membershipPlanId);
-  if (newPlan) await require('./membership-audience.service').assertAudience(models, newPlan, sub.userId, { staffManaged: Boolean(approvedByHost), gymGender: approvedByHost ? sub.gymGender : null });
+  if (newPlan) await require('./membership-audience.service').assertAudience(models, newPlan, sub.userId, { staffManaged: Boolean(approvedByHost || staffManaged), gymGender: (approvedByHost || staffManaged) ? sub.gymGender : null });
   if (!newPlan || newPlan.status !== 'ACTIVE') {
     throw createError('Selected upgrade plan not found or inactive', 404);
   }
@@ -1858,6 +1889,8 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
     upgradeQuote = quoteId && await models.MembershipPriceQuote.findOne({ where: { quoteId, userId: sub.userId, branchId: sub.branchId, membershipPlanId: newPlan.id, pricingOptionId, membershipType, consumedAt: null } });
     if (!targetOption || !upgradeQuote || new Date(upgradeQuote.expiresAt) <= new Date() || upgradeQuote.pricingSnapshot?.operation !== 'UPGRADE') throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
   }
+  const openPayment = await Payment.findOne({ where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES } });
+  if (openPayment) throw createError('This membership already has a payment awaiting verification', 409);
   if (!targetOption && compareMoney(newPlan.price, currentPlan.price) <= 0) throw createError('Selected plan must be priced strictly higher than the current plan', 409);
 
   const amountToPay = upgradeQuote ? fromMinorUnits(toMinorUnits(upgradeQuote.amount)) : subtractMoney(newPlan.price, currentPlan.price);

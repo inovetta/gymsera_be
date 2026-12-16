@@ -106,6 +106,7 @@
         "fullName",
         "gymGender",
         "idempotencyKey",
+        "membershipType",
         "noContact",
         "notes",
         "payment",
@@ -113,6 +114,8 @@
         "paymentMethod",
         "phone",
         "planId",
+        "pricingOptionId",
+        "quoteId",
         "reason",
         "startDate",
         "waiveJoiningFee"
@@ -887,8 +890,8 @@
     {
       "method": "POST",
       "path": "/api/v1/host/subscriptions/quote",
-      "allowed": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId"],
-      "clientKeys": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId"]
+      "allowed": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId", "quoteId", "reason", "startDate", "waiveJoiningFee"],
+      "clientKeys": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId", "quoteId", "reason", "startDate", "waiveJoiningFee"]
     },
     {
       "method": "POST",
@@ -907,6 +910,24 @@
       "path": "/api/v1/host/subscriptions/:p/upgrade-quote",
       "allowed": ["membershipType", "planId", "pricingOptionId"],
       "clientKeys": ["membershipType", "planId", "pricingOptionId"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/renew",
+      "allowed": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/change-plan",
+      "allowed": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/upgrade",
+      "allowed": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"]
     }
   ]
 }

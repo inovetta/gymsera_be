@@ -91,7 +91,10 @@ const listForHost = async (req, res, next) => {
       else plan.allowedActions = { pricingOptions: pricingActions, pricingOptionsById: optionActions };
     };
     await Promise.all(scopedPlans.map(setActions));
-    return sendSuccess(res, { plans: scopedPlans });
+    const branchIdsForMeta = scope.branchId ? [scope.branchId] : (scope.branchIds || []);
+    const staffScopes = await Promise.all(branchIdsForMeta.map(async (id) => (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, id)).genderScope));
+    const genderScope = staffScopes.length && staffScopes.every((value) => value === 'FEMALE_ONLY') ? 'WOMEN' : staffScopes.length && staffScopes.every((value) => value === 'MALE_ONLY') ? 'MEN' : null;
+    return sendSuccess(res, { plans: scopedPlans, meta: { genderScope } });
   } catch (err) {
     next(err);
   }
@@ -193,8 +196,8 @@ module.exports = { listPublic, getPublic, listForHost, createPlan, updatePlan, d
 
 const attachOptionAudience = async (req, option) => {
   const plan = await req.tenantDb.models.MembershipPlan.findByPk(req.params.planId, { attributes: ['audience'] });
-  if (option?.setDataValue) option.setDataValue('audience', plan?.audience || 'EVERYONE');
-  else if (option) option.audience = plan?.audience || 'EVERYONE';
+  if (option?.setDataValue) { option.setDataValue('audience', plan?.audience || 'EVERYONE'); option.setDataValue('displayName', option.label); }
+  else if (option) { option.audience = plan?.audience || 'EVERYONE'; option.displayName = option.label; }
   return option;
 };
 const ensureOptionPlanScope = async (req, write = false) => {
@@ -203,7 +206,7 @@ const ensureOptionPlanScope = async (req, write = false) => {
   await assertPlanAudienceScope(req, plan, write ? plan.audience : null);
   return plan;
 };
-const listPricingOptions = async (req, res, next) => { try { await ensureOptionPlanScope(req); const pricingOptions = await membershipPlanService.listPricingOptions(req.tenantDb, req.params.planId); const action = { allowed: true, reasonCode: null }; for (const option of pricingOptions) { option.setDataValue('audience', (await req.tenantDb.models.MembershipPlan.findByPk(req.params.planId, { attributes: ['audience'] }))?.audience || 'EVERYONE'); const inUse = await req.tenantDb.models.MembershipPricingSnapshot.count({ where: { pricingOptionId: option.id } }); option.setDataValue('allowedActions', { edit: action, deactivate: action, duplicate: action, archive: inUse ? { allowed: false, reasonCode: 'referenced' } : action }); } return sendSuccess(res, { pricingOptions }); } catch (err) { next(err); } };
+const listPricingOptions = async (req, res, next) => { try { await ensureOptionPlanScope(req); const pricingOptions = await membershipPlanService.listPricingOptions(req.tenantDb, req.params.planId); const action = { allowed: true, reasonCode: null }; for (const option of pricingOptions) { option.setDataValue('audience', (await req.tenantDb.models.MembershipPlan.findByPk(req.params.planId, { attributes: ['audience'] }))?.audience || 'EVERYONE'); option.setDataValue('displayName', option.label); const inUse = await req.tenantDb.models.MembershipPricingSnapshot.count({ where: { pricingOptionId: option.id } }); option.setDataValue('allowedActions', { edit: action, deactivate: action, duplicate: action, archive: inUse ? { allowed: false, reasonCode: 'referenced' } : action }); } return sendSuccess(res, { pricingOptions }); } catch (err) { next(err); } };
 const createPricingOption = async (req, res, next) => { try { await ensureOptionPlanScope(req, true); const pricingOption = await membershipPlanService.createPricingOption(req.tenantDb, req.params.planId, req.body, req.user?.id); await attachOptionAudience(req, pricingOption); return sendSuccess(res, { pricingOption }, 'Pricing option created', 201); } catch (err) { next(err); } };
 const updatePricingOption = async (req, res, next) => { try { await ensureOptionPlanScope(req, true); const pricingOption = await membershipPlanService.updatePricingOption(req.tenantDb, req.params.planId, req.params.optionId, req.body, req.user?.id); await attachOptionAudience(req, pricingOption); return sendSuccess(res, { pricingOption }); } catch (err) { next(err); } };
 const statusPricingOption = (status) => async (req, res, next) => { try { await ensureOptionPlanScope(req, true); const pricingOption = await membershipPlanService.changePricingOptionStatus(req.tenantDb, req.params.planId, req.params.optionId, status, req.user?.id); await attachOptionAudience(req, pricingOption); return sendSuccess(res, { pricingOption }); } catch (err) { next(err); } };

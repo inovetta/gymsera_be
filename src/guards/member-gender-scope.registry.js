@@ -21,6 +21,7 @@ const registry = [
   'notifications.inbox', 'notifications.unread-count',
   'subscriptions.freeze-requests.list', 'subscriptions.freeze-requests.decide',
   'subscriptions.freeze-request.withdraw',
+  'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
 ];
 
 registry.classification = Object.freeze({

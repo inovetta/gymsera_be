@@ -168,6 +168,12 @@ router.post('/branches/:branchId/action-requests', validate.allowBody(['actionTy
     }
 
     const sent = _parsePayload(payload);
+    if (['renew', 'change_plan', 'upgrade'].includes(actionType)) {
+      if (!sent.pricingOptionId || !sent.quoteId || !['INDIVIDUAL', 'FAMILY'].includes(sent.membershipType)) throw createError('pricingOptionId, membershipType, and quoteId are required for a quoted membership action', 422, 'validation_failed');
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sent.pricingOptionId) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sent.quoteId)) throw createError('pricingOptionId and quoteId must be valid UUIDs', 422, 'validation_failed');
+    }
+    if (actionType === 'add_member' && sent.pricingOptionId && (!sent.quoteId || !['INDIVIDUAL', 'FAMILY'].includes(sent.membershipType))) throw createError('pricingOptionId, membershipType, and quoteId are required for a quoted enrollment', 422, 'validation_failed');
+    if (sent.waiveJoiningFee === true && !String(sent.reason || '').trim()) throw createError('A reason is required to waive the joining fee', 422, 'reason_required');
     await _assertPayloadAtBranch(tenantDb, tenant.id, branchId, actionType, sent);
     // NEW-360: refuse a waiver the requester may not grant, before the host ever sees it.
     if (actionType === 'add_member' && sent.waiveJoiningFee === true
@@ -347,21 +353,21 @@ router.post('/host/action-requests/:requestId/approve', validate.allowBody([]), 
         payload.subscriptionId,
         payload.planId,
         payload.startDate,
-        { approvedByHost: true, reason: payload.reason || null }
+        { staffManaged: true, reason: payload.reason || null, pricingOptionId: payload.pricingOptionId, membershipType: payload.membershipType, quoteId: payload.quoteId }
       );
     } else if (request.actionType === 'change_plan') {
       actionResult = await subscriptionService.changePlan(
         payload.memberUserId,
         payload.subscriptionId,
         payload.newPlanId,
-        { staffManaged: true }
+        { staffManaged: true, collectNow: true, pricingOptionId: payload.pricingOptionId, membershipType: payload.membershipType, quoteId: payload.quoteId }
       );
     } else if (request.actionType === 'upgrade') {
       actionResult = await subscriptionService.upgradeSubscription(
         payload.memberUserId,
         payload.subscriptionId,
         payload.newPlanId,
-        { approvedByHost: true }
+        { staffManaged: true, pricingOptionId: payload.pricingOptionId, membershipType: payload.membershipType, quoteId: payload.quoteId }
       );
     } else if (request.actionType === 'submit_expense') {
       const { Expense } = tenantDb.models;

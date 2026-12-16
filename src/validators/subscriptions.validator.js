@@ -187,4 +187,19 @@ const staffCreate = [
   ...manualJoiningFeeFields,
 ];
 
-module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, renewQuote, changePlanQuote, changePlan, staffCancel, refundRequest, decideRefund, freezeDecision, expiryReminder, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate };
+const pricingQuoteFields = [
+  body('pricingOptionId').optional().isUUID(4).withMessage('pricingOptionId must be a valid UUID'),
+  body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']).withMessage('membershipType must be INDIVIDUAL or FAMILY'),
+  body('quoteId').optional().isUUID(4).withMessage('quoteId must be a valid UUID'),
+];
+const staffLifecycleApply = [
+  param('id').isUUID(4).withMessage('id must be a valid UUID'),
+  body('planId').optional().isUUID(4).withMessage('planId must be a valid UUID'),
+  body('pricingOptionId').notEmpty().isUUID(4).withMessage('pricingOptionId must be a valid UUID'),
+  body('membershipType').notEmpty().isIn(['INDIVIDUAL', 'FAMILY']).withMessage('membershipType must be INDIVIDUAL or FAMILY'),
+  body('quoteId').notEmpty().isUUID(4).withMessage('quoteId must be a valid UUID'),
+  body('startDate').optional().isISO8601({ strict: true }).withMessage('startDate must be a valid ISO date'),
+  body('reason').optional().isString().trim().isLength({ min: 3, max: 500 }).withMessage('reason must be 3 to 500 characters'),
+];
+
+module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, renewQuote, changePlanQuote, changePlan, staffCancel, refundRequest, decideRefund, freezeDecision, expiryReminder, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate, pricingQuoteFields, staffLifecycleApply };

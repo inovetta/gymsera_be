@@ -438,6 +438,28 @@ const staffRenewQuote = staffLifecycleQuote('RENEW');
 const staffChangePlanQuote = staffLifecycleQuote('CHANGE_PLAN');
 const staffUpgradeQuote = staffLifecycleQuote('UPGRADE');
 
+const staffApplyLifecycle = (operation) => async (req, res, next) => {
+  try {
+    const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'userId', 'membershipPlanId', 'branchId'] });
+    if (!sub) throw createError('Subscription not found', 404, 'not_found');
+    const { planId = null, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, startDate = null, reason = null } = req.body || {};
+    const option = pricingOptionId && await req.tenantDb.models.MembershipPricingOption.findByPk(pricingOptionId, { attributes: ['membershipPlanId'] });
+    const targetPlanId = planId || option?.membershipPlanId || sub.membershipPlanId;
+    const plan = await req.tenantDb.models.MembershipPlan.findByPk(targetPlanId, { attributes: ['id', 'branchId', 'audience'] });
+    if (!plan) throw createError('Not found', 404, 'not_found');
+    await assertStaffCanUsePlanAudience({ ...req, subscriptionBranchId: sub.branchId }, plan, true);
+    const result = operation === 'RENEW'
+      ? await subscriptionService.renew(sub.userId, sub.id, planId, startDate, { staffManaged: true, pricingOptionId, membershipType, quoteId, reason })
+      : operation === 'CHANGE_PLAN'
+        ? await subscriptionService.changePlan(sub.userId, sub.id, targetPlanId, { pricingOptionId, membershipType, quoteId, staffManaged: true, collectNow: true })
+        : await subscriptionService.upgradeSubscription(sub.userId, sub.id, targetPlanId, { staffManaged: true, pricingOptionId, membershipType, quoteId });
+    return sendSuccess(res, result, `${operation.toLowerCase()} request created`);
+  } catch (err) { next(err); }
+};
+const staffApplyRenewal = staffApplyLifecycle('RENEW');
+const staffApplyChangePlan = staffApplyLifecycle('CHANGE_PLAN');
+const staffApplyUpgrade = staffApplyLifecycle('UPGRADE');
+
 // ── POST /member/subscriptions/:id/upgrade ───────────────────────────────────
 const upgradeSubscription = async (req, res, next) => {
   try {
@@ -502,7 +524,7 @@ const createStaffSubscription = async (req, res, next) => {
 
 const staffFirstPaymentQuote = async (req, res, next) => {
   try {
-    const { memberId = null, newMember = null, planId, branchId, pricingOptionId, membershipType = 'INDIVIDUAL', concession = null } = req.body || {};
+    const { memberId = null, newMember = null, planId, branchId, pricingOptionId, membershipType = 'INDIVIDUAL', concession = null, waiveJoiningFee = false, reason = null } = req.body || {};
     if (Boolean(memberId) === Boolean(newMember) || !branchId || !planId || !pricingOptionId) throw createError('Provide exactly one of memberId or newMember, plus branchId, planId, and pricingOptionId.', 400, 'validation_failed');
     if (!(await hasBranchAccess(req, branchId, 'members.create'))) throw createError('You do not have permission to add members at this branch', 403, 'permission_denied');
     const { User } = require('../models/platform');
@@ -521,10 +543,14 @@ const staffFirstPaymentQuote = async (req, res, next) => {
       if (!allowed) throw createError('You do not have permission to apply a manual concession', 403, 'permission_denied');
       if (!String(concession.reason || '').trim()) throw createError('A reason is required for a manual concession.', 422, 'manual_concession_reason_required');
     }
+    if (waiveJoiningFee === true) {
+      if (!(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
+      if (!String(reason || '').trim()) throw createError('A reason is required to waive the joining fee.', 422, 'reason_required');
+    }
     const plan = await req.tenantDb.models.MembershipPlan.findByPk(planId, { attributes: ['id', 'branchId', 'audience'] });
     if (!plan) throw createError('Not found', 404, 'not_found');
     await assertStaffCanUsePlanAudience({ ...req, subscriptionBranchId: branchId }, plan, true);
-    const quote = await subscriptionService.quoteFirstPayment(memberUserId, { planId, branchId, pricingOptionId, membershipType, tenantDb: req.tenantDb, concession, actorId: req.user.id, req, newMember });
+    const quote = await subscriptionService.quoteFirstPayment(memberUserId, { planId, branchId, pricingOptionId, membershipType, tenantDb: req.tenantDb, concession, actorId: req.user.id, req, newMember, waiveJoiningFee, waiverReason: reason });
     return sendSuccess(res, quote, 'Membership price quoted');
   } catch (err) { next(err); }
 };
@@ -895,6 +921,7 @@ module.exports = {
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
   getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeQuote, upgradeSubscription,
   staffRenewQuote, staffChangePlanQuote, staffUpgradeQuote,
+  staffApplyRenewal, staffApplyChangePlan, staffApplyUpgrade,
   staffFirstPaymentQuote,
   getSubscriptionQrToken,
 };

@@ -3,6 +3,7 @@ const { getPermission } = require('../../src/constants/permissions');
 const memberRouter = require('../../src/routes/member.routes');
 const subscriptionsRouter = require('../../src/routes/subscriptions.routes');
 const hostRouter = require('../../src/routes/host.routes');
+const gymsRouter = require('../../src/routes/gyms.routes');
 const membershipPlanService = require('../../src/services/membership-plan.service');
 
 describe('NEW-432 pricing option routes', () => {
@@ -34,6 +35,25 @@ describe('NEW-432 pricing option routes', () => {
       const route = routes.find((item) => item.path === `/subscriptions/:id/${suffix}-quote` && item.methods.includes('post'));
       expect(route).toBeDefined();
       expect(route.names).toContain('canSubscriptionBranch');
+    }
+  });
+  test('staff renewal, plan-change and upgrade apply routes use branch permission and strict quote validators', () => {
+    const routes = hostRouter.stack.filter((layer) => layer.route).map((layer) => ({ path: layer.route.path, methods: Object.keys(layer.route.methods), handlers: layer.route.stack.map((item) => item.handle), names: layer.route.stack.map((item) => item.name) }));
+    for (const suffix of ['renew', 'change-plan', 'upgrade']) {
+      const route = routes.find((item) => item.path === `/subscriptions/:id/${suffix}` && item.methods.includes('post'));
+      expect(route).toBeDefined();
+      expect(route.names).toContain('canSubscriptionBranch');
+      const strict = route.handlers.find((handler) => handler.__strictAllowed);
+      expect(strict.__strictAllowed).toEqual(expect.arrayContaining(['pricingOptionId', 'membershipType', 'quoteId']));
+      expect(strict.__strictStage).toBe(2);
+    }
+  });
+  test('both staff enrollment routes validate and allow pricingOptionId, membershipType, and quoteId', () => {
+    const routes = [...hostRouter.stack, ...gymsRouter.stack].filter((layer) => layer.route).map((layer) => ({ path: layer.route.path, handlers: layer.route.stack.map((item) => item.handle) }));
+    for (const path of ['/branches/:branchId/members', '/members/enroll']) {
+      const route = routes.find((item) => item.path === path);
+      const strict = route.handlers.find((handler) => handler.__strictAllowed);
+      expect(strict.__strictAllowed).toEqual(expect.arrayContaining(['pricingOptionId', 'membershipType', 'quoteId']));
     }
   });
 

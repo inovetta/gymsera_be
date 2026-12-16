@@ -1057,6 +1057,9 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
       // FLOW-08: the change this payment paid for applies only now.
       if (change && change.type === 'UPGRADE') {
         await subscriptionService.applyUpgrade(tenantDb.models, payment.referenceEntityId, change.planId, null, change.pricingOptionId ? { pricingOptionId: change.pricingOptionId, membershipType: change.membershipType } : null);
+      } else if (change && change.type === 'CHANGE_PLAN') {
+        await subscriptionService.applyUpgrade(tenantDb.models, payment.referenceEntityId, change.planId, null, change.pricingOptionId ? { pricingOptionId: change.pricingOptionId, membershipType: change.membershipType } : null);
+        await payment.update({ pendingChangeJson: null });
       } else if (change && change.type === 'RENEW') {
         await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change.planId);
         await payment.update({ pendingChangeJson: null });

@@ -72,6 +72,9 @@ const routeDefinitions = {
   'subscriptions.freeze-requests.list': (b) => ({ method: 'get', path: `/subscriptions/staff/freeze-requests?branchId=${b.id}` }),
   'subscriptions.freeze-requests.decide': (_b, m) => ({ method: 'post', path: `/subscriptions/staff/freeze-requests/${m.out.freezeRequestId}/decide`, body: { decision: 'APPROVE' }, detail: true }),
   'subscriptions.freeze-request.withdraw': (_b, m) => ({ method: 'post', path: `/subscriptions/${m.out.sub.id}/freeze/withdraw`, body: {}, detail: true }),
+  'host.subscriptions.renew': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/renew`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
+  'host.subscriptions.change-plan': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/change-plan`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
+  'host.subscriptions.upgrade': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/upgrade`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'host.members.duplicate-check', 'attendance.list', 'attendance.today', 'attendance.range',
@@ -210,6 +213,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       'checkins.view', 'dashboard.revenue.view', 'devices.view', 'devices.push',
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
       'subscriptions.freeze.request.review',
+      'subscriptions.extend', 'subscriptions.plan.change',
     ];
     const makeStaff = async (scope) => {
       const result = await teamMember({
@@ -236,7 +240,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     const requests = [];
     for (const [staffName, actor] of Object.entries(staff)) {
       const out = staffName === 'male' ? members.female : members.male;
-      const view = { ...members, out, device, organizationId: personas.owner.organizationId };
+      const view = { ...members, out, device, plan, organizationId: personas.owner.organizationId };
       for (const key of memberRouteRegistry) {
         const descriptor = routeDefinitions[key];
         expect(descriptor).toBeDefined();
@@ -248,7 +252,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
             .toEqual({ status: 400, code: 'claim_code_invalid' });
         }
         if (descriptor(branch, view).detail) {
-          expect(response.status).toBe(404);
+          if (response.status !== 404) throw new Error(`${staffName} ${key} should be 404 but got ${response.status}: ${JSON.stringify(response.body)}`);
         } else if (response.status >= 200 && response.status < 300) {
           expectHidden(response.body, out, { staffName, routeKey: key });
           if (key.endsWith('summary')) {

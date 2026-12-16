@@ -98,6 +98,11 @@ const registerTenantModels = (sequelize) => {
   MembershipPlan.hasMany(MemberSubscription, { foreignKey: 'membershipPlanId', as: 'subscriptions' });
   MemberSubscription.belongsTo(MembershipPlan, { foreignKey: 'membershipPlanId', as: 'plan' });
   MemberSubscription.belongsTo(MembershipPlan, { foreignKey: 'pendingPlanId', as: 'pendingPlan' });
+  // One immutable pricing snapshot is written for each option-priced payment.
+  // Joining it to the existing payment read keeps staff subscription lists
+  // within their established query budget.
+  Payment.hasOne(MembershipPricingSnapshot, { foreignKey: 'paymentId', as: 'membershipPricingSnapshot', constraints: false });
+  MembershipPricingSnapshot.belongsTo(Payment, { foreignKey: 'paymentId', as: 'payment', constraints: false });
   MemberSubscription.hasMany(MembershipFreeze, { foreignKey: 'subscriptionId', as: 'freezeRequests', onDelete: 'CASCADE' });
   MembershipFreeze.belongsTo(MemberSubscription, { foreignKey: 'subscriptionId', as: 'subscription' });
   MemberSubscription.hasOne(MembershipReminder, { foreignKey: 'subscriptionId', as: 'expiryReminder', onDelete: 'CASCADE' });

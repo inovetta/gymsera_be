@@ -1971,9 +1971,12 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     { waiveJoiningFee }
   );
   if (boundPricingQuote) {
+    if (Boolean(boundPricingQuote.pricingSnapshot?.joiningFeeWaived) !== Boolean(waiveJoiningFee)) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
     priced.subtotalMinor = require('../utils/money.utils').toMinorUnits(pricingOption.price);
     priced.totalAmountMinor = require('../utils/money.utils').toMinorUnits(boundPricingQuote.amount);
     priced.joiningMinor = Math.max(0, priced.totalAmountMinor - priced.subtotalMinor - priced.securityMinor);
+    priced.joiningFeeWaived = Boolean(boundPricingQuote.pricingSnapshot?.joiningFeeWaived);
+    priced.waivedJoiningMinor = Number(boundPricingQuote.pricingSnapshot?.waivedJoiningMinor || 0);
   }
   // A historical period still blocks an overlapping back-dated approval even
   // after its row has transitioned to EXPIRED. Do not limit this guard to the
@@ -2199,7 +2202,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
         action: 'payments.waive_joining_fee',
         targetType: 'Payment',
         targetId: payment.id,
-        after: { waivedAmount: fromMinorUnits(priced.waivedJoiningMinor), paymentAmount: totalAmount },
+        after: { waivedAmount: fromMinorUnits(priced.waivedJoiningMinor), paymentAmount: totalAmount, reason: String(reason || boundPricingQuote?.pricingSnapshot?.waiverReason || '').trim() || 'Legacy client waiver' },
       }
     );
   }
