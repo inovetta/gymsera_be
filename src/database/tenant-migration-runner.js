@@ -2034,12 +2034,12 @@ const MIGRATIONS = [
         const current = String(rows[0].COLUMN_TYPE || '');
         if (!/^enum\(/i.test(current)) throw new Error(`041 expected ${table}.${column} ENUM, found ${current || 'unknown'}`);
         if (current.includes(`'${requiredValue}'`)) return;
-        const values = [...current.matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((match) => match[1].replaceAll("\\'", "'"));
+        const values = [...current.matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((match) => match[1].replaceAll('\\\'', '\''));
         if (!values.length) throw new Error(`041 could not parse ${table}.${column} enum definition`);
-        const escaped = [...values, requiredValue].map((value) => `'${value.replaceAll("'", "\\'")}'`).join(',');
+        const escaped = [...values, requiredValue].map((value) => `'${value.replaceAll('\'', '\\\'')}'`).join(',');
         const nullable = rows[0].IS_NULLABLE === 'YES' ? 'NULL' : 'NOT NULL';
-        const defaultSql = rows[0].COLUMN_DEFAULT === null ? '' : ` DEFAULT '${String(rows[0].COLUMN_DEFAULT).replaceAll("'", "\\'")}'`;
-        const commentSql = rows[0].COLUMN_COMMENT ? ` COMMENT '${String(rows[0].COLUMN_COMMENT).replaceAll("'", "\\'")}'` : '';
+        const defaultSql = rows[0].COLUMN_DEFAULT === null ? '' : ` DEFAULT '${String(rows[0].COLUMN_DEFAULT).replaceAll('\'', '\\\'')}'`;
+        const commentSql = rows[0].COLUMN_COMMENT ? ` COMMENT '${String(rows[0].COLUMN_COMMENT).replaceAll('\'', '\\\'')}'` : '';
         await sequelize.query(`ALTER TABLE \`${table}\` MODIFY COLUMN \`${column}\` ENUM(${escaped}) ${nullable}${defaultSql}${commentSql}`);
       };
       await ensureEnumValue('payments', 'payment_for', 'SERVICE');
