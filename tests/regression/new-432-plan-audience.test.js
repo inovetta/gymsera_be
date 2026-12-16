@@ -103,7 +103,7 @@ describe('NEW-432 plan audience', () => {
   test('tenant 040 adds audience columns without changing legacy subscription/payment rows', async () => {
     const migration = MIGRATIONS.find((row) => row.version === 40);
     expect(migration.name).toBe('040_membership_plan_audience');
-    expect(TARGET_SCHEMA_VERSION).toBe(40);
+    expect(TARGET_SCHEMA_VERSION).toBeGreaterThanOrEqual(40);
     const queries = [];
     const sequelize = {
       getQueryInterface: () => ({ describeTable: async (table) => table === 'membership_plans' ? { id: {} } : { id: {} } }),

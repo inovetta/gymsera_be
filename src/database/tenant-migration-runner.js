@@ -2017,6 +2017,58 @@ const MIGRATIONS = [
       if (Object.keys(plans).length) await sequelize.query('UPDATE membership_plans SET audience=\'EVERYONE\' WHERE audience IS NULL OR audience=\'\'');
       return null;
     },
+  },
+  {
+    version: 43,
+    name: '043_referral_partners',
+    // Additive only. Rollback drops these tables only while empty; once events exist,
+    // disable the programme and retain the referral history.
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const tables = [
+        `CREATE TABLE IF NOT EXISTS referral_programmes (
+          id CHAR(36) NOT NULL PRIMARY KEY, business_id CHAR(36) NOT NULL, branch_id CHAR(36) NULL,
+          scope_key VARCHAR(80) NOT NULL, enabled TINYINT(1) NOT NULL DEFAULT 0,
+          default_discount_type ENUM('PERCENT','FIXED_AMOUNT') NOT NULL, default_discount_value DECIMAL(12,2) NOT NULL,
+          max_discount_amount DECIMAL(12,2) NULL, total_limit INT UNSIGNED NULL, yearly_limit INT UNSIGNED NULL,
+          invitation_validity_days INT UNSIGNED NOT NULL DEFAULT 14, eligible_pricing_option_ids JSON NULL,
+          created_by CHAR(36) NULL, updated_by CHAR(36) NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+          UNIQUE KEY uq_referral_programme_scope (scope_key), KEY ix_referral_programme_business (business_id,branch_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        `CREATE TABLE IF NOT EXISTS referral_partners (
+          id CHAR(36) NOT NULL PRIMARY KEY, business_id CHAR(36) NOT NULL, branch_id CHAR(36) NULL,
+          user_id CHAR(36) NULL, member_id CHAR(36) NULL, status ENUM('ACTIVE','SUSPENDED','ENDED') NOT NULL DEFAULT 'ACTIVE',
+          discount_override_type ENUM('PERCENT','FIXED_AMOUNT') NULL, discount_override_value DECIMAL(12,2) NULL,
+          discount_override_max_amount DECIMAL(12,2) NULL, total_limit INT UNSIGNED NULL, yearly_limit INT UNSIGNED NULL,
+          valid_until DATE NULL, notes TEXT NULL, created_by CHAR(36) NOT NULL,
+          created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+          KEY ix_referral_partner_business_status (business_id,status), KEY ix_referral_partner_branch_status (branch_id,status),
+          KEY ix_referral_partner_user (user_id), KEY ix_referral_partner_member (member_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        `CREATE TABLE IF NOT EXISTS referral_invitations (
+          id CHAR(36) NOT NULL PRIMARY KEY, business_id CHAR(36) NOT NULL, branch_id CHAR(36) NULL,
+          partner_id CHAR(36) NOT NULL, invited_contact_type ENUM('EMAIL','PHONE') NULL, invited_contact_hash CHAR(64) NULL,
+          invited_user_id CHAR(36) NULL, source ENUM('INVITATION','DESK') NOT NULL DEFAULT 'INVITATION',
+          status ENUM('PENDING','RESERVED','CONFIRMED','EXPIRED','CANCELLED','RELEASED') NOT NULL,
+          created_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, reserved_at DATETIME NULL, confirmed_at DATETIME NULL,
+          released_at DATETIME NULL, slot_date DATE NOT NULL, subscription_id CHAR(36) NULL, payment_id CHAR(36) NULL,
+          pricing_rule_snapshot JSON NULL, created_by CHAR(36) NULL, reason TEXT NULL,
+          active_contact_key VARCHAR(110) GENERATED ALWAYS AS (IF(invited_contact_hash IS NOT NULL AND status IN ('PENDING','RESERVED','CONFIRMED'), CONCAT(business_id,'|',invited_contact_hash), NULL)) STORED,
+          UNIQUE KEY uq_referral_active_contact (active_contact_key),
+          KEY ix_referral_partner_state (partner_id,status,slot_date), KEY ix_referral_invited_user (invited_user_id,business_id,status),
+          KEY ix_referral_subscription (subscription_id), KEY ix_referral_payment (payment_id), KEY ix_referral_expiry (status,expires_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        `CREATE TABLE IF NOT EXISTS referral_events (
+          id CHAR(36) NOT NULL PRIMARY KEY, business_id CHAR(36) NOT NULL, branch_id CHAR(36) NULL,
+          partner_id CHAR(36) NULL, invitation_id CHAR(36) NULL, event_type VARCHAR(40) NOT NULL,
+          actor_id CHAR(36) NULL, reason TEXT NULL, metadata JSON NULL, created_at DATETIME NOT NULL,
+          KEY ix_referral_event_partner (partner_id,created_at), KEY ix_referral_event_invitation (invitation_id,created_at),
+          KEY ix_referral_event_business (business_id,event_type,created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      ];
+      for (const ddl of tables) await sequelize.query(ddl);
+      return null;
+    },
   }
 ];
 

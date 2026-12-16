@@ -57,6 +57,10 @@ const registerTenantModels = (sequelize) => {
   const MembershipPriceQuote = require('./MembershipPriceQuote.model')(sequelize);
   const MembershipPricingSnapshot = require('./MembershipPricingSnapshot.model')(sequelize);
   const InvoiceLine = require('./InvoiceLine.model')(sequelize);
+  const ReferralProgramme = require('./ReferralProgramme.model')(sequelize);
+  const ReferralPartner = require('./ReferralPartner.model')(sequelize);
+  const ReferralInvitation = require('./ReferralInvitation.model')(sequelize);
+  const ReferralEvent = require('./ReferralEvent.model')(sequelize);
 
   // ── My Committee (personal tracker, tenant migration 033) ────────────────────
   const Committee = require('./Committee.model')(sequelize);
@@ -220,6 +224,10 @@ const registerTenantModels = (sequelize) => {
     MembershipPriceQuote,
     MembershipPricingSnapshot,
     InvoiceLine,
+    ReferralProgramme,
+    ReferralPartner,
+    ReferralInvitation,
+    ReferralEvent,
     Committee,
     CommitteeRound,
     CommitteePayment,

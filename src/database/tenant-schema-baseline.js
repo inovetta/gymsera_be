@@ -132,6 +132,7 @@ const ADDS = {
   },
   39: { tables: ['membership_pricing_options', 'membership_pricing_discount_rules', 'membership_price_quotes', 'membership_pricing_snapshots', 'invoice_lines'], columns: { member_subscriptions: ['pricing_option_id', 'membership_type', 'pending_pricing_option_id'] } },
   40: { columns: { membership_plans: ['audience'], membership_pricing_snapshots: ['audience'] } },
+  43: { tables: ['referral_programmes', 'referral_partners', 'referral_invitations', 'referral_events'] },
 };
 
 // R-120: a table renamed by a later migration, looked up under its old name on a database before that
@@ -439,6 +440,7 @@ const PROBES = {
   38: async (s) => allAdded(s, ADDS[38]),
   39: async (s) => allAdded(s, ADDS[39]),
   40: async (s) => allAdded(s, ADDS[40]),
+  43: async (s) => allAdded(s, ADDS[43]),
 };
 
 /** Tables and columns the tenant models read (Sequelize field names, no VIRTUAL attributes). */
