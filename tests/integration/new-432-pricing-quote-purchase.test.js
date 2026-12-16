@@ -1,9 +1,10 @@
 /** NEW-432 2d: a quote is consumed by membership creation and fixes payment/invoice snapshot amounts. */
 const { setupTestDatabases, teardownTestDatabases, asPersona } = require('../harness');
 const { setupPersonas } = require('../harness');
-const { createUser, makeBranchLive } = require('../harness/factories');
+const { createUser, createRoleAssignment, makeBranchLive } = require('../harness/factories');
 const { stopTestServer } = require('../harness/test-server');
 const pricing = require('../../src/services/subscription.service');
+const { signToken } = require('../../src/utils/jwt.utils');
 
 let context; let plan; let option; let member; let personas;
 beforeAll(async () => {
@@ -59,6 +60,34 @@ test('purchase requires an owned unexpired quote and snapshots exact server line
   const staffUpgradeQuote = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/upgrade-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
   expect(staffUpgradeQuote.status).toBe(200);
   expect(staffUpgradeQuote.body.data).toMatchObject({ operation: 'UPGRADE', lines: expect.any(Array), quoteId: expect.any(String) });
+  const requestTierUser = await createUser({ role: 'BRANCH_MANAGER', email: `new432-request-tier-${Date.now()}@gymsera.test`, fullName: 'Request Tier Staff' });
+  await createRoleAssignment(context.tenant2Db, { userId: requestTierUser.id, roleKey: 'FRONT_DESK', scopeType: 'BRANCH', scopeId: context.branch2.id, branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id } });
+  const requestTierToken = signToken({ sub: requestTierUser.id, id: requestTierUser.id, email: requestTierUser.email, role: 'BRANCH_MANAGER', isVerified: true, organizationId: context.tenant2.id, branchId: context.branch2.id });
+  const requestTier = asPersona('anonymous', { Authorization: `Bearer ${requestTierToken}`, 'X-Organization-Id': context.tenant2.id });
+  const requestTierGrants = await require('../../src/services/access.service').resolve(context.tenant2Db, context.tenant2.id, requestTierUser.id, context.branch2.id);
+  expect(requestTierGrants.tierFor('subscriptions.create')).toBe('REQUEST');
+  expect(requestTierGrants.tierFor('subscriptions.extend')).toBe('REQUEST');
+  expect(requestTierGrants.tierFor('subscriptions.plan.change')).toBe('REQUEST');
+  const requestTierRenewQuote = await requestTier.post(`/host/subscriptions/${created.subscription.id}/renew-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
+  const requestTierChangeQuote = await requestTier.post(`/host/subscriptions/${created.subscription.id}/change-plan-quote`).send({ planId: plan.id, pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
+  const requestTierUpgradeQuote = await requestTier.post(`/host/subscriptions/${created.subscription.id}/upgrade-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
+  expect([requestTierRenewQuote.status, requestTierChangeQuote.status, requestTierUpgradeQuote.status]).toEqual([200, 200, 200]);
+  const requestTierApplyBody = { planId: plan.id, pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL', quoteId: requestTierRenewQuote.body.data.quoteId };
+  for (const path of ['renew', 'change-plan', 'upgrade']) {
+    const denied = await requestTier.post(`/host/subscriptions/${created.subscription.id}/${path}`).send(requestTierApplyBody);
+    expect(denied.status).toBe(403);
+  }
+  const requestPayloads = [
+    { actionType: 'renew', payload: { branchId: context.branch2.id, memberUserId: member.id, subscriptionId: created.subscription.id, ...requestTierApplyBody } },
+    { actionType: 'change_plan', payload: { branchId: context.branch2.id, memberUserId: member.id, subscriptionId: created.subscription.id, newPlanId: plan.id, pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL', quoteId: requestTierChangeQuote.body.data.quoteId } },
+    { actionType: 'upgrade', payload: { branchId: context.branch2.id, memberUserId: member.id, subscriptionId: created.subscription.id, newPlanId: plan.id, pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL', quoteId: requestTierUpgradeQuote.body.data.quoteId } },
+  ];
+  for (const body of requestPayloads) {
+    const requested = await requestTier.post(`/staff/branches/${context.branch2.id}/action-requests`).send(body);
+    expect(requested.status).toBe(201);
+    const storedPayload = requested.body.data.payloadJson;
+    expect(typeof storedPayload === 'string' ? JSON.parse(storedPayload) : storedPayload).toMatchObject({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL', quoteId: expect.any(String) });
+  }
   const wrongTenant = await asPersona('owner').post(`/host/subscriptions/${created.subscription.id}/renew-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
   expect(wrongTenant.status).toBe(404);
   const staffRenew = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/renew-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });

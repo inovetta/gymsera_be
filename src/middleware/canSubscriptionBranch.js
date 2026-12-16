@@ -4,7 +4,7 @@ const { createError } = require('../utils/response.utils');
 
 // Resolve permission against the branch on the tenant subscription row itself.
 // A caller cannot choose a branchId query parameter to widen quote access.
-module.exports = (permissionKey) => async function canSubscriptionBranch(req, _res, next) {
+module.exports = (permissionKey, { requireDirect = false } = {}) => async function canSubscriptionBranch(req, _res, next) {
   try {
     if (!req.tenantDb) return next(createError('This route requires a tenant context', 400));
     const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id);
@@ -15,7 +15,8 @@ module.exports = (permissionKey) => async function canSubscriptionBranch(req, _r
     const grants = await hasAllBranches(req)
       ? accessService.ownerGrants()
       : await accessService.resolve(req.tenantDb, organizationId, userId, branchId);
-    if (!grants.has(permissionKey)) return next(createError(`You do not have permission to ${permissionKey} here`, 403));
+    const requiredPermission = requireDirect ? `${permissionKey}.direct` : permissionKey;
+    if (!grants.has(requiredPermission)) return next(createError(`You do not have permission to ${permissionKey} here`, 403));
     req.subscriptionTarget = sub;
     req.subscriptionBranchId = branchId;
     req.grants = grants;
