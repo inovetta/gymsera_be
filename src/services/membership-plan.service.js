@@ -163,14 +163,30 @@ const withPricingSummary = async (tenantDb, plans) => {
   if (!tenantDb.models.MembershipPricingOption) return plans;
   const pricing = require('./membership-pricing.service');
   for (const plan of list) {
-    const options = await tenantDb.models.MembershipPricingOption.findAll({ where: { membershipPlanId: plan.id, status: 'ACTIVE' }, order: [['price', 'ASC']] });
+    const options = await tenantDb.models.MembershipPricingOption.findAll({ where: { membershipPlanId: plan.id, status: 'ACTIVE' }, order: [['price', 'ASC']] }).catch(() => []);
+    const rules = options.length ? await tenantDb.models.MembershipPricingDiscountRule.findAll({ where: { pricingOptionId: { [Op.in]: options.map((row) => row.id) }, status: 'ACTIVE' } }).catch(() => []) : [];
     const serialized = options.map((option) => {
       const value = option.toJSON();
+      const rule = rules.find((row) => row.pricingOptionId === value.id);
+      if (rule) { value.discountType = rule.kind === 'FIXED' ? 'FIXED_AMOUNT' : rule.kind; value.discountValue = Number(rule.value); }
+      else { value.discountType = null; value.discountValue = null; }
       return { ...value, durationLabel: pricing.durationLabel(value), effectiveMonthly: value.durationUnit === 'MONTH' ? pricing.effectiveMonthlyMinor(require('../utils/money.utils').toMinorUnits(value.price), value) / 100 : null };
     });
+    const savingsFor = (option, monthly) => {
+      if (!monthly || option.durationUnit !== 'MONTH' || option.durationValue <= 1) return null;
+      const regularMinor = require('../utils/money.utils').toMinorUnits(monthly.price) * option.durationValue;
+      const optionMinor = require('../utils/money.utils').toMinorUnits(option.price);
+      if (regularMinor <= optionMinor) return null;
+      const amount = Number(require('../utils/money.utils').fromMinorUnits(regularMinor - optionMinor));
+      return { amount, percent: Number(((regularMinor - optionMinor) * 100 / regularMinor).toFixed(2)), comparisonLabel: `${option.durationValue} months at monthly price` };
+    };
+    for (const option of serialized) {
+      const monthly = serialized.find((candidate) => candidate.durationUnit === 'MONTH' && candidate.durationValue === 1 && candidate.membershipType === option.membershipType);
+      option.savings = savingsFor(option, monthly);
+    }
     const monthly = serialized.find((option) => option.durationUnit === 'MONTH' && option.durationValue === 1);
-    const savingsOption = monthly && serialized.find((option) => option.durationUnit === 'MONTH' && option.durationValue > 1 && Math.round(Number(monthly.price) * option.durationValue * 100) > Math.round(Number(option.price) * 100));
-    const savings = savingsOption ? { amount: Number((Number(monthly.price) * savingsOption.durationValue - Number(savingsOption.price)).toFixed(2)), percent: Number((((Number(monthly.price) * savingsOption.durationValue - Number(savingsOption.price)) / (Number(monthly.price) * savingsOption.durationValue)) * 100).toFixed(2)), comparisonLabel: `${savingsOption.durationValue} months at monthly price` } : null;
+    const savingsOption = monthly && serialized.find((option) => option.durationUnit === 'MONTH' && option.durationValue > 1 && option.membershipType === monthly.membershipType && savingsFor(option, monthly));
+    const savings = savingsOption ? savingsFor(savingsOption, monthly) : null;
     if (typeof plan.setDataValue === 'function') {
       plan.setDataValue('pricingOptions', serialized);
       plan.setDataValue('startingPrice', serialized.length ? serialized[0].price : null);
@@ -629,24 +645,55 @@ const pricingOptionPayload = (input) => {
   if (!['DAY', 'WEEK', 'MONTH', 'YEAR'].includes(unit) || !Number.isInteger(value) || value < 1 || !['INDIVIDUAL', 'FAMILY'].includes(input.membershipType) || !String(input.label || '').trim() || priceMinor < 0 || (input.effectiveFrom && input.effectiveTo && input.effectiveFrom > input.effectiveTo)) {
     throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
   }
-  return { durationUnit: unit, durationValue: value, membershipType: input.membershipType, status: input.status && ['DRAFT', 'ACTIVE', 'INACTIVE'].includes(input.status) ? input.status : 'ACTIVE', maxDiscountAmount: input.maxDiscountAmount == null ? null : require('../utils/money.utils').fromMinorUnits(require('../utils/money.utils').toMinorUnits(input.maxDiscountAmount)), label: String(input.label).trim(), price: require('../utils/money.utils').fromMinorUnits(priceMinor), effectiveFrom: input.effectiveFrom || null, effectiveTo: input.effectiveTo || null };
+  if (input.discountType != null && !['PERCENT', 'FIXED_AMOUNT'].includes(input.discountType)) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
+  const discountValue = input.discountValue == null ? null : Number(input.discountValue);
+  if ((input.discountType && discountValue == null) || (!input.discountType && discountValue != null) || (discountValue != null && (!Number.isFinite(discountValue) || discountValue < 0 || (input.discountType === 'PERCENT' && discountValue > 100)))) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
+  return { durationUnit: unit, durationValue: value, membershipType: input.membershipType, status: input.status && ['DRAFT', 'ACTIVE', 'INACTIVE'].includes(input.status) ? input.status : 'ACTIVE', maxDiscountAmount: input.maxDiscountAmount == null ? null : require('../utils/money.utils').fromMinorUnits(require('../utils/money.utils').toMinorUnits(input.maxDiscountAmount)), label: String(input.label).trim(), price: require('../utils/money.utils').fromMinorUnits(priceMinor), effectiveFrom: input.effectiveFrom || null, effectiveTo: input.effectiveTo || null, discountType: input.discountType || null, discountValue };
+};
+const notifyPricingManagers = async (tenantDb, planId, option, actorId, changedFields) => {
+  try {
+    const plan = await tenantDb.models.MembershipPlan.findByPk(planId, { attributes: ['branchId'] });
+    const branches = plan?.branchId
+      ? await tenantDb.models.Branch.findAll({ where: { id: plan.branchId, status: 'ACTIVE' }, attributes: ['id'] })
+      : await tenantDb.models.Branch.findAll({ where: { status: 'ACTIVE' }, attributes: ['id'] });
+    const assignments = await tenantDb.models.RoleAssignment.findAll({ where: { status: 'ACTIVE', userId: { [Op.ne]: null } }, attributes: ['userId'], raw: true });
+    const tenant = tenantDb.organizationId ? await Tenant.findByPk(tenantDb.organizationId, { attributes: ['ownerUserId'] }) : null;
+    const userIds = [...new Set([...assignments.map((row) => row.userId), tenant?.ownerUserId].filter((id) => id && id !== actorId))];
+    const notifications = require('./notifications.service');
+    const access = require('./access.service');
+    const sent = new Set();
+    for (const branch of branches) {
+      for (const userId of userIds) {
+        const grants = await access.resolve(tenantDb, tenantDb.organizationId, userId, branch.id);
+        if (!grants.has('plans.pricing.manage') || sent.has(`${userId}:${branch.id}`)) continue;
+        sent.add(`${userId}:${branch.id}`);
+        await notifications.createNotification({ userId, role: 'host', type: 'membership_pricing_option_changed', title: 'Membership pricing updated', message: 'A membership pricing option was changed.', deepLink: `/membership-plans/host/${planId}/pricing-options/${option.id}`, metadataJson: { event: 'membership_pricing_option_changed', planId, pricingOptionId: option.id, branchId: branch.id, actorId, changedFields, occurredAt: new Date().toISOString() } });
+      }
+    }
+  } catch (err) { console.warn('[Membership Pricing] manager notification failed:', err.message); }
 };
 const savePricingRules = async (models, optionId, rules, actorId) => {
   if (!Array.isArray(rules)) return;
   for (const rule of rules) {
-    if (!['PERCENT', 'FIXED'].includes(rule.kind) || !['OPTION_DURATION', 'MANUAL_CONCESSION'].includes(rule.eligibilityKind) || !Number.isFinite(Number(rule.value)) || Number(rule.value) < 0 || (rule.kind === 'PERCENT' && Number(rule.value) > 100)) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
-    await models.MembershipPricingDiscountRule.create({ pricingOptionId: optionId, kind: rule.kind, value: rule.value, eligibility: { kind: rule.eligibilityKind, ...(rule.eligibility || {}) }, priority: Number(rule.priority || 0), status: 'ACTIVE', createdBy: actorId || null });
+    const kind = rule.kind || (rule.discountType === 'PERCENT' ? 'PERCENT' : 'FIXED');
+    const value = rule.value ?? rule.discountValue;
+    if (!['PERCENT', 'FIXED'].includes(kind) || !Number.isFinite(Number(value)) || Number(value) < 0 || (kind === 'PERCENT' && Number(value) > 100)) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
+    await models.MembershipPricingDiscountRule.create({ pricingOptionId: optionId, kind, value, priority: 0, status: 'ACTIVE', createdBy: actorId || null });
   }
 };
 const listPricingOptions = async (tenantDb, planId) => {
   await pricingPlan(tenantDb, planId);
-  return tenantDb.models.MembershipPricingOption.findAll({ where: { membershipPlanId: planId }, order: [['createdAt', 'ASC']] });
+  const options = await tenantDb.models.MembershipPricingOption.findAll({ where: { membershipPlanId: planId }, order: [['createdAt', 'ASC']] });
+  const rules = await tenantDb.models.MembershipPricingDiscountRule.findAll({ where: { pricingOptionId: { [Op.in]: options.map((row) => row.id) }, status: 'ACTIVE' } });
+  return options.map((option) => { const rule = rules.find((row) => row.pricingOptionId === option.id); option.setDataValue('discountType', rule ? (rule.kind === 'FIXED' ? 'FIXED_AMOUNT' : rule.kind) : null); option.setDataValue('discountValue', rule ? Number(rule.value) : null); return option; });
 };
 const createPricingOption = async (tenantDb, planId, input, actorId) => {
   await pricingPlan(tenantDb, planId);
   const payload = pricingOptionPayload(input);
   const option = await tenantDb.models.MembershipPricingOption.create({ ...payload, membershipPlanId: planId, status: input.status || 'ACTIVE', createdBy: actorId || null });
-  await savePricingRules(tenantDb.models, option.id, input.discountRules, actorId);
+  await savePricingRules(tenantDb.models, option.id, input.discountType ? [{ kind: input.discountType === 'FIXED_AMOUNT' ? 'FIXED' : 'PERCENT', value: input.discountValue }] : [], actorId);
+  option.setDataValue('discountType', input.discountType || null); option.setDataValue('discountValue', input.discountValue ?? null);
+  await notifyPricingManagers(tenantDb, planId, option, actorId, Object.keys(input));
   return option;
 };
 const updatePricingOption = async (tenantDb, planId, optionId, input, actorId) => {
@@ -656,13 +703,17 @@ const updatePricingOption = async (tenantDb, planId, optionId, input, actorId) =
   if (!option) throw createError('Pricing option not found.', 404, 'pricing_option_not_found');
   const payload = pricingOptionPayload({ ...option.get({ plain: true }), ...input });
   await option.update({ ...payload, updatedBy: actorId || null });
-  if (input.discountRules) {
+  if (input.discountType !== undefined || input.discountValue !== undefined) {
     await MembershipPricingDiscountRule.destroy({ where: { pricingOptionId: option.id } });
-    await savePricingRules(tenantDb.models, option.id, input.discountRules, actorId);
+    await savePricingRules(tenantDb.models, option.id, payload.discountType ? [{ kind: payload.discountType === 'FIXED_AMOUNT' ? 'FIXED' : 'PERCENT', value: payload.discountValue }] : [], actorId);
   }
+  const activeRule = await MembershipPricingDiscountRule.findOne({ where: { pricingOptionId: option.id, status: 'ACTIVE' } });
+  option.setDataValue('discountType', activeRule ? (activeRule.kind === 'FIXED' ? 'FIXED_AMOUNT' : activeRule.kind) : null);
+  option.setDataValue('discountValue', activeRule ? Number(activeRule.value) : null);
+  await notifyPricingManagers(tenantDb, planId, option, actorId, Object.keys(input));
   return option;
 };
-const changePricingOptionStatus = async (tenantDb, planId, optionId, status) => {
+const changePricingOptionStatus = async (tenantDb, planId, optionId, status, actorId = null) => {
   await pricingPlan(tenantDb, planId);
   const option = await tenantDb.models.MembershipPricingOption.findOne({ where: { id: optionId, membershipPlanId: planId } });
   if (!option) throw createError('Pricing option not found.', 404, 'pricing_option_not_found');
@@ -674,20 +725,23 @@ const changePricingOptionStatus = async (tenantDb, planId, optionId, status) => 
     if (quoteCount || snapshotCount) throw createError('This pricing option is still referenced.', 409, 'pricing_option_in_use');
   }
   await option.update({ status });
+  await notifyPricingManagers(tenantDb, planId, option, actorId, ['status']);
   return option;
 };
 const duplicatePricingOption = async (tenantDb, planId, optionId, input, actorId) => {
   await pricingPlan(tenantDb, planId);
   const original = await tenantDb.models.MembershipPricingOption.findOne({ where: { id: optionId, membershipPlanId: planId } });
   if (!original) throw createError('Pricing option not found.', 404, 'pricing_option_not_found');
-  return createPricingOption(tenantDb, planId, { ...original.get({ plain: true }), ...input, label: input.label || `${original.label} copy`, status: 'DRAFT', discountRules: [] }, actorId);
+  const rule = await tenantDb.models.MembershipPricingDiscountRule.findOne({ where: { pricingOptionId: original.id, status: 'ACTIVE' } });
+  return createPricingOption(tenantDb, planId, { ...original.get({ plain: true }), ...input, label: input.label || `${original.label} copy`, status: 'DRAFT', discountType: input.discountType ?? (rule ? (rule.kind === 'FIXED' ? 'FIXED_AMOUNT' : rule.kind) : null), discountValue: input.discountValue ?? (rule ? Number(rule.value) : null) }, actorId);
 };
 const previewPricingOption = async (tenantDb, planId, optionId, branchId) => {
-  await pricingPlan(tenantDb, planId);
+  const plan = await pricingPlan(tenantDb, planId);
   const option = optionId ? await tenantDb.models.MembershipPricingOption.findOne({ where: { id: optionId, membershipPlanId: planId, status: 'ACTIVE' } }) : await tenantDb.models.MembershipPricingOption.findOne({ where: { membershipPlanId: planId, status: 'ACTIVE' }, order: [['price', 'ASC']] });
   if (!option) throw createError(optionId ? 'This pricing option is not available for purchase.' : 'Pricing option not found.', 409, 'pricing_option_inactive');
   const branch = branchId ? await tenantDb.models.Branch.findByPk(branchId) : null;
-  const result = require('./membership-pricing.service').calculateQuote({ option: { ...option.get({ plain: true }), currency: branch?.currency || 'PKR' } });
+  const rule = await tenantDb.models.MembershipPricingDiscountRule.findOne({ where: { pricingOptionId: option.id, status: 'ACTIVE' } });
+  const result = require('./membership-pricing.service').calculateQuote({ option: { ...option.get({ plain: true }), currency: branch?.currency || 'PKR' }, joiningFeeMinor: require('../utils/money.utils').toMinorUnits(plan.joiningFee || 0), joiningFeeIncluded: Number(plan.joiningFee || 0) > 0, securityDepositMinor: require('../utils/money.utils').toMinorUnits(plan.securityFee || 0), discountCandidates: rule ? [{ eligibilityKind: 'OPTION_DURATION', kind: rule.kind, value: rule.value }] : [], maxDiscountMinor: option.maxDiscountAmount == null ? null : require('../utils/money.utils').toMinorUnits(option.maxDiscountAmount) });
   return { ...result, pricingOptionId: option.id, planId };
 };
 module.exports.listPricingOptions = listPricingOptions;
@@ -696,3 +750,4 @@ module.exports.updatePricingOption = updatePricingOption;
 module.exports.changePricingOptionStatus = changePricingOptionStatus;
 module.exports.duplicatePricingOption = duplicatePricingOption;
 module.exports.previewPricingOption = previewPricingOption;
+module.exports.withPricingSummary = withPricingSummary;

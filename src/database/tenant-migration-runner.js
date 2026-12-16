@@ -1922,7 +1922,7 @@ const MIGRATIONS = [
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
         `CREATE TABLE IF NOT EXISTS membership_pricing_discount_rules (
           id CHAR(36) NOT NULL PRIMARY KEY, pricing_option_id CHAR(36) NOT NULL,
-          kind ENUM('PERCENT','FIXED') NOT NULL, value DECIMAL(12,2) NOT NULL, eligibility JSON NOT NULL,
+          kind ENUM('PERCENT','FIXED') NOT NULL, value DECIMAL(12,2) NOT NULL,
           priority INT NOT NULL DEFAULT 0, status ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
           created_by CHAR(36) NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
           KEY ix_pricing_discount_option_status (pricing_option_id,status)

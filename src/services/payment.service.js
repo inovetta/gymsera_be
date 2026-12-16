@@ -723,7 +723,7 @@ const paymentCapabilities = (payment, permissions = {}) => {
   };
 };
 
-const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {}, genderScope = 'BOTH' }) => {
+const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {}, genderScope = 'BOTH', pricingOptionId = null, durationUnit = null, durationValue = null, membershipType = null }) => {
   const { Payment, Branch } = tenantDb.models;
   const where = {};
 
@@ -748,6 +748,27 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
     where.createdAt = {};
     if (from) where.createdAt[Op.gte] = new Date(from);
     if (to) where.createdAt[Op.lte] = new Date(to);
+  }
+
+  let snapshotRows = [];
+  if (tenantDb.models.MembershipPricingSnapshot) {
+    const snapshotWhere = {};
+    if (pricingOptionId) snapshotWhere.pricingOptionId = pricingOptionId;
+    if (durationUnit && durationUnit !== 'LEGACY') snapshotWhere.durationUnit = durationUnit;
+    if (durationValue != null) snapshotWhere.durationValue = Number(durationValue);
+    if (membershipType) snapshotWhere.membershipType = membershipType;
+    snapshotRows = await tenantDb.models.MembershipPricingSnapshot.findAll({ where: snapshotWhere, attributes: ['paymentId', 'pricingOptionId', 'durationUnit', 'durationValue', 'membershipType'], raw: true }).catch(() => []);
+  }
+  const hasPricingFilter = Boolean(pricingOptionId || durationUnit || durationValue != null || membershipType);
+  if (hasPricingFilter) {
+    if (durationUnit === 'LEGACY' && !pricingOptionId && durationValue == null && !membershipType) {
+      const snapshotPaymentIds = (await tenantDb.models.MembershipPricingSnapshot.findAll({ attributes: ['paymentId'], raw: true }).catch(() => [])).map((row) => row.paymentId).filter(Boolean);
+      if (snapshotPaymentIds.length) where.id = { [Op.notIn]: snapshotPaymentIds };
+    } else {
+      const ids = snapshotRows.map((row) => row.paymentId).filter(Boolean);
+      if (!ids.length) return { payments: [], pagination: buildPagination(0, page, limit) };
+      where.id = { [Op.in]: ids };
+    }
   }
 
   const query = await Payment.findAndCountAll({
@@ -775,7 +796,11 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
     raw: true,
   }) : [];
   const subscriptionStatus = new Map(subscriptions.map((s) => [s.id, s.status]));
-  return { payments: enrichedPayments.map((p) => ({ ...p, ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) })), pagination: buildPagination(count, page, limit) };
+  const snapshotMap = new Map(snapshotRows.map((row) => [row.paymentId, row]));
+  return { payments: enrichedPayments.map((p) => {
+    const snapshot = snapshotMap.get(p.id);
+    return { ...p, optionId: snapshot?.pricingOptionId || null, durationLabel: snapshot ? require('./membership-pricing.service').durationLabel(snapshot) : 'LEGACY', membershipType: snapshot?.membershipType || null, ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) };
+  }), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
@@ -1699,7 +1724,28 @@ const listInvoices = async (
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const enrichedInvoices = await enrichAuditDetails(tenantDb, rows);
 
-  return { invoices: enrichedInvoices, pagination: buildPagination(count, page, limit) };
+  return { invoices: await attachInvoicePricingLines(tenantDb, enrichedInvoices), pagination: buildPagination(count, page, limit) };
+};
+
+const attachInvoicePricingLines = async (tenantDb, invoices) => {
+  const list = (Array.isArray(invoices) ? invoices : [invoices]).filter(Boolean);
+  if (!list.length) return Array.isArray(invoices) ? [] : null;
+  const lines = tenantDb.models.InvoiceLine?.findAll
+    ? await tenantDb.models.InvoiceLine.findAll({ where: { invoiceId: { [Op.in]: list.map((invoice) => invoice.id) } }, order: [['createdAt', 'ASC']] }).catch(() => [])
+    : [];
+  const byInvoice = new Map();
+  for (const line of lines) {
+    const values = byInvoice.get(line.invoiceId) || [];
+    values.push(typeof line.toJSON === 'function' ? line.toJSON() : line);
+    byInvoice.set(line.invoiceId, values);
+  }
+  const shaped = list.map((invoice) => {
+    const value = typeof invoice.toJSON === 'function' ? invoice.toJSON() : { ...invoice };
+    value.lines = byInvoice.get(invoice.id) || [];
+    value.taxLine = value.lines.find((line) => line.type === 'TAX') || null;
+    return value;
+  });
+  return Array.isArray(invoices) ? shaped : shaped[0];
 };
 
 // ── GET /invoices/:id ──────────────────────────────────────────────────────────
@@ -1717,7 +1763,8 @@ const getInvoice = async (tenantDb, invoiceId, requestingUserId, isHost, genderS
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enriched] = await enrichAuditDetails(tenantDb, [invoice]);
-  return enriched;
+  // Legacy invoice totals remain intact; no tax is synthesized when no line exists.
+  return attachInvoicePricingLines(tenantDb, enriched);
 };
 
 module.exports = {

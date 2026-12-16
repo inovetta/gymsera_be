@@ -284,12 +284,22 @@ const getMyPaymentRequests = async (userId, { page, limit, offset }) => {
  * Member submits a payment request.
  * Resolves tenant via subscriptionId — no tenantDb arg needed.
  */
-const submitPaymentRequest = async (userId, { subscriptionId, method, notes }) => {
+const submitPaymentRequest = async (userId, { subscriptionId, method, notes, quoteId = null }) => {
   const { models, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
   const { Payment, MemberSubscription } = models;
 
   const subscription = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId, userId } });
   if (!subscription) throw createError('Subscription not found or does not belong to you', 404);
+
+  const boundPricingSnapshot = models.MembershipPricingSnapshot
+    ? await models.MembershipPricingSnapshot.findOne({ where: { subscriptionId: resolvedSubscriptionId }, order: [['createdAt', 'DESC']] })
+    : null;
+  const boundQuote = boundPricingSnapshot && models.MembershipPriceQuote
+    ? await models.MembershipPriceQuote.findOne({ where: { quoteId: quoteId || boundPricingSnapshot.quoteId, userId, memberId: userId, consumedAt: { [require('sequelize').Op.ne]: null } } })
+    : null;
+  if (boundPricingSnapshot && (!boundQuote || boundQuote.quoteId !== boundPricingSnapshot.quoteId)) {
+    throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+  }
 
   if (subscription.branchId && models.Branch) {
     const branch = await models.Branch.findByPk(subscription.branchId);
@@ -321,17 +331,17 @@ const submitPaymentRequest = async (userId, { subscriptionId, method, notes }) =
     // The row may have been created before the member made the claim, or by an
     // older client with a stale amount. Re-price it from the current server
     // plan; the request amount is never authoritative.
-    const plan = await models.MembershipPlan.findByPk(subscription.membershipPlanId);
-    if (!plan) throw createError('The membership plan is no longer available', 409);
-    const { priceFirstPayment } = require('./subscription.service');
-    const { totalAmountMinor } = await priceFirstPayment(models, plan, userId, subscription.branchId);
-    const currency = await require('./ledger.service').branchCurrency({ models }, subscription.branchId);
-    await payment.update({
-      method,
-      notes: notes || payment.notes,
-      amount: fromMinorUnits(totalAmountMinor),
-      currency,
-    });
+    let amount = payment.amount;
+    let currency = payment.currency;
+    if (!boundPricingSnapshot) {
+      const plan = await models.MembershipPlan.findByPk(subscription.membershipPlanId);
+      if (!plan) throw createError('The membership plan is no longer available', 409);
+      const { priceFirstPayment } = require('./subscription.service');
+      const { totalAmountMinor } = await priceFirstPayment(models, plan, userId, subscription.branchId);
+      amount = fromMinorUnits(totalAmountMinor);
+      currency = await require('./ledger.service').branchCurrency({ models }, subscription.branchId);
+    }
+    await payment.update({ method, notes: notes || payment.notes, ...(boundPricingSnapshot ? {} : { amount, currency }) });
     return payment;
   }
 
@@ -343,8 +353,9 @@ const submitPaymentRequest = async (userId, { subscriptionId, method, notes }) =
     }
     const plan = await models.MembershipPlan.findByPk(subscription.membershipPlanId);
     if (!plan) throw createError('The membership plan is no longer available', 409);
-    const { priceFirstPayment } = require('./subscription.service');
-    const { totalAmountMinor } = await priceFirstPayment(models, plan, userId, subscription.branchId);
+    let totalAmountMinor;
+    if (boundPricingSnapshot) totalAmountMinor = require('../utils/money.utils').toMinorUnits(boundQuote.amount);
+    else totalAmountMinor = (await require('./subscription.service').priceFirstPayment(models, plan, userId, subscription.branchId)).totalAmountMinor;
 
     const businessDate = await require('./ledger.service').stampBusinessDate({ models }, subscription.branchId);
     payment = await Payment.create({

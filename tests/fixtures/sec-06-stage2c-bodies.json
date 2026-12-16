@@ -443,6 +443,7 @@
         "email",
         "fullName",
         "gymGender",
+        "membershipType",
         "noContact",
         "notes",
         "payment",
@@ -450,6 +451,8 @@
         "paymentMethod",
         "phone",
         "planId",
+        "pricingOptionId",
+        "quoteId",
         "reason",
         "startDate",
         "waiveJoiningFee"
@@ -457,10 +460,13 @@
       "clientKeys": [
         "email",
         "fullName",
+        "membershipType",
         "notes",
         "paymentMethod",
         "phone",
         "planId",
+        "pricingOptionId",
+        "quoteId",
         "reason",
         "startDate"
       ]
@@ -600,11 +606,14 @@
         "branchId",
         "collected",
         "collectionMethod",
+        "membershipType",
         "notes",
         "payment",
         "paymentCollected",
         "paymentMethod",
         "planId",
+        "pricingOptionId",
+        "quoteId",
         "reason",
         "startDate",
         "userId",
@@ -612,7 +621,10 @@
       ],
       "clientKeys": [
         "branchId",
+        "membershipType",
         "planId",
+        "pricingOptionId",
+        "quoteId",
         "reason",
         "startDate",
         "userId"
@@ -710,12 +722,14 @@
         "amount",
         "method",
         "notes",
+        "quoteId",
         "subscriptionId"
       ],
       "clientKeys": [
         "amount",
         "method",
         "notes",
+        "quoteId",
         "subscriptionId"
       ]
     },
@@ -726,12 +740,14 @@
         "amount",
         "method",
         "notes",
+        "quoteId",
         "subscriptionId"
       ],
       "clientKeys": [
         "amount",
         "method",
         "notes",
+        "quoteId",
         "subscriptionId"
       ]
     },
@@ -790,7 +806,8 @@
       "path": "/api/v1/membership-plans/host/:p/pricing-options",
       "allowed": [
         "currency",
-        "discountRules",
+        "discountType",
+        "discountValue",
         "durationUnit",
         "durationValue",
         "effectiveFrom",
@@ -808,7 +825,8 @@
       "path": "/api/v1/membership-plans/host/:p/pricing-options/:p",
       "allowed": [
         "currency",
-        "discountRules",
+        "discountType",
+        "discountValue",
         "durationUnit",
         "durationValue",
         "effectiveFrom",
@@ -865,6 +883,30 @@
         "pricingOptionId",
         "quoteId"
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/quote",
+      "allowed": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId"],
+      "clientKeys": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/renew-quote",
+      "allowed": ["membershipType", "planId", "pricingOptionId"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/change-plan-quote",
+      "allowed": ["membershipType", "planId", "pricingOptionId"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/upgrade-quote",
+      "allowed": ["membershipType", "planId", "pricingOptionId"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId"]
     }
   ]
 }

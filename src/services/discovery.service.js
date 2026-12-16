@@ -585,6 +585,7 @@ const getGym = async (id) => {
       }
       // BUG-09: each plan says which currency it is sold in.
       await require('./membership-plan.service').withCurrency(tenantDb, membershipPlans, resolvedBranch ? resolvedBranch.id : null);
+      await require('./membership-plan.service').withPricingSummary(tenantDb, membershipPlans);
     }
   } catch (error) {
     console.error('Error fetching tenant details in getGym:', error);

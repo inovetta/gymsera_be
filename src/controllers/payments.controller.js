@@ -88,7 +88,7 @@ const getPaymentById = async (req, res, next) => {
 const listPayments = async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
-    const { userId, status, method, from, to } = req.query;
+    const { userId, status, method, from, to, pricingOptionId, durationUnit, durationValue, membershipType } = req.query;
     const branchId = req.query.branchId || null;
 
     if (branchId) {
@@ -106,6 +106,10 @@ const listPayments = async (req, res, next) => {
       method: method || null,
       from: from || null,
       to: to || null,
+      pricingOptionId: pricingOptionId || null,
+      durationUnit: durationUnit || null,
+      durationValue: durationValue || null,
+      membershipType: membershipType || null,
       page,
       limit,
       offset,

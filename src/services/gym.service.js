@@ -1879,7 +1879,7 @@ const searchMember = async (email) => {
  *   the member. The subscription likewise stays PENDING until that verify,
  *   the same as any other collected-not-yet-verified payment in this app.
  */
-const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee = false, gymGender, noContact = false, dateOfBirth }, enroller = { role: 'GYM_HOST' }, collection = null) => {
+const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee = false, gymGender, noContact = false, dateOfBirth, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null }, enroller = { role: 'GYM_HOST' }, collection = null) => {
   const { MemberSubscription, MembershipPlan, MemberProfile } = tenantDb.models;
   const normalizedGymGender = normalizeGymGender(gymGender);
   const requestedPaymentMethod = collection?.collectionMethod || paymentMethod;
@@ -1940,6 +1940,14 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
 
   const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
   if (!plan) throw createError('Plan not found or inactive', 404);
+  let pricingOption = null; let boundPricingQuote = null;
+  if (pricingOptionId || quoteId) {
+    pricingOption = pricingOptionId && await tenantDb.models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
+    boundPricingQuote = quoteId && await tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId, branchId, membershipPlanId: plan.id, pricingOptionId, membershipType, consumedAt: null, expiresAt: { [Op.gt]: new Date() } } });
+    const intendedIdentityHash = require('crypto').createHash('sha256').update([email || '', phone || '', String(fullName || '').trim().toLowerCase()].map((v) => String(v).trim().toLowerCase()).join('|')).digest('hex');
+    const quoteForThisMember = boundPricingQuote && ((boundPricingQuote.userId === user.id && boundPricingQuote.memberId === user.id) || (boundPricingQuote.userId === enrollerId && !boundPricingQuote.memberId && boundPricingQuote.pricingSnapshot?.staffCreated === true && boundPricingQuote.pricingSnapshot?.intendedMemberHash === intendedIdentityHash));
+    if (!pricingOption || !boundPricingQuote || !quoteForThisMember) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+  }
 
   // GLB-01: "today" is the branch's today, not the server's.
   const { computeBusinessDate } = require('./ledger.service');
@@ -1961,6 +1969,11 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     branchId,
     { waiveJoiningFee }
   );
+  if (boundPricingQuote) {
+    priced.subtotalMinor = require('../utils/money.utils').toMinorUnits(pricingOption.price);
+    priced.totalAmountMinor = require('../utils/money.utils').toMinorUnits(boundPricingQuote.amount);
+    priced.joiningMinor = Math.max(0, priced.totalAmountMinor - priced.subtotalMinor - priced.securityMinor);
+  }
   // A historical period still blocks an overlapping back-dated approval even
   // after its row has transitioned to EXPIRED. Do not limit this guard to the
   // currently active/pending states used by the entitlement guard below.
@@ -2001,7 +2014,9 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   }
 
   const start = startDate || today;
-  const end = _calcEndDate(start, plan.durationType, plan.durationValue);
+  const end = pricingOption
+    ? _calcEndDate(start, ({ DAY: 'DAILY', WEEK: 'WEEKLY', MONTH: 'MONTHLY', YEAR: 'YEARLY' })[pricingOption.durationUnit], pricingOption.durationValue)
+    : _calcEndDate(start, plan.durationType, plan.durationValue);
   // A pre-collected payment isn't verified yet — the member and its
   // subscription can't be more "active" than the payment behind them, no
   // matter who approved the enrollment itself.
@@ -2026,6 +2041,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     userId: user.id,
     branchId,
     membershipPlanId: planId,
+    ...(pricingOption ? { pricingOptionId: pricingOption.id, membershipType } : {}),
     startDate: start,
     endDate: end,
     status: activatesMembership ? SubscriptionStatus.ACTIVE : SubscriptionStatus.PENDING,
@@ -2100,7 +2116,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   // GYM_HOST enrollments auto-complete; staff enrollments go to PENDING (collect box).
   const { Payment, Invoice } = tenantDb.models;
   // Integer minor units, never float sums (PAY-02, FLOW-08).
-  const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
+  const { fromMinorUnits } = require('../utils/money.utils');
   const subtotalMinor = priced.subtotalMinor;
   const totalAmountMinor = priced.totalAmountMinor;
   const subtotal = fromMinorUnits(subtotalMinor);
@@ -2113,6 +2129,13 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const paymentStatus = preCollected
     ? PaymentStatus.STAFF_COLLECTED
     : (verifiesPayment ? PaymentStatus.COMPLETED : PaymentStatus.PENDING);
+
+  if (boundPricingQuote) {
+    const [claimed] = await tenantDb.models.MembershipPriceQuote.update({ userId: user.id, memberId: user.id, consumedAt: new Date() }, {
+      where: { quoteId: boundPricingQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } },
+    });
+    if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+  }
 
   const payment = await Payment.create({
     userId: user.id,
@@ -2157,6 +2180,11 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     createdBy: recordCreatedBy,
     createdByRole: recordCreatedByRole,
   });
+
+  if (boundPricingQuote) {
+    for (const line of boundPricingQuote.lines || []) await tenantDb.models.InvoiceLine.create({ invoiceId: invoice.id, type: line.type, description: line.description, quantity: line.quantity || 1, unitAmount: line.unitAmount, amount: line.amount, currency: boundPricingQuote.currency, snapshot: line });
+    await tenantDb.models.MembershipPricingSnapshot.create({ subscriptionId: subscription.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: boundPricingQuote.quoteId, pricingOptionId: pricingOption.id, membershipType, durationUnit: pricingOption.durationUnit, durationValue: pricingOption.durationValue, unitAmount: pricingOption.price, effectiveMonthly: boundPricingQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: Boolean(boundPricingQuote.pricingSnapshot.joiningFeeIncluded), lines: boundPricingQuote.lines, currency: boundPricingQuote.currency });
+  }
 
   let devicePin = null;
   if (contactless) {

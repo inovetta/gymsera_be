@@ -2,6 +2,8 @@ const router = require('../../src/routes/membership-plans.routes');
 const { getPermission } = require('../../src/constants/permissions');
 const memberRouter = require('../../src/routes/member.routes');
 const subscriptionsRouter = require('../../src/routes/subscriptions.routes');
+const hostRouter = require('../../src/routes/host.routes');
+const membershipPlanService = require('../../src/services/membership-plan.service');
 
 describe('NEW-432 pricing option routes', () => {
   const routes = router.stack.filter((layer) => layer.route).map((layer) => ({ path: layer.route.path, methods: Object.keys(layer.route.methods), handlers: layer.route.stack.map((item) => item.handle) }));
@@ -24,5 +26,27 @@ describe('NEW-432 pricing option routes', () => {
   });
   test('permission is present in the shared grant registry', () => {
     expect(getPermission('plans.pricing.manage')).toMatchObject({ key: 'plans.pricing.manage' });
+  });
+
+  test('staff renewal, plan-change and upgrade quote routes are registered under host with branch permission middleware', () => {
+    const routes = hostRouter.stack.filter((layer) => layer.route).map((layer) => ({ path: layer.route.path, methods: Object.keys(layer.route.methods), names: layer.route.stack.map((item) => item.name) }));
+    for (const suffix of ['renew', 'change-plan', 'upgrade']) {
+      const route = routes.find((item) => item.path === `/subscriptions/:id/${suffix}-quote` && item.methods.includes('post'));
+      expect(route).toBeDefined();
+      expect(route.names).toContain('canSubscriptionBranch');
+    }
+  });
+
+  test('public and host plan summary helper returns per-option and plan savings without replacing legacy fields', async () => {
+    const plan = { id: 'plan-1', price: '4000.00', name: 'Standard', setDataValue(key, value) { this[key] = value; } };
+    const rows = [
+      { toJSON: () => ({ id: 'monthly', durationUnit: 'MONTH', durationValue: 1, membershipType: 'INDIVIDUAL', price: '4000.00', status: 'ACTIVE' }) },
+      { toJSON: () => ({ id: 'quarterly', durationUnit: 'MONTH', durationValue: 3, membershipType: 'INDIVIDUAL', price: '10200.00', status: 'ACTIVE' }) },
+    ];
+    await membershipPlanService.withPricingSummary({ models: { MembershipPricingOption: { findAll: async () => rows }, MembershipPricingDiscountRule: { findAll: async () => [] } } }, [plan]);
+    expect(plan.price).toBe('4000.00');
+    expect(plan.startingPrice).toBe('4000.00');
+    expect(plan.pricingOptions[1]).toMatchObject({ durationLabel: '3 months', effectiveMonthly: 3400, savings: { amount: 1800, percent: 15 } });
+    expect(plan.savings).toMatchObject({ amount: 1800, percent: 15 });
   });
 });
