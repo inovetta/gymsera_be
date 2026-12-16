@@ -1983,14 +1983,19 @@ const MIGRATIONS = [
         ['invoice_lines','ix_invoice_lines_invoice','ALTER TABLE invoice_lines ADD KEY ix_invoice_lines_invoice (invoice_id)'],
         ['invoice_lines','ix_invoice_lines_type','ALTER TABLE invoice_lines ADD KEY ix_invoice_lines_type (type)'],
       ]) await ensureIndex(table, name, ddl);
-      const plans = await sequelize.query('SELECT id, duration_type, duration_value, price, status, is_deactivated FROM membership_plans', { type: QueryTypes.SELECT });
-      for (const p of plans) {
-        const duration = ({ DAILY: ['DAY', Number(p.duration_value)], WEEKLY: ['WEEK', Number(p.duration_value)], MONTHLY: ['MONTH', Number(p.duration_value)], QUARTERLY: ['MONTH', Number(p.duration_value) * 3], YEARLY: ['YEAR', Number(p.duration_value)] })[p.duration_type];
-        if (!duration) throw new Error(`039 cannot map membership plan duration ${p.duration_type}`);
-        const exists = await sequelize.query('SELECT id FROM membership_pricing_options WHERE membership_plan_id=? AND membership_type=\'INDIVIDUAL\' AND label=\'Default\' LIMIT 1', { replacements: [p.id], type: QueryTypes.SELECT });
-        if (!exists.length) await sequelize.query(`INSERT INTO membership_pricing_options
-          (id,membership_plan_id,duration_unit,duration_value,membership_type,label,price,status,created_at,updated_at)
-          VALUES (UUID(),?,?,?,?,?,?,?,NOW(),NOW())`, { replacements: [p.id,duration[0],duration[1],'INDIVIDUAL','Default',p.price,(p.status === 'ACTIVE' && !p.is_deactivated) ? 'ACTIVE' : 'INACTIVE'] });
+      // Some resumable legacy schemas have no membership_plans table at all. Keep the additive
+      // pricing schema migration safe for those tenants; when plans exist, backfill every row.
+      const existingTables = await sequelize.getQueryInterface().showAllTables();
+      if (existingTables.includes('membership_plans')) {
+        const plans = await sequelize.query('SELECT id, duration_type, duration_value, price, status, is_deactivated FROM membership_plans', { type: QueryTypes.SELECT });
+        for (const p of plans) {
+          const duration = ({ DAILY: ['DAY', Number(p.duration_value)], WEEKLY: ['WEEK', Number(p.duration_value)], MONTHLY: ['MONTH', Number(p.duration_value)], QUARTERLY: ['MONTH', Number(p.duration_value) * 3], YEARLY: ['YEAR', Number(p.duration_value)] })[p.duration_type];
+          if (!duration) throw new Error(`039 cannot map membership plan duration ${p.duration_type}`);
+          const exists = await sequelize.query('SELECT id FROM membership_pricing_options WHERE membership_plan_id=? AND membership_type=\'INDIVIDUAL\' AND label=\'Default\' LIMIT 1', { replacements: [p.id], type: QueryTypes.SELECT });
+          if (!exists.length) await sequelize.query(`INSERT INTO membership_pricing_options
+            (id,membership_plan_id,duration_unit,duration_value,membership_type,label,price,status,created_at,updated_at)
+            VALUES (UUID(),?,?,?,?,?,?,?,NOW(),NOW())`, { replacements: [p.id,duration[0],duration[1],'INDIVIDUAL','Default',p.price,(p.status === 'ACTIVE' && !p.is_deactivated) ? 'ACTIVE' : 'INACTIVE'] });
+        }
       }
       return null;
     },
