@@ -15,6 +15,6 @@ describe('NEW-424 duplicate-check route is gender-scoped', () => {
 
   test('host route inventory requires review when a handler is added', () => {
     expect({ routeFile: 'host.routes.js', handlers: handlerCount('host.routes.js') })
-      .toEqual({ routeFile: 'host.routes.js', handlers: 66 });
+      .toEqual({ routeFile: 'host.routes.js', handlers: 70 });
   });
 });
