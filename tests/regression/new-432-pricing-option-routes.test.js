@@ -39,7 +39,7 @@ describe('NEW-432 pricing option routes', () => {
   });
   test('staff renewal, plan-change and upgrade apply routes use branch permission and strict quote validators', () => {
     const routes = hostRouter.stack.filter((layer) => layer.route).map((layer) => ({ path: layer.route.path, methods: Object.keys(layer.route.methods), handlers: layer.route.stack.map((item) => item.handle), names: layer.route.stack.map((item) => item.name) }));
-    const expectedPermission = { renew: 'subscriptions.extend', 'change-plan': 'subscriptions.plan.change', upgrade: 'subscriptions.plan.change' };
+    const expectedPermission = { renew: 'subscriptions.create', 'change-plan': 'subscriptions.plan.change', upgrade: 'subscriptions.plan.change' };
     for (const suffix of ['renew', 'change-plan', 'upgrade']) {
       const route = routes.find((item) => item.path === `/subscriptions/:id/${suffix}` && item.methods.includes('post'));
       expect(route).toBeDefined();
@@ -50,6 +50,15 @@ describe('NEW-432 pricing option routes', () => {
       const strict = route.handlers.find((handler) => handler.__strictAllowed);
       expect(strict.__strictAllowed).toEqual(expect.arrayContaining(['pricingOptionId', 'membershipType', 'quoteId']));
       expect(strict.__strictStage).toBe(2);
+    }
+  });
+  test('staff renew quote and apply routes use the subscriptions.create action key', () => {
+    const routes = hostRouter.stack.filter((layer) => layer.route).map((layer) => ({ path: layer.route.path, handlers: layer.route.stack.map((item) => item.handle) }));
+    for (const [path, tier] of [['/subscriptions/:id/renew-quote', 'REQUEST_OR_DIRECT'], ['/subscriptions/:id/renew', 'DIRECT']]) {
+      const route = routes.find((item) => item.path === path);
+      const guard = route.handlers.find((handler) => handler.name === 'canSubscriptionBranch');
+      expect(guard.permissionKey).toBe('subscriptions.create');
+      expect(guard.requiredTier).toBe(tier);
     }
   });
   test('both staff enrollment routes validate and allow pricingOptionId, membershipType, and quoteId', () => {

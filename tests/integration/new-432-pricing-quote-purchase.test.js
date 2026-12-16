@@ -66,8 +66,11 @@ test('purchase requires an owned unexpired quote and snapshots exact server line
   const requestTier = asPersona('anonymous', { Authorization: `Bearer ${requestTierToken}`, 'X-Organization-Id': context.tenant2.id });
   const requestTierGrants = await require('../../src/services/access.service').resolve(context.tenant2Db, context.tenant2.id, requestTierUser.id, context.branch2.id);
   expect(requestTierGrants.tierFor('subscriptions.create')).toBe('REQUEST');
-  expect(requestTierGrants.tierFor('subscriptions.extend')).toBe('REQUEST');
   expect(requestTierGrants.tierFor('subscriptions.plan.change')).toBe('REQUEST');
+  const requestAvailable = await requestTier.get(`/actions/available?branchId=${context.branch2.id}`);
+  expect(requestAvailable.status).toBe(200);
+  expect(requestAvailable.body.data.actions.find((action) => action.actionKey === 'subscriptions.create').tier).toBe('REQUEST');
+  expect(requestAvailable.body.data.actions.find((action) => action.actionKey === 'subscriptions.plan.change').tier).toBe('REQUEST');
   const requestTierRenewQuote = await requestTier.post(`/host/subscriptions/${created.subscription.id}/renew-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
   const requestTierChangeQuote = await requestTier.post(`/host/subscriptions/${created.subscription.id}/change-plan-quote`).send({ planId: plan.id, pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
   const requestTierUpgradeQuote = await requestTier.post(`/host/subscriptions/${created.subscription.id}/upgrade-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
@@ -88,6 +91,10 @@ test('purchase requires an owned unexpired quote and snapshots exact server line
     const storedPayload = requested.body.data.payloadJson;
     expect(typeof storedPayload === 'string' ? JSON.parse(storedPayload) : storedPayload).toMatchObject({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL', quoteId: expect.any(String) });
   }
+  const directAvailable = await asPersona('otherTenantOwner').get(`/actions/available?branchId=${context.branch2.id}`);
+  expect(directAvailable.status).toBe(200);
+  expect(directAvailable.body.data.actions.find((action) => action.actionKey === 'subscriptions.create').tier).toBe('DIRECT');
+  expect(directAvailable.body.data.actions.find((action) => action.actionKey === 'subscriptions.plan.change').tier).toBe('DIRECT');
   const wrongTenant = await asPersona('owner').post(`/host/subscriptions/${created.subscription.id}/renew-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
   expect(wrongTenant.status).toBe(404);
   const staffRenew = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/renew-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });

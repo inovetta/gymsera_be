@@ -213,7 +213,6 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       'checkins.view', 'dashboard.revenue.view', 'devices.view', 'devices.push',
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
       'subscriptions.freeze.request.review',
-      'subscriptions.extend', 'subscriptions.extend.direct',
       'subscriptions.plan.change', 'subscriptions.plan.change.direct',
     ];
     const makeStaff = async (scope) => {

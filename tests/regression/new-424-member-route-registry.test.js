@@ -19,7 +19,7 @@ describe('NEW-424 duplicate-check route is gender-scoped', () => {
   });
 
   test.each([
-    ['host.subscriptions.renew', 'subscriptions.extend'],
+    ['host.subscriptions.renew', 'subscriptions.create'],
     ['host.subscriptions.change-plan', 'subscriptions.plan.change'],
     ['host.subscriptions.upgrade', 'subscriptions.plan.change'],
   ])('%s records its branch scope and direct permission tier', (route, permissionKey) => {
