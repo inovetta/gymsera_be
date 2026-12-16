@@ -1,6 +1,37 @@
 const { Op } = require('sequelize');
 const { createError, buildPagination } = require('../utils/response.utils');
 const { SubscriptionStatus } = require('../constants/subscription-status');
+const { businessDayRange, DEFAULT_TIMEZONE } = require('../utils/business-date.utils');
+
+// Resolve each requested calendar date in every branch's timezone. A tenant-wide
+// query may span branches whose local dates differ at the same instant.
+const branchDateWhere = async (tenantDb, { branchId, branchIds, from, to, now = new Date() }) => {
+  const { Branch } = tenantDb.models;
+  const scopedIds = branchId ? [branchId] : Array.isArray(branchIds) ? branchIds : null;
+  const branches = await Branch.findAll({
+    ...(scopedIds ? { where: { id: { [Op.in]: scopedIds } } } : {}),
+    attributes: ['id', 'timezone'],
+    raw: true,
+  });
+  const rows = branches.length ? branches : (branchId ? [{ id: branchId, timezone: DEFAULT_TIMEZONE }] : []);
+  const byTimezone = new Map();
+  for (const branch of rows) {
+    const timezone = branch.timezone || DEFAULT_TIMEZONE;
+    const startDate = from || require('./ledger.service').computeBusinessDate(now, timezone);
+    const endDate = to || startDate;
+    const start = businessDayRange(startDate, timezone).start;
+    const end = businessDayRange(endDate, timezone).end;
+    const group = byTimezone.get(timezone) || { branchIds: [], start, end };
+    group.branchIds.push(branch.id);
+    byTimezone.set(timezone, group);
+  }
+  return {
+    [Op.or]: [...byTimezone.values()].map(({ branchIds: ids, start, end }) => ({
+      branchId: { [Op.in]: ids },
+      checkInAt: { [Op.gte]: start, [Op.lt]: end },
+    })),
+  };
+};
 
 // NEW-363: branch name per row, one read for the whole page. A closed branch keeps its name.
 const branchesById = async (tenantDb, rows) => {
@@ -76,9 +107,9 @@ const _validateSubscription = async (models, subscription) => {
 // NEW-56: the same three rules as _validateSubscription, as a read-only predicate, so the
 // member lookup lists only subscriptions that POST /attendance/manual would accept.
 // Keep the two in step.
-const isCheckinValid = (subscription, today = new Date().toISOString().split('T')[0]) =>
+const isCheckinValid = (subscription, today = null, timezone = DEFAULT_TIMEZONE) =>
   subscription.status === SubscriptionStatus.ACTIVE
-  && today <= subscription.endDate
+  && (today || require('./ledger.service').computeBusinessDate(new Date(), timezone)) <= subscription.endDate
   && (subscription.remainingVisits === null || subscription.remainingVisits > 0);
 
 // The branch rule of a check-in, shared by the QR scan and the access devices (ZKTeco spec §7.1):
@@ -264,11 +295,7 @@ const list = async (tenantDb, { branchId, branchIds, date, userId, page, limit, 
   else if (Array.isArray(branchIds)) where.branchId = { [Op.in]: branchIds };
   if (userId)   where.userId   = userId;
 
-  if (date) {
-    const dayStart = new Date(`${date}T00:00:00.000Z`);
-    const dayEnd   = new Date(`${date}T23:59:59.999Z`);
-    where.checkInAt = { [Op.between]: [dayStart, dayEnd] };
-  }
+  if (date) Object.assign(where, await branchDateWhere(tenantDb, { branchId, branchIds, from: date, to: date }));
 
   const { count, rows } = await AttendanceLog.findAndCountAll({
     where,
@@ -383,17 +410,9 @@ const deviceScan = async (tenantDb, { deviceId, userId, branchId, eventTime, dir
 };
 
 // ── GET /attendance/today ─────────────────────────────────────────────────────
-const today = async (tenantDb, { branchId, branchIds, page, limit, offset, piiBranchIds, genderWhere = {} }) => {
+const today = async (tenantDb, { branchId, branchIds, page, limit, offset, piiBranchIds, genderWhere = {}, now = new Date() }) => {
   const { AttendanceLog } = tenantDb.models;
-  const todayStr = new Date().toISOString().split('T')[0];
-
-  const where = {
-    checkInAt: {
-      [Op.gte]: new Date(`${todayStr}T00:00:00.000Z`),
-      [Op.lte]: new Date(`${todayStr}T23:59:59.999Z`),
-    },
-  };
-  applyBranchScope(where, branchId, branchIds);
+  const where = await branchDateWhere(tenantDb, { branchId, branchIds, now });
   Object.assign(where, genderWhere);
 
   const { count, rows } = await AttendanceLog.findAndCountAll({
@@ -412,13 +431,7 @@ const range = async (tenantDb, { from, to, branchId, branchIds, userId, page, li
 
   if (!from || !to) throw createError('from and to query params are required', 400);
 
-  const where = {
-    checkInAt: {
-      [Op.gte]: new Date(`${from}T00:00:00.000Z`),
-      [Op.lte]: new Date(`${to}T23:59:59.999Z`),
-    },
-  };
-  applyBranchScope(where, branchId, branchIds);
+  const where = await branchDateWhere(tenantDb, { branchId, branchIds, from, to });
   Object.assign(where, genderWhere);
   if (userId)   where.userId   = userId;
 

@@ -75,12 +75,28 @@ const renew = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
   body('planId').optional().isUUID(4).withMessage('planId must be a valid UUID'),
   body('startDate').optional().isISO8601().withMessage('startDate must be a valid date'),
+  // Legacy clients may still send these. The server deliberately ignores both.
+  body('amount').optional().isFloat({ min: 0 }).withMessage('amount must be a non-negative number'),
+  body('price').optional().isFloat({ min: 0 }).withMessage('price must be a non-negative number'),
+];
+
+const renewQuote = [
+  param('id').isUUID(4).withMessage('id must be a valid UUID'),
+  query('planId').optional().isUUID(4).withMessage('planId must be a valid UUID'),
+];
+
+const changePlanQuote = [
+  param('id').isUUID(4).withMessage('id must be a valid UUID'),
+  query('planId').isUUID(4).withMessage('planId must be a valid UUID'),
 ];
 
 // ── POST /subscriptions/:id/change-plan ─────────────────────────────────────────────
 const changePlan = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
   body('planId').isUUID(4).withMessage('planId must be a valid UUID'),
+  // Accepted for compatibility and ignored; a scheduled change has no payment.
+  body('amount').optional().isFloat({ min: 0 }).withMessage('amount must be a non-negative number'),
+  body('price').optional().isFloat({ min: 0 }).withMessage('price must be a non-negative number'),
 ];
 
 // ── NEW-253 (R-103): refunds on cancellation ──────────────────────────────────
@@ -161,4 +177,4 @@ const staffCreate = [
   ...manualJoiningFeeFields,
 ];
 
-module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, changePlan, staffCancel, refundRequest, decideRefund, freezeDecision, expiryReminder, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate };
+module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, renewQuote, changePlanQuote, changePlan, staffCancel, refundRequest, decideRefund, freezeDecision, expiryReminder, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate };

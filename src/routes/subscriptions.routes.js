@@ -213,6 +213,10 @@ router.get('/:id/cancel-preview', validate(validators.cancel), controller.cancel
  *         description: Subscription is cancelled or plan no longer available
  */
 router.post('/:id/renew', validate.strict(validators.renew), controller.renew);
+/** Read-only server price quote for the next renewal period. */
+router.get('/:id/renew-quote', validate(validators.renewQuote), controller.renewQuote);
+/** Read-only server price quote for a scheduled plan change. */
+router.get('/:id/change-plan-quote', validate(validators.changePlanQuote), controller.changePlanQuote);
 router.post('/:id/change-plan', validate.strict(validators.changePlan), controller.changePlan);
 
 // ── Member: subscription detail with invoice + payment ────────────────────────

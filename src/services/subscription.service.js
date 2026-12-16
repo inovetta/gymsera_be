@@ -801,15 +801,72 @@ const assertNotAwaitingFirstPayment = (subscription) => {
   }
 };
 
+const _memberSubscriptionContext = async (userId, subscriptionId) => {
+  const resolved = await _resolveBySubscriptionId(subscriptionId, userId);
+  const sub = await resolved.models.MemberSubscription.findByPk(resolved.resolvedSubscriptionId);
+  if (!sub) throw createError('Subscription not found', 404);
+  if (sub.branchId) {
+    const branch = await resolved.models.Branch.findByPk(sub.branchId);
+    if (branch) {
+      const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
+      assertBranchNotBillingLocked(branch);
+    }
+  }
+  return { ...resolved, sub };
+};
+
+// Renewal and scheduled change quotes are computed from the tenant's current plan rows.
+// Any client-sent price remains informational and is never read by mutation paths.
+const quoteRenewal = async (userId, subscriptionId, targetPlanId = null) => {
+  const { models, sub } = await _memberSubscriptionContext(userId, subscriptionId);
+  if (sub.status === SubscriptionStatus.CANCELLED) {
+    throw createError('Cancelled subscriptions cannot be renewed', 409);
+  }
+  assertNotAwaitingFirstPayment(sub);
+  const plan = await models.MembershipPlan.findByPk(targetPlanId || sub.membershipPlanId);
+  if (!plan || plan.status !== 'ACTIVE') {
+    throw createError('The associated membership plan is no longer available. Choose another plan.', 409, 'plan_inactive');
+  }
+  const period = await paymentPeriodFor(models, sub, plan.id);
+  const amountMinor = toMinorUnits(plan.price);
+  return {
+    subscriptionId: sub.id,
+    operation: 'RENEW',
+    plan: { id: plan.id, name: plan.name, durationType: plan.durationType, durationValue: plan.durationValue },
+    amount: toMajorUnitsNumber(amountMinor),
+    currency: await require('./ledger.service').branchCurrency({ models }, sub.branchId),
+    period,
+  };
+};
+
+const quotePlanChange = async (userId, subscriptionId, newPlanId) => {
+  const { models, sub } = await _memberSubscriptionContext(userId, subscriptionId);
+  const plan = await models.MembershipPlan.findByPk(newPlanId);
+  if (!plan || plan.status !== 'ACTIVE') {
+    throw createError('The selected membership plan is not available or inactive', 404, 'plan_inactive');
+  }
+  const amountMinor = toMinorUnits(plan.price);
+  const period = await paymentPeriodFor(models, sub, plan.id);
+  return {
+    subscriptionId: sub.id,
+    operation: 'CHANGE_PLAN',
+    plan: { id: plan.id, name: plan.name, durationType: plan.durationType, durationValue: plan.durationValue },
+    amount: toMajorUnitsNumber(amountMinor),
+    currency: await require('./ledger.service').branchCurrency({ models }, sub.branchId),
+    effectiveDate: sub.endDate,
+    period,
+  };
+};
+
 // ── POST /subscriptions/:id/renew ─────────────────────────────────────────────
 // Member path (NEW-40): records a PENDING renewal payment at the server price;
 // the extension applies only when that payment is verified. `approvedByHost`
 // is the host approving a staff renewal request, which applies at once.
 const renew = async (userId, subscriptionId, targetPlanId = null, customStartDate = null, { approvedByHost = false, reason = null } = {}) => {
-  const { models, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
+  const { models, resolvedSubscriptionId, sub: resolvedSub } = await _memberSubscriptionContext(userId, subscriptionId);
   const { MemberSubscription, Payment, Invoice } = models;
 
-  const sub = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId } });
+  const sub = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId } }) || resolvedSub;
   if (!sub) throw createError('Subscription not found in tenant database', 404);
   if (sub.status === SubscriptionStatus.CANCELLED) {
     throw createError('Cancelled subscriptions cannot be renewed', 409);
@@ -891,10 +948,10 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
 
 // ── POST /subscriptions/:id/change-plan ──────────────────────────────────────────
 const changePlan = async (userId, subscriptionId, newPlanId) => {
-  const { models, index, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
+  const { models, resolvedSubscriptionId, sub: resolvedSub } = await _memberSubscriptionContext(userId, subscriptionId);
   const { MemberSubscription, MembershipPlan } = models;
 
-  const sub = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId } });
+  const sub = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId } }) || resolvedSub;
   if (!sub) throw createError('Subscription not found in tenant database', 404);
 
   if (sub.branchId && models.Branch) {
@@ -1649,7 +1706,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
 };
 
 module.exports = {
-  assertNotAwaitingFirstPayment,
+  assertNotAwaitingFirstPayment, quoteRenewal, quotePlanChange,
   subscribe, listMySubscriptions, freeze, unfreeze, cancel, previewCancel, renew, changePlan,
   listForStaff, getForStaff, previewSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
