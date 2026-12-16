@@ -195,4 +195,25 @@ const branchReport = async (req, res, next) => {
   }
 };
 
-module.exports = { hostDashboard, monthlyBreakdown, monthlyExportPdf, monthlyPrintLayout, platformSummary, yearlyRevenue, weeklyAttendance, branchReport };
+const membershipRevenueByPricing = async (req, res, next) => {
+  try {
+    const scope = await resolveBranchScope(req, req.query.branchId, 'dashboard.revenue.view', 'revenue');
+    const result = await reportsService.membershipRevenueByPricing(req.tenantDb, {
+      ...req.query,
+      branchId: scope.branchId,
+      branchIds: scope.branchIds,
+    });
+    const ids = scope.branchId ? [scope.branchId] : scope.branchIds;
+    if (!req.user?.isOwner && Array.isArray(ids) && ids.length) {
+      const access = require('../services/access.service');
+      const branches = await Promise.all(ids.map(async (id) => ({ id, scope: (await access.resolve(req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, id)).genderScope })));
+      result.rows = result.rows.filter((row) => branches.some(({ id, scope: genderScope }) => {
+        if (id !== req.query.branchId && req.query.branchId && id !== req.query.branchId) return false;
+        return genderScope === 'BOTH' || (genderScope === 'FEMALE_ONLY' && ['WOMEN', 'EVERYONE'].includes(row.audience)) || (genderScope === 'MALE_ONLY' && ['MEN', 'EVERYONE'].includes(row.audience));
+      }));
+    }
+    return sendSuccess(res, result);
+  } catch (err) { next(err); }
+};
+
+module.exports = { hostDashboard, monthlyBreakdown, monthlyExportPdf, monthlyPrintLayout, platformSummary, yearlyRevenue, weeklyAttendance, branchReport, membershipRevenueByPricing };

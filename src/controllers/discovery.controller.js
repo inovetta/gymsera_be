@@ -122,7 +122,7 @@ const topRatedGyms = async (req, res, next) => {
 // ── GET /discovery/businesses/:businessId ───────────────────────────────────────────────────
 const getBusiness = async (req, res, next) => {
   try {
-    const result = await discoveryService.getBusinessPublic(req.params.businessId);
+    const result = await discoveryService.getBusinessPublic(req.params.businessId, req.user?.id || null);
     return sendSuccess(res, result);
   } catch (err) {
     next(err);

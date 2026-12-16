@@ -1940,6 +1940,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
 
   const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
   if (!plan) throw createError('Plan not found or inactive', 404);
+  await require('./membership-audience.service').assertAudience(tenantDb.models, plan, user.id, { staffManaged: true, gymGender: normalizedGymGender });
   let pricingOption = null; let boundPricingQuote = null;
   if (pricingOptionId || quoteId) {
     pricingOption = pricingOptionId && await tenantDb.models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
@@ -2183,7 +2184,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
 
   if (boundPricingQuote) {
     for (const line of boundPricingQuote.lines || []) await tenantDb.models.InvoiceLine.create({ invoiceId: invoice.id, type: line.type, description: line.description, quantity: line.quantity || 1, unitAmount: line.unitAmount, amount: line.amount, currency: boundPricingQuote.currency, snapshot: line });
-    await tenantDb.models.MembershipPricingSnapshot.create({ subscriptionId: subscription.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: boundPricingQuote.quoteId, pricingOptionId: pricingOption.id, membershipType, durationUnit: pricingOption.durationUnit, durationValue: pricingOption.durationValue, unitAmount: pricingOption.price, effectiveMonthly: boundPricingQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: Boolean(boundPricingQuote.pricingSnapshot.joiningFeeIncluded), lines: boundPricingQuote.lines, currency: boundPricingQuote.currency });
+    await tenantDb.models.MembershipPricingSnapshot.create({ subscriptionId: subscription.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: boundPricingQuote.quoteId, pricingOptionId: pricingOption.id, membershipType, durationUnit: pricingOption.durationUnit, durationValue: pricingOption.durationValue, audience: plan.audience || 'EVERYONE', unitAmount: pricingOption.price, effectiveMonthly: boundPricingQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: Boolean(boundPricingQuote.pricingSnapshot.joiningFeeIncluded), lines: boundPricingQuote.lines, currency: boundPricingQuote.currency });
   }
 
   let devicePin = null;

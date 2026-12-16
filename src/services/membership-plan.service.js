@@ -167,6 +167,7 @@ const withPricingSummary = async (tenantDb, plans) => {
     const rules = options.length ? await tenantDb.models.MembershipPricingDiscountRule.findAll({ where: { pricingOptionId: { [Op.in]: options.map((row) => row.id) }, status: 'ACTIVE' } }).catch(() => []) : [];
     const serialized = options.map((option) => {
       const value = option.toJSON();
+      value.audience = plan.audience || 'EVERYONE';
       const rule = rules.find((row) => row.pricingOptionId === value.id);
       if (rule) { value.discountType = rule.kind === 'FIXED' ? 'FIXED_AMOUNT' : rule.kind; value.discountValue = Number(rule.value); }
       else { value.discountType = null; value.discountValue = null; }
@@ -197,7 +198,7 @@ const withPricingSummary = async (tenantDb, plans) => {
 };
 
 // ── Public: list active + public plans for a gym ──────────────────────────────
-const listPublic = async (businessId, branchId) => {
+const listPublic = async (businessId, branchId, userId = null) => {
   const { tenantDb, models, branchId: resolvedBranchId } = await _tenantFromGymListing(businessId);
   const targetBranchId = branchId || resolvedBranchId;
 
@@ -210,20 +211,36 @@ const listPublic = async (businessId, branchId) => {
     where.branchId = null;
   }
   // Gym-wide plans OR branch-specific plans for the requested branch
+  let profileGenderMissing = false;
+  if (userId) {
+    const profile = await models.MemberProfile.findOne({ where: { userId }, attributes: ['gender'] });
+    const gender = require('./membership-audience.service').normalizeGender(profile?.gender);
+    profileGenderMissing = !gender;
+    where.audience = { [Op.in]: require('./membership-audience.service').allowedAudiences(gender) };
+  }
   const plans = await models.MembershipPlan.findAll({ where, order: [['price', 'ASC']] });
   await withCurrency(tenantDb, plans, targetBranchId);
-  return withPricingSummary(tenantDb, plans);
+  await withPricingSummary(tenantDb, plans);
+  return userId ? { plans, ...(profileGenderMissing ? { profileGenderMissing: true } : {}) } : plans;
 };
 
 // ── Public: single plan ───────────────────────────────────────────────────────
-const getPublic = async (planId, businessId) => {
+const getPublic = async (planId, businessId, userId = null) => {
   const { tenantDb, models, branchId } = await _tenantFromGymListing(businessId);
   const plan = await models.MembershipPlan.findOne({
     where: { id: planId, status: 'ACTIVE', isDeactivated: false, isPublic: true },
   });
   if (!plan) throw createError('Plan not found', 404);
+  if (userId) {
+    const profile = await models.MemberProfile.findOne({ where: { userId }, attributes: ['gender'] });
+    const gender = require('./membership-audience.service').normalizeGender(profile?.gender);
+    if (!require('./membership-audience.service').allowedAudiences(gender).includes(plan.audience || 'EVERYONE')) throw createError('Plan not found', 404, 'not_found');
+  }
   await withCurrency(tenantDb, plan, branchId);
-  return withPricingSummary(tenantDb, plan);
+  await withPricingSummary(tenantDb, plan);
+  if (!userId) return plan;
+  const profile = await models.MemberProfile.findOne({ where: { userId }, attributes: ['gender'] });
+  return { plan, ...(!require('./membership-audience.service').normalizeGender(profile?.gender) ? { profileGenderMissing: true } : {}) };
 };
 
 const _ensureTenantOnboardingPlans = async (tenantDb, organizationId) => {
@@ -331,7 +348,7 @@ const _ensureTenantOnboardingPlans = async (tenantDb, organizationId) => {
 };
 
 // ── Host: list all active and inactive plans for the gym ──────────────────────
-const listForHost = async (tenantDb, branchId, organizationId, branchIds) => {
+const listForHost = async (tenantDb, branchId, organizationId, branchIds, audience = null) => {
   await _ensureSchema(tenantDb);
   await _ensureTenantOnboardingPlans(tenantDb, organizationId);
 
@@ -361,6 +378,10 @@ const listForHost = async (tenantDb, branchId, organizationId, branchIds) => {
       ],
     };
   }
+  if (audience) {
+    if (!['EVERYONE', 'WOMEN', 'MEN'].includes(audience)) throw createError('Invalid audience', 400, 'validation_failed');
+    where.audience = audience;
+  }
   const plans = await MembershipPlan.findAll({ where, order: [['createdAt', 'DESC']] });
   await withCurrency(tenantDb, plans, branchId);
   return withPricingSummary(tenantDb, plans);
@@ -375,6 +396,9 @@ const createPlan = async (tenantDb, data, { transaction } = {}) => {
   await _ensureSchema(tenantDb);
   const { MembershipPlan, Branch } = tenantDb.models;
   const gym = await _getGym(tenantDb.models);
+  const audience = data.audience || 'EVERYONE';
+  if (!['EVERYONE', 'WOMEN', 'MEN'].includes(audience)) throw createError('Plan audience must be EVERYONE, WOMEN, or MEN.', 422, 'validation_failed');
+  require('./membership-audience.service').assertGymAudienceCompatible(gym.genderType, audience);
 
   // Validate branchId belongs to this gym and is active
   if (data.branchId) {
@@ -388,6 +412,7 @@ const createPlan = async (tenantDb, data, { transaction } = {}) => {
     businessId: gym.id,
     branchId: data.branchId || null,
     name: data.name,
+    audience,
     description: data.description || null,
     durationType: data.durationType,
     durationValue: data.durationValue,
@@ -461,6 +486,12 @@ const updatePlan = async (tenantDb, planId, data) => {
   const plan = await MembershipPlan.findOne({ where: { id: planId, businessId: gym.id, status: 'ACTIVE' } });
   if (!plan) throw createError('Plan not found', 404);
 
+  const audienceChanged = data.audience !== undefined && data.audience !== plan.audience;
+  if (data.audience !== undefined) {
+    if (!['EVERYONE', 'WOMEN', 'MEN'].includes(data.audience)) throw createError('Plan audience must be EVERYONE, WOMEN, or MEN.', 422, 'validation_failed');
+    require('./membership-audience.service').assertGymAudienceCompatible(gym.genderType, data.audience);
+  }
+
   if (plan.branchId) {
     const branch = await Branch.findByPk(plan.branchId);
     if (branch) {
@@ -469,7 +500,7 @@ const updatePlan = async (tenantDb, planId, data) => {
     }
   }
 
-  const allowed = ['name', 'description', 'durationType', 'durationValue', 'price',
+  const allowed = ['name', 'description', 'durationType', 'durationValue', 'price', 'audience',
     'joiningFee', 'securityFee', 'visitLimit', 'freezeLimitDays', 'isTrial', 'isPublic', 'isDeactivated', 'status'];
   const patch = {};
   for (const key of allowed) {
@@ -478,7 +509,18 @@ const updatePlan = async (tenantDb, planId, data) => {
 
   await _updateKeepingVisiblePlan(tenantDb, plan, patch);
   await _syncMinPrice(tenantDb, gym.id);
-  return withCurrency(tenantDb, await plan.reload());
+  const updated = await plan.reload();
+  updated.setDataValue('activeSubscriptionCount', await tenantDb.models.MemberSubscription.count({ where: { membershipPlanId: plan.id, status: ['ACTIVE', 'FROZEN'] } }));
+  if (audienceChanged) {
+    const branch = plan.branchId ? await Branch.findByPk(plan.branchId) : null;
+    {
+      const notifications = require('./notifications.service');
+      const tenant = await Tenant.findByPk(gym.organizationId, { attributes: ['ownerUserId'] });
+      const notificationBranchId = branch?.id || (await Branch.findOne({ where: { businessId: gym.id, status: 'ACTIVE' }, order: [['createdAt', 'ASC']], attributes: ['id'] }))?.id || null;
+      if (tenant?.ownerUserId) await notifications.createNotification({ userId: tenant.ownerUserId, role: 'host', type: 'membership_plan_audience_changed', title: 'Membership plan audience changed', message: 'A membership plan audience was changed.', deepLink: `/membership-plans/host/${plan.id}`, metadataJson: { event: 'membership_plan_audience_changed', planId: plan.id, audience: patch.audience, branchId: notificationBranchId, actorId: data.actorId || null, activeSubscriptionCount: updated.getDataValue('activeSubscriptionCount'), occurredAt: new Date().toISOString() } });
+    }
+  }
+  return withCurrency(tenantDb, updated);
 };
 
 // ── Host: delete (soft delete: set status to INACTIVE) ────────────────────────

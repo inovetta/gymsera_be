@@ -45,7 +45,7 @@ describe('NEW-427 member route registry guard', () => {
   test('route-source inventories stay explicit so adding a handler requires registry review', () => {
     const inventory = {
       'attendance.routes.js': [directRoutes('attendance.routes.js'), 11],
-      'reports.routes.js': [directRoutes('reports.routes.js'), 8],
+      'reports.routes.js': [directRoutes('reports.routes.js'), 9],
       'approvals.routes.js': [directRoutes('approvals.routes.js'), 8],
       'notifications.routes.js': [directRoutes('notifications.routes.js'), 8],
       'host-device-push.routes.js': [directRoutes('host-device-push.routes.js'), 8],

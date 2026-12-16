@@ -234,6 +234,12 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
 
   const plan = await models.MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
   if (!plan) throw createError('Membership plan not found or inactive', 404);
+  let gymGender = newMember?.gymGender || null;
+  if (suppliedTenantDb && userId && !gymGender && models.MemberSubscription) {
+    const existingMembership = await models.MemberSubscription.findOne({ where: { userId, branchId }, attributes: ['gymGender'], order: [['updatedAt', 'DESC']] });
+    gymGender = existingMembership?.gymGender || null;
+  }
+  await require('./membership-audience.service').assertAudience(models, plan, userId, { staffManaged: Boolean(suppliedTenantDb), gymGender });
   const branch = await models.Branch.findOne({ where: { id: branchId, status: 'ACTIVE' } });
   if (!branch) throw createError('Branch not found or inactive', 404);
   if (!suppliedTenantDb) {
@@ -264,7 +270,7 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
     const quoteId = require('crypto').randomUUID();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     const intendedMemberHash = newMember ? require('crypto').createHash('sha256').update([newMember.email || '', newMember.phone || '', String(newMember.fullName || '').trim().toLowerCase()].map((v) => String(v).trim().toLowerCase()).join('|')).digest('hex') : null;
-    await models.MembershipPriceQuote.create({ quoteId, userId: userId || actorId, memberId: userId || null, branchId: branch.id, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType, currency: branch.currency || 'PKR', amount: quote.total, lines: quote.lines, pricingSnapshot: { ...quote, option: option.get({ plain: true }), period, staffCreated: Boolean(suppliedTenantDb), intendedMemberId: userId || null, intendedMemberHash }, expiresAt });
+    await models.MembershipPriceQuote.create({ quoteId, userId: userId || actorId, memberId: userId || null, branchId: branch.id, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType, currency: branch.currency || 'PKR', amount: quote.total, lines: quote.lines, pricingSnapshot: { ...quote, audience: plan.audience || 'EVERYONE', option: option.get({ plain: true }), period, staffCreated: Boolean(suppliedTenantDb), intendedMemberId: userId || null, intendedMemberHash }, expiresAt });
     if (concession) await require('./audit.service').record({ tenantDb, userId: actorId, branchId: branch.id, req }, { action: 'subscriptions.discount.concession.quote', targetType: 'membership_price_quote', targetId: quoteId, after: { memberId: userId || null, planId: plan.id, pricingOptionId: option.id, membershipType, type: concession.type, value: concession.value, amount: quote.selectedDiscount?.amountMinor ?? null, reason: String(concession.reason).trim() } });
     return { ...quote, quoteId, expiresAt, pricingOptionId: option.id, membershipType, planId: plan.id, branchId: branch.id, period };
   }
@@ -333,6 +339,7 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
 
   const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
   if (!plan) throw createError('Membership plan not found or inactive', 404);
+  await require('./membership-audience.service').assertAudience(models, plan, userId, { staffManaged: false });
 
   let branchIdToUse = branchId;
   if (!branchIdToUse || branchIdToUse === 'branch-1' || branchIdToUse.trim() === '') {
@@ -458,7 +465,7 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
 
   if (boundQuote) {
     for (const line of boundQuote.lines || []) await models.InvoiceLine.create({ invoiceId: invoice.id, type: line.type, description: line.description, quantity: line.quantity || 1, unitAmount: line.unitAmount, amount: line.amount, currency: boundQuote.currency, snapshot: line });
-    await models.MembershipPricingSnapshot.create({ subscriptionId: subscription.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: boundQuote.quoteId, pricingOptionId: selectedOption.id, membershipType, durationUnit: selectedOption.durationUnit, durationValue: selectedOption.durationValue, unitAmount: selectedOption.price, effectiveMonthly: boundQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: Boolean(boundQuote.pricingSnapshot.joiningFeeIncluded), lines: boundQuote.lines, currency: boundQuote.currency });
+    await models.MembershipPricingSnapshot.create({ subscriptionId: subscription.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: boundQuote.quoteId, pricingOptionId: selectedOption.id, membershipType, durationUnit: selectedOption.durationUnit, durationValue: selectedOption.durationValue, audience: plan.audience || 'EVERYONE', unitAmount: selectedOption.price, effectiveMonthly: boundQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: Boolean(boundQuote.pricingSnapshot.joiningFeeIncluded), lines: boundQuote.lines, currency: boundQuote.currency });
   }
 
   // Create unified in-app notifications
@@ -897,6 +904,7 @@ const quoteRenewal = async (userId, subscriptionId, targetPlanId = null, pricing
   if (!plan || plan.status !== 'ACTIVE') {
     throw createError('The associated membership plan is no longer available. Choose another plan.', 409, 'plan_inactive');
   }
+  await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: Boolean(staffContext), gymGender: sub.gymGender, allowSamePlanRenewal: true, currentPlanId: sub.membershipPlanId });
   let selectedOption = null;
   // NEW-432: when no option is sent, preserve the current option; legacy rows
   // without one fall back to the plan's active default option.
@@ -918,7 +926,7 @@ const quoteRenewal = async (userId, subscriptionId, targetPlanId = null, pricing
     const calculated = require('./membership-pricing.service').calculateQuote({ option: { ...selectedOption.get({ plain: true }), currency: branch?.currency || 'PKR' } });
     const quoteId = require('crypto').randomUUID();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-    await models.MembershipPriceQuote.create({ quoteId, userId: sub.userId, memberId: sub.userId, branchId: sub.branchId, membershipPlanId: plan.id, pricingOptionId: selectedOption.id, membershipType: selectedMembershipType, currency: branch?.currency || 'PKR', amount: calculated.total, lines: calculated.lines, pricingSnapshot: { ...calculated, operation: 'RENEW', option: selectedOption.get({ plain: true }), period }, expiresAt });
+    await models.MembershipPriceQuote.create({ quoteId, userId: sub.userId, memberId: sub.userId, branchId: sub.branchId, membershipPlanId: plan.id, pricingOptionId: selectedOption.id, membershipType: selectedMembershipType, currency: branch?.currency || 'PKR', amount: calculated.total, lines: calculated.lines, pricingSnapshot: { ...calculated, audience: plan.audience || 'EVERYONE', operation: 'RENEW', option: selectedOption.get({ plain: true }), period }, expiresAt });
     quoteFields = { quoteId, expiresAt, pricingOptionId: selectedOption.id, membershipType: selectedMembershipType, durationLabel: calculated.durationLabel, effectiveMonthly: calculated.effectiveMonthly, lines: calculated.lines, taxLine: null };
   }
   return {
@@ -939,6 +947,7 @@ const quotePlanChange = async (userId, subscriptionId, newPlanId = null, pricing
   if (!plan || plan.status !== 'ACTIVE') {
     throw createError('The selected membership plan is not available or inactive', 404, 'plan_inactive');
   }
+  await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: Boolean(staffContext), gymGender: sub.gymGender });
   if (pricingOptionId && (!option || option.membershipPlanId !== plan.id || option.membershipType !== membershipType || option.status !== 'ACTIVE')) throw createError('This pricing option is not available for purchase.', 409, 'pricing_option_inactive');
   const amountMinor = toMinorUnits(option ? option.price : plan.price);
   const period = await paymentPeriodFor(models, sub, plan.id);
@@ -948,7 +957,7 @@ const quotePlanChange = async (userId, subscriptionId, newPlanId = null, pricing
     const selectedPeriod = { startDate: period.startDate, endDate: _calcEndDate(period.startDate, ({ DAY: 'DAILY', WEEK: 'WEEKLY', MONTH: 'MONTHLY', YEAR: 'YEARLY' })[option.durationUnit], option.durationValue) };
     const calculated = require('./membership-pricing.service').calculateQuote({ option: { ...option.get({ plain: true }), currency: branch?.currency || 'PKR' } });
     const quoteId = require('crypto').randomUUID(); const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-    await models.MembershipPriceQuote.create({ quoteId, userId: sub.userId, memberId: sub.userId, branchId: sub.branchId, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType, currency: branch?.currency || 'PKR', amount: calculated.total, lines: calculated.lines, pricingSnapshot: { ...calculated, operation: 'CHANGE_PLAN', option: option.get({ plain: true }), period: selectedPeriod }, expiresAt });
+    await models.MembershipPriceQuote.create({ quoteId, userId: sub.userId, memberId: sub.userId, branchId: sub.branchId, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType, currency: branch?.currency || 'PKR', amount: calculated.total, lines: calculated.lines, pricingSnapshot: { ...calculated, audience: plan.audience || 'EVERYONE', operation: 'CHANGE_PLAN', option: option.get({ plain: true }), period: selectedPeriod }, expiresAt });
     quoteFields = { quoteId, expiresAt, pricingOptionId: option.id, membershipType, durationLabel: calculated.durationLabel, effectiveMonthly: calculated.effectiveMonthly, lines: calculated.lines, taxLine: null, period: selectedPeriod };
   }
   return {
@@ -991,6 +1000,7 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
   if (!plan || plan.status !== 'ACTIVE') {
     throw createError('The associated membership plan is no longer available. Choose another plan.', 409, 'plan_inactive');
   }
+  await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: Boolean(approvedByHost), gymGender: sub.gymGender, allowSamePlanRenewal: true, currentPlanId: sub.membershipPlanId });
   let renewalQuote = null;
   let renewalOption = null;
   if (pricingOptionId) {
@@ -1061,13 +1071,13 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
 
   if (renewalQuote) {
     for (const line of renewalQuote.lines || []) await models.InvoiceLine.create({ invoiceId: invoice.id, type: line.type, description: line.description, quantity: line.quantity || 1, unitAmount: line.unitAmount, amount: line.amount, currency: renewalQuote.currency, snapshot: line });
-    await models.MembershipPricingSnapshot.create({ subscriptionId: sub.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: renewalQuote.quoteId, pricingOptionId: renewalOption.id, membershipType, durationUnit: renewalOption.durationUnit, durationValue: renewalOption.durationValue, unitAmount: renewalOption.price, effectiveMonthly: renewalQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: false, lines: renewalQuote.lines, currency: renewalQuote.currency });
+    await models.MembershipPricingSnapshot.create({ subscriptionId: sub.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: renewalQuote.quoteId, pricingOptionId: renewalOption.id, membershipType, durationUnit: renewalOption.durationUnit, durationValue: renewalOption.durationValue, audience: plan.audience || 'EVERYONE', unitAmount: renewalOption.price, effectiveMonthly: renewalQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: false, lines: renewalQuote.lines, currency: renewalQuote.currency });
   }
   return { subscription: sub, qrCode: null, payment, invoice, applied: false };
 };
 
 // ── POST /subscriptions/:id/change-plan ──────────────────────────────────────────
-const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null } = {}) => {
+const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, staffManaged = false } = {}) => {
   const { models, resolvedSubscriptionId, sub: resolvedSub } = await _memberSubscriptionContext(userId, subscriptionId);
   const { MemberSubscription, MembershipPlan } = models;
 
@@ -1088,6 +1098,7 @@ const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOpt
   if (!newPlan || newPlan.status !== 'ACTIVE') {
     throw createError('The selected membership plan is not available or inactive', 404);
   }
+  await require('./membership-audience.service').assertAudience(models, newPlan, sub.userId, { staffManaged, gymGender: staffManaged ? sub.gymGender : null });
 
   let consumedQuote = null;
   if (pricingOptionId) {
@@ -1103,7 +1114,7 @@ const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOpt
 };
 
 // ── Staff: list all subscriptions in tenant DB ────────────────────────────────
-const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, page, limit, offset, view = null, permissions = {}, genderScopes = null, pricingOptionId = null, durationUnit = null, durationValue = null, membershipType = null }) => {
+const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, page, limit, offset, view = null, permissions = {}, genderScopes = null, pricingOptionId = null, durationUnit = null, durationValue = null, membershipType = null, audience = null }) => {
   const { MemberSubscription, MembershipPlan, Branch, Payment } = tenantDb.models;
 
   const activeBranches = await Branch.findAll({ where: { status: 'ACTIVE' }, attributes: ['id'] });
@@ -1132,6 +1143,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   if (userId) where.userId = userId;
   if (pricingOptionId) where.pricingOptionId = pricingOptionId;
   if (membershipType) where.membershipType = membershipType;
+  if (audience && !['EVERYONE', 'WOMEN', 'MEN'].includes(audience)) throw createError('Invalid audience', 400, 'validation_failed');
   if (durationUnit || durationValue) {
     const optionWhere = {};
     if (durationUnit && durationUnit !== 'LEGACY') optionWhere.durationUnit = durationUnit;
@@ -1140,11 +1152,24 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     where.pricingOptionId = durationUnit === 'LEGACY' ? null : { [Op.in]: matching.map((option) => option.id) };
   }
   if (where.pricingOptionId?.[Op.in]?.length === 0) return empty();
+  let audienceSnapshots = [];
+  if (audience) {
+    audienceSnapshots = await tenantDb.models.MembershipPricingSnapshot.findAll({ where: { subscriptionId: { [Op.ne]: null } }, attributes: ['subscriptionId', 'audience'], raw: true });
+    const matchingIds = audienceSnapshots.filter((row) => (row.audience || 'EVERYONE') === audience).map((row) => row.subscriptionId);
+    if (audience === 'EVERYONE' && !pricingOptionId && !durationUnit && durationValue == null && !membershipType) {
+      const snapshotIds = audienceSnapshots.map((row) => row.subscriptionId);
+      const legacy = await MemberSubscription.findAll({ where: { ...where, ...(snapshotIds.length ? { id: { [Op.notIn]: snapshotIds } } : {}) }, attributes: ['id'], raw: true });
+      matchingIds.push(...legacy.map((row) => row.id));
+    }
+    if (!matchingIds.length) return empty();
+    where.id = { [Op.in]: [...new Set(matchingIds)] };
+  }
+  const audienceBySubscription = new Map(audienceSnapshots.map((row) => [row.subscriptionId, row.audience || 'EVERYONE']));
 
   const { count: rawCount, rows: rawRows } = await MemberSubscription.findAndCountAll({
     where,
     include: [
-      { model: MembershipPlan, as: 'plan', attributes: ['id', 'name', 'price', 'durationType', 'durationValue'] },
+      { model: MembershipPlan, as: 'plan', attributes: ['id', 'name', 'price', 'durationType', 'durationValue', 'audience'] },
       { model: MembershipPlan, as: 'pendingPlan', attributes: ['id', 'name', 'price', 'durationType', 'durationValue'] },
       { model: Branch, as: 'branch', attributes: ['id', 'branchName'], where: { status: 'ACTIVE' }, required: false },
     ],
@@ -1162,6 +1187,10 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     }) : [];
     const authoritativeByMember = new Map(authoritative.map((row) => [`${row.branchId}:${row.userId}`, row]));
     rows = rawRows.filter((row) => {
+      const scope = genderScopes[row.branchId] || 'BOTH';
+      const planAudience = audienceBySubscription.get(row.id) || (row.pricingOptionId ? row.plan?.audience : 'EVERYONE') || 'EVERYONE';
+      const audienceVisible = scope === 'BOTH' || (scope === 'FEMALE_ONLY' && ['WOMEN', 'EVERYONE'].includes(planAudience)) || (scope === 'MALE_ONLY' && ['MEN', 'EVERYONE'].includes(planAudience));
+      if (!audienceVisible) return false;
       const current = authoritativeByMember.get(`${row.branchId}:${row.userId}`);
       return current
         ? scopeService.allows(genderScopes[row.branchId], current.gymGender)
@@ -1232,12 +1261,15 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   const pricingIds = [...new Set(enrichedSubs.map((s) => s.pricingOptionId).filter(Boolean))];
   const pricingOptions = pricingIds.length ? await tenantDb.models.MembershipPricingOption.findAll({ where: { id: { [Op.in]: pricingIds } }, attributes: ['id', 'durationUnit', 'durationValue', 'membershipType'], raw: true }) : [];
   const pricingMap = new Map(pricingOptions.map((option) => [option.id, option]));
+  if (rows.length && !audienceSnapshots.length) audienceSnapshots = await tenantDb.models.MembershipPricingSnapshot.findAll({ where: { subscriptionId: { [Op.in]: rows.map((row) => row.id) } }, attributes: ['subscriptionId', 'audience'], raw: true });
+  for (const row of audienceSnapshots) audienceBySubscription.set(row.subscriptionId, row.audience || 'EVERYONE');
   const subscriptions = enrichedSubs.map((s) => {
     const shaped = {
       ...s,
       optionId: s.pricingOptionId || null,
       durationLabel: pricingMap.has(s.pricingOptionId) ? require('./membership-pricing.service').durationLabel(pricingMap.get(s.pricingOptionId)) : 'LEGACY',
       membershipType: s.membershipType || null,
+      audience: audienceBySubscription.get(s.id) || (s.pricingOptionId ? s.plan?.audience : 'EVERYONE') || 'EVERYONE',
     user: (() => {
       const user = userMap.get(s.userId);
       if (!user) return null;
@@ -1691,6 +1723,7 @@ const quoteUpgrade = async (userId, subscriptionId, { planId = null, pricingOpti
   const option = await models.MembershipPricingOption.findByPk(pricingOptionId);
   const targetPlan = await models.MembershipPlan.findByPk(planId || option?.membershipPlanId);
   if (!targetPlan || targetPlan.status !== 'ACTIVE') throw createError('Selected upgrade plan not found or inactive', 404);
+  await require('./membership-audience.service').assertAudience(models, targetPlan, sub.userId, { staffManaged: Boolean(staffContext), gymGender: sub.gymGender });
   const selectedOption = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: targetPlan.id, membershipType, status: 'ACTIVE' } });
   if (!selectedOption) throw createError('This pricing option is not available for purchase.', 409, 'pricing_option_inactive');
   const branch = sub.branchId ? await models.Branch.findByPk(sub.branchId, { attributes: ['id', 'timezone', 'currency'] }) : null;
@@ -1708,7 +1741,7 @@ const quoteUpgrade = async (userId, subscriptionId, { planId = null, pricingOpti
     { type: 'PRORATION_CREDIT', description: 'Unused membership period credit', quantity: 1, unitAmount: toMajorUnitsNumber(-creditMinor), amount: toMajorUnitsNumber(-creditMinor) },
   ];
   const quoteId = require('crypto').randomUUID(); const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-  await models.MembershipPriceQuote.create({ quoteId, userId: sub.userId, memberId: sub.userId, branchId: sub.branchId, membershipPlanId: targetPlan.id, pricingOptionId: selectedOption.id, membershipType, currency, amount: toMajorUnitsNumber(amountMinor), lines, pricingSnapshot: { operation: 'UPGRADE', paidAmountMinor: paidMinor, creditMinor, targetPriceMinor: targetMinor, totalDays, remainingDays, effectiveMonthly: require('./membership-pricing.service').calculateQuote({ option: { ...selectedOption.get({ plain: true }), currency } }).effectiveMonthly, period: { startDate: today, endDate: end } }, expiresAt });
+  await models.MembershipPriceQuote.create({ quoteId, userId: sub.userId, memberId: sub.userId, branchId: sub.branchId, membershipPlanId: targetPlan.id, pricingOptionId: selectedOption.id, membershipType, currency, amount: toMajorUnitsNumber(amountMinor), lines, pricingSnapshot: { audience: targetPlan.audience || 'EVERYONE', operation: 'UPGRADE', paidAmountMinor: paidMinor, creditMinor, targetPriceMinor: targetMinor, totalDays, remainingDays, effectiveMonthly: require('./membership-pricing.service').calculateQuote({ option: { ...selectedOption.get({ plain: true }), currency } }).effectiveMonthly, period: { startDate: today, endDate: end } }, expiresAt });
   return { subscriptionId: sub.id, operation: 'UPGRADE', quoteId, expiresAt, plan: { id: targetPlan.id, name: targetPlan.name }, pricingOptionId: selectedOption.id, membershipType, priceDifference: toMajorUnitsNumber(amountMinor), creditAmount: toMajorUnitsNumber(creditMinor), amount: toMajorUnitsNumber(amountMinor), currency, period: { startDate: today, endDate: end }, lines, taxLine: null };
 };
 
@@ -1814,6 +1847,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
 
   let targetOption = pricingOptionId ? await models.MembershipPricingOption.findByPk(pricingOptionId) : null;
   const newPlan = await MembershipPlan.findByPk(newPlanId || targetOption?.membershipPlanId);
+  if (newPlan) await require('./membership-audience.service').assertAudience(models, newPlan, sub.userId, { staffManaged: Boolean(approvedByHost), gymGender: approvedByHost ? sub.gymGender : null });
   if (!newPlan || newPlan.status !== 'ACTIVE') {
     throw createError('Selected upgrade plan not found or inactive', 404);
   }
@@ -1888,7 +1922,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
 
   if (upgradeQuote) {
     for (const line of upgradeQuote.lines || []) await models.InvoiceLine.create({ invoiceId: invoice.id, type: line.type, description: line.description, quantity: line.quantity || 1, unitAmount: line.unitAmount, amount: line.amount, currency: upgradeQuote.currency, snapshot: line });
-    await models.MembershipPricingSnapshot.create({ subscriptionId: sub.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: upgradeQuote.quoteId, pricingOptionId: targetOption.id, membershipType, durationUnit: targetOption.durationUnit, durationValue: targetOption.durationValue, unitAmount: targetOption.price, effectiveMonthly: upgradeQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: false, lines: upgradeQuote.lines, currency: upgradeQuote.currency });
+    await models.MembershipPricingSnapshot.create({ subscriptionId: sub.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: upgradeQuote.quoteId, pricingOptionId: targetOption.id, membershipType, durationUnit: targetOption.durationUnit, durationValue: targetOption.durationValue, audience: newPlan.audience || 'EVERYONE', unitAmount: targetOption.price, effectiveMonthly: upgradeQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: false, lines: upgradeQuote.lines, currency: upgradeQuote.currency });
   }
   return {
     amountToPay,

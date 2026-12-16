@@ -353,7 +353,8 @@ router.post('/host/action-requests/:requestId/approve', validate.allowBody([]), 
       actionResult = await subscriptionService.changePlan(
         payload.memberUserId,
         payload.subscriptionId,
-        payload.newPlanId
+        payload.newPlanId,
+        { staffManaged: true }
       );
     } else if (request.actionType === 'upgrade') {
       actionResult = await subscriptionService.upgradeSubscription(

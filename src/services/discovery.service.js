@@ -417,7 +417,7 @@ const _tenantsBranchOwnerFirst = async (tenants, branchId) => {
 };
 
 // ── getGym ────────────────────────────────────────────────────────────────────
-const getGym = async (id) => {
+const getGym = async (id, userId = null) => {
   let listing = await GymListing.findByPk(id, {
     include: [
       { model: City, as: 'city', attributes: ['id', 'name'] },
@@ -583,9 +583,19 @@ const getGym = async (id) => {
       if (listing.reviewCount === undefined) {
         listing.reviewCount = await GymReview.count({ where: { businessId: listing.id, status: 'APPROVED' } });
       }
+      let profileGenderMissing = false;
+      if (userId) {
+        const profile = await tenantDb.models.MemberProfile.findOne({ where: { userId }, attributes: ['gender'] });
+        const gender = require('./membership-audience.service').normalizeGender(profile?.gender);
+        profileGenderMissing = !gender;
+        const visibleAudiences = require('./membership-audience.service').allowedAudiences(gender);
+        membershipPlans = membershipPlans.filter((plan) => visibleAudiences.includes(plan.audience || 'EVERYONE'));
+      }
       // BUG-09: each plan says which currency it is sold in.
       await require('./membership-plan.service').withCurrency(tenantDb, membershipPlans, resolvedBranch ? resolvedBranch.id : null);
       await require('./membership-plan.service').withPricingSummary(tenantDb, membershipPlans);
+      if (userId) listing.minPrice = membershipPlans.length ? Math.min(...membershipPlans.map((plan) => Number(plan.startingPrice ?? plan.price))) : null;
+      if (profileGenderMissing) listing.profileGenderMissing = true;
     }
   } catch (error) {
     console.error('Error fetching tenant details in getGym:', error);
@@ -623,11 +633,11 @@ const _toBusinessPublic = (gym) => {
   return out;
 };
 
-const getBusinessPublic = async (businessId) => {
+const getBusinessPublic = async (businessId, userId = null) => {
   const listing = await GymListing.findByPk(businessId, { attributes: ['id'] });
   if (!listing) throw createError('Business not found', 404);
-  const { gym, membershipPlans } = await getGym(businessId);
-  return { business: _toBusinessPublic(gym), membershipPlans };
+  const { gym, membershipPlans } = await getGym(businessId, userId);
+  return { business: _toBusinessPublic(gym), membershipPlans, ...(gym.profileGenderMissing ? { profileGenderMissing: true } : {}) };
 };
 
 const getBranchDetail = async (branchId) => {

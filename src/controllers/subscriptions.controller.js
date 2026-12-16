@@ -167,11 +167,12 @@ const changePlan = async (req, res, next) => {
 const listForStaff = async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
-    const { status, branchId, userId, view, pricingOptionId, durationUnit, durationValue, membershipType } = req.query;
+    const { status, branchId, userId, view, pricingOptionId, durationUnit, durationValue, membershipType, audience } = req.query;
     if (pricingOptionId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pricingOptionId)) throw createError('pricingOptionId must be a valid UUID', 400, 'validation_failed');
     if (durationUnit && !['DAY', 'WEEK', 'MONTH', 'YEAR', 'LEGACY'].includes(durationUnit)) throw createError('Invalid durationUnit', 400, 'validation_failed');
     if (durationValue != null && (!/^\d+$/.test(String(durationValue)) || Number(durationValue) < 1)) throw createError('durationValue must be a positive integer', 400, 'validation_failed');
     if (membershipType && !['INDIVIDUAL', 'FAMILY'].includes(membershipType)) throw createError('Invalid membershipType', 400, 'validation_failed');
+    if (audience && !['EVERYONE', 'WOMEN', 'MEN'].includes(audience)) throw createError('Invalid audience', 400, 'validation_failed');
     if (view && !['new_member_requests', 'regular'].includes(view)) throw createError('view must be new_member_requests or regular', 422, 'validation_failed');
     const scope = await resolveBranchScope(req, branchId, 'subscriptions.view', 'subscriptions');
     const ownerOrOrg = scope.branchIds === null && !scope.branchId;
@@ -197,6 +198,7 @@ const listForStaff = async (req, res, next) => {
       durationUnit: durationUnit || null,
       durationValue: durationValue || null,
       membershipType: membershipType || null,
+      audience: audience || null,
       page,
       limit,
       offset,
@@ -407,6 +409,13 @@ const staffLifecycleQuote = (operation) => async (req, res, next) => {
   try {
     const staffContext = { tenantDb: req.tenantDb, branchId: req.subscriptionBranchId };
     const { planId = null, pricingOptionId = null, membershipType = null } = req.body || {};
+    const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['membershipPlanId', 'branchId'] });
+    const option = pricingOptionId && await req.tenantDb.models.MembershipPricingOption.findByPk(pricingOptionId, { attributes: ['membershipPlanId'] });
+    const targetPlanId = planId || option?.membershipPlanId || sub?.membershipPlanId;
+    const targetPlan = targetPlanId && await req.tenantDb.models.MembershipPlan.findByPk(targetPlanId, { attributes: ['id', 'branchId', 'audience'] });
+    if (!targetPlan) throw createError('Not found', 404, 'not_found');
+    const existingPlanRenewal = operation === 'RENEW' && (targetPlanId === sub?.membershipPlanId);
+    if (!existingPlanRenewal) await assertStaffCanUsePlanAudience(req, targetPlan, true);
     const result = operation === 'RENEW'
       ? await subscriptionService.quoteRenewal(req.user.id, req.params.id, planId, pricingOptionId, membershipType, staffContext)
       : operation === 'CHANGE_PLAN'
@@ -414,6 +423,16 @@ const staffLifecycleQuote = (operation) => async (req, res, next) => {
         : await subscriptionService.quoteUpgrade(req.user.id, req.params.id, { planId, pricingOptionId, membershipType }, staffContext);
     return sendSuccess(res, result, `${operation.toLowerCase()} price calculated`);
   } catch (err) { next(err); }
+};
+
+const assertStaffCanUsePlanAudience = async (req, plan, purchasing = false) => {
+  const branchId = req.subscriptionBranchId || plan.branchId;
+  const grants = await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, branchId);
+  const genderScope = grants.genderScope || 'BOTH';
+  if (genderScope === 'BOTH') return true;
+  const allowed = genderScope === 'FEMALE_ONLY' ? ['WOMEN', 'EVERYONE'] : ['MEN', 'EVERYONE'];
+  if (!allowed.includes(plan.audience || 'EVERYONE') || (purchasing && plan.audience !== (genderScope === 'FEMALE_ONLY' ? 'WOMEN' : 'MEN'))) throw createError('Not found', 404, 'not_found');
+  return true;
 };
 const staffRenewQuote = staffLifecycleQuote('RENEW');
 const staffChangePlanQuote = staffLifecycleQuote('CHANGE_PLAN');
@@ -442,6 +461,9 @@ const createStaffSubscription = async (req, res, next) => {
     if (!(await hasBranchAccess(req, branchId, 'members.create'))) {
       throw createError('You do not have permission to add members at this branch', 403, 'permission_denied');
     }
+    const plan = await req.tenantDb.models.MembershipPlan.findByPk(planId, { attributes: ['id', 'branchId', 'audience'] });
+    if (!plan) throw createError('Not found', 404, 'not_found');
+    await assertStaffCanUsePlanAudience({ ...req, subscriptionBranchId: branchId }, plan, true);
     const user = await User.findByPk(userId);
     if (!user) return next(createError('User not found', 404));
     if (waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
@@ -499,6 +521,9 @@ const staffFirstPaymentQuote = async (req, res, next) => {
       if (!allowed) throw createError('You do not have permission to apply a manual concession', 403, 'permission_denied');
       if (!String(concession.reason || '').trim()) throw createError('A reason is required for a manual concession.', 422, 'manual_concession_reason_required');
     }
+    const plan = await req.tenantDb.models.MembershipPlan.findByPk(planId, { attributes: ['id', 'branchId', 'audience'] });
+    if (!plan) throw createError('Not found', 404, 'not_found');
+    await assertStaffCanUsePlanAudience({ ...req, subscriptionBranchId: branchId }, plan, true);
     const quote = await subscriptionService.quoteFirstPayment(memberUserId, { planId, branchId, pricingOptionId, membershipType, tenantDb: req.tenantDb, concession, actorId: req.user.id, req, newMember });
     return sendSuccess(res, quote, 'Membership price quoted');
   } catch (err) { next(err); }

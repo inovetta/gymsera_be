@@ -2000,6 +2000,24 @@ const MIGRATIONS = [
       return null;
     },
   },
+  {
+    version: 40,
+    name: '040_membership_plan_audience',
+    // Additive audience metadata. Existing subscriptions and financial rows are untouched.
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const plans = await sequelize.getQueryInterface().describeTable('membership_plans').catch(() => ({}));
+      if (Object.keys(plans).length && !plans.audience) {
+        await sequelize.query('ALTER TABLE membership_plans ADD COLUMN audience ENUM(\'EVERYONE\',\'WOMEN\',\'MEN\') NOT NULL DEFAULT \'EVERYONE\'');
+      }
+      const snapshots = await sequelize.getQueryInterface().describeTable('membership_pricing_snapshots').catch(() => ({}));
+      if (Object.keys(snapshots).length && !snapshots.audience) {
+        await sequelize.query('ALTER TABLE membership_pricing_snapshots ADD COLUMN audience ENUM(\'EVERYONE\',\'WOMEN\',\'MEN\') NULL');
+      }
+      if (Object.keys(plans).length) await sequelize.query('UPDATE membership_plans SET audience=\'EVERYONE\' WHERE audience IS NULL OR audience=\'\'');
+      return null;
+    },
+  }
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

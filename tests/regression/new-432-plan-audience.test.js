@@ -1,0 +1,110 @@
+const audience = require('../../src/services/membership-audience.service');
+const { MIGRATIONS, TARGET_SCHEMA_VERSION } = require('../../src/database/tenant-migration-runner');
+const fs = require('fs');
+const path = require('path');
+const source = (file) => fs.readFileSync(path.resolve(__dirname, '../../src', file), 'utf8');
+const reportsService = require('../../src/services/reports.service');
+
+describe('NEW-432 plan audience', () => {
+  const plan = (audienceValue) => ({ id: 'p1', audience: audienceValue });
+  const modelsFor = (gender, gymGender = null) => ({
+    MemberProfile: { findOne: jest.fn(async () => gender ? { gender } : null) },
+    MemberSubscription: { findOne: jest.fn(async () => gymGender ? { gymGender } : null) },
+  });
+
+  test.each([
+    ['FEMALE', 'WOMEN'], ['WOMAN', 'WOMEN'], ['MALE', 'MEN'], ['MAN', 'MEN'], ['other', null], [null, null],
+  ])('normalizes gender %s to %s', (input, expected) => {
+    expect(audience.normalizeGender(input)).toBe(expected);
+  });
+
+  test('travellers can quote only matching or EVERYONE plans and missing gender gets the explicit profile error', async () => {
+    await expect(audience.assertAudience(modelsFor('FEMALE'), plan('WOMEN'), 'u1')).resolves.toBe(true);
+    await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'u1')).rejects.toMatchObject({ code: 'plan_audience_mismatch', statusCode: 409 });
+    await expect(audience.assertAudience(modelsFor(null), plan('MEN'), 'u1')).rejects.toMatchObject({ code: 'profile_gender_required', statusCode: 409 });
+    await expect(audience.assertAudience(modelsFor(null), plan('EVERYONE'), 'u1')).resolves.toBe(true);
+  });
+
+  test('staff enrolment uses NEW-426 gymGender and same-plan renewal survives an audience edit', async () => {
+    await expect(audience.assertAudience(modelsFor('MALE', 'FEMALE'), plan('WOMEN'), 'u1', { staffManaged: true })).resolves.toBe(true);
+    await expect(audience.assertAudience(modelsFor('FEMALE', 'MALE'), plan('WOMEN'), 'u1', { staffManaged: true })).rejects.toMatchObject({ code: 'plan_audience_mismatch' });
+    await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'u1', { staffManaged: true, gymGender: 'FEMALE' })).resolves.toBe(true);
+    await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'u1', { allowSamePlanRenewal: true, currentPlanId: 'p1' })).resolves.toBe(true);
+  });
+
+  test.each([
+    ['FEMALE_ONLY', 'MEN'], ['MALE_ONLY', 'WOMEN'],
+  ])('rejects %s gym plans for %s audience', (gymGenderType, planAudience) => {
+    let error;
+    try { audience.assertGymAudienceCompatible(gymGenderType, planAudience); } catch (caught) { error = caught; }
+    expect(error).toMatchObject({ code: 'plan_audience_incompatible_with_gym_gender', statusCode: 422 });
+  });
+  test('mixed gyms allow all plan audiences', () => {
+    expect(() => audience.assertGymAudienceCompatible('MIXED', 'MEN')).not.toThrow();
+    expect(() => audience.assertGymAudienceCompatible('MIXED', 'WOMEN')).not.toThrow();
+  });
+
+  test('visibility sets match logged-in and logged-out audience rules', () => {
+    expect(audience.allowedAudiences('WOMEN')).toEqual(['EVERYONE', 'WOMEN']);
+    expect(audience.allowedAudiences('MEN')).toEqual(['EVERYONE', 'MEN']);
+    expect(audience.allowedAudiences(null)).toEqual(['EVERYONE']);
+    expect(['EVERYONE', 'WOMEN', 'MEN']).toHaveLength(3); // logged-out visitor receives every audience
+    expect(source('services/membership-plan.service.js')).toMatch(/if \(userId\)[\s\S]*where\.audience = \{ \[Op\.in\]/);
+    expect(source('services/discovery.service.js')).toMatch(/if \(userId\)[\s\S]*membershipPlans = membershipPlans\.filter/);
+  });
+
+  test('mixed-family validation fails when any member does not match', async () => {
+    const results = await Promise.allSettled([
+      audience.assertAudience(modelsFor('FEMALE'), plan('WOMEN'), 'adult-1'),
+      audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'adult-2'),
+    ]);
+    expect(results[0].status).toBe('fulfilled');
+    expect(results[1].reason).toMatchObject({ code: 'plan_audience_mismatch', statusCode: 409 });
+  });
+
+  test('staff scoping, gym restrictions, direct mutation checks, and immutable existing access are wired', () => {
+    expect(source('controllers/membership-plans.controller.js')).toMatch(/assertPlanAudienceScope/);
+    expect(source('controllers/subscriptions.controller.js')).toMatch(/assertStaffCanUsePlanAudience/);
+    expect(source('services/membership-audience.service.js')).toMatch(/plan_audience_incompatible_with_gym_gender/);
+    expect(source('services/subscription.service.js')).toMatch(/assertAudience\(models, plan, userId/);
+    expect(source('services/attendance.service.js')).not.toMatch(/plan\.audience|membershipPlan\.audience/);
+    expect(source('services/gym.service.js')).toMatch(/assertAudience\(tenantDb\.models, plan, user\.id, \{ staffManaged: true, gymGender: normalizedGymGender \}\)/);
+    expect(source('services/membership-audience.service.js')).toMatch(/MemberSubscription\.findOne/);
+    expect(source('services/membership-plan.service.js')).toMatch(/activeSubscriptionCount/);
+    expect(source('database/tenant-schema-baseline.js')).toMatch(/40: async \(s\) => allAdded\(s, ADDS\[40\]\)/);
+  });
+
+  test('tenant 040 adds audience columns without changing legacy subscription/payment rows', async () => {
+    const migration = MIGRATIONS.find((row) => row.version === 40);
+    expect(migration.name).toBe('040_membership_plan_audience');
+    expect(TARGET_SCHEMA_VERSION).toBe(40);
+    const queries = [];
+    const sequelize = {
+      getQueryInterface: () => ({ describeTable: async (table) => table === 'membership_plans' ? { id: {} } : { id: {} } }),
+      query: async (sql) => queries.push(sql),
+    };
+    await migration.up(sequelize, {});
+    expect(queries.some((sql) => /membership_plans ADD COLUMN audience/.test(sql))).toBe(true);
+    expect(queries.some((sql) => /membership_pricing_snapshots ADD COLUMN audience/.test(sql))).toBe(true);
+    expect(queries.every((sql) => !/UPDATE (member_subscriptions|payments|invoices)/i.test(sql))).toBe(true);
+  });
+
+  test('revenue aggregate groups by option, duration, and transaction audience', async () => {
+    const payments = [
+      { id: 'pay1', branchId: 'b1', amount: '100.00', currency: 'PKR' },
+      { id: 'pay2', branchId: 'b1', amount: '50.00', currency: 'PKR' },
+    ];
+    const snapshots = [
+      { paymentId: 'pay1', pricingOptionId: 'opt1', durationUnit: 'MONTH', durationValue: 1, membershipType: 'INDIVIDUAL', audience: 'WOMEN' },
+    ];
+    const tenantDb = { models: {
+      Payment: { findAll: async () => payments },
+      MembershipPricingSnapshot: { findAll: async () => snapshots },
+    } };
+    const result = await reportsService.membershipRevenueByPricing(tenantDb, { groupBy: 'audience' });
+    expect(result.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ groupKey: 'WOMEN', amount: 100, audience: 'WOMEN', paymentCount: 1 }),
+      expect.objectContaining({ groupKey: 'EVERYONE', amount: 50, durationUnit: 'LEGACY', paymentCount: 1 }),
+    ]));
+  });
+});

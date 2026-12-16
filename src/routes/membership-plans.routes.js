@@ -7,6 +7,7 @@ const authorize = require('../middleware/authorize');
 const tenantContext = require('../middleware/tenantContext');
 const can = require('../middleware/can');
 const upload = require('../middleware/upload');
+const optionalAuthenticate = require('../middleware/optional-authenticate');
 
 const router = Router();
 
@@ -42,7 +43,7 @@ const router = Router();
  *       404:
  *         description: Gym not found or inactive
  */
-router.get('/', validate(validators.listPublic), controller.listPublic);
+router.get('/', optionalAuthenticate, validate(validators.listPublic), controller.listPublic);
 
 // NEW-432: pricing option management and server-side CMS preview.
 const pricingManagers = [authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can.atAnyBranch('plans.pricing.manage')];
@@ -104,7 +105,7 @@ router.get(
  *       404:
  *         description: Plan not found
  */
-router.get('/:id', validate(validators.getPublic), controller.getPublic);
+router.get('/:id', optionalAuthenticate, validate(validators.getPublic), controller.getPublic);
 
 /**
  * @swagger

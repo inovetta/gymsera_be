@@ -140,6 +140,7 @@ router.get('/monthly/export', authenticate, tenantContext, authorize('GYM_HOST',
 
 router.get('/yearly', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can.atAnyBranch('dashboard.revenue.view'), controller.yearlyRevenue);
 router.get('/weekly-attendance', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can.atAnyBranch('checkins.view'), controller.weeklyAttendance);
+router.get('/membership-revenue', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can.atAnyBranch('dashboard.revenue.view'), controller.membershipRevenueByPricing);
 
 /**
  * @swagger

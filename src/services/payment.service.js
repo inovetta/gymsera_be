@@ -723,7 +723,7 @@ const paymentCapabilities = (payment, permissions = {}) => {
   };
 };
 
-const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {}, genderScope = 'BOTH', pricingOptionId = null, durationUnit = null, durationValue = null, membershipType = null }) => {
+const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {}, genderScope = 'BOTH', pricingOptionId = null, durationUnit = null, durationValue = null, membershipType = null, audience = null }) => {
   const { Payment, Branch } = tenantDb.models;
   const where = {};
 
@@ -757,17 +757,25 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
     if (durationUnit && durationUnit !== 'LEGACY') snapshotWhere.durationUnit = durationUnit;
     if (durationValue != null) snapshotWhere.durationValue = Number(durationValue);
     if (membershipType) snapshotWhere.membershipType = membershipType;
-    snapshotRows = await tenantDb.models.MembershipPricingSnapshot.findAll({ where: snapshotWhere, attributes: ['paymentId', 'pricingOptionId', 'durationUnit', 'durationValue', 'membershipType'], raw: true }).catch(() => []);
+    if (audience) snapshotWhere.audience = audience;
+    snapshotRows = await tenantDb.models.MembershipPricingSnapshot.findAll({ where: snapshotWhere, attributes: ['paymentId', 'pricingOptionId', 'durationUnit', 'durationValue', 'membershipType', 'audience'], raw: true }).catch(() => []);
   }
-  const hasPricingFilter = Boolean(pricingOptionId || durationUnit || durationValue != null || membershipType);
+  const hasPricingFilter = Boolean(pricingOptionId || durationUnit || durationValue != null || membershipType || audience);
   if (hasPricingFilter) {
-    if (durationUnit === 'LEGACY' && !pricingOptionId && durationValue == null && !membershipType) {
+    if (durationUnit === 'LEGACY' && !pricingOptionId && durationValue == null && !membershipType && !audience) {
       const snapshotPaymentIds = (await tenantDb.models.MembershipPricingSnapshot.findAll({ attributes: ['paymentId'], raw: true }).catch(() => [])).map((row) => row.paymentId).filter(Boolean);
       if (snapshotPaymentIds.length) where.id = { [Op.notIn]: snapshotPaymentIds };
     } else {
       const ids = snapshotRows.map((row) => row.paymentId).filter(Boolean);
+      // Existing plans were backfilled to EVERYONE; old payment rows have no snapshot,
+      // so keep those legacy rows in the EVERYONE filter without rewriting them.
+      if (audience === 'EVERYONE' && !pricingOptionId && !durationUnit && durationValue == null && !membershipType) {
+        const allSnapshotIds = (await tenantDb.models.MembershipPricingSnapshot.findAll({ attributes: ['paymentId'], raw: true }).catch(() => [])).map((row) => row.paymentId).filter(Boolean);
+        const legacyIds = (await Payment.findAll({ where: { ...where, id: allSnapshotIds.length ? { [Op.notIn]: allSnapshotIds } : undefined }, attributes: ['id'], raw: true })).map((row) => row.id);
+        ids.push(...legacyIds);
+      }
       if (!ids.length) return { payments: [], pagination: buildPagination(0, page, limit) };
-      where.id = { [Op.in]: ids };
+      where.id = { [Op.in]: [...new Set(ids)] };
     }
   }
 
@@ -782,7 +790,12 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
   let count = query.count;
   if (branchId && genderScope !== 'BOTH') {
     const visibleIds = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, branchId, genderScope);
-    rows = rows.filter((payment) => visibleIds.has(payment.userId));
+    const snapshotByPayment = new Map(snapshotRows.map((row) => [row.paymentId, row]));
+    rows = rows.filter((payment) => {
+      if (!visibleIds.has(payment.userId)) return false;
+      const audience = snapshotByPayment.get(payment.id)?.audience || 'EVERYONE';
+      return genderScope === 'FEMALE_ONLY' ? ['WOMEN', 'EVERYONE'].includes(audience) : ['MEN', 'EVERYONE'].includes(audience);
+    });
     count = rows.length;
     rows = rows.slice(offset, offset + limit);
   }
@@ -799,7 +812,7 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
   const snapshotMap = new Map(snapshotRows.map((row) => [row.paymentId, row]));
   return { payments: enrichedPayments.map((p) => {
     const snapshot = snapshotMap.get(p.id);
-    return { ...p, optionId: snapshot?.pricingOptionId || null, durationLabel: snapshot ? require('./membership-pricing.service').durationLabel(snapshot) : 'LEGACY', membershipType: snapshot?.membershipType || null, ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) };
+    return { ...p, optionId: snapshot?.pricingOptionId || null, durationLabel: snapshot ? require('./membership-pricing.service').durationLabel(snapshot) : 'LEGACY', membershipType: snapshot?.membershipType || null, audience: snapshot?.audience || 'EVERYONE', ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) };
   }), pagination: buildPagination(count, page, limit) };
 };
 
