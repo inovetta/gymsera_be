@@ -77,6 +77,7 @@ const routeDefinitions = {
   'host.subscriptions.upgrade': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/upgrade`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'referrals.partner.list': (b) => ({ method: 'get', path: `/host/referrals/partners?branchId=${b.id}` }),
   'referrals.partner.detail': (_b, m) => ({ method: 'get', path: `/host/referrals/partners/${m.out.referralPartner.id}`, detail: true }),
+  'referrals.invitation.cancel': (_b, m) => ({ method: 'post', path: `/host/referrals/invitations/${m.out.referralInvitationId}/cancel`, body: { reason: 'Scope crawl cancellation' }, detail: true }),
   'referrals.report': (b) => ({ method: 'get', path: `/host/referrals/report?branchId=${b.id}` }),
   'referrals.me': () => ({ method: 'get', path: '/me/referrals' }),
 };
@@ -216,11 +217,12 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         status: 'ACTIVE', createdBy: personas.owner.user.id,
       });
       members[key].referralPartner = referralPartner;
-      await h.tenant1.models.ReferralInvitation.create({
+      const referralInvitation = await h.tenant1.models.ReferralInvitation.create({
         id: uuid(), businessId: listing.id, branchId: branch.id, partnerId: referralPartner.id,
         invitedContactType: 'EMAIL', invitedContactHash: `${key === 'male' ? 'd' : 'c'}`.repeat(64), source: 'INVITATION', status: 'PENDING',
         createdAt: new Date(), expiresAt: new Date(Date.now() + 86400000), slotDate: today(), createdBy: personas.owner.user.id,
       });
+      members[key].referralInvitationId = referralInvitation.id;
     }
 
     const permissions = [

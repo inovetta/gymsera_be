@@ -22,7 +22,7 @@ const registry = [
   'subscriptions.freeze-requests.list', 'subscriptions.freeze-requests.decide',
   'subscriptions.freeze-request.withdraw',
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
-  'referrals.partner.list', 'referrals.partner.detail', 'referrals.report', 'referrals.me',
+  'referrals.partner.list', 'referrals.partner.detail', 'referrals.invitation.cancel', 'referrals.report', 'referrals.me',
 ];
 
 registry.classification = Object.freeze({
@@ -81,6 +81,10 @@ registry.classification = Object.freeze({
   'referrals.partner.detail': {
     kind: 'scoped',
     reason: 'Partner detail is returned only after branch and NEW-427 authoritative membership gender scope checks; out-of-scope targets return 404 not_found.',
+  },
+  'referrals.invitation.cancel': {
+    kind: 'scoped',
+    reason: 'Invitation cancellation resolves its stored branch and partner, checks branch permission and NEW-427 member scope, and returns 404 for an out-of-scope target.',
   },
   'referrals.report': {
     kind: 'scoped',

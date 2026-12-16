@@ -13,7 +13,7 @@ router.get('/host/referrals/programme', ...team, can.atAnyBranch('referrals.view
 router.put('/host/referrals/programme', ...team, can.atAnyBranch('referrals.manage'), validate.strict(validators.programmeWrite, { stage: 1 }), controller.putProgramme);
 router.get('/host/referrals/partners', ...team, can.atAnyBranch('referrals.view'), validate(validators.partnerList), controller.getPartners);
 router.post('/host/referrals/partners', ...team, can.atAnyBranch('referrals.manage'), validate.strict(validators.partnerCreate, { stage: 1 }), controller.postPartner);
-router.get('/host/referrals/partners/:partnerId', ...team, can.atAnyBranch('referrals.view'), validate(validators.byPartnerId), controller.getPartner);
+router.get('/host/referrals/partners/:partnerId', ...team, can.atAnyBranch('referrals.view'), validate(validators.partnerDetail), controller.getPartner);
 router.patch('/host/referrals/partners/:partnerId', ...team, can.atAnyBranch('referrals.manage'), validate.strict(validators.partnerUpdate, { stage: 1 }), controller.patchPartner);
 router.post('/host/referrals/partners/:partnerId/suspend', ...team, can.atAnyBranch('referrals.manage'), validate.strict(validators.partnerReason, { stage: 1 }), controller.suspendPartner);
 router.post('/host/referrals/partners/:partnerId/end', ...team, can.atAnyBranch('referrals.manage'), validate.strict(validators.partnerReason, { stage: 1 }), controller.endPartner);

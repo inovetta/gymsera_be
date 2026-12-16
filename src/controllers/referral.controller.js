@@ -45,16 +45,16 @@ const putProgramme = handler(async (req) => {
   return service.saveProgramme(req.tenantDb, req.user.id || req.user.sub, req.body);
 });
 const getPartners = handler(async (req) => {
-  const { branchId = null, status = null, limit = 50 } = req.query;
+  const { branchId = null, status = null, limit = 50, cursor = null } = req.query;
   if (branchId) await requirePermission(req, 'referrals.view', branchId);
   else await requirePermission(req, 'referrals.view');
   const visibleBranchIds = req.permittedBranchIds;
-  const partners = await service.listPartners(req.tenantDb.models, { businessId: await businessId(req.tenantDb.models), branchId, branchIds: visibleBranchIds, status, limit });
+  const page = await service.listPartners(req.tenantDb.models, { businessId: await businessId(req.tenantDb.models), branchId, branchIds: visibleBranchIds, status, cursor, limit });
   const visible = [];
-  for (const row of partners) {
+  for (const row of page.rows) {
     try { await assertPartnerGenderScope(req, row.partner); visible.push({ ...row.partner, counts: row.counts }); } catch (err) { if (err.statusCode !== 404) throw err; }
   }
-  return { partners: visible, nextCursor: null };
+  return { partners: visible, nextCursor: page.nextCursor };
 });
 const postPartner = handler(async (req) => {
   await requirePermission(req, 'referrals.manage', req.body.branchId || null);
@@ -94,7 +94,16 @@ const staffInvitation = handler(async (req) => {
   await assertPartnerGenderScope(req, partner);
   return service.createInvitation(req.tenantDb, req.user.id || req.user.sub, { ...req.body, partnerId: partner.id }, { selfService: false });
 }, 201);
-const cancelInvitation = handler(async (req) => service.cancelInvitation(req.tenantDb, req.user.id || req.user.sub, req.params.invitationId, req.body.reason));
+const cancelInvitation = handler(async (req) => {
+  const invitation = await req.tenantDb.models.ReferralInvitation.findByPk(req.params.invitationId);
+  if (!invitation) throw createError('Not found.', 404, 'not_found');
+  const partner = await req.tenantDb.models.ReferralPartner.findByPk(invitation.partnerId);
+  if (!partner) throw createError('Not found.', 404, 'not_found');
+  const branchId = invitation.branchId || partner.branchId;
+  await requirePermission(req, 'referrals.manage', branchId);
+  await assertPartnerGenderScope(req, { ...partner.get({ plain: true }), branchId: branchId || null });
+  return service.cancelInvitation(req.tenantDb, req.user.id || req.user.sub, invitation.id, req.body.reason);
+});
 const getOffer = handler(async (req) => service.getOffer(req.tenantDb, req.user.id || req.user.sub, req.query));
 const report = handler(async (req) => {
   if (req.query.branchId) await requirePermission(req, 'referrals.view', req.query.branchId);

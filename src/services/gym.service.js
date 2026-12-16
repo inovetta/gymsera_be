@@ -2146,7 +2146,8 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   }
   let reservedDeskReferral = null;
   if (boundReferral) {
-    reservedDeskReferral = await tenantDb.sequelize.transaction(async (transaction) => {
+    try {
+      reservedDeskReferral = await tenantDb.sequelize.transaction(async (transaction) => {
       const [claimed] = await tenantDb.models.MembershipPriceQuote.update({ userId: user.id, memberId: user.id, consumedAt: new Date() }, {
         where: { quoteId: boundPricingQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } }, transaction,
       });
@@ -2161,14 +2162,19 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
       const branchRows = await tenantDb.models.Branch.findAll({ where: { businessId: partner.businessId }, attributes: ['id'], transaction });
       const priorMembership = await MemberSubscription.findOne({ where: { userId: user.id, id: { [Op.ne]: subscription.id }, branchId: { [Op.in]: branchRows.map((row) => row.id) } }, attributes: ['id'], transaction });
       const priorReferral = await tenantDb.models.ReferralInvitation.findOne({ where: { invitedUserId: user.id, businessId: partner.businessId, status: 'CONFIRMED' }, attributes: ['id'], transaction });
-      if (priorMembership || priorReferral) throw createError('This member is not eligible for a referral.', 409, 'referral_member_ineligible');
+      const activeReferral = await tenantDb.models.ReferralInvitation.findOne({ where: { invitedUserId: user.id, businessId: partner.businessId, status: 'RESERVED', id: { [Op.ne]: invitation.id } }, attributes: ['id'], transaction });
+      if (priorMembership || priorReferral || activeReferral) throw createError('This member is not eligible for a referral.', 409, 'referral_member_ineligible');
       const limitCounts = await referralService.countPartnerSlots(tenantDb.models, partner, { timezone: branch.timezone, transaction });
       if ((limitCounts.totalLimit != null && limitCounts.totalUsed > limitCounts.totalLimit) || (limitCounts.yearlyLimit != null && limitCounts.yearlyUsed > limitCounts.yearlyLimit)) throw createError('This referral partner has reached the referral limit.', 409, 'referral_limit_reached');
       invitation.status = 'RESERVED'; invitation.invitedUserId = user.id; invitation.reservedAt = new Date(); invitation.slotDate = today; invitation.expiresAt = boundPricingQuote.expiresAt;
       invitation.subscriptionId = subscription.id; await invitation.save({ transaction });
       await referralService.event(tenantDb.models, { businessId: invitation.businessId, branchId, partnerId: partner.id, invitationId: invitation.id, eventType: 'INVITATION_RESERVED', actorId: enrollerId, reason: invitation.reason }, transaction);
-      return invitation;
-    });
+        return invitation;
+      });
+    } catch (err) {
+      if (err.name === 'SequelizeUniqueConstraintError') throw createError('This member is not eligible for a referral.', 409, 'referral_member_ineligible');
+      throw err;
+    }
   }
 
   const payment = await Payment.create({

@@ -15,7 +15,7 @@ const programmeWrite = [
   body('eligiblePricingOptionIds').optional().isArray(),
   body('eligiblePricingOptionIds.*').optional().isUUID(4),
 ];
-const partnerList = [query('branchId').optional().isUUID(4), query('status').optional().isIn(['ACTIVE', 'SUSPENDED', 'ENDED']), query('limit').optional().isInt({ min: 1, max: 100 })];
+const partnerList = [query('branchId').optional().isUUID(4), query('status').optional().isIn(['ACTIVE', 'SUSPENDED', 'ENDED']), query('cursor').optional().isUUID(4), query('limit').optional().isInt({ min: 1, max: 100 })];
 const partnerCreate = [
   body('branchId').optional({ nullable: true }).isUUID(4), body('memberId').optional().isUUID(4), body('userId').optional().isUUID(4),
   body('discountOverride').optional({ nullable: true }).isObject(),
@@ -32,6 +32,7 @@ const partnerUpdate = [
   body('notes').optional({ nullable: true }).isString().isLength({ max: 2000 }),
 ];
 const byPartnerId = [param('partnerId').isUUID(4)];
+const partnerDetail = [...byPartnerId, query('cursor').optional().isUUID(4), query('limit').optional().isInt({ min: 1, max: 100 })];
 const partnerReason = [param('partnerId').isUUID(4), body('reason').isString().trim().isLength({ min: 10, max: 500 })];
 const invitationCreate = [
   body('contact').isObject(), body('contact.email').optional().isEmail(), body('contact.phone').optional().isString().isLength({ min: 8, max: 20 }),
@@ -41,4 +42,4 @@ const invitationCancel = [param('invitationId').isUUID(4), body('reason').option
 const report = [query('branchId').optional().isUUID(4), query('partnerId').optional().isUUID(4), query('from').optional().isISO8601({ strict: true, strictSeparator: true }), query('to').optional().isISO8601({ strict: true, strictSeparator: true }), query('status').optional().isIn(['PENDING', 'RESERVED', 'CONFIRMED', 'EXPIRED', 'CANCELLED', 'RELEASED'])];
 const offer = [query('businessId').isUUID(4), query('branchId').isUUID(4), query('pricingOptionId').isUUID(4), query('referralInvitationId').optional().isUUID(4)];
 
-module.exports = { programmeRead, programmeWrite, partnerList, partnerCreate, partnerUpdate, byPartnerId, partnerReason, invitationCreate, invitationCancel, report, offer };
+module.exports = { programmeRead, programmeWrite, partnerList, partnerCreate, partnerUpdate, byPartnerId, partnerDetail, partnerReason, invitationCreate, invitationCancel, report, offer };

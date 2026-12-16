@@ -434,7 +434,8 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
 
   let reservedReferral = null;
   if (quoteReferral?.invitationId) {
-    reservedReferral = await tenantDb.sequelize.transaction(async (transaction) => {
+    try {
+      reservedReferral = await tenantDb.sequelize.transaction(async (transaction) => {
       const [claimed] = await models.MembershipPriceQuote.update({ consumedAt: new Date() }, { where: { quoteId: boundQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } }, transaction });
       if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
       const partner = await models.ReferralPartner.findByPk(quoteReferral.partnerId, { transaction, lock: transaction.LOCK.UPDATE });
@@ -451,7 +452,8 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
       const branches = await models.Branch.findAll({ where: { businessId: branch.businessId }, attributes: ['id'], transaction });
       const membershipHistory = await MemberSubscription.findOne({ where: { userId, branchId: { [Op.in]: branches.map((row) => row.id) } }, attributes: ['id'], transaction });
       const confirmedReferral = await models.ReferralInvitation.findOne({ where: { invitedUserId: userId, businessId: branch.businessId, status: 'CONFIRMED' }, attributes: ['id'], transaction });
-      if (membershipHistory || confirmedReferral) throw createError('This referral invitation is unavailable.', 409, 'stale_quote');
+      const activeReferral = await models.ReferralInvitation.findOne({ where: { invitedUserId: userId, businessId: branch.businessId, status: 'RESERVED' }, attributes: ['id'], transaction });
+      if (membershipHistory || confirmedReferral || activeReferral) throw createError('This referral invitation is unavailable.', 409, 'stale_quote');
       const referralService = require('./referral.service');
       await referralService.assertProgrammeAllowsPartner(models, partner, branch.id, transaction);
       const slots = await referralService.countPartnerSlots(models, partner, { timezone: branch.timezone, transaction });
@@ -459,8 +461,12 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
       invitation.status = 'RESERVED'; invitation.invitedUserId = userId; invitation.reservedAt = new Date(); invitation.slotDate = require('./ledger.service').computeBusinessDate(new Date(), branch.timezone); invitation.expiresAt = boundQuote.expiresAt;
       await invitation.save({ transaction });
       await referralService.event(models, { businessId: invitation.businessId, branchId: invitation.branchId, partnerId: partner.id, invitationId: invitation.id, eventType: 'INVITATION_RESERVED', actorId: userId, metadata: { subscriptionId: null } }, transaction);
-      return invitation;
-    });
+        return invitation;
+      });
+    } catch (err) {
+      if (err.name === 'SequelizeUniqueConstraintError') throw createError('This referral invitation is unavailable.', 409, 'referral_invitation_unavailable');
+      throw err;
+    }
     await require('./referral.service').notifyPartnerJoined(models, reservedReferral.partnerId, reservedReferral.id);
   }
 

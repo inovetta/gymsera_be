@@ -244,12 +244,13 @@ const createPartner = async (tenantDb, actorId, data) => {
   return { partner: partnerDto(partner), counts: await countPartnerSlots(models, partner, { timezone: branch?.timezone }) };
 };
 
-const listPartners = async (models, { businessId, branchId = null, branchIds = null, status = null, limit = 50 } = {}) => {
+const listPartners = async (models, { businessId, branchId = null, branchIds = null, status = null, cursor = null, limit = 50 } = {}) => {
   const branchWhere = branchId ? { [Op.or]: [{ branchId }, { branchId: null }] } : branchIds === null ? {} : { [Op.or]: [{ branchId: null }, { branchId: { [Op.in]: branchIds } }] };
-  const where = { ...(businessId ? { businessId } : {}), ...branchWhere, ...(status ? { status } : {}) };
-  const partners = await models.ReferralPartner.findAll({ where, order: [['createdAt', 'DESC']], limit: Math.min(Math.max(Number(limit) || 50, 1), 100) });
+  const pageLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+  const where = { ...(businessId ? { businessId } : {}), ...branchWhere, ...(status ? { status } : {}), ...(cursor ? { id: { [Op.lt]: cursor } } : {}) };
+  const partners = await models.ReferralPartner.findAll({ where, order: [['id', 'DESC']], limit: pageLimit });
   const rows = await Promise.all(partners.map(async (partner) => ({ partner: partnerDto(partner), counts: await countPartnerSlots(models, partner) })));
-  return rows;
+  return { rows, nextCursor: partners.length === pageLimit ? partners[partners.length - 1].id : null };
 };
 
 const getPartner = async (models, partnerId, { businessId = null, branchId = null, cursor = null, limit = 50 } = {}) => {
@@ -259,8 +260,9 @@ const getPartner = async (models, partnerId, { businessId = null, branchId = nul
   if (!partner) fail('not_found', 404, 'Not found.');
   const counts = await countPartnerSlots(models, partner);
   const invitations = await models.ReferralInvitation.findAll({ where: { partnerId, ...(cursor ? { id: { [Op.lt]: cursor } } : {}) },
-    attributes: ['id', 'status', 'createdAt', 'expiresAt', 'reservedAt', 'confirmedAt', 'releasedAt'], order: [['createdAt', 'DESC'], ['id', 'DESC']], limit: Math.min(Math.max(Number(limit) || 50, 1), 100) });
-  return { partner: partnerDto(partner), counts, invitations, nextCursor: invitations.length === limit ? invitations[invitations.length - 1].id : null };
+    attributes: ['id', 'status', 'createdAt', 'expiresAt', 'reservedAt', 'confirmedAt', 'releasedAt'], order: [['id', 'DESC']], limit: Math.min(Math.max(Number(limit) || 50, 1), 100) });
+  const pageLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+  return { partner: partnerDto(partner), counts, invitations, nextCursor: invitations.length === pageLimit ? invitations[invitations.length - 1].id : null };
 };
 
 const updatePartner = async (tenantDb, actorId, partnerId, data) => {
@@ -342,7 +344,9 @@ const createInvitation = async (tenantDb, actorId, data, { selfService = false }
   const { models, sequelize } = tenantDb;
   const contact = normalizeContact(data.contact);
   const hash = contactHash(contact.value);
-  const result = await sequelize.transaction(async (transaction) => {
+  let result;
+  try {
+    result = await sequelize.transaction(async (transaction) => {
     const partner = selfService
       ? await models.ReferralPartner.findOne({ where: { userId: actorId }, transaction, lock: transaction.LOCK.UPDATE })
       : await models.ReferralPartner.findByPk(data.partnerId, { transaction, lock: transaction.LOCK.UPDATE });
@@ -356,6 +360,8 @@ const createInvitation = async (tenantDb, actorId, data, { selfService = false }
       const ownerContacts = [owner?.email && normalizeContact({ email: owner.email }).value].filter(Boolean);
       if (ownerContacts.includes(contact.value)) fail('referral_member_ineligible', 409, 'This referral is not available.');
     }
+    const duplicate = await models.ReferralInvitation.findOne({ where: { businessId: partner.businessId, invitedContactHash: hash, status: { [Op.in]: ['PENDING', 'RESERVED', 'CONFIRMED'] } }, attributes: ['id'], transaction });
+    if (duplicate) fail('referral_invitation_unavailable', 409, 'This referral invitation is unavailable.');
     const slots = await assertSlotAvailable(models, partner, { timezone: branch?.timezone, transaction });
     if (programme.eligiblePricingOptionIds?.length) {
       const active = await models.MembershipPricingOption.count({ where: { id: { [Op.in]: programme.eligiblePricingOptionIds }, membershipType: 'INDIVIDUAL', status: 'ACTIVE' }, transaction });
@@ -369,6 +375,10 @@ const createInvitation = async (tenantDb, actorId, data, { selfService = false }
     await event(models, { businessId: partner.businessId, branchId, partnerId: partner.id, invitationId: invitation.id, eventType: 'INVITATION_CREATED', actorId }, transaction);
     return { invitation: { id: invitation.id, status: invitation.status, createdAt: invitation.createdAt, expiresAt: invitation.expiresAt }, counts: { ...slots, totalUsed: slots.totalUsed + 1, totalRemaining: slots.totalLimit == null ? null : Math.max(0, slots.totalRemaining - 1) } };
   });
+  } catch (err) {
+    if (err.name === 'SequelizeUniqueConstraintError') fail('referral_invitation_unavailable', 409, 'This referral invitation is unavailable.');
+    throw err;
+  }
   const { User } = require('../models/platform');
   const recipient = contact.type === 'EMAIL' ? await User.findOne({ where: { email: contact.value, isVerified: true, status: 'ACTIVE' }, attributes: ['id'] }) : null;
   await require('./email.service').sendReferralInvitationEmail(contact.value, result.invitation.id);
