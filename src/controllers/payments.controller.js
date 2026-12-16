@@ -54,7 +54,7 @@ const recordPayment = async (req, res, next) => {
       req.tenantDb,
       req.user.id,
       req.user.role,
-      { ...req.body, branchId, idempotencyKey, canVerify, referenceEntityId: req.resolvedMembershipId || req.body.referenceEntityId },
+      { ...req.body, branchId, idempotencyKey, canVerify, actorUserId: req.user.id, referenceEntityId: req.resolvedMembershipId || req.body.referenceEntityId },
       canVerify
     );
     return sendSuccess(res, result, 'Payment recorded', 201);

@@ -306,6 +306,20 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     throw createError('TEST payment method is not allowed in production', 403, 'test_payment_forbidden');
   }
 
+  if (data.paymentFor === 'SERVICE') {
+    const { resolveServicePaymentContext } = require('./service-payment-context.service');
+    const resolved = await resolveServicePaymentContext({
+      models: tenantDb.models,
+      actorUserId: data.actorUserId,
+      userId: data.userId,
+      purchaseId: data.referenceEntityId,
+      quoteId: data.quoteId,
+      branchId: data.branchId,
+      amount: data.amount,
+    });
+    data.branchId = resolved.branchId;
+  }
+
   // A retried/double-tapped submit with the same key returns the original
   // payment instead of recording the collection twice.
   if (data.idempotencyKey) {

@@ -44,8 +44,9 @@ router.use(authenticate, tenantContext);
  *               userId:               { type: string, format: uuid }
  *               paymentFor:
  *                 type: string
- *                 enum: [MEMBERSHIP, TRAINER, PRODUCT, OTHER]
+ *                 enum: [MEMBERSHIP, TRAINER, PRODUCT, OTHER, SERVICE]
  *               referenceEntityId:    { type: string, format: uuid }
+ *               quoteId:              { type: string, format: uuid, description: Required for SERVICE payments }
  *               method:
  *                 type: string
  *                 enum: [CASH, BANK_TRANSFER, CARD, WALLET, ONLINE, POS, TEST]
@@ -73,7 +74,19 @@ const requirePaymentBranchAccess = async (req, _res, next) => {
     let branchId = req.body?.branchId || null;
     const paymentFor = req.body?.paymentFor || 'MEMBERSHIP';
     const { MemberSubscription } = req.tenantDb?.models || {};
-    if (paymentFor === 'MEMBERSHIP' && MemberSubscription && typeof req.body?.referenceEntityId === 'string') {
+    if (paymentFor === 'SERVICE') {
+      const resolved = await require('../services/service-payment-context.service').resolveServicePaymentContext({
+        models: req.tenantDb.models,
+        actorUserId: req.user?.id || req.user?.sub,
+        userId: req.body?.userId,
+        purchaseId: req.body?.referenceEntityId,
+        quoteId: req.body?.quoteId,
+        branchId,
+        amount: req.body?.amount,
+      });
+      branchId = resolved.branchId;
+      req.resolvedServicePurchase = resolved.purchase;
+    } else if (paymentFor === 'MEMBERSHIP' && MemberSubscription && typeof req.body?.referenceEntityId === 'string') {
       const subscription = await MemberSubscription.findByPk(req.body.referenceEntityId, {
         attributes: ['id', 'branchId'],
       });
@@ -153,7 +166,7 @@ router.post(
     }
     next();
   },
-  validate.strict(validators.recordPayment, { stage: 2, allow: ['startDate', 'reason', 'waiveJoiningFee'] }),
+  validate.strict(validators.recordPayment, { stage: 2, allow: ['startDate', 'reason', 'waiveJoiningFee', 'quoteId'] }),
   controller.recordPayment
 );
 

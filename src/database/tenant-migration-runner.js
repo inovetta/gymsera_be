@@ -2044,6 +2044,25 @@ const MIGRATIONS = [
       };
       await ensureEnumValue('payments', 'payment_for', 'SERVICE');
       await ensureEnumValue('invoices', 'invoice_type', 'SERVICE');
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS service_price_quotes (
+        quote_id CHAR(36) NOT NULL PRIMARY KEY, user_id CHAR(36) NOT NULL, branch_id CHAR(36) NOT NULL,
+        service_id CHAR(36) NOT NULL, option_id CHAR(36) NOT NULL, quantity INT NOT NULL DEFAULT 1,
+        amount DECIMAL(12,2) NOT NULL, currency CHAR(3) NOT NULL, \`lines\` JSON NOT NULL,
+        pricing_snapshot JSON NOT NULL, expires_at DATETIME NOT NULL, consumed_at DATETIME NULL,
+        idempotency_key VARCHAR(128) NULL, created_at DATETIME NOT NULL,
+        UNIQUE KEY uq_service_quote_idempotency (idempotency_key),
+        KEY ix_service_quotes_user_expiry (user_id,expires_at), KEY ix_service_quotes_branch_created (branch_id,created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS service_purchases (
+        id CHAR(36) NOT NULL PRIMARY KEY, user_id CHAR(36) NOT NULL, branch_id CHAR(36) NOT NULL,
+        service_id CHAR(36) NOT NULL, option_id CHAR(36) NOT NULL, quote_id CHAR(36) NOT NULL,
+        amount DECIMAL(12,2) NOT NULL, currency CHAR(3) NOT NULL,
+        status VARCHAR(24) NOT NULL DEFAULT 'PENDING', period_start DATE NULL, period_end DATE NULL,
+        remaining_sessions INT NULL, snapshot JSON NOT NULL, payment_id CHAR(36) NULL, invoice_id CHAR(36) NULL,
+        created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+        KEY ix_service_purchases_user_status (user_id,status), KEY ix_service_purchases_branch_status (branch_id,status),
+        KEY ix_service_purchases_quote (quote_id), KEY ix_service_purchases_payment (payment_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
       return null;
     },
   }
