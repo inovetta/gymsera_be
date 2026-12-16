@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-17 (NEW-435 invitation, quote binding, and desk attach checkpoint) |
+| Last updated | 2026-12-17 (NEW-435 implementation complete) |
 | Updated by | Codex (GPT-6.3) |
 | Current prompt | Agent A2 NEW-435 referral partners on `feat/new-435-referral` / `feature/new-435-referral`, based on `origin/main` `2e176b2`. |
-| Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-435 |
-| Step within issue | Contract `8f94df0`, migration/models `ad2bd2e`, and partner/programme routes `5a0910c` are pushed to both aliases. Invitation quote binding, payment/refund lifecycle, desk attach, expiry job, and notification wiring are pushed in commit 0b14b92; final invitation-cancel scope and cursor pagination are in progress and not yet committed. Phone invitation decision is recorded as R-146: verified email only. Focused pricing, migration 043, route registry, restricted-staff crawl, SEC-16, and referral regression suites passed 57/57; NEW-127 schema test is 5/7 with its two provisioning failures reproduced identically on clean `origin/main`. Changed-file ESLint reports 0 errors (existing warnings). Implementation commit `0b14b92` is pushed to both aliases. Final access follow-up now scopes invitation cancellation to its stored branch/member and adds partner/invitation cursor pagination; restricted crawl, registry, referral and NEW-432 purchase run passed 15/15, changed-file lint is 0 errors. Next: commit/push this guard follow-up, then check hosted CI. No merge, deploy, or shared-database migration. |
+| Prompt status | `DONE` |
+| Issue in progress | None |
+| Step within issue | Contract `8f94df0`, migration/models `ad2bd2e`, routes `5a0910c`, quote/payment/refund lifecycle `0b14b92`, and final invitation-cancel scope/cursor pagination `088ecae` are pushed to both aliases. Verified-email-only invitation decision is R-146. Focused tests and changed-file lint are recorded in `docs/changes/NEW-435.md`. GitHub Actions API reports no runs for this branch yet; the branch-filtered Actions page is linked there. No merge, deploy, or shared-database migration. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -259,14 +259,11 @@ P5 branches (from `origin/main` `e5cb373` / `origin/master` `a0ba3af`): be `fix/
 
 ### Next action (exact, so another agent can do it without guessing)
 
-> 1. Finish NEW-435 invitation quote binding and desk attach, then commit the related lifecycle and expiry changes with focused tests. Keep the already-pushed contract, schema, and routes commits separate.
-> 2. Push each NEW-435 sub-commit to both aliases and record commit IDs and branch-filtered GitHub Actions URLs in `docs/changes/NEW-435.md` and this handoff. `gh` is unavailable locally; hosted CI has not yet been observed.
-> 3. Complete the required report, notification, route-scope, SQL guard, tier guard, schema-version, migration, and payment/refund tests. Record any unverified requirement explicitly; do not call partial local coverage a full pass.
-> 4. Keep merge-to-main, deployment, shared-database migration, and unrelated work out of scope.
+> NEW-435 implementation is complete on both feature aliases. **Next action:** Agents B/C/D may start client work from contract commit `8f94df0`; use current backend head `088ecae` for route behavior. Follow `docs/changes/NEW-435.md` §7 for exact client surfaces. Hosted CI currently has no listed branch run. No merge, deploy, or shared-database migration was performed.
 
 ### Work in progress that is NOT committed
 
-- `src/controllers/referral.controller.js`, `src/guards/member-gender-scope.registry.js`, `src/routes/referrals.routes.js`, `src/services/referral.service.js`, `src/services/subscription.service.js`, `src/services/gym.service.js`, `src/validators/referral.validator.js`, `tests/integration/new-427-restricted-staff-crawl.test.js`, `tests/regression/new-427-member-route-registry.test.js`, `docs/changes/NEW-435.md`, `docs/GYMSERA_PRODUCTION_ARCHITECTURE.md`, and this handoff contain the final invitation-cancel scope fix, cursor pagination, current test results, and WIP status. These are uncommitted in the isolated NEW-435 worktree.
+- None for NEW-435. The branch worktree is clean after the implementation and report commits.
 
 ### Blocked / waiting on the owner
 
@@ -1187,3 +1184,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 233 | 2026-12-17 | Codex (functions.exec + GPT-6.3) | NEW-435 Agent A2 implementation checkpoint | Contract `8f94df0`, migration/models `ad2bd2e`, partner/programme routes `5a0910c` pushed to both aliases. Quote candidate, desk attach, reservation/payment/refund lifecycle, expiry job, safe email/in-app notifications and email-only decision in progress; latest focused run 5 suites / 31 tests passed on private MySQL 5.7; changed-file lint 0 errors. `gh` unavailable; hosted CI pending. | continue implementation and commit the current invite/quote/desk/lifecycle work, push both aliases, then report hosted CI | no |
 
 | 234 | 2026-12-17 | Codex (functions.exec + GPT-6.3) | NEW-435 final invitation target scope and cursors | Added invitation cancel lookup/branch permission/NEW-427 scope checks, registry classification and restricted-staff crawl; partner and invitation list cursors are now applied and returned. Focused latest run: 4 suites / 15 tests PASS; ESLint 0 errors (existing warnings). Implementation `0b14b92` already pushed to both aliases; follow-up is not yet committed. Hosted CI remains pending. | commit and push access follow-up, then inspect branch Actions | no |
+| 235 | 2026-12-17 | Codex (functions.exec + GPT-6.3) | NEW-435 final handoff | Implementation commits through `088ecae` pushed to both aliases; final targeted run 4 suites / 15 tests; refreshed contract, architecture and handoff status. GitHub Actions API lists no runs for this branch. Isolated MySQL 5.7 and clean-main baseline worktree are being removed. | task complete; agents B/C/D can begin from contract `8f94df0` | yes |
