@@ -266,7 +266,7 @@ router.get('/branches', publicCache, validate(validators.listGyms), controller.l
  *       404:
  *         description: Gym not found
  */
-router.get('/businesses/:businessId', publicCache, validate(validators.getGym), controller.getBusiness);
+router.get('/businesses/:businessId', optionalAuthenticate, validate(validators.getGym), controller.getBusiness);
 router.get('/businesses/:businessId/payment-details', authenticate, controller.getPaymentDetails);
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -448,7 +448,7 @@ router.get('/branches', publicCache, validate(validators.listGyms), controller.l
  *       404:
  *         description: Gym not found or inactive
  */
-router.get('/businesses/:businessId', publicCache, validate(validators.getGym), controller.getBusiness);
+router.get('/businesses/:businessId', optionalAuthenticate, validate(validators.getGym), controller.getBusiness);
 /**
  * @swagger
  * /discovery/businesses/{businessId}:

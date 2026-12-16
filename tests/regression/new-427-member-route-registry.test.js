@@ -45,15 +45,15 @@ describe('NEW-427 member route registry guard', () => {
   test('route-source inventories stay explicit so adding a handler requires registry review', () => {
     const inventory = {
       'attendance.routes.js': [directRoutes('attendance.routes.js'), 11],
-      'reports.routes.js': [directRoutes('reports.routes.js'), 8],
+      'reports.routes.js': [directRoutes('reports.routes.js'), 9],
       'approvals.routes.js': [directRoutes('approvals.routes.js'), 8],
       'notifications.routes.js': [directRoutes('notifications.routes.js'), 8],
       'host-device-push.routes.js': [directRoutes('host-device-push.routes.js'), 8],
       'host-devices.routes.js': [directRoutes('host-devices.routes.js'), 20],
-      'subscriptions.routes.js': [directRoutes('subscriptions.routes.js'), 34],
+      'subscriptions.routes.js': [directRoutes('subscriptions.routes.js'), 36],
       'host-devices view handlers': [helperRoutes('host-devices.routes.js'), 11],
       'users.routes.js': [directRoutes('users.routes.js'), 10],
-      'host.routes.js': [directRoutes('host.routes.js'), 66],
+      'host.routes.js': [directRoutes('host.routes.js'), 73],
       'auth.routes.js': [directRoutes('auth.routes.js'), 18],
     };
     for (const [source, [actual, classified]] of Object.entries(inventory)) {

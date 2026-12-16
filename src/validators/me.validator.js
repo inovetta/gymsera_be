@@ -40,6 +40,7 @@ const meValidators = {
 
   submitPaymentRequest: [
     body('subscriptionId').isUUID().withMessage('Valid subscription ID required'),
+    body('quoteId').optional().isUUID().withMessage('Valid quote ID required'),
     body('method')
       .notEmpty().withMessage('Payment method is required')
       .isIn(['CASH', 'BANK_TRANSFER', 'ONLINE', 'POS'])

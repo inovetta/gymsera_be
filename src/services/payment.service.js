@@ -216,6 +216,13 @@ const _assertPendingMembershipAmount = async (tenantDb, data, transaction = null
   const { MemberSubscription, MembershipPlan } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(data.referenceEntityId, transaction ? { transaction } : {});
   if (!sub || sub.status !== 'PENDING') return 0;
+  const pricingSnapshot = await tenantDb.models.MembershipPricingSnapshot?.findOne({ where: { subscriptionId: sub.id }, order: [['createdAt', 'DESC']], ...(transaction ? { transaction } : {}) });
+  if (pricingSnapshot) {
+    const expectedMinor = (pricingSnapshot.lines || []).reduce((sum, line) => sum + toMinorUnits(line.amount), 0);
+    if (toMinorUnits(data.amount) !== expectedMinor) throw createError('Payment amount does not match the quoted amount.', 409, 'quote_amount_mismatch');
+    data.amount = fromMinorUnits(expectedMinor);
+    return 0;
+  }
   const plan = await MembershipPlan.findByPk(sub.membershipPlanId, transaction ? { transaction } : {});
   if (!plan) return 0;
 
@@ -247,6 +254,12 @@ const _assertPendingMembershipAmount = async (tenantDb, data, transaction = null
 };
 
 const _assertOpenMembershipPaymentAmount = async (tenantDb, subscription, amount, transaction = null) => {
+  const pricingSnapshot = await tenantDb.models.MembershipPricingSnapshot?.findOne({ where: { subscriptionId: subscription.id }, order: [['createdAt', 'DESC']], ...(transaction ? { transaction } : {}) });
+  if (pricingSnapshot) {
+    const expectedMinor = (pricingSnapshot.lines || []).reduce((sum, line) => sum + toMinorUnits(line.amount), 0);
+    if (toMinorUnits(amount) !== expectedMinor) throw createError('Payment amount does not match the quoted amount.', 409, 'quote_amount_mismatch');
+    return;
+  }
   const plan = await tenantDb.models.MembershipPlan.findByPk(subscription.membershipPlanId, transaction ? { transaction } : {});
   if (!plan) return;
   const expectedMinor = subscription.status === PaymentStatus.PENDING
@@ -710,7 +723,7 @@ const paymentCapabilities = (payment, permissions = {}) => {
   };
 };
 
-const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {}, genderScope = 'BOTH' }) => {
+const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {}, genderScope = 'BOTH', pricingOptionId = null, durationUnit = null, durationValue = null, membershipType = null, audience = null }) => {
   const { Payment, Branch } = tenantDb.models;
   const where = {};
 
@@ -737,6 +750,35 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
     if (to) where.createdAt[Op.lte] = new Date(to);
   }
 
+  let snapshotRows = [];
+  if (tenantDb.models.MembershipPricingSnapshot) {
+    const snapshotWhere = {};
+    if (pricingOptionId) snapshotWhere.pricingOptionId = pricingOptionId;
+    if (durationUnit && durationUnit !== 'LEGACY') snapshotWhere.durationUnit = durationUnit;
+    if (durationValue != null) snapshotWhere.durationValue = Number(durationValue);
+    if (membershipType) snapshotWhere.membershipType = membershipType;
+    if (audience) snapshotWhere.audience = audience;
+    snapshotRows = await tenantDb.models.MembershipPricingSnapshot.findAll({ where: snapshotWhere, attributes: ['paymentId', 'pricingOptionId', 'durationUnit', 'durationValue', 'membershipType', 'audience'], raw: true }).catch(() => []);
+  }
+  const hasPricingFilter = Boolean(pricingOptionId || durationUnit || durationValue != null || membershipType || audience);
+  if (hasPricingFilter) {
+    if (durationUnit === 'LEGACY' && !pricingOptionId && durationValue == null && !membershipType && !audience) {
+      const snapshotPaymentIds = (await tenantDb.models.MembershipPricingSnapshot.findAll({ attributes: ['paymentId'], raw: true }).catch(() => [])).map((row) => row.paymentId).filter(Boolean);
+      if (snapshotPaymentIds.length) where.id = { [Op.notIn]: snapshotPaymentIds };
+    } else {
+      const ids = snapshotRows.map((row) => row.paymentId).filter(Boolean);
+      // Existing plans were backfilled to EVERYONE; old payment rows have no snapshot,
+      // so keep those legacy rows in the EVERYONE filter without rewriting them.
+      if (audience === 'EVERYONE' && !pricingOptionId && !durationUnit && durationValue == null && !membershipType) {
+        const allSnapshotIds = (await tenantDb.models.MembershipPricingSnapshot.findAll({ attributes: ['paymentId'], raw: true }).catch(() => [])).map((row) => row.paymentId).filter(Boolean);
+        const legacyIds = (await Payment.findAll({ where: { ...where, id: allSnapshotIds.length ? { [Op.notIn]: allSnapshotIds } : undefined }, attributes: ['id'], raw: true })).map((row) => row.id);
+        ids.push(...legacyIds);
+      }
+      if (!ids.length) return { payments: [], pagination: buildPagination(0, page, limit) };
+      where.id = { [Op.in]: [...new Set(ids)] };
+    }
+  }
+
   const query = await Payment.findAndCountAll({
     where,
     // API-07: list rows leave out the columns no client reads. GET /payments/:id
@@ -748,7 +790,12 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
   let count = query.count;
   if (branchId && genderScope !== 'BOTH') {
     const visibleIds = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, branchId, genderScope);
-    rows = rows.filter((payment) => visibleIds.has(payment.userId));
+    const snapshotByPayment = new Map(snapshotRows.map((row) => [row.paymentId, row]));
+    rows = rows.filter((payment) => {
+      if (!visibleIds.has(payment.userId)) return false;
+      const audience = snapshotByPayment.get(payment.id)?.audience || 'EVERYONE';
+      return genderScope === 'FEMALE_ONLY' ? ['WOMEN', 'EVERYONE'].includes(audience) : ['MEN', 'EVERYONE'].includes(audience);
+    });
     count = rows.length;
     rows = rows.slice(offset, offset + limit);
   }
@@ -762,7 +809,11 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
     raw: true,
   }) : [];
   const subscriptionStatus = new Map(subscriptions.map((s) => [s.id, s.status]));
-  return { payments: enrichedPayments.map((p) => ({ ...p, ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) })), pagination: buildPagination(count, page, limit) };
+  const snapshotMap = new Map(snapshotRows.map((row) => [row.paymentId, row]));
+  return { payments: enrichedPayments.map((p) => {
+    const snapshot = snapshotMap.get(p.id);
+    return { ...p, optionId: snapshot?.pricingOptionId || null, durationLabel: snapshot ? require('./membership-pricing.service').durationLabel(snapshot) : 'LEGACY', membershipType: snapshot?.membershipType || null, audience: snapshot?.audience || 'EVERYONE', ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) };
+  }), pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
@@ -1005,7 +1056,10 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
 
       // FLOW-08: the change this payment paid for applies only now.
       if (change && change.type === 'UPGRADE') {
-        await subscriptionService.applyUpgrade(tenantDb.models, payment.referenceEntityId, change.planId);
+        await subscriptionService.applyUpgrade(tenantDb.models, payment.referenceEntityId, change.planId, null, change.pricingOptionId ? { pricingOptionId: change.pricingOptionId, membershipType: change.membershipType } : null);
+      } else if (change && change.type === 'CHANGE_PLAN') {
+        await subscriptionService.applyUpgrade(tenantDb.models, payment.referenceEntityId, change.planId, null, change.pricingOptionId ? { pricingOptionId: change.pricingOptionId, membershipType: change.membershipType } : null);
+        await payment.update({ pendingChangeJson: null });
       } else if (change && change.type === 'RENEW') {
         await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change.planId);
         await payment.update({ pendingChangeJson: null });
@@ -1307,7 +1361,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       }
       if (!shouldActivate && gymGender !== undefined) await _applyGymGender(tenantDb, payment.referenceEntityId, gymGender, actorUserId, actorRole, req);
       if (appliesRenewal) {
-        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId, change?.startDate || null, null, change?.reason || null);
+        await subscriptionService.applyRenewal(tenantDb.models, payment.referenceEntityId, change?.planId || sub.membershipPlanId, change?.startDate || null, null, change?.reason || null, change?.durationUnit ? { durationUnit: change.durationUnit, durationValue: change.durationValue, pricingOptionId: change.pricingOptionId, membershipType: change.membershipType } : null);
         await payment.update({ pendingChangeJson: null });
       }
     }
@@ -1686,7 +1740,28 @@ const listInvoices = async (
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const enrichedInvoices = await enrichAuditDetails(tenantDb, rows);
 
-  return { invoices: enrichedInvoices, pagination: buildPagination(count, page, limit) };
+  return { invoices: await attachInvoicePricingLines(tenantDb, enrichedInvoices), pagination: buildPagination(count, page, limit) };
+};
+
+const attachInvoicePricingLines = async (tenantDb, invoices) => {
+  const list = (Array.isArray(invoices) ? invoices : [invoices]).filter(Boolean);
+  if (!list.length) return Array.isArray(invoices) ? [] : null;
+  const lines = tenantDb.models.InvoiceLine?.findAll
+    ? await tenantDb.models.InvoiceLine.findAll({ where: { invoiceId: { [Op.in]: list.map((invoice) => invoice.id) } }, order: [['createdAt', 'ASC']] }).catch(() => [])
+    : [];
+  const byInvoice = new Map();
+  for (const line of lines) {
+    const values = byInvoice.get(line.invoiceId) || [];
+    values.push(typeof line.toJSON === 'function' ? line.toJSON() : line);
+    byInvoice.set(line.invoiceId, values);
+  }
+  const shaped = list.map((invoice) => {
+    const value = typeof invoice.toJSON === 'function' ? invoice.toJSON() : { ...invoice };
+    value.lines = byInvoice.get(invoice.id) || [];
+    value.taxLine = value.lines.find((line) => line.type === 'TAX') || null;
+    return value;
+  });
+  return Array.isArray(invoices) ? shaped : shaped[0];
 };
 
 // ── GET /invoices/:id ──────────────────────────────────────────────────────────
@@ -1704,7 +1779,8 @@ const getInvoice = async (tenantDb, invoiceId, requestingUserId, isHost, genderS
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enriched] = await enrichAuditDetails(tenantDb, [invoice]);
-  return enriched;
+  // Legacy invoice totals remain intact; no tax is synthesized when no line exists.
+  return attachInvoicePricingLines(tenantDb, enriched);
 };
 
 module.exports = {

@@ -96,6 +96,11 @@ describe('reactivateTenant Migration Enforcement (Step 2.10)', () => {
       { type: QueryTypes.SELECT }
     );
     expect(Number(finalRows.max_version)).toBe(TARGET_SCHEMA_VERSION);
+    const [pricingTable] = await tenantSequelize.query(
+      "SELECT COUNT(*) AS count FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'membership_pricing_options'",
+      { type: QueryTypes.SELECT }
+    );
+    expect(Number(pricingTable.count)).toBe(1);
 
     // 6. Verify payments table has no NULL business_date rows (004 applied)
     const [nullPayments] = await tenantSequelize.query(

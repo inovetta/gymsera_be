@@ -147,6 +147,15 @@ describe('SEC-16: source guard', () => {
     }
   });
 
+  test('NEW-432 staff lifecycle apply routes stay branch-bound and require the direct permission tier', () => {
+    const hostRoutes = files.find((entry) => entry.rel === 'src/routes/host.routes.js');
+    expect(hostRoutes).toBeDefined();
+    expect(hostRoutes.text).toContain('canSubscriptionBranch(\'subscriptions.create\', { requireDirect: true })');
+    expect(hostRoutes.text).toContain('canSubscriptionBranch(\'subscriptions.plan.change\', { requireDirect: true })');
+    expect(hostRoutes.text).toContain('canSubscriptionBranch(\'subscriptions.create\')');
+    expect(hostRoutes.text).not.toMatch(/router\.post\('\/subscriptions\/:id\/(?:renew|change-plan|upgrade)'[^\n]*\.query\s*\(/);
+  });
+
   test('NEW-429 routes are registered and the literal freeze queue precedes the staff id route', () => {
     const routeFile = files.find((entry) => entry.rel === 'src/routes/subscriptions.routes.js');
     expect(routeFile).toBeDefined();

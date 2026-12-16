@@ -126,6 +126,35 @@ const hostDashboard = async (tenantDb, { branchIds = null, genderWhere = {} } = 
   };
 };
 
+// NEW-432 2e: transaction-time option/audience revenue. Legacy payments retain their
+// original amount and group as LEGACY/EVERYONE; no historical row is reclassified.
+const membershipRevenueByPricing = async (tenantDb, { branchId = null, branchIds = null, from = null, to = null, pricingOptionId = null, durationUnit = null, durationValue = null, membershipType = null, audience = null, groupBy = 'option' } = {}) => {
+  if (!['option', 'duration', 'audience'].includes(groupBy)) throw require('../utils/response.utils').createError('Invalid groupBy', 400, 'validation_failed');
+  if (audience && !['EVERYONE', 'WOMEN', 'MEN'].includes(audience)) throw require('../utils/response.utils').createError('Invalid audience', 400, 'validation_failed');
+  const { Payment, MembershipPricingSnapshot } = tenantDb.models;
+  const where = { paymentFor: 'MEMBERSHIP', status: PaymentStatus.COMPLETED };
+  if (branchId) where.branchId = branchId;
+  else if (Array.isArray(branchIds)) where.branchId = { [Op.in]: branchIds };
+  if (from || to) { where.createdAt = {}; if (from) where.createdAt[Op.gte] = new Date(from); if (to) where.createdAt[Op.lte] = new Date(to); }
+  const payments = await Payment.findAll({ where, attributes: ['id', 'branchId', 'amount', 'currency'], raw: true });
+  const snapshots = payments.length && MembershipPricingSnapshot ? await MembershipPricingSnapshot.findAll({ where: { paymentId: { [Op.in]: payments.map((p) => p.id) } }, attributes: ['paymentId', 'pricingOptionId', 'durationUnit', 'durationValue', 'membershipType', 'audience'], raw: true }) : [];
+  const byPayment = new Map(snapshots.map((row) => [row.paymentId, row]));
+  const groups = new Map();
+  for (const payment of payments) {
+    const snapshot = byPayment.get(payment.id) || { pricingOptionId: null, durationUnit: 'LEGACY', durationValue: null, membershipType: null, audience: 'EVERYONE' };
+    if (pricingOptionId && snapshot.pricingOptionId !== pricingOptionId) continue;
+    if (durationUnit && snapshot.durationUnit !== durationUnit) continue;
+    if (durationValue != null && Number(snapshot.durationValue) !== Number(durationValue)) continue;
+    if (membershipType && snapshot.membershipType !== membershipType) continue;
+    if (audience && (snapshot.audience || 'EVERYONE') !== audience) continue;
+    const value = groupBy === 'option' ? (snapshot.pricingOptionId || 'LEGACY') : groupBy === 'duration' ? `${snapshot.durationUnit || 'LEGACY'}:${snapshot.durationValue || ''}` : (snapshot.audience || 'EVERYONE');
+    const key = `${payment.currency}:${value}`;
+    const group = groups.get(key) || { groupKey: value, optionId: snapshot.pricingOptionId || null, durationUnit: snapshot.durationUnit || 'LEGACY', durationValue: snapshot.durationValue ?? null, durationLabel: snapshot.durationUnit === 'LEGACY' ? 'LEGACY' : require('./membership-pricing.service').durationLabel(snapshot), membershipType: snapshot.membershipType || null, audience: snapshot.audience || 'EVERYONE', amountMinor: 0, currency: payment.currency, paymentCount: 0 };
+    group.amountMinor += toMinorUnits(payment.amount); group.paymentCount += 1; groups.set(key, group);
+  }
+  return { rows: [...groups.values()].map(({ amountMinor, ...row }) => ({ ...row, amount: Number(fromMinorUnits(amountMinor)) })) };
+};
+
 // ── Platform admin summary ─────────────────────────────────────────────────────
 /**
  * Returns platform-wide aggregates for the admin reports view.
@@ -536,4 +565,5 @@ module.exports = {
   yearlyRevenue,
   weeklyAttendance,
   branchReport,
+  membershipRevenueByPricing,
 };

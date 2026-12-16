@@ -1900,6 +1900,124 @@ const MIGRATIONS = [
       return null;
     },
   },
+  {
+    version: 39,
+    name: '039_membership_pricing_options',
+    // Rollback before use: drop invoice_lines, membership_pricing_snapshots, membership_price_quotes,
+    // membership_pricing_discount_rules, membership_pricing_options, then delete schema_migrations version 39.
+    // Once referenced, retain immutable history and deactivate options; never drop populated financial tables.
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const tables = [
+        `CREATE TABLE IF NOT EXISTS membership_pricing_options (
+          id CHAR(36) NOT NULL PRIMARY KEY, membership_plan_id CHAR(36) NOT NULL,
+          duration_unit ENUM('DAY','WEEK','MONTH','YEAR') NOT NULL, duration_value INT NOT NULL,
+          membership_type ENUM('INDIVIDUAL','FAMILY') NOT NULL, label VARCHAR(120) NOT NULL,
+          price DECIMAL(12,2) NOT NULL, max_discount_amount DECIMAL(12,2) NULL, status ENUM('DRAFT','ACTIVE','INACTIVE','ARCHIVED') NOT NULL,
+          effective_from DATE NULL, effective_to DATE NULL, created_by CHAR(36) NULL, updated_by CHAR(36) NULL,
+          created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+          active_identity VARCHAR(191) GENERATED ALWAYS AS (IF(status='ACTIVE', CONCAT(membership_plan_id,'|',duration_unit,'|',duration_value,'|',membership_type), NULL)) STORED,
+          UNIQUE KEY uq_pricing_options_active_identity (active_identity),
+          KEY ix_pricing_options_plan_status (membership_plan_id,status), KEY ix_pricing_options_effective (effective_from,effective_to)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        `CREATE TABLE IF NOT EXISTS membership_pricing_discount_rules (
+          id CHAR(36) NOT NULL PRIMARY KEY, pricing_option_id CHAR(36) NOT NULL,
+          kind ENUM('PERCENT','FIXED') NOT NULL, value DECIMAL(12,2) NOT NULL,
+          priority INT NOT NULL DEFAULT 0, status ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+          created_by CHAR(36) NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+          KEY ix_pricing_discount_option_status (pricing_option_id,status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        `CREATE TABLE IF NOT EXISTS membership_price_quotes (
+          quote_id CHAR(36) NOT NULL PRIMARY KEY, user_id CHAR(36) NOT NULL, member_id CHAR(36) NULL,
+          branch_id CHAR(36) NOT NULL, membership_plan_id CHAR(36) NOT NULL, pricing_option_id CHAR(36) NOT NULL,
+          membership_type ENUM('INDIVIDUAL','FAMILY') NOT NULL, currency CHAR(3) NOT NULL, amount DECIMAL(12,2) NOT NULL,
+          \`lines\` JSON NOT NULL, pricing_snapshot JSON NOT NULL, expires_at DATETIME NOT NULL, consumed_at DATETIME NULL,
+          idempotency_key VARCHAR(128) NULL, created_at DATETIME NOT NULL,
+          UNIQUE KEY uq_membership_quote_idempotency (idempotency_key), KEY ix_membership_quotes_user_expiry (user_id,expires_at),
+          KEY ix_membership_quotes_branch_created (branch_id,created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        `CREATE TABLE IF NOT EXISTS membership_pricing_snapshots (
+          id CHAR(36) NOT NULL PRIMARY KEY, subscription_id CHAR(36) NULL, payment_id CHAR(36) NULL, invoice_id CHAR(36) NULL,
+          quote_id CHAR(36) NOT NULL, pricing_option_id CHAR(36) NOT NULL, membership_type ENUM('INDIVIDUAL','FAMILY') NOT NULL,
+          duration_unit ENUM('DAY','WEEK','MONTH','YEAR') NOT NULL, duration_value INT NOT NULL, unit_amount DECIMAL(12,2) NOT NULL,
+          effective_monthly DECIMAL(12,2) NULL, joining_fee_included TINYINT(1) NOT NULL DEFAULT 0,
+          \`lines\` JSON NOT NULL, currency CHAR(3) NOT NULL, created_at DATETIME NOT NULL,
+          KEY ix_pricing_snapshot_subscription (subscription_id), KEY ix_pricing_snapshot_payment (payment_id), KEY ix_pricing_snapshot_invoice (invoice_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        `CREATE TABLE IF NOT EXISTS invoice_lines (
+          id CHAR(36) NOT NULL PRIMARY KEY, invoice_id CHAR(36) NOT NULL, type VARCHAR(32) NOT NULL, description VARCHAR(500) NOT NULL,
+          quantity DECIMAL(10,2) NOT NULL DEFAULT 1, unit_amount DECIMAL(12,2) NOT NULL, amount DECIMAL(12,2) NOT NULL,
+          currency CHAR(3) NOT NULL, snapshot JSON NULL, created_at DATETIME NOT NULL,
+          KEY ix_invoice_lines_invoice (invoice_id), KEY ix_invoice_lines_type (type)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      ];
+      for (const ddl of tables) {
+        try { await sequelize.query(ddl); } catch (err) { throw new Error(`039 schema DDL failed: ${err.message}`); }
+      }
+      // Model sync may have created these new tables in a test/provisioning path before migrations.
+      // Reconcile generated identity and indexes explicitly so both shapes enforce the same invariant.
+      const subscriptionCols = await sequelize.getQueryInterface().describeTable('member_subscriptions').catch(() => ({}));
+      if (Object.keys(subscriptionCols).length) {
+        if (!subscriptionCols.pricing_option_id) await sequelize.query('ALTER TABLE member_subscriptions ADD COLUMN pricing_option_id CHAR(36) NULL');
+        if (!subscriptionCols.membership_type) await sequelize.query('ALTER TABLE member_subscriptions ADD COLUMN membership_type ENUM(\'INDIVIDUAL\',\'FAMILY\') NULL');
+        if (!subscriptionCols.pending_pricing_option_id) await sequelize.query('ALTER TABLE member_subscriptions ADD COLUMN pending_pricing_option_id CHAR(36) NULL');
+      }
+      const optionCols = await sequelize.getQueryInterface().describeTable('membership_pricing_options');
+      if (!optionCols.max_discount_amount) await sequelize.query('ALTER TABLE membership_pricing_options ADD COLUMN max_discount_amount DECIMAL(12,2) NULL');
+      if (!optionCols.active_identity) await sequelize.query('ALTER TABLE membership_pricing_options ADD COLUMN active_identity VARCHAR(191) GENERATED ALWAYS AS (IF(status=\'ACTIVE\', CONCAT(membership_plan_id,\'|\',duration_unit,\'|\',duration_value,\'|\',membership_type), NULL)) STORED');
+      const ensureIndex = async (table, name, ddl) => {
+        const found = await sequelize.query('SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?', { replacements: [table, name], type: QueryTypes.SELECT });
+        if (!found.length) await sequelize.query(ddl);
+      };
+      for (const [table, name, ddl] of [
+        ['membership_pricing_options','uq_pricing_options_active_identity','ALTER TABLE membership_pricing_options ADD UNIQUE KEY uq_pricing_options_active_identity (active_identity)'],
+        ['membership_pricing_options','ix_pricing_options_plan_status','ALTER TABLE membership_pricing_options ADD KEY ix_pricing_options_plan_status (membership_plan_id,status)'],
+        ['membership_pricing_options','ix_pricing_options_effective','ALTER TABLE membership_pricing_options ADD KEY ix_pricing_options_effective (effective_from,effective_to)'],
+        ['membership_pricing_discount_rules','ix_pricing_discount_option_status','ALTER TABLE membership_pricing_discount_rules ADD KEY ix_pricing_discount_option_status (pricing_option_id,status)'],
+        ['membership_price_quotes','uq_membership_quote_idempotency','ALTER TABLE membership_price_quotes ADD UNIQUE KEY uq_membership_quote_idempotency (idempotency_key)'],
+        ['membership_price_quotes','ix_membership_quotes_user_expiry','ALTER TABLE membership_price_quotes ADD KEY ix_membership_quotes_user_expiry (user_id,expires_at)'],
+        ['membership_price_quotes','ix_membership_quotes_branch_created','ALTER TABLE membership_price_quotes ADD KEY ix_membership_quotes_branch_created (branch_id,created_at)'],
+        ['membership_pricing_snapshots','ix_pricing_snapshot_subscription','ALTER TABLE membership_pricing_snapshots ADD KEY ix_pricing_snapshot_subscription (subscription_id)'],
+        ['membership_pricing_snapshots','ix_pricing_snapshot_payment','ALTER TABLE membership_pricing_snapshots ADD KEY ix_pricing_snapshot_payment (payment_id)'],
+        ['membership_pricing_snapshots','ix_pricing_snapshot_invoice','ALTER TABLE membership_pricing_snapshots ADD KEY ix_pricing_snapshot_invoice (invoice_id)'],
+        ['invoice_lines','ix_invoice_lines_invoice','ALTER TABLE invoice_lines ADD KEY ix_invoice_lines_invoice (invoice_id)'],
+        ['invoice_lines','ix_invoice_lines_type','ALTER TABLE invoice_lines ADD KEY ix_invoice_lines_type (type)'],
+      ]) await ensureIndex(table, name, ddl);
+      // Some resumable legacy schemas have no membership_plans table at all. Keep the additive
+      // pricing schema migration safe for those tenants; when plans exist, backfill every row.
+      const existingTables = await sequelize.getQueryInterface().showAllTables();
+      if (existingTables.includes('membership_plans')) {
+        const plans = await sequelize.query('SELECT id, duration_type, duration_value, price, status, is_deactivated FROM membership_plans', { type: QueryTypes.SELECT });
+        for (const p of plans) {
+          const duration = ({ DAILY: ['DAY', Number(p.duration_value)], WEEKLY: ['WEEK', Number(p.duration_value)], MONTHLY: ['MONTH', Number(p.duration_value)], QUARTERLY: ['MONTH', Number(p.duration_value) * 3], YEARLY: ['YEAR', Number(p.duration_value)] })[p.duration_type];
+          if (!duration) throw new Error(`039 cannot map membership plan duration ${p.duration_type}`);
+          const exists = await sequelize.query('SELECT id FROM membership_pricing_options WHERE membership_plan_id=? AND membership_type=\'INDIVIDUAL\' AND label=\'Default\' LIMIT 1', { replacements: [p.id], type: QueryTypes.SELECT });
+          if (!exists.length) await sequelize.query(`INSERT INTO membership_pricing_options
+            (id,membership_plan_id,duration_unit,duration_value,membership_type,label,price,status,created_at,updated_at)
+            VALUES (UUID(),?,?,?,?,?,?,?,NOW(),NOW())`, { replacements: [p.id,duration[0],duration[1],'INDIVIDUAL','Default',p.price,(p.status === 'ACTIVE' && !p.is_deactivated) ? 'ACTIVE' : 'INACTIVE'] });
+        }
+      }
+      return null;
+    },
+  },
+  {
+    version: 40,
+    name: '040_membership_plan_audience',
+    // Additive audience metadata. Existing subscriptions and financial rows are untouched.
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const plans = await sequelize.getQueryInterface().describeTable('membership_plans').catch(() => ({}));
+      if (Object.keys(plans).length && !plans.audience) {
+        await sequelize.query('ALTER TABLE membership_plans ADD COLUMN audience ENUM(\'EVERYONE\',\'WOMEN\',\'MEN\') NOT NULL DEFAULT \'EVERYONE\'');
+      }
+      const snapshots = await sequelize.getQueryInterface().describeTable('membership_pricing_snapshots').catch(() => ({}));
+      if (Object.keys(snapshots).length && !snapshots.audience) {
+        await sequelize.query('ALTER TABLE membership_pricing_snapshots ADD COLUMN audience ENUM(\'EVERYONE\',\'WOMEN\',\'MEN\') NULL');
+      }
+      if (Object.keys(plans).length) await sequelize.query('UPDATE membership_plans SET audience=\'EVERYONE\' WHERE audience IS NULL OR audience=\'\'');
+      return null;
+    },
+  }
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

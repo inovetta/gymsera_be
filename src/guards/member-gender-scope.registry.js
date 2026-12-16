@@ -21,6 +21,7 @@ const registry = [
   'notifications.inbox', 'notifications.unread-count',
   'subscriptions.freeze-requests.list', 'subscriptions.freeze-requests.decide',
   'subscriptions.freeze-request.withdraw',
+  'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
 ];
 
 registry.classification = Object.freeze({
@@ -59,6 +60,18 @@ registry.classification = Object.freeze({
   'subscriptions.freeze-request.withdraw': {
     kind: 'not_applicable',
     reason: 'The authenticated member can withdraw only their own pending request; staff callers and other members get 404, and no tenant member list is exposed.',
+  },
+  'host.subscriptions.renew': {
+    kind: 'scoped', permissionKey: 'subscriptions.create', scope: 'subscription.branchId', tier: 'DIRECT',
+    reason: 'Targets one subscription in its stored branch; direct application requires subscriptions.create.direct and the shared gender-scope selector returns 404 for an out-of-scope member.',
+  },
+  'host.subscriptions.change-plan': {
+    kind: 'scoped', permissionKey: 'subscriptions.plan.change', scope: 'subscription.branchId', tier: 'DIRECT',
+    reason: 'Targets one subscription in its stored branch; direct application requires subscriptions.plan.change.direct and the shared gender-scope selector returns 404 for an out-of-scope member.',
+  },
+  'host.subscriptions.upgrade': {
+    kind: 'scoped', permissionKey: 'subscriptions.plan.change', scope: 'subscription.branchId', tier: 'DIRECT',
+    reason: 'Targets one subscription in its stored branch; direct application requires subscriptions.plan.change.direct and the shared gender-scope selector returns 404 for an out-of-scope member.',
   },
 });
 

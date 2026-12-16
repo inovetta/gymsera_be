@@ -1,774 +1,933 @@
 {
- "comment": "SEC-06 stage 2c (tier 2: host, me, tenants, subscriptions, gyms, member, membership-plans). allowed = the declared body fields at the time of writing; clientKeys = what CMS, web and mobile send, extracted 2026-10-22. Log mode first.",
- "routes": [
-  {
-   "method": "PATCH",
-   "path": "/api/v1/organizations/me",
-   "allowed": [
-    "areaId",
-    "areaRequestId",
-    "cityId",
-    "email",
-    "organizationName",
-    "phone"
-   ],
-   "clientKeys": [
-    "organizationName",
-    "cityId",
-    "email",
-    "phone"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/organizations/:p/select-package",
-   "allowed": [
-    "packageId"
-   ],
-   "clientKeys": [
-    "packageId"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/organizations/:p/finalize",
-   "allowed": [
-    "bankTransferRef",
-    "paymentMethod"
-   ],
-   "clientKeys": [
-    "bankTransferRef",
-    "paymentMethod"
-   ]
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/organizations/:p/kyc-documents/:p",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/organizations/me/businesses/:p/profile/images",
-   "allowed": [
-    "imageUrl"
-   ],
-   "clientKeys": []
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/organizations/me/branches/:p",
-   "allowed": [
-    "confirmBusinessDeletion",
-    "idToken",
-    "password",
-    "provider",
-    "reauthIdToken",
-    "reauthProvider"
-   ],
-   "clientKeys": []
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/organizations/me/branches/:p/images",
-   "allowed": [
-    "imageUrl"
-   ],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/organizations/me/branches/:p/staff",
-   "allowed": [
-    "designation",
-    "userId"
-   ],
-   "clientKeys": [
-    "designation",
-    "userId"
-   ]
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/organizations/me/branches/:p/staff/:p",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/organizations/me/members/enroll",
-   "allowed": [
-    "branchId",
-    "collected",
-    "collectionMethod",
-    "dateOfBirth",
-    "email",
-    "fullName",
-    "gymGender",
-    "idempotencyKey",
-    "noContact",
-    "notes",
-    "payment",
-    "paymentCollected",
-    "paymentMethod",
-    "phone",
-    "planId",
-    "reason",
-    "startDate",
-    "waiveJoiningFee"
-   ],
-   "clientKeys": [
-    "branchId",
-    "email",
-    "fullName",
-    "notes",
-    "paymentMethod",
-    "phone",
-    "planId",
-    "reason",
-    "startDate"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/organizations/me/staff",
-   "allowed": [
-    "assignToAllBranches",
-    "branchIds",
-    "designation",
-    "email",
-    "fullName",
-    "password",
-    "phone"
-   ],
-   "clientKeys": [
-    "assignToAllBranches",
-    "branchIds",
-    "designation",
-    "email",
-    "fullName",
-    "password",
-    "phone"
-   ]
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/organizations/me/staff/:p",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/payouts",
-   "allowed": [
-    "amount",
-    "branchId",
-    "idempotencyKey",
-    "notes"
-   ],
-   "clientKeys": [
-    "amount",
-    "branchId",
-    "notes"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/expense-categories",
-   "allowed": [
-    "name"
-   ],
-   "clientKeys": [
-    "name"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/branches/:p/expenses",
-   "allowed": [
-    "amount",
-    "categoryId",
-    "expenseDate",
-    "isRecurring",
-    "notes",
-    "paymentMethod",
-    "receiptUrl",
-    "recurrenceEndDate",
-    "recurrenceFrequency",
-    "title",
-    "vendorName"
-   ],
-   "clientKeys": []
-  },
-  {
-   "method": "PATCH",
-   "path": "/api/v1/host/branches/:p/expenses/:p",
-   "allowed": [
-    "amount",
-    "categoryId",
-    "expenseDate",
-    "isRecurring",
-    "notes",
-    "paymentMethod",
-    "receiptUrl",
-    "recurrenceEndDate",
-    "recurrenceFrequency",
-    "title",
-    "vendorName"
-   ],
-   "clientKeys": []
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/host/branches/:p/expenses/:p",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/businesses",
-   "stage": 1,
-   "allowed": [
-    "businessDescription",
-    "businessName",
-    "contactPhone",
-    "coverImageUrl",
-    "facilitiesJson",
-    "firstBranch",
-    "genderType",
-    "logoUrl"
-   ],
-   "clientKeys": [
-    "businessDescription",
-    "businessName",
-    "contactPhone",
-    "coverImageUrl",
-    "facilitiesJson",
-    "firstBranch",
-    "genderType",
-    "logoUrl"
-   ]
-  },
-  {
-   "method": "PUT",
-   "path": "/api/v1/host/businesses/:p",
-   "allowed": [
-    "areaId",
-    "areaRequestId",
-    "businessDescription",
-    "businessName",
-    "category",
-    "cityId",
-    "contactEmail",
-    "contactPhone",
-    "coverImageUrl",
-    "establishedYear",
-    "genderType",
-    "imagesJson",
-    "latitude",
-    "logoUrl",
-    "longitude",
-    "website"
-   ],
-   "clientKeys": []
-  },
-  {
-   "method": "PATCH",
-   "path": "/api/v1/host/businesses/:p",
-   "allowed": [
-    "areaId",
-    "areaRequestId",
-    "businessDescription",
-    "businessName",
-    "category",
-    "cityId",
-    "contactEmail",
-    "contactPhone",
-    "coverImageUrl",
-    "establishedYear",
-    "genderType",
-    "imagesJson",
-    "latitude",
-    "logoUrl",
-    "longitude",
-    "website"
-   ],
-   "clientKeys": [
-    "areaId",
-    "category",
-    "cityId",
-    "contactEmail",
-    "contactPhone",
-    "coverImageUrl",
-    "establishedYear",
-    "genderType",
-    "businessDescription",
-    "businessName",
-    "imagesJson",
-    "latitude",
-    "logoUrl",
-    "longitude",
-    "website"
-   ]
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/host/businesses/:p",
-   "allowed": [
-    "cascade",
-    "cascadeDelete",
-    "idToken",
-    "password",
-    "provider",
-    "reauthIdToken",
-    "reauthProvider",
-    "strategy"
-   ],
-   "clientKeys": [
-    "idToken",
-    "password",
-    "provider",
-    "strategy"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/businesses/:p/reserved-slots/transfer",
-   "allowed": [
-    "count",
-    "toBusinessId"
-   ],
-   "clientKeys": [
-    "count",
-    "toBusinessId"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/branches/:p/restore",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/subscription/upgrade",
-   "allowed": [
-    "newPlanId",
-    "planId"
-   ],
-   "clientKeys": [
-    "planId"
-   ]
-  },
-  {
-   "method": "PATCH",
-   "path": "/api/v1/host/branches/:p/public-content",
-   "allowed": [
-    "address",
-    "addressLine1",
-    "addressLine2",
-    "areaId",
-    "areaRequestId",
-    "branchName",
-    "category",
-    "cityId",
-    "closingTime",
-    "country",
-    "description",
-    "establishedYear",
-    "facilitiesJson",
-    "floorArea",
-    "googlePlaceId",
-    "hours",
-    "imagesJson",
-    "latitude",
-    "longitude",
-    "openingTime",
-    "phone",
-    "postalCode",
-    "tagline",
-    "tagsJson"
-   ],
-   "clientKeys": [
-    "address",
-    "addressLine1",
-    "addressLine2",
-    "areaId",
-    "branchName",
-    "category",
-    "cityId",
-    "closingTime",
-    "country",
-    "description",
-    "establishedYear",
-    "facilitiesJson",
-    "floorArea",
-    "googlePlaceId",
-    "hours",
-    "imagesJson",
-    "latitude",
-    "longitude",
-    "openingTime",
-    "phone",
-    "postalCode",
-    "tagline",
-    "tagsJson"
-   ]
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/host/branches/:p",
-   "allowed": [
-    "confirmBusinessDeletion",
-    "idToken",
-    "password",
-    "provider",
-    "reauthIdToken",
-    "reauthProvider"
-   ],
-   "clientKeys": [
-    "confirmBusinessDeletion",
-    "idToken",
-    "password",
-    "provider"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/branches/:p/members",
-   "allowed": [
-    "collected",
-    "collectionMethod",
-    "dateOfBirth",
-    "email",
-    "fullName",
-    "gymGender",
-    "noContact",
-    "notes",
-    "payment",
-    "paymentCollected",
-    "paymentMethod",
-    "phone",
-    "planId",
-    "reason",
-    "startDate",
-    "waiveJoiningFee"
-   ],
-   "clientKeys": [
-    "email",
-    "fullName",
-    "notes",
-    "paymentMethod",
-    "phone",
-    "planId",
-    "reason",
-    "startDate"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/branches/:p/announcements",
-   "allowed": [
-    "message",
-    "status",
-    "tag",
-    "title"
-   ],
-   "clientKeys": [
-    "message",
-    "status",
-    "tag",
-    "title"
-   ]
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/host/branches/:p/announcements/:p",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/branches/:p/schedule",
-   "allowed": [
-    "day",
-    "instructor",
-    "maxCapacity",
-    "name",
-    "time"
-   ],
-   "clientKeys": [
-    "day",
-    "instructor",
-    "maxCapacity",
-    "name",
-    "time"
-   ]
-  },
-  {
-   "method": "PATCH",
-   "path": "/api/v1/host/branches/:p/resubmit-visibility",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/inbox/conversations",
-   "allowed": [
-    "branchId",
-    "initialMessage",
-    "userId"
-   ],
-   "clientKeys": [
-    "branchId",
-    "initialMessage",
-    "userId"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/host/inbox/inquiries/:p/reply",
-   "allowed": [
-    "clientMessageId",
-    "text"
-   ],
-   "clientKeys": [
-    "clientMessageId",
-    "text"
-   ]
-  },
-  {
-   "method": "PATCH",
-   "path": "/api/v1/host/inbox/inquiries/:p/read",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/membership-plans/:p/status",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/membership-plans/:p/public",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/membership-plans/:p/featured",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/subscriptions/preview",
-   "allowed": [
-    "autoRenew",
-    "branchId",
-    "planId",
-    "reason",
-    "startDate",
-    "userId",
-    "waiveJoiningFee"
-   ],
-   "clientKeys": [
-    "autoRenew",
-    "planId",
-    "startDate"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/subscriptions/staff/:p/activate",
-   "allowed": ["gymGender", "reason", "startDate"],
-   "clientKeys": ["gymGender", "reason", "startDate"]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/subscriptions/staff",
-   "allowed": [
-    "branchId",
-    "collected",
-    "collectionMethod",
-    "notes",
-    "payment",
-    "paymentCollected",
-    "paymentMethod",
-    "planId",
-    "reason",
-    "startDate",
-    "userId",
-    "waiveJoiningFee"
-   ],
-   "clientKeys": [
-    "branchId",
-    "planId",
-    "reason",
-    "startDate",
-    "userId"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/member/subscriptions/:p/upgrade",
-   "allowed": [
-    "newPlanId"
-   ],
-   "clientKeys": [
-    "newPlanId"
-   ]
-  },
-  {
-   "method": "PUT",
-   "path": "/api/v1/me/profile",
-   "allowed": [
-    "dateOfBirth",
-    "fitnessGoal",
-    "fullName",
-    "gender",
-    "heightCm",
-    "phone",
-    "weightKg"
-   ],
-   "clientKeys": [
-    "dateOfBirth",
-    "fitnessGoal",
-    "fullName",
-    "gender",
-    "heightCm",
-    "phone",
-    "weightKg"
-   ]
-  },
-  {
-   "method": "PATCH",
-   "path": "/api/v1/me/profile",
-   "allowed": [
-    "dateOfBirth",
-    "fitnessGoal",
-    "fullName",
-    "gender",
-    "heightCm",
-    "phone",
-    "weightKg"
-   ],
-   "clientKeys": [
-    "dateOfBirth",
-    "fitnessGoal",
-    "fullName",
-    "gender",
-    "heightCm",
-    "phone",
-    "weightKg"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/me/password",
-   "allowed": [
-    "currentPassword",
-    "newPassword"
-   ],
-   "clientKeys": [
-    "currentPassword",
-    "newPassword"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/me/change-password",
-   "allowed": [
-    "currentPassword",
-    "newPassword"
-   ],
-   "clientKeys": [
-    "currentPassword",
-    "newPassword"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/me/payment-request",
-   "allowed": [
-    "amount",
-    "method",
-    "notes",
-    "subscriptionId"
-   ],
-   "clientKeys": [
-    "amount",
-    "method",
-    "notes",
-    "subscriptionId"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/me/payments",
-   "allowed": [
-    "amount",
-    "method",
-    "notes",
-    "subscriptionId"
-   ],
-   "clientKeys": [
-    "amount",
-    "method",
-    "notes",
-    "subscriptionId"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/me/saved-businesses/:p",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "DELETE",
-   "path": "/api/v1/me/saved-businesses/:p",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/me/request-deletion",
-   "allowed": [
-    "idToken",
-    "password",
-    "provider"
-   ],
-   "clientKeys": [
-    "idToken",
-    "password",
-    "provider"
-   ]
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/me/cancel-deletion",
-   "allowed": [],
-   "clientKeys": []
-  },
-  {
-   "method": "POST",
-   "path": "/api/v1/me/inbox/:p/reply",
-   "allowed": [
-    "clientMessageId",
-    "text"
-   ],
-   "clientKeys": [
-    "clientMessageId",
-    "text"
-   ]
-  },
-  {
-   "method": "PATCH",
-   "path": "/api/v1/me/inbox/:p/read",
-   "allowed": [],
-   "clientKeys": []
-  }
- ]
+  "comment": "SEC-06 stage 2c (tier 2: host, me, tenants, subscriptions, gyms, member, membership-plans). allowed = the declared body fields at the time of writing; clientKeys = what CMS, web and mobile send, extracted 2026-10-22. Log mode first.",
+  "routes": [
+    {
+      "method": "PATCH",
+      "path": "/api/v1/organizations/me",
+      "allowed": [
+        "areaId",
+        "areaRequestId",
+        "cityId",
+        "email",
+        "organizationName",
+        "phone"
+      ],
+      "clientKeys": [
+        "organizationName",
+        "cityId",
+        "email",
+        "phone"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/:p/select-package",
+      "allowed": [
+        "packageId"
+      ],
+      "clientKeys": [
+        "packageId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/:p/finalize",
+      "allowed": [
+        "bankTransferRef",
+        "paymentMethod"
+      ],
+      "clientKeys": [
+        "bankTransferRef",
+        "paymentMethod"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/organizations/:p/kyc-documents/:p",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/organizations/me/businesses/:p/profile/images",
+      "allowed": [
+        "imageUrl"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/organizations/me/branches/:p",
+      "allowed": [
+        "confirmBusinessDeletion",
+        "idToken",
+        "password",
+        "provider",
+        "reauthIdToken",
+        "reauthProvider"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/organizations/me/branches/:p/images",
+      "allowed": [
+        "imageUrl"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/me/branches/:p/staff",
+      "allowed": [
+        "designation",
+        "userId"
+      ],
+      "clientKeys": [
+        "designation",
+        "userId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/organizations/me/branches/:p/staff/:p",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/me/members/enroll",
+      "allowed": [
+        "branchId",
+        "collected",
+        "collectionMethod",
+        "dateOfBirth",
+        "email",
+        "fullName",
+        "gymGender",
+        "idempotencyKey",
+        "membershipType",
+        "noContact",
+        "notes",
+        "payment",
+        "paymentCollected",
+        "paymentMethod",
+        "phone",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate",
+        "waiveJoiningFee"
+      ],
+      "clientKeys": [
+        "branchId",
+        "email",
+        "fullName",
+        "notes",
+        "paymentMethod",
+        "phone",
+        "planId",
+        "reason",
+        "startDate"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/me/staff",
+      "allowed": [
+        "assignToAllBranches",
+        "branchIds",
+        "designation",
+        "email",
+        "fullName",
+        "password",
+        "phone"
+      ],
+      "clientKeys": [
+        "assignToAllBranches",
+        "branchIds",
+        "designation",
+        "email",
+        "fullName",
+        "password",
+        "phone"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/organizations/me/staff/:p",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/payouts",
+      "allowed": [
+        "amount",
+        "branchId",
+        "idempotencyKey",
+        "notes"
+      ],
+      "clientKeys": [
+        "amount",
+        "branchId",
+        "notes"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/expense-categories",
+      "allowed": [
+        "name"
+      ],
+      "clientKeys": [
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/branches/:p/expenses",
+      "allowed": [
+        "amount",
+        "categoryId",
+        "expenseDate",
+        "isRecurring",
+        "notes",
+        "paymentMethod",
+        "receiptUrl",
+        "recurrenceEndDate",
+        "recurrenceFrequency",
+        "title",
+        "vendorName"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/host/branches/:p/expenses/:p",
+      "allowed": [
+        "amount",
+        "categoryId",
+        "expenseDate",
+        "isRecurring",
+        "notes",
+        "paymentMethod",
+        "receiptUrl",
+        "recurrenceEndDate",
+        "recurrenceFrequency",
+        "title",
+        "vendorName"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/host/branches/:p/expenses/:p",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/businesses",
+      "stage": 1,
+      "allowed": [
+        "businessDescription",
+        "businessName",
+        "contactPhone",
+        "coverImageUrl",
+        "facilitiesJson",
+        "firstBranch",
+        "genderType",
+        "logoUrl"
+      ],
+      "clientKeys": [
+        "businessDescription",
+        "businessName",
+        "contactPhone",
+        "coverImageUrl",
+        "facilitiesJson",
+        "firstBranch",
+        "genderType",
+        "logoUrl"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/host/businesses/:p",
+      "allowed": [
+        "areaId",
+        "areaRequestId",
+        "businessDescription",
+        "businessName",
+        "category",
+        "cityId",
+        "contactEmail",
+        "contactPhone",
+        "coverImageUrl",
+        "establishedYear",
+        "genderType",
+        "imagesJson",
+        "latitude",
+        "logoUrl",
+        "longitude",
+        "website"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/host/businesses/:p",
+      "allowed": [
+        "areaId",
+        "areaRequestId",
+        "businessDescription",
+        "businessName",
+        "category",
+        "cityId",
+        "contactEmail",
+        "contactPhone",
+        "coverImageUrl",
+        "establishedYear",
+        "genderType",
+        "imagesJson",
+        "latitude",
+        "logoUrl",
+        "longitude",
+        "website"
+      ],
+      "clientKeys": [
+        "areaId",
+        "category",
+        "cityId",
+        "contactEmail",
+        "contactPhone",
+        "coverImageUrl",
+        "establishedYear",
+        "genderType",
+        "businessDescription",
+        "businessName",
+        "imagesJson",
+        "latitude",
+        "logoUrl",
+        "longitude",
+        "website"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/host/businesses/:p",
+      "allowed": [
+        "cascade",
+        "cascadeDelete",
+        "idToken",
+        "password",
+        "provider",
+        "reauthIdToken",
+        "reauthProvider",
+        "strategy"
+      ],
+      "clientKeys": [
+        "idToken",
+        "password",
+        "provider",
+        "strategy"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/businesses/:p/reserved-slots/transfer",
+      "allowed": [
+        "count",
+        "toBusinessId"
+      ],
+      "clientKeys": [
+        "count",
+        "toBusinessId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/branches/:p/restore",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscription/upgrade",
+      "allowed": [
+        "newPlanId",
+        "planId"
+      ],
+      "clientKeys": [
+        "planId"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/host/branches/:p/public-content",
+      "allowed": [
+        "address",
+        "addressLine1",
+        "addressLine2",
+        "areaId",
+        "areaRequestId",
+        "branchName",
+        "category",
+        "cityId",
+        "closingTime",
+        "country",
+        "description",
+        "establishedYear",
+        "facilitiesJson",
+        "floorArea",
+        "googlePlaceId",
+        "hours",
+        "imagesJson",
+        "latitude",
+        "longitude",
+        "openingTime",
+        "phone",
+        "postalCode",
+        "tagline",
+        "tagsJson"
+      ],
+      "clientKeys": [
+        "address",
+        "addressLine1",
+        "addressLine2",
+        "areaId",
+        "branchName",
+        "category",
+        "cityId",
+        "closingTime",
+        "country",
+        "description",
+        "establishedYear",
+        "facilitiesJson",
+        "floorArea",
+        "googlePlaceId",
+        "hours",
+        "imagesJson",
+        "latitude",
+        "longitude",
+        "openingTime",
+        "phone",
+        "postalCode",
+        "tagline",
+        "tagsJson"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/host/branches/:p",
+      "allowed": [
+        "confirmBusinessDeletion",
+        "idToken",
+        "password",
+        "provider",
+        "reauthIdToken",
+        "reauthProvider"
+      ],
+      "clientKeys": [
+        "confirmBusinessDeletion",
+        "idToken",
+        "password",
+        "provider"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/branches/:p/members",
+      "allowed": [
+        "collected",
+        "collectionMethod",
+        "dateOfBirth",
+        "email",
+        "fullName",
+        "gymGender",
+        "membershipType",
+        "noContact",
+        "notes",
+        "payment",
+        "paymentCollected",
+        "paymentMethod",
+        "phone",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate",
+        "waiveJoiningFee"
+      ],
+      "clientKeys": [
+        "email",
+        "fullName",
+        "membershipType",
+        "notes",
+        "paymentMethod",
+        "phone",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/branches/:p/announcements",
+      "allowed": [
+        "message",
+        "status",
+        "tag",
+        "title"
+      ],
+      "clientKeys": [
+        "message",
+        "status",
+        "tag",
+        "title"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/host/branches/:p/announcements/:p",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/branches/:p/schedule",
+      "allowed": [
+        "day",
+        "instructor",
+        "maxCapacity",
+        "name",
+        "time"
+      ],
+      "clientKeys": [
+        "day",
+        "instructor",
+        "maxCapacity",
+        "name",
+        "time"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/host/branches/:p/resubmit-visibility",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/inbox/conversations",
+      "allowed": [
+        "branchId",
+        "initialMessage",
+        "userId"
+      ],
+      "clientKeys": [
+        "branchId",
+        "initialMessage",
+        "userId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/inbox/inquiries/:p/reply",
+      "allowed": [
+        "clientMessageId",
+        "text"
+      ],
+      "clientKeys": [
+        "clientMessageId",
+        "text"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/host/inbox/inquiries/:p/read",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/membership-plans/:p/status",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/membership-plans/:p/public",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/membership-plans/:p/featured",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/subscriptions/preview",
+      "allowed": [
+        "autoRenew",
+        "branchId",
+        "planId",
+        "reason",
+        "startDate",
+        "userId",
+        "waiveJoiningFee"
+      ],
+      "clientKeys": [
+        "autoRenew",
+        "planId",
+        "startDate"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/subscriptions/staff/:p/activate",
+      "allowed": [
+        "gymGender",
+        "reason",
+        "startDate"
+      ],
+      "clientKeys": [
+        "gymGender",
+        "reason",
+        "startDate"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/subscriptions/staff",
+      "allowed": [
+        "branchId",
+        "collected",
+        "collectionMethod",
+        "membershipType",
+        "notes",
+        "payment",
+        "paymentCollected",
+        "paymentMethod",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate",
+        "userId",
+        "waiveJoiningFee"
+      ],
+      "clientKeys": [
+        "branchId",
+        "membershipType",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate",
+        "userId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/member/subscriptions/:p/upgrade",
+      "allowed": [
+        "membershipType",
+        "newPlanId",
+        "planId",
+        "pricingOptionId",
+        "quoteId"
+      ],
+      "clientKeys": [
+        "membershipType",
+        "newPlanId",
+        "pricingOptionId",
+        "quoteId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/me/profile",
+      "allowed": [
+        "dateOfBirth",
+        "fitnessGoal",
+        "fullName",
+        "gender",
+        "heightCm",
+        "phone",
+        "weightKg"
+      ],
+      "clientKeys": [
+        "dateOfBirth",
+        "fitnessGoal",
+        "fullName",
+        "gender",
+        "heightCm",
+        "phone",
+        "weightKg"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/me/profile",
+      "allowed": [
+        "dateOfBirth",
+        "fitnessGoal",
+        "fullName",
+        "gender",
+        "heightCm",
+        "phone",
+        "weightKg"
+      ],
+      "clientKeys": [
+        "dateOfBirth",
+        "fitnessGoal",
+        "fullName",
+        "gender",
+        "heightCm",
+        "phone",
+        "weightKg"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/password",
+      "allowed": [
+        "currentPassword",
+        "newPassword"
+      ],
+      "clientKeys": [
+        "currentPassword",
+        "newPassword"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/change-password",
+      "allowed": [
+        "currentPassword",
+        "newPassword"
+      ],
+      "clientKeys": [
+        "currentPassword",
+        "newPassword"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/payment-request",
+      "allowed": [
+        "amount",
+        "method",
+        "notes",
+        "quoteId",
+        "subscriptionId"
+      ],
+      "clientKeys": [
+        "amount",
+        "method",
+        "notes",
+        "quoteId",
+        "subscriptionId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/payments",
+      "allowed": [
+        "amount",
+        "method",
+        "notes",
+        "quoteId",
+        "subscriptionId"
+      ],
+      "clientKeys": [
+        "amount",
+        "method",
+        "notes",
+        "quoteId",
+        "subscriptionId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/saved-businesses/:p",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/me/saved-businesses/:p",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/request-deletion",
+      "allowed": [
+        "idToken",
+        "password",
+        "provider"
+      ],
+      "clientKeys": [
+        "idToken",
+        "password",
+        "provider"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/cancel-deletion",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/inbox/:p/reply",
+      "allowed": [
+        "clientMessageId",
+        "text"
+      ],
+      "clientKeys": [
+        "clientMessageId",
+        "text"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/me/inbox/:p/read",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/membership-plans/host/:p/pricing-options",
+      "allowed": [
+        "currency",
+        "discountType",
+        "discountValue",
+        "durationUnit",
+        "durationValue",
+        "effectiveFrom",
+        "effectiveTo",
+        "label",
+        "maxDiscountAmount",
+        "membershipType",
+        "price",
+        "status"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/membership-plans/host/:p/pricing-options/:p",
+      "allowed": [
+        "currency",
+        "discountType",
+        "discountValue",
+        "durationUnit",
+        "durationValue",
+        "effectiveFrom",
+        "effectiveTo",
+        "label",
+        "maxDiscountAmount",
+        "membershipType",
+        "price",
+        "reason",
+        "status"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/membership-plans/host/:p/pricing-options/:p/deactivate",
+      "allowed": [
+        "reason"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/membership-plans/host/:p/pricing-options/:p/duplicate",
+      "allowed": [
+        "durationValue",
+        "label",
+        "membershipType",
+        "price"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/membership-plans/host/:p/pricing-options/:p/archive",
+      "allowed": [
+        "reason"
+      ],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/subscriptions/:p/upgrade",
+      "allowed": [
+        "membershipType",
+        "newPlanId",
+        "planId",
+        "pricingOptionId",
+        "quoteId"
+      ],
+      "clientKeys": [
+        "membershipType",
+        "newPlanId",
+        "pricingOptionId",
+        "quoteId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/quote",
+      "allowed": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId", "quoteId", "reason", "startDate", "waiveJoiningFee"],
+      "clientKeys": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId", "quoteId", "reason", "startDate", "waiveJoiningFee"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/renew-quote",
+      "allowed": ["membershipType", "planId", "pricingOptionId"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/change-plan-quote",
+      "allowed": ["membershipType", "planId", "pricingOptionId"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/upgrade-quote",
+      "allowed": ["membershipType", "planId", "pricingOptionId"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/renew",
+      "allowed": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/change-plan",
+      "allowed": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/subscriptions/:p/upgrade",
+      "allowed": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"],
+      "clientKeys": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"]
+    }
+  ]
 }

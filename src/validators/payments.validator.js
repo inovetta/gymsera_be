@@ -47,6 +47,10 @@ const recordPayment = [
 
 // ── GET /payments ──────────────────────────────────────────────────────────────
 const listPayments = [
+  query('pricingOptionId').optional().isUUID(4).withMessage('pricingOptionId must be a valid UUID'),
+  query('durationUnit').optional().isIn(['DAY', 'WEEK', 'MONTH', 'YEAR', 'LEGACY']).withMessage('Invalid durationUnit'),
+  query('durationValue').optional().isInt({ min: 1 }).withMessage('durationValue must be a positive integer'),
+  query('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']).withMessage('Invalid membershipType'),
   query('userId')
     .optional()
     .isUUID(4).withMessage('userId must be a valid UUID'),

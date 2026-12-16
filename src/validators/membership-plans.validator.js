@@ -23,6 +23,7 @@ const getPublic = [
 
 // ── Create plan — POST /membership-plans ──────────────────────────────────────
 const createPlan = [
+  body('audience').optional().isIn(['EVERYONE', 'WOMEN', 'MEN']).withMessage('audience must be EVERYONE, WOMEN, or MEN'),
   body('name')
     .trim()
     .notEmpty().withMessage('name is required')
@@ -64,6 +65,7 @@ const createPlan = [
 
 // ── Update plan — PATCH /membership-plans/:id ─────────────────────────────────
 const updatePlan = [
+  body('audience').optional().isIn(['EVERYONE', 'WOMEN', 'MEN']).withMessage('audience must be EVERYONE, WOMEN, or MEN'),
   param('id')
     .isUUID(4).withMessage('id must be a valid UUID'),
   body('name')

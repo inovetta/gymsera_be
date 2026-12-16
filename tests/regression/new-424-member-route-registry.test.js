@@ -15,6 +15,14 @@ describe('NEW-424 duplicate-check route is gender-scoped', () => {
 
   test('host route inventory requires review when a handler is added', () => {
     expect({ routeFile: 'host.routes.js', handlers: handlerCount('host.routes.js') })
-      .toEqual({ routeFile: 'host.routes.js', handlers: 66 });
+      .toEqual({ routeFile: 'host.routes.js', handlers: 73 });
+  });
+
+  test.each([
+    ['host.subscriptions.renew', 'subscriptions.create'],
+    ['host.subscriptions.change-plan', 'subscriptions.plan.change'],
+    ['host.subscriptions.upgrade', 'subscriptions.plan.change'],
+  ])('%s records its branch scope and direct permission tier', (route, permissionKey) => {
+    expect(registry.classification[route]).toMatchObject({ kind: 'scoped', permissionKey, scope: 'subscription.branchId', tier: 'DIRECT' });
   });
 });

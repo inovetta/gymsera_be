@@ -13,6 +13,9 @@ const subscribe = [
   body('branchId')
     .notEmpty().withMessage('branchId is required')
     .isUUID(4).withMessage('branchId must be a valid UUID'),
+  body('pricingOptionId').optional().isUUID(4),
+  body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']),
+  body('quoteId').optional().isUUID(4),
   body('autoRenew')
     .optional()
     .isBoolean(),
@@ -32,6 +35,8 @@ const quote = [
   query('branchId')
     .notEmpty().withMessage('branchId is required')
     .isUUID(4).withMessage('branchId must be a valid UUID'),
+  query('pricingOptionId').optional().isUUID(4).withMessage('pricingOptionId must be a valid UUID'),
+  query('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']),
 ];
 
 // ── GET /me/subscriptions ─────────────────────────────────────────────────────
@@ -78,22 +83,27 @@ const renew = [
   // Legacy clients may still send these. The server deliberately ignores both.
   body('amount').optional().isFloat({ min: 0 }).withMessage('amount must be a non-negative number'),
   body('price').optional().isFloat({ min: 0 }).withMessage('price must be a non-negative number'),
+  body('pricingOptionId').optional().isUUID(4), body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']), body('quoteId').optional().isUUID(4),
 ];
 
 const renewQuote = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
   query('planId').optional().isUUID(4).withMessage('planId must be a valid UUID'),
+  query('pricingOptionId').optional().isUUID(4), query('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']),
 ];
 
 const changePlanQuote = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
-  query('planId').isUUID(4).withMessage('planId must be a valid UUID'),
+  query('planId').optional().isUUID(4).withMessage('planId must be a valid UUID'),
+  query('pricingOptionId').optional().isUUID(4), query('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']),
 ];
 
 // ── POST /subscriptions/:id/change-plan ─────────────────────────────────────────────
 const changePlan = [
   param('id').isUUID(4).withMessage('id must be a valid UUID'),
-  body('planId').isUUID(4).withMessage('planId must be a valid UUID'),
+  body('planId').optional().isUUID(4).withMessage('planId must be a valid UUID'),
+  body('pricingOptionId').optional().isUUID(4), body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']), body('quoteId').optional().isUUID(4),
+  body().custom((body) => { if (!body.planId && !body.pricingOptionId) throw new Error('planId or pricingOptionId is required'); return true; }),
   // Accepted for compatibility and ignored; a scheduled change has no payment.
   body('amount').optional().isFloat({ min: 0 }).withMessage('amount must be a non-negative number'),
   body('price').optional().isFloat({ min: 0 }).withMessage('price must be a non-negative number'),
@@ -177,4 +187,19 @@ const staffCreate = [
   ...manualJoiningFeeFields,
 ];
 
-module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, renewQuote, changePlanQuote, changePlan, staffCancel, refundRequest, decideRefund, freezeDecision, expiryReminder, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate };
+const pricingQuoteFields = [
+  body('pricingOptionId').optional().isUUID(4).withMessage('pricingOptionId must be a valid UUID'),
+  body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']).withMessage('membershipType must be INDIVIDUAL or FAMILY'),
+  body('quoteId').optional().isUUID(4).withMessage('quoteId must be a valid UUID'),
+];
+const staffLifecycleApply = [
+  param('id').isUUID(4).withMessage('id must be a valid UUID'),
+  body('planId').optional().isUUID(4).withMessage('planId must be a valid UUID'),
+  body('pricingOptionId').notEmpty().isUUID(4).withMessage('pricingOptionId must be a valid UUID'),
+  body('membershipType').notEmpty().isIn(['INDIVIDUAL', 'FAMILY']).withMessage('membershipType must be INDIVIDUAL or FAMILY'),
+  body('quoteId').notEmpty().isUUID(4).withMessage('quoteId must be a valid UUID'),
+  body('startDate').optional().isISO8601({ strict: true }).withMessage('startDate must be a valid ISO date'),
+  body('reason').optional().isString().trim().isLength({ min: 3, max: 500 }).withMessage('reason must be 3 to 500 characters'),
+];
+
+module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, renewQuote, changePlanQuote, changePlan, staffCancel, refundRequest, decideRefund, freezeDecision, expiryReminder, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate, pricingQuoteFields, staffLifecycleApply };

@@ -12,6 +12,7 @@ const refusePlatformAdmin = require('../middleware/refusePlatformAdmin');
 const requirePayoutsEnabled = require('../middleware/requirePayoutsEnabled');
 const tenantContext = require('../middleware/tenantContext');
 const can = require('../middleware/can');
+const canSubscriptionBranch = require('../middleware/canSubscriptionBranch');
 const idempotency = require('../middleware/idempotency');
 const gymsValidators = require('../validators/gyms.validator');
 const validate = require('../middleware/validate');
@@ -20,6 +21,16 @@ const subscriptionsValidators = require('../validators/subscriptions.validator')
 const STAGING_IMAGES_PER_REQUEST = 5; // NEW-317, = MAX_BRANCH_PHOTOS
 
 const router = Router();
+
+// NEW-432: staff lifecycle quotes resolve the subscription's real branch before
+// checking the matching command permission; body/query branch IDs cannot widen scope.
+router.post('/subscriptions/quote', authenticate, tenantContext, validate.strict([...subscriptionsValidators.pricingQuoteFields, ...subscriptionsValidators.manualJoiningFeeFields], { allow: ['memberId', 'newMember', 'planId', 'branchId', 'concession'], stage: 2 }), require('../controllers/subscriptions.controller').staffFirstPaymentQuote);
+router.post('/subscriptions/:id/renew-quote', authenticate, tenantContext, canSubscriptionBranch('subscriptions.create'), validate.allowBody(['planId', 'pricingOptionId', 'membershipType']), require('../controllers/subscriptions.controller').staffRenewQuote);
+router.post('/subscriptions/:id/change-plan-quote', authenticate, tenantContext, canSubscriptionBranch('subscriptions.plan.change'), validate.allowBody(['planId', 'pricingOptionId', 'membershipType']), require('../controllers/subscriptions.controller').staffChangePlanQuote);
+router.post('/subscriptions/:id/upgrade-quote', authenticate, tenantContext, canSubscriptionBranch('subscriptions.plan.change'), validate.allowBody(['planId', 'pricingOptionId', 'membershipType']), require('../controllers/subscriptions.controller').staffUpgradeQuote);
+router.post('/subscriptions/:id/renew', authenticate, tenantContext, canSubscriptionBranch('subscriptions.create', { requireDirect: true }), validate.strict(subscriptionsValidators.staffLifecycleApply, { allow: [], stage: 2 }), require('../controllers/subscriptions.controller').staffApplyRenewal);
+router.post('/subscriptions/:id/change-plan', authenticate, tenantContext, canSubscriptionBranch('subscriptions.plan.change', { requireDirect: true }), validate.strict(subscriptionsValidators.staffLifecycleApply, { allow: [], stage: 2 }), require('../controllers/subscriptions.controller').staffApplyChangePlan);
+router.post('/subscriptions/:id/upgrade', authenticate, tenantContext, canSubscriptionBranch('subscriptions.plan.change', { requireDirect: true }), validate.strict(subscriptionsValidators.staffLifecycleApply, { allow: [], stage: 2 }), require('../controllers/subscriptions.controller').staffApplyUpgrade);
 
 // NEW-108: authorize('GYM_HOST') before tenantContext checks the account role (the
 // user owns *a* gym). After tenantContext, GYM_HOST means the owner of the tenant
@@ -253,7 +264,7 @@ router.delete(
 router.get('/branches/:branchId/dashboard', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('dashboard.view'), hostController.getBranchDashboard);
 router.get('/branches/:branchId/members/duplicate-check', authenticate, tenantContext, can('members.view'), hostController.getBranchMemberDuplicateCheck);
 router.get('/branches/:branchId/members/lookup', authenticate, tenantContext, can('members.view'), hostController.lookupBranchMember);
-router.post('/branches/:branchId/members', authenticate, tenantContext, can('members.create'), validate.strict([...subscriptionsValidators.manualJoiningFeeFields, subscriptionsValidators.gymGender], { allow: ['email', 'fullName', 'phone', 'noContact', 'dateOfBirth', 'planId', 'startDate', 'reason', 'notes', 'paymentMethod', 'waiveJoiningFee', 'paymentCollected', 'collected', 'collectionMethod', 'payment'], stage: 2 }), hostController.createBranchMember);
+router.post('/branches/:branchId/members', authenticate, tenantContext, can('members.create'), validate.strict([...subscriptionsValidators.manualJoiningFeeFields, subscriptionsValidators.gymGender, ...subscriptionsValidators.pricingQuoteFields], { allow: ['email', 'fullName', 'phone', 'noContact', 'dateOfBirth', 'planId', 'startDate', 'reason', 'notes', 'paymentMethod', 'waiveJoiningFee', 'paymentCollected', 'collected', 'collectionMethod', 'payment'], stage: 2 }), hostController.createBranchMember);
 router.get('/branches/:branchId/members/summary', authenticate, tenantContext, can('members.view'), hostController.getMemberGenderSummary);
 router.get('/branches/:branchId/members', authenticate, tenantContext, can('members.view'), hostController.getBranchMembers);
 router.patch('/branches/:branchId/members/:memberUserId/gender', authenticate, tenantContext, validate.strict([subscriptionsValidators.gymGender], { allow: [], stage: 1 }), hostController.updateBranchMemberGender);

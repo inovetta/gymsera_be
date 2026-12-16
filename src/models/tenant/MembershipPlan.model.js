@@ -23,6 +23,11 @@ module.exports = (sequelize) => {
         type: DataTypes.STRING(200),
         allowNull: false,
       },
+      audience: {
+        type: DataTypes.ENUM('EVERYONE', 'WOMEN', 'MEN'),
+        allowNull: false,
+        defaultValue: 'EVERYONE',
+      },
       description: {
         type: DataTypes.TEXT,
         allowNull: true,

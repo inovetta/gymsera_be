@@ -52,6 +52,11 @@ const registerTenantModels = (sequelize) => {
   const RefundRequest = require('./RefundRequest.model')(sequelize);
   const MembershipFreeze = require('./MembershipFreeze.model')(sequelize);
   const MembershipReminder = require('./MembershipReminder.model')(sequelize);
+  const MembershipPricingOption = require('./MembershipPricingOption.model')(sequelize);
+  const MembershipPricingDiscountRule = require('./MembershipPricingDiscountRule.model')(sequelize);
+  const MembershipPriceQuote = require('./MembershipPriceQuote.model')(sequelize);
+  const MembershipPricingSnapshot = require('./MembershipPricingSnapshot.model')(sequelize);
+  const InvoiceLine = require('./InvoiceLine.model')(sequelize);
 
   // ── My Committee (personal tracker, tenant migration 033) ────────────────────
   const Committee = require('./Committee.model')(sequelize);
@@ -93,6 +98,11 @@ const registerTenantModels = (sequelize) => {
   MembershipPlan.hasMany(MemberSubscription, { foreignKey: 'membershipPlanId', as: 'subscriptions' });
   MemberSubscription.belongsTo(MembershipPlan, { foreignKey: 'membershipPlanId', as: 'plan' });
   MemberSubscription.belongsTo(MembershipPlan, { foreignKey: 'pendingPlanId', as: 'pendingPlan' });
+  // One immutable pricing snapshot is written for each option-priced payment.
+  // Joining it to the existing payment read keeps staff subscription lists
+  // within their established query budget.
+  Payment.hasOne(MembershipPricingSnapshot, { foreignKey: 'paymentId', as: 'membershipPricingSnapshot', constraints: false });
+  MembershipPricingSnapshot.belongsTo(Payment, { foreignKey: 'paymentId', as: 'payment', constraints: false });
   MemberSubscription.hasMany(MembershipFreeze, { foreignKey: 'subscriptionId', as: 'freezeRequests', onDelete: 'CASCADE' });
   MembershipFreeze.belongsTo(MemberSubscription, { foreignKey: 'subscriptionId', as: 'subscription' });
   MemberSubscription.hasOne(MembershipReminder, { foreignKey: 'subscriptionId', as: 'expiryReminder', onDelete: 'CASCADE' });
@@ -205,6 +215,11 @@ const registerTenantModels = (sequelize) => {
     RefundRequest,
     MembershipFreeze,
     MembershipReminder,
+    MembershipPricingOption,
+    MembershipPricingDiscountRule,
+    MembershipPriceQuote,
+    MembershipPricingSnapshot,
+    InvoiceLine,
     Committee,
     CommitteeRound,
     CommitteePayment,

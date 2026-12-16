@@ -23,6 +23,9 @@ module.exports = (sequelize) => {
         type: DataTypes.UUID,
         allowNull: false,
       },
+      pricingOptionId: { field: 'pricing_option_id', type: DataTypes.UUID, allowNull: true },
+      membershipType: { field: 'membership_type', type: DataTypes.ENUM('INDIVIDUAL', 'FAMILY'), allowNull: true },
+      pendingPricingOptionId: { field: 'pending_pricing_option_id', type: DataTypes.UUID, allowNull: true },
       startDate: {
         type: DataTypes.DATEONLY,
         allowNull: false,

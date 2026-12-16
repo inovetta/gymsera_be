@@ -359,6 +359,7 @@ const CATALOGUE = [
         note: 'Org-level by default. A branch admin changing prices is how revenue leaks.',
       },
       { key: 'plans.archive', label: 'Archive a plan', approvable: true, tiers: ['D', 'D', 'R', 'x', 'x', 'x', 'x'] },
+      { key: 'plans.pricing.manage', label: 'Manage pricing options', tiers: ['D', 'D', 'D', 'x', 'x', 'x', 'x'] },
     ],
   },
 
