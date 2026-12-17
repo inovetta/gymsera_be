@@ -9,7 +9,7 @@ const valid = {
 
 describe('NEW-434 family plan configuration', () => {
   test('catalogues family plan management as a branch permission and keeps checkout tier separate', () => {
-    expect(getPermission('family.manage').tiers).toEqual(['D', 'D', 'D', 'D', 'x', 'x', 'x']);
+    expect(getPermission('family.manage').tiers).toEqual(['D', 'D', 'D', 'x', 'x', 'x', 'x']);
     expect(getPermission('family.manage').approvable).toBe(false);
     expect(getPermission('subscriptions.create').approvable).toBe(true);
   });

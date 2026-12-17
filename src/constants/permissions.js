@@ -290,7 +290,7 @@ const CATALOGUE = [
     module: 'family',
     label: 'Family memberships',
     permissions: [
-      { key: 'family.manage', label: 'Manage family plans and rosters', tiers: ['D', 'D', 'D', 'D', 'x', 'x', 'x'] },
+      { key: 'family.manage', label: 'Manage family plans and rosters', tiers: ['D', 'D', 'D', 'x', 'x', 'x', 'x'] },
       { key: 'family.view', label: 'View family memberships', tiers: ['F', 'F', 'F', 'F', 'V', 'x', 'x'] },
       { key: 'family.reports.view', label: 'View family reports', tiers: ['F', 'F', 'F', 'V', 'x', 'x', 'x'] },
     ],
