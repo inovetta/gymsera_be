@@ -36,7 +36,7 @@ const activateGroup = async (tenantDb, primarySubscriptionId, { transaction, act
   if (!familyPlan) throw createError('Family plan not found', 409, 'family_plan_unavailable');
 
   const members = await FamilyMember.findAll({
-    where: { familySubscriptionId: family.id, state: { [Op.in]: ['READY', 'ACTIVE'] } },
+    where: { familySubscriptionId: family.id, state: { [Op.in]: ['ACCEPTED', 'DESK_CONSENTED', 'READY', 'ACTIVE'] } },
     order: [['slotNumber', 'ASC'], ['id', 'ASC']],
     transaction,
     lock: transaction.LOCK?.UPDATE,
@@ -68,7 +68,7 @@ const activateGroup = async (tenantDb, primarySubscriptionId, { transaction, act
     const identityId = row.userId || row.contactlessMemberId;
     return !subscription || !identityId || subscription.userId !== identityId || subscription.branchId !== family.branchId
       || !['PENDING', 'EXPIRED', 'ACTIVE'].includes(subscription.status)
-      || (identityId !== family.primaryUserId && !row.acceptedAt && !row.contactlessMemberId);
+      || (identityId !== family.primaryUserId && !['ACCEPTED', 'DESK_CONSENTED', 'READY'].includes(row.state));
   })) {
     throw createError('Every family member must have an eligible subscription at the family branch.', 409, 'family_member_identity_incomplete');
   }

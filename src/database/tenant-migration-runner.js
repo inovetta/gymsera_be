@@ -59,11 +59,11 @@ const FAMILY_MIGRATION_042_DDL = Object.freeze([
     id CHAR(36) NOT NULL PRIMARY KEY, family_subscription_id CHAR(36) NOT NULL, branch_id CHAR(36) NOT NULL,
     slot_number INT UNSIGNED NOT NULL, user_id CHAR(36) NULL, contactless_member_id CHAR(36) NULL,
     relationship VARCHAR(40) NOT NULL,
-    state ENUM('INVITED','NEEDS_DESK_COMPLETION','READY','ACTIVE','REMOVED','REPLACED') NOT NULL,
+      state ENUM('INVITED','ACCEPTED','DECLINED','EXPIRED','DESK_CONSENTED','NEEDS_DESK_COMPLETION','READY','ACTIVE','REMOVED','REPLACED') NOT NULL,
     member_subscription_id CHAR(36) NULL, accepted_at DATETIME NULL, added_at DATETIME NULL, removed_at DATETIME NULL,
     created_by CHAR(36) NULL, updated_by CHAR(36) NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
     active_identity_key VARCHAR(80) GENERATED ALWAYS AS (
-      CASE WHEN state IN ('INVITED','NEEDS_DESK_COMPLETION','READY','ACTIVE')
+      CASE WHEN state IN ('INVITED','ACCEPTED','DESK_CONSENTED','NEEDS_DESK_COMPLETION','READY','ACTIVE')
         AND COALESCE(user_id,contactless_member_id) IS NOT NULL
         THEN CONCAT(branch_id,':',COALESCE(user_id,contactless_member_id)) ELSE NULL END
     ) STORED,
@@ -76,7 +76,8 @@ const FAMILY_MIGRATION_042_DDL = Object.freeze([
   `CREATE TABLE IF NOT EXISTS family_invitations (
     id CHAR(36) NOT NULL PRIMARY KEY, family_subscription_id CHAR(36) NOT NULL, family_member_id CHAR(36) NOT NULL,
     token_hash CHAR(64) NOT NULL, contact_hash CHAR(64) NULL, contact_type ENUM('MOBILE','EMAIL') NOT NULL,
-    status ENUM('PENDING','ACCEPTED','EXPIRED','REVOKED') NOT NULL DEFAULT 'PENDING',
+    recipient_user_id CHAR(36) NOT NULL,
+    status ENUM('INVITED','ACCEPTED','DECLINED','EXPIRED','REMOVED') NOT NULL DEFAULT 'INVITED',
     expires_at DATETIME NOT NULL, accepted_at DATETIME NULL, accepted_by_user_id CHAR(36) NULL,
     revoked_at DATETIME NULL, invited_by_user_id CHAR(36) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
     UNIQUE KEY uq_family_invitation_token_hash (token_hash),
@@ -87,7 +88,7 @@ const FAMILY_MIGRATION_042_DDL = Object.freeze([
     id CHAR(36) NOT NULL PRIMARY KEY, family_subscription_id CHAR(36) NOT NULL, family_member_id CHAR(36) NOT NULL,
     subject_user_id CHAR(36) NULL, contactless_member_id CHAR(36) NULL, confirmed_by_user_id CHAR(36) NOT NULL,
     method VARCHAR(40) NOT NULL, scope VARCHAR(64) NOT NULL, consent_text_version_hash CHAR(64) NOT NULL,
-    evidence_reference VARCHAR(191) NULL, confirmed_at DATETIME NOT NULL, revoked_at DATETIME NULL,
+    confirmation_note VARCHAR(500) NOT NULL, evidence_reference VARCHAR(191) NULL, confirmed_at DATETIME NOT NULL, revoked_at DATETIME NULL,
     created_by_user_id CHAR(36) NOT NULL, created_at DATETIME NOT NULL,
     KEY ix_family_consents_subject_time (subject_user_id,confirmed_at),
     KEY ix_family_consents_contactless_time (contactless_member_id,confirmed_at),
@@ -2121,11 +2122,27 @@ const MIGRATIONS = [
       if (context?.dryRun === true) return { dryRun: true, wouldCreate: NEW_434_TABLES };
       const createTables = async (transaction = null) => {
         for (const ddl of FAMILY_MIGRATION_042_DDL) await sequelize.query(ddl, { transaction });
+        await sequelize.query(
+          "ALTER TABLE family_members MODIFY state ENUM('INVITED','ACCEPTED','DECLINED','EXPIRED','DESK_CONSENTED','NEEDS_DESK_COMPLETION','READY','ACTIVE','REMOVED','REPLACED') NOT NULL",
+          { transaction }
+        );
+        await sequelize.query(
+          "ALTER TABLE family_invitations MODIFY status ENUM('INVITED','ACCEPTED','DECLINED','EXPIRED','REMOVED','PENDING','REVOKED') NOT NULL DEFAULT 'INVITED'",
+          { transaction }
+        );
+        const invitationColumns = await sequelize.getQueryInterface().describeTable('family_invitations', { transaction }).catch(() => ({}));
+        if (!invitationColumns.recipient_user_id) {
+          await sequelize.query('ALTER TABLE family_invitations ADD COLUMN recipient_user_id CHAR(36) NULL AFTER contact_type', { transaction });
+        }
+        const consentColumns = await sequelize.getQueryInterface().describeTable('family_member_consents', { transaction }).catch(() => ({}));
+        if (!consentColumns.confirmation_note) {
+          await sequelize.query("ALTER TABLE family_member_consents ADD COLUMN confirmation_note VARCHAR(500) NOT NULL DEFAULT '' AFTER consent_text_version_hash", { transaction });
+        }
         const memberColumns = await sequelize.getQueryInterface().describeTable('family_members', { transaction }).catch(() => ({}));
         if (Object.keys(memberColumns).length) {
           if (!memberColumns.active_identity_key) {
             await sequelize.query(
-              'ALTER TABLE family_members ADD COLUMN active_identity_key VARCHAR(80) GENERATED ALWAYS AS (CASE WHEN state IN (\'INVITED\',\'NEEDS_DESK_COMPLETION\',\'READY\',\'ACTIVE\') AND COALESCE(user_id,contactless_member_id) IS NOT NULL THEN CONCAT(branch_id,\':\',COALESCE(user_id,contactless_member_id)) ELSE NULL END) STORED',
+              'ALTER TABLE family_members ADD COLUMN active_identity_key VARCHAR(80) GENERATED ALWAYS AS (CASE WHEN state IN (\'INVITED\',\'ACCEPTED\',\'DESK_CONSENTED\',\'NEEDS_DESK_COMPLETION\',\'READY\',\'ACTIVE\') AND COALESCE(user_id,contactless_member_id) IS NOT NULL THEN CONCAT(branch_id,\':\',COALESCE(user_id,contactless_member_id)) ELSE NULL END) STORED',
               { transaction }
             );
           } else {

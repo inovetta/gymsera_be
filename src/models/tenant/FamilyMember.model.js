@@ -8,7 +8,7 @@ module.exports = (sequelize) => sequelize.define('FamilyMember', {
   userId: { field: 'user_id', type: DataTypes.UUID, allowNull: true },
   contactlessMemberId: { field: 'contactless_member_id', type: DataTypes.UUID, allowNull: true },
   relationship: { type: DataTypes.STRING(40), allowNull: false },
-  state: { type: DataTypes.ENUM('INVITED', 'NEEDS_DESK_COMPLETION', 'READY', 'ACTIVE', 'REMOVED', 'REPLACED'), allowNull: false },
+  state: { type: DataTypes.ENUM('INVITED', 'ACCEPTED', 'DECLINED', 'EXPIRED', 'DESK_CONSENTED', 'NEEDS_DESK_COMPLETION', 'READY', 'ACTIVE', 'REMOVED', 'REPLACED'), allowNull: false },
   memberSubscriptionId: { field: 'member_subscription_id', type: DataTypes.UUID, allowNull: true },
   acceptedAt: { field: 'accepted_at', type: DataTypes.DATE, allowNull: true },
   addedAt: { field: 'added_at', type: DataTypes.DATE, allowNull: true },

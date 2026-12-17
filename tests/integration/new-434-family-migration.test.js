@@ -66,6 +66,15 @@ test('042 previews without writes, applies and reruns safely, isolates tenants, 
   expect((await PROBES[42](await readSnapshot(dbA))).state).toBe('present');
   const syncedIdentity = await dbB.getQueryInterface().describeTable('family_members');
   expect(syncedIdentity.active_identity_key).toBeDefined();
+  const invitationColumns = await dbA.getQueryInterface().describeTable('family_invitations');
+  expect(invitationColumns.recipient_user_id).toBeDefined();
+  expect((await dbA.getQueryInterface().describeTable('family_member_consents')).confirmation_note).toBeDefined();
+  const [memberState] = await dbA.query(
+    'SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?',
+    { replacements: ['family_members', 'state'], type: QueryTypes.SELECT }
+  );
+  expect(memberState.COLUMN_TYPE).toContain('DESK_CONSENTED');
+  expect(memberState.COLUMN_TYPE).toContain('DECLINED');
   const memberColumns = '(id,family_subscription_id,branch_id,slot_number,user_id,relationship,state,created_at,updated_at)';
   const samePerson = '\'55555555-5555-4555-8555-555555555555\',\'66666666-6666-4666-8666-666666666666\',\'22222222-2222-4222-8222-222222222222\',1,\'44444444-4444-4444-8444-444444444444\',\'CHILD\',\'READY\',NOW(),NOW()';
   await dbB.query('INSERT INTO family_members ' + memberColumns + ' VALUES (' + samePerson + ')');

@@ -10,6 +10,7 @@ module.exports = (sequelize) => sequelize.define('FamilyMemberConsent', {
   method: { type: DataTypes.STRING(40), allowNull: false },
   scope: { type: DataTypes.STRING(64), allowNull: false },
   consentTextVersionHash: { field: 'consent_text_version_hash', type: DataTypes.STRING(64), allowNull: false },
+  confirmationNote: { field: 'confirmation_note', type: DataTypes.STRING(500), allowNull: false },
   evidenceReference: { field: 'evidence_reference', type: DataTypes.STRING(191), allowNull: true },
   confirmedAt: { field: 'confirmed_at', type: DataTypes.DATE, allowNull: false },
   revokedAt: { field: 'revoked_at', type: DataTypes.DATE, allowNull: true },
