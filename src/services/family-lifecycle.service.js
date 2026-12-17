@@ -6,13 +6,13 @@ const familyForSubscription = async (models, subscriptionId, transaction = null)
   const member = await models.FamilyMember.findOne({
     where: { memberSubscriptionId: subscriptionId, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
     order: [['id', 'ASC']],
-    ...(transaction ? { transaction } : {}),
+    ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
   });
   if (!member) return null;
   const family = await models.FamilySubscription.findOne({
     where: { id: member.familySubscriptionId },
     order: [['id', 'ASC']],
-    ...(transaction ? { transaction } : {}),
+    ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
   });
   return family ? { family, member } : null;
 };
@@ -21,7 +21,7 @@ const activateGroup = async (tenantDb, primarySubscriptionId, { transaction, act
   if (!transaction || typeof activateSubscription !== 'function') {
     throw new TypeError('Family activation requires the caller transaction and ordinary subscription activator.');
   }
-  const { FamilySubscription, FamilyMember, FamilyMembershipPlan, MemberSubscription } = tenantDb.models;
+  const { FamilyMember, FamilyMembershipPlan, MemberSubscription } = tenantDb.models;
   const match = await familyForSubscription(tenantDb.models, primarySubscriptionId, transaction);
   if (!match) return null;
   const { family } = match;
@@ -65,9 +65,48 @@ const activateGroup = async (tenantDb, primarySubscriptionId, { transaction, act
   const byId = new Map(subscriptions.map((row) => [row.id, row]));
   if (subscriptions.length !== members.length || members.some((row) => {
     const subscription = byId.get(row.memberSubscriptionId);
-    return !subscription || subscription.branchId !== family.branchId || !['PENDING', 'EXPIRED', 'ACTIVE'].includes(subscription.status);
+    const identityId = row.userId || row.contactlessMemberId;
+    return !subscription || !identityId || subscription.userId !== identityId || subscription.branchId !== family.branchId
+      || !['PENDING', 'EXPIRED', 'ACTIVE'].includes(subscription.status)
+      || (identityId !== family.primaryUserId && !row.acceptedAt && !row.contactlessMemberId);
   })) {
     throw createError('Every family member must have an eligible subscription at the family branch.', 409, 'family_member_identity_incomplete');
+  }
+
+  const pricingOption = await tenantDb.models.MembershipPricingOption.findOne({
+    where: { id: familyPlan.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' },
+    order: [['id', 'ASC']],
+    transaction,
+  });
+  const membershipPlan = pricingOption && await tenantDb.models.MembershipPlan.findOne({
+    where: { id: pricingOption.membershipPlanId, status: 'ACTIVE' },
+    order: [['id', 'ASC']],
+    transaction,
+  });
+  if (!membershipPlan) throw createError('Family plan not found', 409, 'family_plan_unavailable');
+  for (const row of members) {
+    const subscription = byId.get(row.memberSubscriptionId);
+    await require('./membership-audience.service').assertAudience(tenantDb.models, membershipPlan, subscription.userId, {
+      staffManaged: true,
+      gymGender: subscription.gymGender,
+    });
+  }
+  const contactless = members.filter((row) => row.contactlessMemberId);
+  if (contactless.length) {
+    const consents = await tenantDb.models.FamilyMemberConsent.findAll({
+      where: {
+        familySubscriptionId: family.id,
+        familyMemberId: { [Op.in]: contactless.map((row) => row.id) },
+        scope: 'FAMILY_MEMBERSHIP',
+        revokedAt: null,
+      },
+      attributes: ['familyMemberId'],
+      transaction,
+    });
+    const consented = new Set(consents.map((row) => row.familyMemberId));
+    if (contactless.some((row) => !consented.has(row.id))) {
+      throw createError('Record valid desk consent before activating this family member.', 409, 'family_member_identity_incomplete');
+    }
   }
 
   // Reuse the ordinary membership activation authority for every person. The

@@ -891,6 +891,9 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   let membershipPrice = null;
   let membershipSubscription = null;
   let membershipPlan = null;
+  let familyLifecycle = null;
+  let familyLink = null;
+  let familyActivationCommitted = false;
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
     membershipSubscription = await MemberSubscription.findByPk(payment.referenceEntityId);
     const wasCollected = Boolean(
@@ -918,6 +921,17 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         membershipSubscription.branchId,
         { waiveJoiningFee: waiveJoiningFee === true || waiveJoiningFee === 'true' }
       );
+    }
+    familyLifecycle = require('./family-lifecycle.service');
+    familyLink = await familyLifecycle.familyForSubscription(tenantDb.models, payment.referenceEntityId);
+    if (familyLink && require('./subscription.service').parsePendingChange(payment)) {
+      throw createError('Family lifecycle payments must use the family quote and renewal flow.', 409, 'family_quote_required');
+    }
+    if (familyLink && familyLink.family.status !== 'PENDING') {
+      throw createError('Family lifecycle payments must use the family quote and renewal flow.', 409, 'family_quote_required');
+    }
+    if (familyLink && (waiveJoiningFee === true || waiveJoiningFee === 'true')) {
+      throw createError('A family joining-fee waiver must be included in its quote before payment.', 409, 'family_quote_required');
     }
   }
   // Validate the override before completing the payment or invoice. Activation
@@ -990,7 +1004,33 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     }
   }
 
-  await payment.update(updatePayload, { fromPaymentServiceTransition: true });
+  const shouldActivateFamily = familyLink && membershipSubscription && familyLink.family.status === 'PENDING';
+  if (shouldActivateFamily) {
+    await tenantDb.sequelize.transaction(async (transaction) => {
+      await payment.update(updatePayload, { transaction, fromPaymentServiceTransition: true });
+      const [invoicesUpdated] = await Invoice.update(
+        {
+          status: InvoiceStatus.PAID,
+          paidAt: new Date(),
+          totalAmount: finalAmount,
+          ...(waivedJoiningMinor > 0 ? { discountAmount: fromMinorUnits(waivedJoiningMinor) } : {}),
+        },
+        { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED }, transaction }
+      );
+      if (invoicesUpdated === 0) {
+        throw createError('The family payment invoice was not found for verification.', 409, 'family_invoice_missing');
+      }
+      await familyLifecycle.activateGroup(tenantDb, payment.referenceEntityId, {
+        transaction,
+        activateSubscription: _activateSubscription,
+        requestedStartDate,
+        startDateReason: auditContext.reason,
+      });
+    });
+    familyActivationCommitted = true;
+  } else {
+    await payment.update(updatePayload, { fromPaymentServiceTransition: true });
+  }
 
   const finalBusinessDate = payment.businessDate || updatePayload.businessDate;
   if (payment.branchId && finalBusinessDate) {
@@ -998,7 +1038,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   if (payment.referenceEntityId) {
-    const [invoicesUpdated] = await Invoice.update(
+    const [invoicesUpdated] = familyActivationCommitted ? [1] : await Invoice.update(
       {
         status: InvoiceStatus.PAID,
         paidAt: new Date(),
@@ -1047,7 +1087,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
           || (membershipSubscription.endDate && String(membershipSubscription.endDate).slice(0, 10) < String(require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone || 'Asia/Karachi'))));
       // A renewal marker is applied exactly once below. Activation first would
       // alter the dates and make the renewal extend the new period again.
-      if (shouldActivate && change?.type !== 'RENEW') {
+      if (shouldActivate && change?.type !== 'RENEW' && !familyActivationCommitted) {
         const familyLifecycle = require('./family-lifecycle.service');
         const familyLink = await familyLifecycle.familyForSubscription(tenantDb.models, payment.referenceEntityId);
         if (familyLink) {
@@ -1118,7 +1158,16 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     );
   }
 
-  if (membershipPrice) {
+  if (familyLink) {
+      const familyPricing = familyLink.family.priceSnapshot?.pricing || {};
+      const familyMembers = familyLink.family.priceSnapshot?.memberPrices || [];
+      payment.setDataValue('price', familyPricing.subtotal ?? null);
+      payment.setDataValue('joiningFee', familyMembers.reduce((sum, member) => sum + Number(member.joiningMinor || 0), 0) / 100);
+      payment.setDataValue('securityFee', familyMembers.reduce((sum, member) => sum + Number(member.securityMinor || 0), 0) / 100);
+      payment.setDataValue('total', require('../utils/money.utils').toMajorUnitsNumber(finalAmountMinor));
+      payment.setDataValue('isNewMember', familyMembers.every((member) => member.isNewMember));
+      payment.setDataValue('joiningFeeWaived', false);
+  } else if (membershipPrice) {
       payment.setDataValue('price', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.subtotalMinor));
       payment.setDataValue('joiningFee', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.joiningMinor));
       payment.setDataValue('securityFee', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.securityMinor));

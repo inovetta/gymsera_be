@@ -3,16 +3,17 @@ const familyLifecycle = require('../../src/services/family-lifecycle.service');
 const setup = ({ filled = 2, minimum = 2 } = {}) => {
   const transaction = { LOCK: { UPDATE: 'UPDATE' } };
   const family = {
-    id: 'family-1', familyPlanId: 'plan-family-1', branchId: 'branch-1', status: 'PENDING',
+    id: 'family-1', familyPlanId: 'plan-family-1', branchId: 'branch-1', primaryUserId: 'user-1', status: 'PENDING',
     update: jest.fn(async function update(values, options) { Object.assign(this, values); this.transaction = options.transaction; }),
   };
   const members = Array.from({ length: filled }, (_, index) => ({
     id: `family-member-${index + 1}`, familySubscriptionId: family.id, branchId: family.branchId,
-    slotNumber: index + 1, memberSubscriptionId: `sub-${index + 1}`, state: 'READY',
+    slotNumber: index + 1, userId: `user-${index + 1}`, memberSubscriptionId: `sub-${index + 1}`, state: 'READY',
+    ...(index > 0 ? { acceptedAt: new Date() } : {}),
     update: jest.fn(async function update(values, options) { Object.assign(this, values); this.transaction = options.transaction; }),
   }));
   const subscriptions = members.map((member) => ({
-    id: member.memberSubscriptionId, branchId: family.branchId, status: 'PENDING', startDate: '2026-12-17', endDate: '2027-01-16',
+    id: member.memberSubscriptionId, userId: member.userId, branchId: family.branchId, status: 'PENDING', gymGender: 'FEMALE', startDate: '2026-12-17', endDate: '2027-01-16',
   }));
   const models = {
     FamilyMember: {
@@ -20,7 +21,10 @@ const setup = ({ filled = 2, minimum = 2 } = {}) => {
       findAll: jest.fn(async () => members),
     },
     FamilySubscription: { findOne: jest.fn(async () => family) },
-    FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-family-1', branchId: 'branch-1', minMembers: minimum, maxMembers: 2, capacity: 2, allowUnderfilledActivation: true })) },
+    FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-family-1', branchId: 'branch-1', pricingOptionId: 'option-1', minMembers: minimum, maxMembers: 2, capacity: 2, allowUnderfilledActivation: true })) },
+    MembershipPricingOption: { findOne: jest.fn(async () => ({ id: 'option-1', membershipPlanId: 'membership-plan-1' })) },
+    MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', audience: 'EVERYONE' })) },
+    FamilyMemberConsent: { findAll: jest.fn(async () => []) },
     MemberSubscription: { findAll: jest.fn(async () => subscriptions) },
   };
   return { tenantDb: { models }, transaction, family, members, subscriptions };
@@ -51,5 +55,31 @@ describe('NEW-434 family linked subscription lifecycle', () => {
 
     expect(activateSubscription).not.toHaveBeenCalled();
     expect(ctx.family.update).not.toHaveBeenCalled();
+  });
+
+  test('rechecks the plan audience for each linked member before activation', async () => {
+    const ctx = setup();
+    ctx.tenantDb.models.MembershipPlan.findOne = jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', audience: 'WOMEN' }));
+    ctx.subscriptions[1].gymGender = 'MALE';
+    const activateSubscription = jest.fn();
+
+    await expect(familyLifecycle.activateGroup(ctx.tenantDb, 'sub-1', {
+      transaction: ctx.transaction, activateSubscription,
+    })).rejects.toMatchObject({ code: 'plan_audience_mismatch', statusCode: 409 });
+
+    expect(activateSubscription).not.toHaveBeenCalled();
+  });
+
+  test('refuses a contactless member without active desk consent', async () => {
+    const ctx = setup();
+    ctx.members[1].userId = null;
+    ctx.members[1].contactlessMemberId = 'user-2';
+    const activateSubscription = jest.fn();
+
+    await expect(familyLifecycle.activateGroup(ctx.tenantDb, 'sub-1', {
+      transaction: ctx.transaction, activateSubscription,
+    })).rejects.toMatchObject({ code: 'family_member_identity_incomplete', statusCode: 409 });
+
+    expect(activateSubscription).not.toHaveBeenCalled();
   });
 });
