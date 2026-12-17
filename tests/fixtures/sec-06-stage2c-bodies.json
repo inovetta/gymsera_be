@@ -177,6 +177,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/host/services/purchases/:p/sessions/use",
+      "allowed": ["memberId", "quantity", "reason"],
+      "clientKeys": ["memberId", "quantity", "reason"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/services/purchases/:p/sessions/restore",
+      "allowed": ["quantity", "reason"],
+      "clientKeys": ["quantity", "reason"]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/host/expense-categories",
       "allowed": [
         "name"
