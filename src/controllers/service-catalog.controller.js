@@ -1,5 +1,5 @@
 const serviceCatalog = require('../services/service-catalog.service');
-const { hasBranchAccess } = require('../utils/branchAccess.utils');
+const { hasBranchAccess, hasDirectBranchAccess } = require('../utils/branchAccess.utils');
 const { sendSuccess } = require('../utils/response.utils');
 
 const deny = () => {
@@ -9,8 +9,11 @@ const deny = () => {
   return err;
 };
 
-const requireBranchGrant = async (req, branchId, permission) => {
-  if (!(await hasBranchAccess(req, branchId, permission))) throw deny();
+const requireBranchGrant = async (req, branchId, permission, direct = false) => {
+  const allowed = direct
+    ? await hasDirectBranchAccess(req, branchId, permission)
+    : await hasBranchAccess(req, branchId, permission);
+  if (!allowed) throw deny();
 };
 
 const list = async (req, res, next) => {
@@ -36,7 +39,7 @@ const list = async (req, res, next) => {
 
 const create = async (req, res, next) => {
   try {
-    await requireBranchGrant(req, req.body?.branchId, 'services.manage');
+    await requireBranchGrant(req, req.body?.branchId, 'services.manage', true);
     const result = await serviceCatalog.create(req.tenantDb, req.body, req.user?.id || req.user?.sub);
     return sendSuccess(res, result, 'Service created', 201);
   } catch (err) { return next(err); }
@@ -60,7 +63,7 @@ const update = async (req, res, next) => {
   try {
     const row = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
     if (!row) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
-    await requireBranchGrant(req, row.branchId, 'services.manage');
+    await requireBranchGrant(req, row.branchId, 'services.manage', true);
     return sendSuccess(res, await serviceCatalog.update(req.tenantDb.models, row.id, req.body, req.user?.id || req.user?.sub, row.branchId));
   } catch (err) { return next(err); }
 };
@@ -69,7 +72,7 @@ const createOption = async (req, res, next) => {
   try {
     const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
     if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
-    await requireBranchGrant(req, service.branchId, 'services.manage');
+    await requireBranchGrant(req, service.branchId, 'services.manage', true);
     return sendSuccess(res, await serviceCatalog.createOption(req.tenantDb.models, service.id, req.body, req.user?.id || req.user?.sub, service.branchId), 'Service option created', 201);
   } catch (err) { return next(err); }
 };
@@ -78,7 +81,7 @@ const updateOption = async (req, res, next) => {
   try {
     const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
     if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
-    await requireBranchGrant(req, service.branchId, 'services.manage');
+    await requireBranchGrant(req, service.branchId, 'services.manage', true);
     return sendSuccess(res, await serviceCatalog.updateOption(req.tenantDb.models, service.id, req.params.optionId, req.body, req.user?.id || req.user?.sub, service.branchId));
   } catch (err) { return next(err); }
 };
@@ -87,7 +90,7 @@ const deactivateOption = async (req, res, next) => {
   try {
     const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
     if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
-    await requireBranchGrant(req, service.branchId, 'services.manage');
+    await requireBranchGrant(req, service.branchId, 'services.manage', true);
     return sendSuccess(res, await serviceCatalog.deactivateOption(req.tenantDb.models, service.id, req.params.optionId, req.body.reason, req.user?.id || req.user?.sub, service.branchId), 'Service option deactivated');
   } catch (err) { return next(err); }
 };
@@ -96,7 +99,7 @@ const duplicateOption = async (req, res, next) => {
   try {
     const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
     if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
-    await requireBranchGrant(req, service.branchId, 'services.manage');
+    await requireBranchGrant(req, service.branchId, 'services.manage', true);
     return sendSuccess(res, await serviceCatalog.duplicateOption(req.tenantDb.models, service.id, req.params.optionId, req.body, req.user?.id || req.user?.sub, service.branchId), 'Draft service option created', 201);
   } catch (err) { return next(err); }
 };
@@ -164,8 +167,8 @@ const receptionSale = async (req, res, next) => {
     }
     const service = await req.tenantDb.models.AdditionalService.findByPk(serviceId, { attributes: ['id', 'branchId'] });
     if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
-    await requireBranchGrant(req, service.branchId, 'services.sell');
-    await requireBranchGrant(req, service.branchId, 'payments.record');
+    await requireBranchGrant(req, service.branchId, 'services.sell', true);
+    await requireBranchGrant(req, service.branchId, 'payments.record', true);
     const grants = await require('../services/access.service').resolve(
       req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, service.branchId
     );

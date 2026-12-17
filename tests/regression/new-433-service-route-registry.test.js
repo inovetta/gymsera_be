@@ -1,0 +1,48 @@
+const fs = require('fs');
+const path = require('path');
+
+const routesDir = path.resolve(__dirname, '../../src/routes');
+const routeInventory = [
+  ['GET', '/host/services', 'host-services.routes.js', 'services.view', 'READ', 'query.branchId', 'service catalog only'],
+  ['POST', '/host/services', 'host-services.routes.js', 'services.manage', 'DIRECT', 'body.branchId', 'no member rows'],
+  ['POST', '/host/services/purchases', 'host-services.routes.js', 'services.sell + payments.record', 'DIRECT', 'offer.branchId', 'target member gender scoped'],
+  ['GET', '/host/services/:serviceId', 'host-services.routes.js', 'services.view', 'READ', 'service.branchId', 'service catalog only'],
+  ['GET', '/host/services/:serviceId/pricing-preview', 'host-services.routes.js', 'services.view', 'READ', 'service.branchId', 'target member gender scoped'],
+  ['PATCH', '/host/services/:serviceId', 'host-services.routes.js', 'services.manage', 'DIRECT', 'service.branchId', 'no member rows'],
+  ['POST', '/host/services/:serviceId/options', 'host-services.routes.js', 'services.manage', 'DIRECT', 'service.branchId', 'no member rows'],
+  ['PATCH', '/host/services/:serviceId/options/:optionId', 'host-services.routes.js', 'services.manage', 'DIRECT', 'service.branchId', 'no member rows'],
+  ['POST', '/host/services/:serviceId/options/:optionId/deactivate', 'host-services.routes.js', 'services.manage', 'DIRECT', 'service.branchId', 'no member rows'],
+  ['POST', '/host/services/:serviceId/options/:optionId/duplicate', 'host-services.routes.js', 'services.manage', 'DIRECT', 'service.branchId', 'no member rows'],
+  ['POST', '/host/services/purchases/:purchaseId/sessions/use', 'host.routes.js', 'services.sessions.manage', 'DIRECT', 'purchase.branchId', 'purchase member gender scoped'],
+  ['POST', '/host/services/purchases/:purchaseId/sessions/restore', 'host.routes.js', 'services.sessions.manage', 'DIRECT', 'purchase.branchId', 'purchase member gender scoped'],
+  ['GET', '/services', 'services.routes.js', 'public catalog', 'PUBLIC', 'query.branchId', 'ACTIVE and PUBLIC offer fields only'],
+  ['POST', '/services/quote', 'services.routes.js', 'authenticated member', 'MEMBER', 'body.branchId', 'quote owner only'],
+  ['POST', '/services/:serviceId/purchases', 'services.routes.js', 'authenticated member', 'MEMBER', 'quote.branchId', 'purchase owner only'],
+  ['GET', '/host/reports/services', 'host-reports.routes.js', 'services.reports.view', 'READ', 'query.branchId', 'aggregates only'],
+  ['POST', '/payments', 'payments.routes.js', 'payments.record', 'existing payment tier', 'purchase.branchId', 'payment user ownership and member gender scope'],
+];
+
+const sourceDeclares = (file, method, route) => {
+  const source = fs.readFileSync(path.join(routesDir, file), 'utf8');
+  if (file === 'host.routes.js') return source.includes(`router.${method.toLowerCase()}('${route.replace('/host', '')}'`);
+  if (file === 'payments.routes.js') return source.includes(`router.${method.toLowerCase()}(`) && route === '/payments';
+  const prefix = file === 'host-services.routes.js' ? '/host/services'
+    : (file === 'host-reports.routes.js' ? '/host/reports' : (file === 'services.routes.js' ? '/services' : ''));
+  const localPath = route.slice(prefix.length) || '/';
+  return source.includes(`router.${method.toLowerCase()}('${localPath}'`);
+};
+
+describe('NEW-433 service route registry', () => {
+  test('every added or extended service route records permission tier, branch scope, and member visibility', () => {
+    for (const [method, route, file, permission, tier, branchScope, memberVisibility] of routeInventory) {
+      expect({ method, route, file, declared: sourceDeclares(file, method, route), permission, tier, branchScope, memberVisibility })
+        .toEqual({ method, route, file, declared: true, permission: expect.any(String), tier: expect.any(String), branchScope: expect.any(String), memberVisibility: expect.any(String) });
+    }
+  });
+
+  test('service subrouters have reviewed handler counts', () => {
+    const count = (file) => (fs.readFileSync(path.join(routesDir, file), 'utf8').match(/router\.(?:get|post|put|patch|delete)\s*\(/g) || []).length;
+    expect({ hostServices: count('host-services.routes.js'), services: count('services.routes.js'), reports: count('host-reports.routes.js') })
+      .toEqual({ hostServices: 10, services: 3, reports: 1 });
+  });
+});

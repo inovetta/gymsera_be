@@ -75,6 +75,8 @@ const routeDefinitions = {
   'host.subscriptions.renew': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/renew`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.change-plan': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/change-plan`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.upgrade': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/upgrade`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
+  'host.services.sessions.use': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/sessions/use`, body: { quantity: 1 }, detail: true }),
+  'host.services.sessions.restore': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/sessions/restore`, body: { quantity: 1 }, detail: true }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'host.members.duplicate-check', 'attendance.list', 'attendance.today', 'attendance.range',
@@ -200,6 +202,10 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         payload: { memberUserId: user.id }, status: 'PENDING',
       });
       members[key] = { id: user.id, user, sub, gender, attendance, capturePhotoId: photo.id, approvalRequest };
+      members[key].servicePurchase = await h.tenant1.models.ServicePurchase.create({
+        id: uuid(), userId: user.id, branchId: branch.id, serviceId: uuid(), optionId: uuid(), quoteId: uuid(),
+        amount: 20, currency: 'PKR', status: 'ACTIVE', remainingSessions: 3, snapshot: { service: { name: 'Scope Crawl' } },
+      });
       const freezeRequest = await h.tenant1.models.MembershipFreeze.create({
         subscriptionId: sub.id, branchId: branch.id, source: 'MEMBER', requestedBy: user.id, requestedAt: new Date(),
         startDate: today(), requestedDays: 1, reason: 'Scope crawl fixture', status: 'PENDING',
@@ -214,6 +220,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
       'subscriptions.freeze.request.review',
       'subscriptions.plan.change', 'subscriptions.plan.change.direct',
+      'services.sessions.manage.direct',
     ];
     const makeStaff = async (scope) => {
       const result = await teamMember({

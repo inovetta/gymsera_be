@@ -3,7 +3,7 @@ jest.mock('../../src/services/service-catalog.service', () => ({
   createPurchase: jest.fn().mockResolvedValue({ purchase: { id: 'purchase-1' }, payment: null, invoice: null }),
   purchaseOutput: jest.fn((row) => row && row.toJSON()),
 }));
-jest.mock('../../src/utils/branchAccess.utils', () => ({ hasBranchAccess: jest.fn() }));
+jest.mock('../../src/utils/branchAccess.utils', () => ({ hasBranchAccess: jest.fn(), hasDirectBranchAccess: jest.fn() }));
 jest.mock('../../src/services/access.service', () => ({ resolve: jest.fn().mockResolvedValue({ genderScope: 'BOTH' }) }));
 jest.mock('../../src/services/member-gender-scope.service', () => ({ assertInScope: jest.fn().mockResolvedValue(true) }));
 jest.mock('../../src/services/payment.service', () => ({ recordPayment: jest.fn().mockResolvedValue({
@@ -13,7 +13,7 @@ jest.mock('../../src/services/payment.service', () => ({ recordPayment: jest.fn(
 
 const controller = require('../../src/controllers/service-catalog.controller');
 const serviceCatalog = require('../../src/services/service-catalog.service');
-const { hasBranchAccess } = require('../../src/utils/branchAccess.utils');
+const { hasBranchAccess, hasDirectBranchAccess } = require('../../src/utils/branchAccess.utils');
 const payments = require('../../src/services/payment.service');
 
 const setup = () => {
@@ -40,6 +40,7 @@ describe('NEW-433 reception service sale', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     hasBranchAccess.mockResolvedValue(true);
+    hasDirectBranchAccess.mockResolvedValue(true);
   });
 
   test('quotes, creates the member purchase, and records payment through the SERVICE path', async () => {
@@ -47,8 +48,8 @@ describe('NEW-433 reception service sale', () => {
     await controller.receptionSale(req, res, next);
 
     expect(next).not.toHaveBeenCalled();
-    expect(hasBranchAccess).toHaveBeenCalledWith(req, 'branch-1', 'services.sell');
-    expect(hasBranchAccess).toHaveBeenCalledWith(req, 'branch-1', 'payments.record');
+    expect(hasDirectBranchAccess).toHaveBeenCalledWith(req, 'branch-1', 'services.sell');
+    expect(hasDirectBranchAccess).toHaveBeenCalledWith(req, 'branch-1', 'payments.record');
     expect(serviceCatalog.quote).toHaveBeenCalledWith(req.tenantDb.models, expect.objectContaining({
       userId: 'member-1', serviceId: 'service-1', optionId: 'option-1', branchId: 'branch-1', quantity: 2, allowPrivate: true,
     }));
@@ -61,7 +62,7 @@ describe('NEW-433 reception service sale', () => {
 
   test('rejects reception sale when staff lacks services.sell before creating a quote', async () => {
     const { req, res, next } = setup();
-    hasBranchAccess.mockResolvedValue(false);
+    hasDirectBranchAccess.mockResolvedValue(false);
     await controller.receptionSale(req, res, next);
 
     expect(res.json).not.toHaveBeenCalled();

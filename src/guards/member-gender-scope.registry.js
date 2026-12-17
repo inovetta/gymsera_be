@@ -22,6 +22,7 @@ const registry = [
   'subscriptions.freeze-requests.list', 'subscriptions.freeze-requests.decide',
   'subscriptions.freeze-request.withdraw',
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
+  'host.services.sessions.use', 'host.services.sessions.restore',
 ];
 
 registry.classification = Object.freeze({
@@ -72,6 +73,14 @@ registry.classification = Object.freeze({
   'host.subscriptions.upgrade': {
     kind: 'scoped', permissionKey: 'subscriptions.plan.change', scope: 'subscription.branchId', tier: 'DIRECT',
     reason: 'Targets one subscription in its stored branch; direct application requires subscriptions.plan.change.direct and the shared gender-scope selector returns 404 for an out-of-scope member.',
+  },
+  'host.services.sessions.use': {
+    kind: 'scoped', permissionKey: 'services.sessions.manage', scope: 'purchase.branchId', tier: 'DIRECT',
+    reason: 'Changes the balance on one member purchase; the actor needs a direct branch session grant and the purchase member must be visible under the branch gender scope.',
+  },
+  'host.services.sessions.restore': {
+    kind: 'scoped', permissionKey: 'services.sessions.manage', scope: 'purchase.branchId', tier: 'DIRECT',
+    reason: 'Restores sessions on one member purchase; the actor needs a direct branch session grant and the purchase member must be visible under the branch gender scope.',
   },
 });
 
