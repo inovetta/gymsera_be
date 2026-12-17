@@ -11,6 +11,12 @@ const invite = async (req, res, next) => {
 const list = async (req, res, next) => {
   try { return sendSuccess(res, { invitations: await familyInvitations.listInvitations(req) }); } catch (err) { return next(err); }
 };
+const listFamilies = async (req, res, next) => {
+  try { return sendSuccess(res, { families: await familyInvitations.listFamilies(req) }); } catch (err) { return next(err); }
+};
+const getFamily = async (req, res, next) => {
+  try { return sendSuccess(res, await familyInvitations.getFamily(req, req.params.familyId)); } catch (err) { return next(err); }
+};
 const accept = async (req, res, next) => {
   try { return sendSuccess(res, await familyInvitations.decide(req, req.params.invitationId, 'accept')); } catch (err) { return next(err); }
 };
@@ -41,4 +47,4 @@ const addDeskMember = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, invite, list, accept, decline, remove, quote, checkout, addDeskMember };
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, addDeskMember };

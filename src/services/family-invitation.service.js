@@ -6,6 +6,7 @@ const digest = (value) => crypto.createHash('sha256').update(value).digest('hex'
 const idOf = (user) => user.id || user.sub;
 const expireAt = (now) => new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 const READY_STATES = new Set(['ACCEPTED', 'DESK_CONSENTED']);
+const RELATIONSHIPS = new Set(['SPOUSE', 'CHILD', 'PARENT', 'SIBLING', 'OTHER']);
 
 async function notify({ userId, event, title, message, deepLink, familyId, memberId, invitationId, payerName, planName }) {
   await require('./notifications.service').createNotification({
@@ -73,8 +74,8 @@ async function invite(req, familyId, { slotNumber, email, relationship } = {}) {
   const { FamilySubscription, FamilyMembershipPlan, FamilyMember, FamilyInvitation, MembershipPlan, MembershipPricingOption, MemberSubscription } = req.tenantDb.models;
   const userId = idOf(req.user);
   const normalizedEmail = String(email || '').trim().toLowerCase();
-  if (!Number.isInteger(Number(slotNumber)) || Number(slotNumber) < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || !relationship) {
-    throw createError('Invitation fields are invalid.', 400, 'validation_failed');
+  if (!Number.isInteger(Number(slotNumber)) || Number(slotNumber) < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || !RELATIONSHIPS.has(relationship)) {
+    throw createError('Invitation fields are invalid.', 422, 'validation_failed');
   }
   const family = await FamilySubscription.findOne({ where: { id: familyId, primaryUserId: userId }, order: [['id', 'ASC']] });
   if (!family || family.status !== 'PENDING' || family.paymentId) throw createError('Family not found.', 404, 'family_not_found');
@@ -293,4 +294,78 @@ async function addDeskMember(req, familyId, payload, actorId = idOf(req.user)) {
   return { familyMemberId: result.id, memberId: memberUserId, slotNumber, state: 'DESK_CONSENTED' };
 }
 
-module.exports = { createDraft, invite, listInvitations, decide, remove, addDeskMember, expireAt, READY_STATES };
+async function expireFamilyInvitations(tenantDb, family, now = new Date()) {
+  const invitations = await tenantDb.models.FamilyInvitation.findAll({ where: { familySubscriptionId: family.id, status: 'INVITED', expiresAt: { [Op.lte]: now } }, order: [['id', 'ASC']] });
+  for (const invitation of invitations) {
+    const member = await tenantDb.models.FamilyMember.findOne({ where: { id: invitation.familyMemberId, familySubscriptionId: family.id }, order: [['id', 'ASC']] });
+    if (member) await tenantDb.sequelize.transaction((transaction) => expireInvitation(tenantDb, invitation, member, now, transaction));
+  }
+}
+
+const maskEmail = (email) => {
+  if (!email || !email.includes('@')) return undefined;
+  const [local, domain] = email.split('@');
+  return `${local.slice(0, 1)}***@${domain}`;
+};
+
+async function familyMemberRows(tenantDb, family) {
+  const rows = await tenantDb.models.FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']] });
+  const { User } = require('../models/platform');
+  return Promise.all(rows.map(async (row) => {
+    const [invitation, account] = await Promise.all([
+      tenantDb.models.FamilyInvitation.findOne({ where: { familyMemberId: row.id }, order: [['createdAt', 'DESC'], ['id', 'ASC']] }),
+      row.userId ? User.findByPk(row.userId, { attributes: ['fullName', 'email'] }) : null,
+    ]);
+    const canManage = family.status === 'PENDING' && family.primaryUserId === family.payerUserId && row.slotNumber > 1;
+    const inviteAllowed = canManage && ['DECLINED', 'EXPIRED', 'REMOVED', 'REPLACED', 'NEEDS_DESK_COMPLETION'].includes(row.state);
+    const removeAllowed = canManage && row.state === 'INVITED';
+    return {
+      familyMemberId: row.id, slotNumber: row.slotNumber, state: row.state, relationship: row.relationship,
+      ...(invitation ? { invitationId: invitation.id } : {}), ...(account?.fullName ? { displayName: account.fullName } : {}),
+      ...(account?.email ? { emailMasked: maskEmail(account.email) } : {}), ...(row.memberSubscriptionId ? { memberSubscriptionId: row.memberSubscriptionId } : {}),
+      allowedActions: {
+        invite: { allowed: inviteAllowed, reasonCode: inviteAllowed ? null : (family.status !== 'PENDING' ? 'family_not_pending' : (row.slotNumber === 1 ? 'primary_member' : 'slot_unavailable')) },
+        remove: { allowed: removeAllowed, reasonCode: removeAllowed ? null : (family.status !== 'PENDING' ? 'family_not_pending' : (row.slotNumber === 1 ? 'primary_member' : 'not_invited')) },
+      },
+    };
+  }));
+}
+
+async function listFamilies(req) {
+  const userId = idOf(req.user);
+  const families = await req.tenantDb.models.FamilySubscription.findAll({ where: { primaryUserId: userId }, order: [['createdAt', 'DESC'], ['id', 'ASC']] });
+  for (const family of families) if (family.status === 'PENDING') await expireFamilyInvitations(req.tenantDb, family);
+  return families.filter((family) => family.status === 'PENDING').map((family) => ({
+    familyId: family.id, state: family.status, familyPlanId: family.familyPlanId, branchId: family.branchId,
+    memberCount: 1, createdAt: family.createdAt,
+    allowedActions: { quote: { allowed: true, reasonCode: null }, cancel: { allowed: false, reasonCode: 'family_payment_not_created' }, renew: { allowed: false, reasonCode: 'family_not_active' } },
+  }));
+}
+
+async function getFamily(req, familyId) {
+  const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId, primaryUserId: idOf(req.user) }, order: [['id', 'ASC']] });
+  if (!family) throw createError('Family not found.', 404, 'family_not_found');
+  if (family.status === 'PENDING') await expireFamilyInvitations(req.tenantDb, family);
+  const [plan, rows] = await Promise.all([
+    req.tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId }, order: [['id', 'ASC']] }),
+    familyMemberRows(req.tenantDb, family),
+  ]);
+  const included = rows.filter((member) => !['REMOVED', 'REPLACED', 'DECLINED', 'EXPIRED'].includes(member.state));
+  const primaryMember = rows.find((member) => member.slotNumber === 1);
+  return {
+    family: {
+      id: family.id, state: family.status, familyPlanId: family.familyPlanId, planName: plan?.name || null,
+      pricingOptionId: plan?.pricingOptionId || null, primarySubscriptionId: primaryMember?.memberSubscriptionId || null,
+      paymentId: family.paymentId, invoiceId: family.invoiceId, memberCount: included.length, branchId: family.branchId,
+      createdAt: family.createdAt,
+      allowedActions: {
+        quote: { allowed: family.status === 'PENDING' && !family.paymentId, reasonCode: family.status !== 'PENDING' ? 'family_not_pending' : (family.paymentId ? 'payment_exists' : null) },
+        cancel: { allowed: family.status === 'PENDING' && !family.paymentId, reasonCode: family.status !== 'PENDING' ? 'family_not_pending' : (family.paymentId ? 'payment_exists' : null) },
+        renew: { allowed: family.status === 'ACTIVE', reasonCode: family.status === 'ACTIVE' ? null : 'family_not_active' },
+      },
+    },
+    members: rows,
+  };
+}
+
+module.exports = { createDraft, invite, listInvitations, decide, remove, addDeskMember, expireAt, READY_STATES, listFamilies, getFamily };

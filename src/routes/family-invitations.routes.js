@@ -7,6 +7,8 @@ const controller = require('../controllers/family-invitations.controller');
 const router = Router();
 
 router.post('/families', authenticate, tenantContext, validate.allowBody(['familyPlanId', 'branchId']), controller.createDraft);
+router.get('/families', authenticate, tenantContext, controller.listFamilies);
+router.get('/families/:familyId', authenticate, tenantContext, controller.getFamily);
 router.post('/families/:familyId/invitations', authenticate, tenantContext, validate.allowBody(['slotNumber', 'email', 'relationship']), controller.invite);
 router.delete('/families/:familyId/invitations/:invitationId', authenticate, tenantContext, validate.allowBody([]), controller.remove);
 router.get('/family-invitations', authenticate, tenantContext, controller.list);
