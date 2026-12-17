@@ -162,6 +162,14 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
 };
 
 const sameDate = (left, right) => String(left instanceof Date ? left.toISOString() : left || '') === String(right instanceof Date ? right.toISOString() : right || '');
+const sameRoster = (left, right) => Array.isArray(left) && Array.isArray(right) && left.length === right.length
+  && left.every((member, index) => {
+    const expected = right[index];
+    return expected && String(member.familyMemberId) === String(expected.familyMemberId)
+      && String(member.userId) === String(expected.userId)
+      && Number(member.slotNumber) === Number(expected.slotNumber)
+      && member.state === expected.state;
+  });
 
 const checkout = async (req, { familyId, quoteId, idempotencyKey } = {}) => {
   const models = req.tenantDb.models;
@@ -207,7 +215,7 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey } = {}) => {
       throw createError('Family pricing changed since the quote was created.', 409, 'stale_quote');
     }
     const rosterSnapshot = roster.map((row) => ({ familyMemberId: row.id, userId: row.userId || row.contactlessMemberId, slotNumber: row.slotNumber, state: row.state }));
-    if (JSON.stringify(rosterSnapshot) !== JSON.stringify(snapshot.roster)) throw createError('Family roster changed since the quote was created.', 409, 'stale_quote');
+    if (!sameRoster(rosterSnapshot, snapshot.roster)) throw createError('Family roster changed since the quote was created.', 409, 'stale_quote');
     const expectedCount = roster.length;
     const activation = activationRequirement(familyPlan, expectedCount);
     if (!activation.canActivate || !validSlots(rosterSnapshot.map((row) => ({ slotNumber: row.slotNumber })), activation.maximumMembers)) {
@@ -282,7 +290,14 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey } = {}) => {
 
   if (result.replay) {
     if (!result.payment || !result.invoice || !result.primary) throw createError('Family checkout could not be replayed.', 409, 'stale_quote');
-    return { family: result.family, primarySubscription: result.primary, subscriptions: result.subscriptions.map((subscription) => ({ familyMemberId: null, memberSubscriptionId: subscription.id, userId: subscription.userId, status: subscription.status, qrReady: Boolean(subscription.qrCode) })), payment: result.payment, invoice: { id: result.invoice.id, invoiceNo: result.invoice.invoiceNo, lines: await models.InvoiceLine.findAll({ where: { invoiceId: result.invoice.id }, order: [['id', 'ASC']] }) }, activation: { ...(result.activation || {}), status: 'PENDING_PAYMENT', paymentVerified: false }, paymentRequired: true };
+    const invoice = { ...result.invoice.get({ plain: true }), lines: await models.InvoiceLine.findAll({ where: { invoiceId: result.invoice.id }, order: [['id', 'ASC']] }) };
+    return {
+      family: result.family, primarySubscription: result.primary, subscription: result.primary, qrCode: result.primary.qrCode,
+      subscriptions: result.subscriptions.map((subscription) => ({ familyMemberId: null, memberSubscriptionId: subscription.id, userId: subscription.userId, status: subscription.status, qrReady: Boolean(subscription.qrCode) })),
+      payment: result.payment, invoice,
+      ...(result.payment.method === 'BANK_TRANSFER' ? { bankInstructions: require('../config/billing.config').getBankTransferInstructions(result.payment.currency) } : {}),
+      activation: { ...(result.activation || {}), status: 'PENDING_PAYMENT', paymentVerified: false },
+    };
   }
   const { UserGymMembership, GymListing } = require('../models/platform');
   const listing = result.businessId ? await GymListing.findByPk(result.businessId, { attributes: ['id', 'name', 'organizationId'] }) : null;
@@ -292,15 +307,18 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey } = {}) => {
       await require('./notifications.service').createNotification({ userId: subscription.userId, role: 'traveler', type: 'family_payment_pending', title: 'Family membership payment pending', message: 'The family membership is waiting for payment verification.', deepLink: '/traveler/subscriptions', metadata: { event: 'family_payment_pending', familyId: result.family.id, familyMemberId: member.id, memberSubscriptionId: subscription.id, paymentId: result.payment.id, occurredAt: new Date().toISOString() } }).catch(() => {});
     }
   }
+  const invoice = { ...result.invoice.get({ plain: true }), lines: await models.InvoiceLine.findAll({ where: { invoiceId: result.invoice.id }, order: [['id', 'ASC']] }) };
   return {
     family: result.family,
     primarySubscription: result.primary,
+    subscription: result.primary,
+    qrCode: result.primary.qrCode,
     subscriptions: result.subscriptionRows.map(({ member, subscription }) => ({ familyMemberId: member.id, memberSubscriptionId: subscription.id, userId: subscription.userId, status: subscription.status, qrReady: Boolean(subscription.qrCode) })),
     payment: result.payment,
-    invoice: { id: result.invoice.id, invoiceNo: result.invoice.invoiceNo, lines: await models.InvoiceLine.findAll({ where: { invoiceId: result.invoice.id }, order: [['id', 'ASC']] }) },
+    invoice,
+    ...(result.payment.method === 'BANK_TRANSFER' ? { bankInstructions: require('../config/billing.config').getBankTransferInstructions(result.payment.currency) } : {}),
     activation: { ...(result.family.priceSnapshot?.activation || {}), status: 'PENDING_PAYMENT', paymentVerified: false },
-    paymentRequired: true,
   };
 };
 
-module.exports = { findPricingRule, calculateFamilyBaseMinor, splitMinorUnits, activationRequirement, validSlots, quote, checkout };
+module.exports = { findPricingRule, calculateFamilyBaseMinor, splitMinorUnits, activationRequirement, validSlots, sameRoster, quote, checkout };
