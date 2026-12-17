@@ -76,6 +76,8 @@ const registerTenantModels = (sequelize) => {
   FamilySubscription.belongsTo(FamilyMembershipPlan, { foreignKey: 'familyPlanId', as: 'familyPlan', constraints: false });
   FamilySubscription.hasMany(FamilyMember, { foreignKey: 'familySubscriptionId', as: 'members', constraints: false });
   FamilyMember.belongsTo(FamilySubscription, { foreignKey: 'familySubscriptionId', as: 'family', constraints: false });
+  MemberSubscription.hasMany(FamilyMember, { foreignKey: 'memberSubscriptionId', as: 'familyMemberLinks', constraints: false });
+  FamilyMember.belongsTo(MemberSubscription, { foreignKey: 'memberSubscriptionId', as: 'subscription', constraints: false });
   FamilySubscription.hasMany(FamilyInvitation, { foreignKey: 'familySubscriptionId', as: 'invitations', constraints: false });
   FamilyInvitation.belongsTo(FamilySubscription, { foreignKey: 'familySubscriptionId', as: 'family', constraints: false });
   FamilySubscription.hasMany(FamilyMemberConsent, { foreignKey: 'familySubscriptionId', as: 'memberConsents', constraints: false });

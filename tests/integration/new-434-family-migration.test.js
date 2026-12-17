@@ -49,6 +49,8 @@ test('042 previews without writes, applies and reruns safely, isolates tenants, 
     expect(syncedModels[modelName]).toBeDefined();
     await syncedModels[modelName].sync();
   }
+  expect(syncedModels.FamilyMember.associations.subscription.target).toBe(syncedModels.MemberSubscription);
+  expect(syncedModels.MemberSubscription.associations.familyMemberLinks.target).toBe(syncedModels.FamilyMember);
   await Promise.all([
     runTenantMigrations(dbA, { migrations: [migration], targetVersion: 42 }),
     runTenantMigrations(dbA, { migrations: [migration], targetVersion: 42 }),
