@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-17 (NEW-434 4b family-plan configuration) |
+| Last updated | 2026-12-17 (NEW-434 shared payment integration review) |
 | Updated by | Codex (functions.exec + GPT-6) |
 | Current prompt | NEW-434 Phase 4 family membership, server only; branch `feat/new-434-family` / `feature/new-434-family`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | NEW-434 implementation; migration 042 reserved |
-| Step within issue | Contract c4f7ee1, permission correction 51e3392 and slice 4a abf6e66 are pushed to both aliases. Family plan configuration is implemented locally: branch-scoped create/list/update, family permission catalogue, active FAMILY option/branch validation; focused test 1 suite / 4 tests passed and changed-file ESLint has zero errors (two existing route-index warnings). Next: implement staff quote/reception checkout on subscriptions.create DIRECT/REQUEST tiers, then identity/consent linkage; do not change device code or Phase 3/5 branches. |
+| Step within issue | Contract c4f7ee1, permission corrections 51e3392 and d422443, slice 4a abf6e66 and family plan configuration 7dff283 are pushed to both aliases. Plan routes are branch scoped and validate pricing option ownership and restricted audience. Focused tests passed 3 suites / 14 tests; changed-file ESLint has zero errors (two existing route-index warnings). Before staff checkout, integrate the single family payment through existing payment consumers: payments.controller.js:137-140 resolves referenceEntityId as MemberSubscription; payment.service.js:217, 395-422, 525-552 and later payment detail/refund paths do the same. A family-level reference requires coordinated changes to payment scope, amount validation, idempotency, invoice, verify/collect/reject, refund and detail paths, with tests proving individual isolation. Do not substitute the primary member subscription reference: contract requires one family payment and family-level refunds. Next agent must implement the family payment resolver in a tightly coupled slice, preserving ordinary subscription behavior; then quote/apply, consent/identity, and per-member lifecycle. No device-code changes. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
