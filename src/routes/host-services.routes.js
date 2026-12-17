@@ -8,6 +8,7 @@ const router = Router();
 router.use(authenticate, tenantContext);
 
 router.get('/', controller.list);
+router.post('/purchases', validate.allowBody(['memberId', 'serviceId', 'optionId', 'quantity', 'method', 'idempotencyKey']), controller.receptionSale);
 router.post('/', validate.allowBody(['branchId', 'name', 'description', 'serviceType', 'status', 'visibility', 'options']), controller.create);
 router.get('/:serviceId', controller.get);
 router.get('/:serviceId/pricing-preview', controller.pricingPreview);

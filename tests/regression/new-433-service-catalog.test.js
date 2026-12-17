@@ -113,10 +113,10 @@ describe('NEW-433 service catalog', () => {
     };
     const tenantDb = { models, sequelize: { transaction: jest.fn((callback) => callback({ LOCK: { UPDATE: 'UPDATE' } })) } };
     const result = await serviceCatalog.createPurchase(tenantDb, {
-      serviceId: 'service-1', quoteId: 'quote-1', userId: 'member-1', idempotencyKey: 'purchase-key',
+      serviceId: 'service-1', quoteId: 'quote-1', userId: 'member-1', actorUserId: 'staff-1', idempotencyKey: 'purchase-key',
     });
     expect(result).toMatchObject({ purchase: { id: 'purchase-1', status: 'PENDING' }, payment: null, invoice: null, paymentRequired: true });
     expect(models.ServicePriceQuote.update).toHaveBeenCalledWith(expect.objectContaining({ consumedAt: expect.any(Date) }), expect.any(Object));
-    expect(models.ServicePurchaseEvent.create).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'PURCHASE_CREATED', idempotencyKey: 'purchase-key' }), expect.any(Object));
+    expect(models.ServicePurchaseEvent.create).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'PURCHASE_CREATED', actorUserId: 'staff-1', idempotencyKey: 'purchase-key' }), expect.any(Object));
   });
 });

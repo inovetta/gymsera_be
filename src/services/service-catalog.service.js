@@ -292,7 +292,7 @@ const listPublic = async (models, { branchId, serviceType = null, page = 1, limi
   };
 };
 
-const createPurchase = async (tenantDb, { serviceId, quoteId, userId, idempotencyKey }) => {
+const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserId = userId, idempotencyKey }) => {
   const { Op } = require('sequelize');
   const { ServicePriceQuote, ServicePurchase, ServicePurchaseEvent, AdditionalService, AdditionalServiceOption, Branch } = tenantDb.models;
   if (!userId || !quoteId || (idempotencyKey != null && (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 128))) {
@@ -307,7 +307,7 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, idempotenc
       }
       const payment = priorPurchase.paymentId ? await tenantDb.models.Payment.findByPk(priorPurchase.paymentId) : null;
       const invoice = priorPurchase.invoiceId ? await tenantDb.models.Invoice.findByPk(priorPurchase.invoiceId) : null;
-      return { purchase: priorPurchase.toJSON(), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
+      return { purchase: purchaseOutput(priorPurchase), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
     }
   }
   let purchase = null;
@@ -352,13 +352,13 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, idempotenc
     if (claimed !== 1) throw createError('This quote expired or was already used. Request a new quote.', 409, 'stale_quote');
     await ServicePurchaseEvent.create({
       purchaseId: purchase.id, eventType: 'PURCHASE_CREATED', quantity: remainingSessions || Number(quoteRow.quantity),
-      reason: 'Quote accepted; payment required', actorUserId: userId, beforeBalance: 0, afterBalance: remainingSessions,
+      reason: 'Quote accepted; payment required', actorUserId, beforeBalance: 0, afterBalance: remainingSessions,
       idempotencyKey: idempotencyKey || null,
     }, { transaction });
   });
   const payment = purchase.paymentId ? await tenantDb.models.Payment.findByPk(purchase.paymentId) : null;
   const invoice = purchase.invoiceId ? await tenantDb.models.Invoice.findByPk(purchase.invoiceId) : null;
-  return { purchase: purchase.toJSON(), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
+  return { purchase: purchaseOutput(purchase), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
 };
 
 const servicePeriodEnd = (startDate, durationType, durationValue) => {
@@ -378,6 +378,17 @@ const servicePeriodEnd = (startDate, durationType, durationValue) => {
   return date.toISOString().slice(0, 10);
 };
 
+const purchaseOutput = (purchase) => {
+  const row = purchase?.get ? purchase.get({ plain: true }) : (purchase?.toJSON ? purchase.toJSON() : purchase);
+  if (!row) return null;
+  return {
+    id: row.id, userId: row.userId, branchId: row.branchId, serviceId: row.serviceId, optionId: row.optionId,
+    trainerId: row.trainerId, status: row.status, amount: row.amount, currency: row.currency,
+    periodStart: row.periodStart, periodEnd: row.periodEnd, remainingSessions: row.remainingSessions,
+    createdAt: row.createdAt, updatedAt: row.updatedAt,
+  };
+};
+
 const validateTrainers = async (models, branchId, options) => {
   for (const option of options) {
     if (!option.trainerId) continue;
@@ -388,4 +399,4 @@ const validateTrainers = async (models, branchId, options) => {
   }
 };
 
-module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, createPurchase, servicePeriodEnd, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };
+module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, createPurchase, servicePeriodEnd, purchaseOutput, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };

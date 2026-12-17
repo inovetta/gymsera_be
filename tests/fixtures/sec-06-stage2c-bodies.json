@@ -204,6 +204,12 @@
       "clientKeys": ["branchId", "name", "description", "serviceType", "status", "visibility", "options"]
     },
     {
+      "method": "POST",
+      "path": "/api/v1/host/services/purchases",
+      "allowed": ["idempotencyKey", "memberId", "method", "optionId", "quantity", "serviceId"],
+      "clientKeys": ["memberId", "serviceId", "optionId", "quantity", "method", "idempotencyKey"]
+    },
+    {
       "method": "PATCH",
       "path": "/api/v1/host/services/:p",
       "allowed": ["description", "name", "status"],

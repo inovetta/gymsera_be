@@ -156,4 +156,80 @@ const pricingPreview = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
-module.exports = { list, publicList, quote, purchase, pricingPreview, create, get, update, createOption, updateOption, deactivateOption, duplicateOption };
+const receptionSale = async (req, res, next) => {
+  try {
+    const { memberId, serviceId, optionId, quantity = 1, method, idempotencyKey } = req.body;
+    if (!memberId || !serviceId || !optionId || !idempotencyKey || !['CASH', 'CARD', 'BANK_TRANSFER', 'ONLINE', 'POS'].includes(method)) {
+      return next(Object.assign(new Error('memberId, serviceId, optionId, method and idempotencyKey are required'), { statusCode: 422, code: 'validation_failed' }));
+    }
+    const service = await req.tenantDb.models.AdditionalService.findByPk(serviceId, { attributes: ['id', 'branchId'] });
+    if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
+    await requireBranchGrant(req, service.branchId, 'services.sell');
+    await requireBranchGrant(req, service.branchId, 'payments.record');
+    const grants = await require('../services/access.service').resolve(
+      req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, service.branchId
+    );
+    await require('../services/member-gender-scope.service').assertInScope(req.tenantDb, {
+      memberId, branchId: service.branchId, genderScope: grants.genderScope,
+    });
+    const actorUserId = req.user?.id || req.user?.sub;
+    const keyHash = require('crypto').createHash('sha256').update(String(idempotencyKey)).digest('hex');
+    const quote = await serviceCatalog.quote(req.tenantDb.models, {
+      userId: memberId, serviceId, optionId, branchId: service.branchId, quantity,
+      idempotencyKey: `${keyHash}:reception-quote`, allowPrivate: true,
+    });
+    const result = await serviceCatalog.createPurchase(req.tenantDb, {
+      serviceId, quoteId: quote.quoteId, userId: memberId, actorUserId, idempotencyKey,
+    });
+    let payment = result.payment;
+    let invoice = result.invoice;
+    if (!payment) {
+      const canVerify = await hasBranchAccess(req, service.branchId, 'payments.verify');
+      const recorded = await require('../services/payment.service').recordPayment(
+        req.tenantDb,
+        actorUserId,
+        req.user.role,
+        {
+          userId: memberId, paymentFor: 'SERVICE', referenceEntityId: result.purchase.id, quoteId: quote.quoteId,
+          branchId: service.branchId, amount: quote.total, currency: quote.currency, method,
+          actorUserId, canVerify, idempotencyKey: `${keyHash}:payment`, notes: 'Reception service sale',
+        },
+        canVerify
+      );
+      payment = recorded.payment;
+      invoice = recorded.invoice || await req.tenantDb.models.Invoice.findOne({ where: { referenceEntityId: result.purchase.id, invoiceType: 'SERVICE' } });
+    }
+    const purchase = await req.tenantDb.models.ServicePurchase.findByPk(result.purchase.id);
+    if (invoice?.id) {
+      const invoiceLines = await req.tenantDb.models.InvoiceLine.findAll({ where: { invoiceId: invoice.id }, order: [['createdAt', 'ASC']] });
+      const invoiceRow = invoice.get ? invoice.get({ plain: true }) : invoice;
+      invoice = {
+        id: invoiceRow.id, invoiceNo: invoiceRow.invoiceNo, invoiceType: invoiceRow.invoiceType, status: invoiceRow.status,
+        subtotal: invoiceRow.subtotal, discountAmount: invoiceRow.discountAmount, taxAmount: invoiceRow.taxAmount,
+        totalAmount: invoiceRow.totalAmount, dueDate: invoiceRow.dueDate, paidAt: invoiceRow.paidAt,
+        currency: invoiceRow.currency || payment?.currency || quote.currency,
+        lines: invoiceLines.map((line) => {
+          const row = line.get ? line.get({ plain: true }) : line;
+          return { id: row.id, type: row.type, description: row.description, quantity: row.quantity, unitAmount: row.unitAmount, amount: row.amount, currency: row.currency };
+        }),
+      };
+    }
+    if (payment) {
+      const row = payment.get ? payment.get({ plain: true }) : payment;
+      payment = {
+        id: row.id, paymentFor: row.paymentFor, referenceEntityId: row.referenceEntityId,
+        amount: row.amount, currency: row.currency, method: row.method, status: row.status,
+        businessDate: row.businessDate, collectedAt: row.collectedAt, collectedBy: row.collectedBy,
+      };
+    }
+    return sendSuccess(res, {
+      purchase: serviceCatalog.purchaseOutput(purchase) || result.purchase,
+      quote,
+      payment,
+      invoice,
+      paymentRequired: payment?.status !== 'COMPLETED',
+    }, 'Service sold at reception', 201);
+  } catch (err) { return next(err); }
+};
+
+module.exports = { list, publicList, quote, purchase, receptionSale, pricingPreview, create, get, update, createOption, updateOption, deactivateOption, duplicateOption };
