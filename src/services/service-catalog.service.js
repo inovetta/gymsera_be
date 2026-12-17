@@ -211,6 +211,87 @@ const duplicateOption = async (models, serviceId, optionId, input, actorUserId, 
   return { option: optionOutput(option) };
 };
 
+const quote = async (models, { userId, serviceId, optionId, branchId, quantity = 1, idempotencyKey = null, allowPrivate = false }) => {
+  const parsedQuantity = Number(quantity);
+  if (!Number.isInteger(parsedQuantity) || parsedQuantity < 1 || parsedQuantity > 100) {
+    throw createError('quantity must be an integer from 1 to 100', 400, 'validation_failed');
+  }
+  if (!userId || !serviceId || !optionId || !branchId) throw createError('serviceId, optionId and branchId are required', 422, 'validation_failed');
+  if (idempotencyKey) {
+    const previous = await models.ServicePriceQuote.findOne({ where: { idempotencyKey } });
+    if (previous) {
+      if (previous.userId !== userId || previous.serviceId !== serviceId || previous.optionId !== optionId
+        || previous.branchId !== branchId || previous.quantity !== parsedQuantity) {
+        throw createError('Idempotency key was already used for a different service quote.', 422, 'idempotency_key_reuse');
+      }
+      return serializeQuote(previous);
+    }
+  }
+  const service = await models.AdditionalService.findOne({ where: { id: serviceId, branchId, status: 'ACTIVE', ...(!allowPrivate ? { visibility: 'PUBLIC' } : {}) } });
+  if (!service) throw createError('Service is not available', 404, 'service_not_found');
+  const option = await models.AdditionalServiceOption.findOne({ where: { id: optionId, serviceId, status: 'ACTIVE' } });
+  if (!option) throw createError('Service pricing option is not available', 409, 'service_option_inactive');
+  const today = new Date().toISOString().slice(0, 10);
+  if ((option.effectiveFrom && String(option.effectiveFrom) > today) || (option.effectiveTo && String(option.effectiveTo) < today)) {
+    throw createError('Service pricing option is not currently effective', 409, 'service_option_inactive');
+  }
+  const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
+  const unitMinor = toMinorUnits(option.price);
+  const amount = fromMinorUnits(unitMinor * parsedQuantity);
+  const lines = [{
+    type: 'SERVICE', description: `${service.name} — ${option.label}`, quantity: parsedQuantity,
+    unitAmount: fromMinorUnits(unitMinor), amount,
+  }];
+  const quoteId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  const pricingSnapshot = { service: { id: service.id, name: service.name, serviceType: service.serviceType }, option: option.get({ plain: true }) };
+  const saved = await models.ServicePriceQuote.create({ quoteId, userId, branchId, serviceId, optionId, quantity: parsedQuantity, amount, currency: option.currency, lines, pricingSnapshot, expiresAt, idempotencyKey });
+  return serializeQuote(saved);
+};
+
+const serializeQuote = (saved) => {
+  const snapshot = saved.pricingSnapshot || {};
+  const option = snapshot.option || {};
+  return {
+    quoteId: saved.quoteId, expiresAt: saved.expiresAt,
+    service: snapshot.service || { id: saved.serviceId },
+    option: {
+      id: saved.optionId, label: option.label || null, durationType: option.durationType || null,
+      durationValue: option.durationValue || null,
+      durationLabel: option.durationType ? pricing.durationLabel({ durationUnit: option.durationType, durationValue: option.durationValue }) : 'One-time',
+      effectiveMonthly: option.durationType === 'MONTH' ? pricing.effectiveMonthlyMinor(require('../utils/money.utils').toMinorUnits(option.price), { durationUnit: option.durationType, durationValue: option.durationValue }) / 100 : null,
+      trainerId: option.trainerId || null,
+    },
+    quantity: saved.quantity, currency: saved.currency, lines: saved.lines,
+    subtotal: saved.amount, discountTotal: 0, taxLine: null, total: saved.amount, joiningFeeIncluded: false,
+  };
+};
+
+const listPublic = async (models, { branchId, serviceType = null, page = 1, limit = 20 }) => {
+  if (!branchId) throw createError('Select a branch for services.', 422, 'branch_required');
+  const { count, rows } = await models.AdditionalService.findAndCountAll({
+    where: { branchId, status: 'ACTIVE', visibility: 'PUBLIC', ...(serviceType ? { serviceType } : {}) },
+    order: [['createdAt', 'DESC']], limit, offset: (page - 1) * limit,
+  });
+  const options = await optionsFor(models, rows.map((row) => row.id), { status: 'ACTIVE' });
+  return {
+    services: rows.map((row) => {
+      const serialized = serviceOutput(row, options.get(row.id) || []);
+      return {
+        ...serialized,
+        pricingOptions: serialized.pricingOptions.map((option) => {
+          const visible = { ...option };
+          delete visible.status;
+          delete visible.effectiveFrom;
+          delete visible.effectiveTo;
+          return visible;
+        }),
+      };
+    }),
+    pagination: { page, limit, total: count },
+  };
+};
+
 const validateTrainers = async (models, branchId, options) => {
   for (const option of options) {
     if (!option.trainerId) continue;
@@ -221,4 +302,4 @@ const validateTrainers = async (models, branchId, options) => {
   }
 };
 
-module.exports = { SERVICE_TYPES, DURATIONS, list, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };
+module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };

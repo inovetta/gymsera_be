@@ -101,4 +101,44 @@ const duplicateOption = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
-module.exports = { list, create, get, update, createOption, updateOption, deactivateOption, duplicateOption };
+const publicList = async (req, res, next) => {
+  try {
+    const result = await serviceCatalog.listPublic(req.tenantDb.models, {
+      branchId: req.query.branchId,
+      serviceType: req.query.serviceType || null,
+      page: Math.max(1, Number(req.query.page) || 1),
+      limit: Math.min(100, Math.max(1, Number(req.query.limit) || 20)),
+    });
+    return sendSuccess(res, result);
+  } catch (err) { return next(err); }
+};
+
+const quote = async (req, res, next) => {
+  try {
+    const result = await serviceCatalog.quote(req.tenantDb.models, {
+      userId: req.user?.id || req.user?.sub,
+      serviceId: req.body.serviceId,
+      optionId: req.body.optionId,
+      branchId: req.body.branchId,
+      quantity: req.body.quantity,
+      idempotencyKey: req.body.idempotencyKey || req.get('Idempotency-Key') || req.get('X-Idempotency-Key') || null,
+    });
+    return sendSuccess(res, result, 'Service quote created', 201);
+  } catch (err) { return next(err); }
+};
+
+const pricingPreview = async (req, res, next) => {
+  try {
+    const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
+    if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
+    await requireBranchGrant(req, service.branchId, 'services.view');
+    const result = await serviceCatalog.quote(req.tenantDb.models, {
+      userId: req.query.memberId || req.user?.id || req.user?.sub,
+      serviceId: service.id, optionId: req.query.optionId, branchId: service.branchId,
+      quantity: req.query.quantity, idempotencyKey: null, allowPrivate: true,
+    });
+    return sendSuccess(res, result);
+  } catch (err) { return next(err); }
+};
+
+module.exports = { list, publicList, quote, pricingPreview, create, get, update, createOption, updateOption, deactivateOption, duplicateOption };

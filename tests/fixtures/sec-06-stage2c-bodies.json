@@ -235,6 +235,12 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/services/quote",
+      "allowed": ["branchId", "idempotencyKey", "optionId", "quantity", "serviceId"],
+      "clientKeys": ["serviceId", "optionId", "branchId", "quantity", "idempotencyKey"]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/host/branches/:p/expenses",
       "allowed": [
         "amount",

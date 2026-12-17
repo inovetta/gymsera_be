@@ -64,4 +64,35 @@ describe('NEW-433 service catalog', () => {
     await expect(serviceCatalog.update(models, 'service-1', { status: 'ACTIVE' }, 'staff-1', 'branch-1'))
       .rejects.toMatchObject({ code: 'service_option_required', statusCode: 409 });
   });
+
+  test('creates a member-bound quote from the active server option price', async () => {
+    const service = { id: 'service-1', name: 'Training', serviceType: 'PACKAGE' };
+    const option = {
+      id: 'option-1', label: 'Five sessions', price: '1250.50', currency: 'PKR',
+      sessionCount: 5, trainerId: 'trainer-1', durationType: 'MONTH', durationValue: 1,
+      get: () => ({ id: 'option-1', label: 'Five sessions', price: '1250.50', currency: 'PKR', trainerId: 'trainer-1', durationType: 'MONTH', durationValue: 1 }),
+    };
+    const models = {
+      AdditionalService: { findOne: jest.fn().mockResolvedValue(service) },
+      AdditionalServiceOption: { findOne: jest.fn().mockResolvedValue(option) },
+      ServicePriceQuote: { create: jest.fn().mockImplementation(async (values) => values) },
+    };
+
+    const result = await serviceCatalog.quote(models, {
+      userId: 'member-1', serviceId: service.id, optionId: option.id, branchId: 'branch-1', quantity: 2,
+    });
+    expect(result).toMatchObject({
+      service: { id: 'service-1', name: 'Training' }, quantity: 2,
+      currency: 'PKR', subtotal: '2501.00', total: '2501.00', joiningFeeIncluded: false,
+      lines: [{ type: 'SERVICE', quantity: 2, unitAmount: '1250.50', amount: '2501.00' }],
+    });
+    expect(models.ServicePriceQuote.create.mock.calls[0][0].userId).toBe('member-1');
+  });
+
+  test('rejects quote retries whose idempotency key belongs to another quote payload', async () => {
+    const models = { ServicePriceQuote: { findOne: jest.fn().mockResolvedValue({ userId: 'other-member', serviceId: 'service-1', optionId: 'option-1', branchId: 'branch-1', quantity: 1 }) } };
+    await expect(serviceCatalog.quote(models, {
+      userId: 'member-1', serviceId: 'service-1', optionId: 'option-1', branchId: 'branch-1', idempotencyKey: 'quote-key',
+    })).rejects.toMatchObject({ code: 'idempotency_key_reuse' });
+  });
 });

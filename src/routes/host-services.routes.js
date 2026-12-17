@@ -10,6 +10,7 @@ router.use(authenticate, tenantContext);
 router.get('/', controller.list);
 router.post('/', validate.allowBody(['branchId', 'name', 'description', 'serviceType', 'status', 'visibility', 'options']), controller.create);
 router.get('/:serviceId', controller.get);
+router.get('/:serviceId/pricing-preview', controller.pricingPreview);
 router.patch('/:serviceId', validate.allowBody(['name', 'description', 'status']), controller.update);
 router.post('/:serviceId/options', validate.allowBody(['label', 'durationType', 'durationValue', 'price', 'currency', 'sessionCount', 'trainerId', 'effectiveFrom', 'effectiveTo', 'status']), controller.createOption);
 router.patch('/:serviceId/options/:optionId', validate.allowBody(['label', 'durationType', 'durationValue', 'price', 'currency', 'sessionCount', 'trainerId', 'effectiveFrom', 'effectiveTo', 'status']), controller.updateOption);
