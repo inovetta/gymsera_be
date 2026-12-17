@@ -199,6 +199,42 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/host/services",
+      "allowed": ["branchId", "description", "name", "options", "serviceType", "status", "visibility"],
+      "clientKeys": ["branchId", "name", "description", "serviceType", "status", "visibility", "options"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/host/services/:p",
+      "allowed": ["description", "name", "status"],
+      "clientKeys": ["name", "description", "status"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/services/:p/options",
+      "allowed": ["currency", "durationType", "durationValue", "effectiveFrom", "effectiveTo", "label", "price", "sessionCount", "status", "trainerId"],
+      "clientKeys": ["label", "durationType", "durationValue", "price", "currency", "sessionCount", "trainerId", "effectiveFrom", "effectiveTo", "status"]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/host/services/:p/options/:p",
+      "allowed": ["currency", "durationType", "durationValue", "effectiveFrom", "effectiveTo", "label", "price", "sessionCount", "status", "trainerId"],
+      "clientKeys": ["label", "durationType", "durationValue", "price", "currency", "sessionCount", "trainerId", "effectiveFrom", "effectiveTo", "status"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/services/:p/options/:p/deactivate",
+      "allowed": ["reason"],
+      "clientKeys": ["reason"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/services/:p/options/:p/duplicate",
+      "allowed": ["durationType", "durationValue", "label", "price", "sessionCount"],
+      "clientKeys": ["label", "price", "durationType", "durationValue", "sessionCount"]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/host/branches/:p/expenses",
       "allowed": [
         "amount",

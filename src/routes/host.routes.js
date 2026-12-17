@@ -22,6 +22,7 @@ const serviceSessionController = require('../controllers/service-session.control
 const STAGING_IMAGES_PER_REQUEST = 5; // NEW-317, = MAX_BRANCH_PHOTOS
 
 const router = Router();
+router.use('/services', require('./host-services.routes'));
 
 // NEW-433: session balances and their immutable use/restore audit trail are per purchase.
 router.post('/services/purchases/:purchaseId/sessions/use', authenticate, tenantContext, validate.allowBody(['quantity', 'memberId', 'reason']), serviceSessionController.use);

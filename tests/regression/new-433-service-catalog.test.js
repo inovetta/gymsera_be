@@ -1,0 +1,67 @@
+const serviceCatalog = require('../../src/services/service-catalog.service');
+
+describe('NEW-433 service catalog', () => {
+  test('creates a branch-owned service and its options with normalized price/currency', async () => {
+    const branch = { id: 'branch-1', currency: 'PKR' };
+    const optionRows = [];
+    const tenantDb = {
+      models: {
+        Branch: { findByPk: jest.fn().mockResolvedValue(branch) },
+        AdditionalService: {
+          create: jest.fn().mockImplementation(async (values) => ({
+            id: 'service-1', ...values, createdAt: new Date('2026-12-17T10:00:00Z'), updatedAt: new Date('2026-12-17T10:00:00Z'),
+          })),
+        },
+        AdditionalServiceOption: {
+          bulkCreate: jest.fn().mockImplementation(async (rows) => {
+            rows.forEach((row) => optionRows.push({ id: 'option-1', ...row }));
+            return optionRows;
+          }),
+        },
+        Trainer: { findByPk: jest.fn() },
+      },
+      sequelize: { transaction: jest.fn((callback) => callback({})) },
+    };
+
+    const result = await serviceCatalog.create(tenantDb, {
+      branchId: branch.id,
+      name: 'Personal training',
+      serviceType: 'PACKAGE',
+      status: 'ACTIVE',
+      options: [{ label: 'Five sessions', price: 1250.5, sessionCount: 5, durationType: 'MONTH', durationValue: 1 }],
+    }, 'staff-1');
+
+    expect(result.service).toMatchObject({
+      id: 'service-1', branchId: 'branch-1', status: 'ACTIVE',
+      pricingOptions: [{
+        id: 'option-1', label: 'Five sessions', price: '1250.50', currency: 'PKR',
+        status: 'ACTIVE', sessionCount: 5, durationLabel: '1 month', effectiveMonthly: 1250.5,
+      }],
+    });
+    expect(optionRows[0].identityKey).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  test('rejects recurring options without a valid duration', async () => {
+    await expect(serviceCatalog.create({
+      models: { Branch: { findByPk: jest.fn().mockResolvedValue({ id: 'branch-1', currency: 'PKR' }) } },
+    }, {
+      branchId: 'branch-1',
+      name: 'Monthly coaching',
+      serviceType: 'RECURRING',
+      options: [{ label: 'No duration', price: 10 }],
+    }, 'staff-1')).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  test('uses a branch selection error when listing without a branch', async () => {
+    await expect(serviceCatalog.list({}, {})).rejects.toMatchObject({ code: 'branch_required' });
+  });
+
+  test('does not activate a service until an option is active', async () => {
+    const models = {
+      AdditionalService: { findOne: jest.fn().mockResolvedValue({ id: 'service-1', update: jest.fn() }) },
+      AdditionalServiceOption: { count: jest.fn().mockResolvedValue(0) },
+    };
+    await expect(serviceCatalog.update(models, 'service-1', { status: 'ACTIVE' }, 'staff-1', 'branch-1'))
+      .rejects.toMatchObject({ code: 'service_option_required', statusCode: 409 });
+  });
+});

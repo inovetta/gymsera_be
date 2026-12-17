@@ -1,0 +1,104 @@
+const serviceCatalog = require('../services/service-catalog.service');
+const { hasBranchAccess } = require('../utils/branchAccess.utils');
+const { sendSuccess } = require('../utils/response.utils');
+
+const deny = () => {
+  const err = new Error('You do not have permission to manage services at this branch.');
+  err.statusCode = 403;
+  err.code = 'permission_denied';
+  return err;
+};
+
+const requireBranchGrant = async (req, branchId, permission) => {
+  if (!(await hasBranchAccess(req, branchId, permission))) throw deny();
+};
+
+const list = async (req, res, next) => {
+  try {
+    await requireBranchGrant(req, req.query.branchId, 'services.view');
+    const result = await serviceCatalog.list(req.tenantDb.models, {
+      branchId: req.query.branchId,
+      status: req.query.status || null,
+      page: Math.max(1, Number(req.query.page) || 1),
+      limit: Math.min(100, Math.max(1, Number(req.query.limit) || 20)),
+    });
+    for (const service of result.services) {
+      service.allowedActions = {
+        edit: { allowed: await hasBranchAccess(req, service.branchId, 'services.manage'), reasonCode: null },
+        deactivate: { allowed: await hasBranchAccess(req, service.branchId, 'services.manage'), reasonCode: null },
+        duplicate: { allowed: await hasBranchAccess(req, service.branchId, 'services.manage'), reasonCode: null },
+        preview: { allowed: await hasBranchAccess(req, service.branchId, 'services.view'), reasonCode: null },
+      };
+    }
+    return sendSuccess(res, result);
+  } catch (err) { return next(err); }
+};
+
+const create = async (req, res, next) => {
+  try {
+    await requireBranchGrant(req, req.body?.branchId, 'services.manage');
+    const result = await serviceCatalog.create(req.tenantDb, req.body, req.user?.id || req.user?.sub);
+    return sendSuccess(res, result, 'Service created', 201);
+  } catch (err) { return next(err); }
+};
+
+const get = async (req, res, next) => {
+  try {
+    const result = await serviceCatalog.get(req.tenantDb.models, req.params.serviceId);
+    await requireBranchGrant(req, result.service.branchId, 'services.view');
+    result.service.allowedActions = {
+      edit: { allowed: await hasBranchAccess(req, result.service.branchId, 'services.manage'), reasonCode: null },
+      deactivate: { allowed: await hasBranchAccess(req, result.service.branchId, 'services.manage'), reasonCode: null },
+      duplicate: { allowed: await hasBranchAccess(req, result.service.branchId, 'services.manage'), reasonCode: null },
+      preview: { allowed: true, reasonCode: null },
+    };
+    return sendSuccess(res, result);
+  } catch (err) { return next(err); }
+};
+
+const update = async (req, res, next) => {
+  try {
+    const row = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
+    if (!row) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
+    await requireBranchGrant(req, row.branchId, 'services.manage');
+    return sendSuccess(res, await serviceCatalog.update(req.tenantDb.models, row.id, req.body, req.user?.id || req.user?.sub, row.branchId));
+  } catch (err) { return next(err); }
+};
+
+const createOption = async (req, res, next) => {
+  try {
+    const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
+    if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
+    await requireBranchGrant(req, service.branchId, 'services.manage');
+    return sendSuccess(res, await serviceCatalog.createOption(req.tenantDb.models, service.id, req.body, req.user?.id || req.user?.sub, service.branchId), 'Service option created', 201);
+  } catch (err) { return next(err); }
+};
+
+const updateOption = async (req, res, next) => {
+  try {
+    const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
+    if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
+    await requireBranchGrant(req, service.branchId, 'services.manage');
+    return sendSuccess(res, await serviceCatalog.updateOption(req.tenantDb.models, service.id, req.params.optionId, req.body, req.user?.id || req.user?.sub, service.branchId));
+  } catch (err) { return next(err); }
+};
+
+const deactivateOption = async (req, res, next) => {
+  try {
+    const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
+    if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
+    await requireBranchGrant(req, service.branchId, 'services.manage');
+    return sendSuccess(res, await serviceCatalog.deactivateOption(req.tenantDb.models, service.id, req.params.optionId, req.body.reason, req.user?.id || req.user?.sub, service.branchId), 'Service option deactivated');
+  } catch (err) { return next(err); }
+};
+
+const duplicateOption = async (req, res, next) => {
+  try {
+    const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
+    if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
+    await requireBranchGrant(req, service.branchId, 'services.manage');
+    return sendSuccess(res, await serviceCatalog.duplicateOption(req.tenantDb.models, service.id, req.params.optionId, req.body, req.user?.id || req.user?.sub, service.branchId), 'Draft service option created', 201);
+  } catch (err) { return next(err); }
+};
+
+module.exports = { list, create, get, update, createOption, updateOption, deactivateOption, duplicateOption };
