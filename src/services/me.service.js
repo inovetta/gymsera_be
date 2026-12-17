@@ -486,6 +486,11 @@ const renewMyServicePurchase = async (userId, purchaseId, { quoteId, idempotency
       serviceId: original.serviceId, quoteId, userId, actorUserId: userId,
       idempotencyKey, expectedRenewalPurchaseId: original.id,
     });
+    if (result.purchase?.status === 'PENDING') {
+      await require('./service-notification.service')
+        .notifyPendingPurchase(tenant.tenantDb, result.purchase)
+        .catch((err) => console.warn('[ServicePurchase] renewal pending notification failed:', err.message));
+    }
     const payment = result.payment?.get ? result.payment.get({ plain: true }) : result.payment;
     const invoice = result.invoice?.get ? result.invoice.get({ plain: true }) : result.invoice;
     return {

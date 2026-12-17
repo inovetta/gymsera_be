@@ -11,14 +11,18 @@ jest.mock('../../src/services/payment.service', () => ({ recordPayment: jest.fn(
   payment: { id: 'payment-1', paymentFor: 'SERVICE', status: 'STAFF_COLLECTED' },
   invoice: { id: 'invoice-1', invoiceType: 'SERVICE' },
 }) }));
+jest.mock('../../src/services/service-notification.service', () => ({
+  notifyPendingPurchase: jest.fn().mockResolvedValue({ skipped: false }),
+}));
 
 const controller = require('../../src/controllers/service-catalog.controller');
 const serviceCatalog = require('../../src/services/service-catalog.service');
 const { hasBranchAccess, hasDirectBranchAccess } = require('../../src/utils/branchAccess.utils');
 const payments = require('../../src/services/payment.service');
+const serviceNotifications = require('../../src/services/service-notification.service');
 
 const setup = () => {
-  const purchase = { id: 'purchase-1', toJSON: () => ({ id: 'purchase-1', status: 'PENDING' }) };
+  const purchase = { id: 'purchase-1', status: 'PENDING', toJSON: () => ({ id: 'purchase-1', status: 'PENDING' }) };
   const req = {
     body: { memberId: 'member-1', serviceId: 'service-1', optionId: 'option-1', quantity: 2, method: 'CASH', idempotencyKey: 'sale-key' },
     user: { id: 'staff-1', role: 'STAFF', organizationId: 'tenant-1' },
@@ -58,6 +62,7 @@ describe('NEW-433 reception service sale', () => {
     expect(payments.recordPayment).toHaveBeenCalledWith(req.tenantDb, 'staff-1', 'STAFF', expect.objectContaining({
       userId: 'member-1', paymentFor: 'SERVICE', referenceEntityId: 'purchase-1', quoteId: 'quote-1', method: 'CASH',
     }), true);
+    expect(serviceNotifications.notifyPendingPurchase).toHaveBeenCalledWith(req.tenantDb, expect.any(Object), { paymentId: 'payment-1' });
     expect(res.status).toHaveBeenCalledWith(201);
   });
 

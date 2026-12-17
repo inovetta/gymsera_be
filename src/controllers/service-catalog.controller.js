@@ -73,7 +73,13 @@ const createOption = async (req, res, next) => {
     const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
     if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
     await requireBranchGrant(req, service.branchId, 'services.manage', true);
-    return sendSuccess(res, await serviceCatalog.createOption(req.tenantDb.models, service.id, req.body, req.user?.id || req.user?.sub, service.branchId), 'Service option created', 201);
+    const actorId = req.user?.id || req.user?.sub;
+    const result = await serviceCatalog.createOption(req.tenantDb.models, service.id, req.body, actorId, service.branchId);
+    await require('../services/service-notification.service').notifyServiceOptionChanged(req.tenantDb, {
+      serviceId: service.id, optionId: result.option.id, branchId: service.branchId,
+      changedFields: Object.keys(req.body), actorId,
+    }).catch((err) => console.warn('[ServiceOption] change notification failed:', err.message));
+    return sendSuccess(res, result, 'Service option created', 201);
   } catch (err) { return next(err); }
 };
 
@@ -82,7 +88,13 @@ const updateOption = async (req, res, next) => {
     const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
     if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
     await requireBranchGrant(req, service.branchId, 'services.manage', true);
-    return sendSuccess(res, await serviceCatalog.updateOption(req.tenantDb.models, service.id, req.params.optionId, req.body, req.user?.id || req.user?.sub, service.branchId));
+    const actorId = req.user?.id || req.user?.sub;
+    const result = await serviceCatalog.updateOption(req.tenantDb.models, service.id, req.params.optionId, req.body, actorId, service.branchId);
+    await require('../services/service-notification.service').notifyServiceOptionChanged(req.tenantDb, {
+      serviceId: service.id, optionId: result.option.id, branchId: service.branchId,
+      changedFields: Object.keys(req.body), actorId,
+    }).catch((err) => console.warn('[ServiceOption] change notification failed:', err.message));
+    return sendSuccess(res, result);
   } catch (err) { return next(err); }
 };
 
@@ -91,7 +103,13 @@ const deactivateOption = async (req, res, next) => {
     const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
     if (!service) return next(Object.assign(new Error('Service not found'), { statusCode: 404, code: 'service_not_found' }));
     await requireBranchGrant(req, service.branchId, 'services.manage', true);
-    return sendSuccess(res, await serviceCatalog.deactivateOption(req.tenantDb.models, service.id, req.params.optionId, req.body.reason, req.user?.id || req.user?.sub, service.branchId), 'Service option deactivated');
+    const actorId = req.user?.id || req.user?.sub;
+    const result = await serviceCatalog.deactivateOption(req.tenantDb.models, service.id, req.params.optionId, req.body.reason, actorId, service.branchId);
+    await require('../services/service-notification.service').notifyServiceOptionChanged(req.tenantDb, {
+      serviceId: service.id, optionId: result.option.id, branchId: service.branchId,
+      changedFields: ['status'], actorId,
+    }).catch((err) => console.warn('[ServiceOption] change notification failed:', err.message));
+    return sendSuccess(res, result, 'Service option deactivated');
   } catch (err) { return next(err); }
 };
 
@@ -141,6 +159,11 @@ const purchase = async (req, res, next) => {
       userId: req.user?.id || req.user?.sub,
       idempotencyKey: req.body.idempotencyKey,
     });
+    if (result.purchase?.status === 'PENDING') {
+      await require('../services/service-notification.service')
+        .notifyPendingPurchase(req.tenantDb, result.purchase)
+        .catch((err) => console.warn('[ServicePurchase] pending notification failed:', err.message));
+    }
     return sendSuccess(res, result, 'Service purchase created; payment is required', 201);
   } catch (err) { return next(err); }
 };
@@ -203,6 +226,11 @@ const receptionSale = async (req, res, next) => {
       invoice = recorded.invoice || await req.tenantDb.models.Invoice.findOne({ where: { referenceEntityId: result.purchase.id, invoiceType: 'SERVICE' } });
     }
     const purchase = await req.tenantDb.models.ServicePurchase.findByPk(result.purchase.id);
+    if (purchase?.status === 'PENDING') {
+      await require('../services/service-notification.service')
+        .notifyPendingPurchase(req.tenantDb, purchase, { paymentId: payment?.id || null })
+        .catch((err) => console.warn('[ServicePurchase] pending notification failed:', err.message));
+    }
     if (invoice?.id) {
       const invoiceLines = await req.tenantDb.models.InvoiceLine.findAll({ where: { invoiceId: invoice.id }, order: [['createdAt', 'ASC']] });
       const invoiceRow = invoice.get ? invoice.get({ plain: true }) : invoice;
