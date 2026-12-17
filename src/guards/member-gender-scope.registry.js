@@ -22,6 +22,7 @@ const registry = [
   'subscriptions.freeze-requests.list', 'subscriptions.freeze-requests.decide',
   'subscriptions.freeze-request.withdraw',
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
+  'host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update',
 ];
 
 registry.classification = Object.freeze({
@@ -73,6 +74,10 @@ registry.classification = Object.freeze({
     kind: 'scoped', permissionKey: 'subscriptions.plan.change', scope: 'subscription.branchId', tier: 'DIRECT',
     reason: 'Targets one subscription in its stored branch; direct application requires subscriptions.plan.change.direct and the shared gender-scope selector returns 404 for an out-of-scope member.',
   },
+  ...Object.fromEntries(['host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update'].map((key) => [key, {
+    kind: 'not_applicable',
+    reason: 'Family plan configuration contains no family-member rows or member identity; member audience and visibility are checked again on every family quote and roster operation.',
+  }])),
 });
 
 module.exports = Object.freeze(registry);

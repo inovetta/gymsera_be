@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-17 (NEW-434 reception permission contract correction) |
+| Last updated | 2026-12-17 (NEW-434 4b family-plan configuration) |
 | Updated by | Codex (functions.exec + GPT-6) |
 | Current prompt | NEW-434 Phase 4 family membership, server only; branch `feat/new-434-family` / `feature/new-434-family`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | NEW-434 implementation; migration 042 reserved |
-| Step within issue | Contract c4f7ee1 and slice 4a abf6e66 are pushed to both aliases. Contract correction: staff family checkout follows existing subscriptions.create DIRECT/REQUEST tiers, because family.manage is not approvable and cannot serve Front Desk requests. Focused family migration test passed 1/1 on MySQL 5.7 at 3381; changed-file ESLint has zero errors and two existing warnings. Local-only merge with origin/feature/new-433-services passed tenant-migration-runner, tenant-provisioning-migrations and new-127-fresh-approval-invariant (3 suites / 10 tests); new-127-repair-tenant-schema also passed (13/13). Temporary branch was deleted. Next: implement slice 4b staff family-plan and reception flows; do not change device code or Phase 3/5 branches. |
+| Step within issue | Contract c4f7ee1, permission correction 51e3392 and slice 4a abf6e66 are pushed to both aliases. Family plan configuration is implemented locally: branch-scoped create/list/update, family permission catalogue, active FAMILY option/branch validation; focused test 1 suite / 4 tests passed and changed-file ESLint has zero errors (two existing route-index warnings). Next: implement staff quote/reception checkout on subscriptions.create DIRECT/REQUEST tiers, then identity/consent linkage; do not change device code or Phase 3/5 branches. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
