@@ -49,6 +49,102 @@ const _getAllTenantDbs = async (userId) => {
   return results.filter(Boolean);
 };
 
+const _serviceSnapshot = (purchase) => {
+  if (!purchase?.snapshot) return {};
+  if (typeof purchase.snapshot !== 'string') return purchase.snapshot;
+  try {
+    return JSON.parse(purchase.snapshot);
+  } catch {
+    return {};
+  }
+};
+
+const _attachServicePaymentHistory = async (models, payments, userId) => {
+  const servicePayments = payments.filter((payment) => payment.paymentFor === 'SERVICE' && payment.referenceEntityId);
+  const purchaseIds = [...new Set(servicePayments.map((payment) => payment.referenceEntityId))];
+  if (!purchaseIds.length || !models.ServicePurchase?.findAll) return payments;
+
+  const purchases = await models.ServicePurchase.findAll({
+    where: { id: purchaseIds, userId },
+    attributes: ['id', 'userId', 'branchId', 'serviceId', 'optionId', 'amount', 'currency', 'status', 'periodStart', 'periodEnd', 'remainingSessions', 'paymentId', 'invoiceId', 'snapshot', 'createdAt', 'updatedAt'],
+    raw: true,
+  });
+  const purchaseById = new Map(purchases.map((purchase) => [purchase.id, purchase]));
+  const ownedPurchases = servicePayments
+    .map((payment) => purchaseById.get(payment.referenceEntityId))
+    .filter((purchase) => purchase && servicePayments.some((payment) => payment.referenceEntityId === purchase.id && payment.id === purchase.paymentId));
+  const invoiceIds = [...new Set(ownedPurchases.map((purchase) => purchase.invoiceId).filter(Boolean))];
+  if (!invoiceIds.length || !models.Invoice?.findAll) {
+    return payments.map((payment) => {
+      if (payment.paymentFor !== 'SERVICE') return payment;
+      const purchase = purchaseById.get(payment.referenceEntityId);
+      if (!purchase || purchase.paymentId !== payment.id) return payment;
+      const snapshot = _serviceSnapshot(purchase);
+      return {
+        ...(typeof payment.toJSON === 'function' ? payment.toJSON() : payment),
+        servicePurchase: {
+          id: purchase.id, branchId: purchase.branchId, serviceId: purchase.serviceId, optionId: purchase.optionId,
+          amount: purchase.amount, currency: purchase.currency, status: purchase.status,
+          periodStart: purchase.periodStart, periodEnd: purchase.periodEnd, remainingSessions: purchase.remainingSessions,
+          serviceName: snapshot.serviceName || snapshot.service?.name || null,
+          optionName: snapshot.optionName || snapshot.option?.name || null,
+        },
+        invoice: null,
+      };
+    });
+  }
+
+  const invoices = await models.Invoice.findAll({
+    where: { id: invoiceIds, userId, invoiceType: 'SERVICE' },
+    attributes: ['id', 'userId', 'referenceEntityId', 'invoiceNo', 'invoiceType', 'status', 'subtotal', 'discountAmount', 'taxAmount', 'totalAmount', 'dueDate', 'paidAt', 'createdAt'],
+    raw: true,
+  });
+  const purchaseByInvoice = new Map(ownedPurchases.map((purchase) => [purchase.invoiceId, purchase]));
+  const validInvoices = invoices.filter((invoice) => purchaseByInvoice.get(invoice.id)?.id === invoice.referenceEntityId);
+  const lines = validInvoices.length && models.InvoiceLine?.findAll
+    ? await models.InvoiceLine.findAll({
+      where: { invoiceId: validInvoices.map((invoice) => invoice.id) },
+      attributes: ['id', 'invoiceId', 'type', 'description', 'quantity', 'unitAmount', 'amount', 'currency'],
+      order: [['createdAt', 'ASC']],
+      raw: true,
+    })
+    : [];
+  const linesByInvoice = new Map();
+  for (const line of lines) {
+    const list = linesByInvoice.get(line.invoiceId) || [];
+    list.push({
+      id: line.id, type: line.type, description: line.description, quantity: line.quantity,
+      unitAmount: line.unitAmount, amount: line.amount, currency: line.currency,
+    });
+    linesByInvoice.set(line.invoiceId, list);
+  }
+  const invoiceById = new Map(validInvoices.map((invoice) => [invoice.id, invoice]));
+
+  return payments.map((payment) => {
+    if (payment.paymentFor !== 'SERVICE') return payment;
+    const purchase = purchaseById.get(payment.referenceEntityId);
+    if (!purchase || purchase.paymentId !== payment.id) return payment;
+    const snapshot = _serviceSnapshot(purchase);
+    const invoice = invoiceById.get(purchase.invoiceId);
+    return {
+      ...(typeof payment.toJSON === 'function' ? payment.toJSON() : payment),
+      servicePurchase: {
+        id: purchase.id, branchId: purchase.branchId, serviceId: purchase.serviceId, optionId: purchase.optionId,
+        amount: purchase.amount, currency: purchase.currency, status: purchase.status,
+        periodStart: purchase.periodStart, periodEnd: purchase.periodEnd, remainingSessions: purchase.remainingSessions,
+        serviceName: snapshot.serviceName || snapshot.service?.name || null,
+        optionName: snapshot.optionName || snapshot.option?.name || null,
+      },
+      invoice: invoice ? {
+        id: invoice.id, invoiceNo: invoice.invoiceNo, invoiceType: invoice.invoiceType, status: invoice.status,
+        subtotal: invoice.subtotal, discountAmount: invoice.discountAmount, taxAmount: invoice.taxAmount,
+        totalAmount: invoice.totalAmount, dueDate: invoice.dueDate, paidAt: invoice.paidAt,
+        currency: purchase.currency, lines: linesByInvoice.get(invoice.id) || [],
+      } : null,
+    };
+  });
+};
+
 const BCRYPT_ROUNDS = 12;
 
 const getMyProfile = async (userId, tenantDb = null) => {
@@ -246,7 +342,7 @@ const getMyAccountStatement = async (userId, { page, limit, offset, from, to }) 
       ]);
       // Account statements are a financial surface, not a member-gender surface.
       subscriptions.forEach((subscription) => subscription.setDataValue('gymGender', undefined));
-      return { subscriptions, payments };
+      return { subscriptions, payments: await _attachServicePaymentHistory(models, payments, userId) };
     })
   );
 
@@ -268,11 +364,10 @@ const getMyPaymentRequests = async (userId, { page, limit, offset }) => {
   const tenantDbs = await _getAllTenantDbs(userId);
   if (tenantDbs.length === 0) return { payments: [], total: 0 };
 
-  const perTenant = await Promise.all(
-    tenantDbs.map(({ models }) =>
-      models.Payment.findAll({ where: { userId }, order: [['createdAt', 'DESC']] })
-    )
-  );
+  const perTenant = await Promise.all(tenantDbs.map(async ({ models }) => {
+    const payments = await models.Payment.findAll({ where: { userId }, order: [['createdAt', 'DESC']] });
+    return _attachServicePaymentHistory(models, payments, userId);
+  }));
 
   const all = perTenant.flat().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const payments = all.slice(offset, offset + limit);
