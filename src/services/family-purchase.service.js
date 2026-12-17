@@ -171,9 +171,10 @@ const sameRoster = (left, right) => Array.isArray(left) && Array.isArray(right) 
       && member.state === expected.state;
   });
 
-const checkout = async (req, { familyId, quoteId, idempotencyKey } = {}) => {
+const checkout = async (req, { familyId, quoteId, idempotencyKey, collectionMethod = 'BANK_TRANSFER' } = {}) => {
   const models = req.tenantDb.models;
   const primaryUserId = req.user.id || req.user.sub;
+  if (!['CASH', 'CARD', 'BANK_TRANSFER', 'ONLINE', 'POS'].includes(collectionMethod)) throw createError('Invalid family collection method.', 422, 'validation_failed');
   const key = String(idempotencyKey || '').trim();
   if (key.length < 8 || key.length > 128) throw createError('A valid idempotencyKey is required.', 400, 'validation_failed');
   const result = await req.tenantDb.sequelize.transaction(async (transaction) => {
@@ -258,7 +259,7 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey } = {}) => {
     const businessDate = await require('./ledger.service').stampBusinessDate({ models }, family.branchId, now, { transaction });
     const payment = await models.Payment.create({
       userId: primaryUserId, paymentFor: 'MEMBERSHIP', referenceEntityId: primary.id, branchId: family.branchId,
-      method: 'BANK_TRANSFER', amount: quoteRow.amount, currency: quoteRow.currency, status: 'PENDING', businessDate,
+      method: collectionMethod, amount: quoteRow.amount, currency: quoteRow.currency, status: 'PENDING', businessDate,
       periodStartDate: today, periodEndDate: endDate, expiresAt: require('./payment.service').memberPaymentExpiresAt(now),
     }, { transaction });
     const dueDate = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);

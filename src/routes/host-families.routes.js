@@ -23,6 +23,21 @@ const staffQuoteAccess = async (req, _res, next) => {
     return next();
   } catch (err) { return next(err); }
 };
+const staffCheckoutAccess = async (req, _res, next) => {
+  try {
+    const quote = await req.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: req.body.quoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+    const familyId = quote?.pricingSnapshot?.familyId;
+    const family = familyId && await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId }, order: [['id', 'ASC']] });
+    if (!family) return next(createError('Family quote not found.', 404, 'family_quote_not_found'));
+    const grants = await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    if (!grants.has('members.create.direct')) return next(createError('Direct member creation permission is required.', 403, 'permission_denied'));
+    if (req.body.paymentCollected === true && !grants.has('payments.record.direct')) return next(createError('Direct payment recording permission is required.', 403, 'permission_denied'));
+    req.grants = grants;
+    req.branchId = family.branchId;
+    return next();
+  } catch (err) { return next(err); }
+};
 router.post('/families/staff/quote', authenticate, tenantContext, validate.allowBody(['familyId', 'familyPlanId', 'pricingOptionId', 'branchId', 'primaryMemberId', 'members', 'concession']), staffQuoteAccess, controller.staffQuote);
+router.post('/families/staff', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey', 'paymentCollected', 'collectionMethod']), staffCheckoutAccess, controller.staffCheckout);
 router.post('/families/:familyId/members/contactless', authenticate, tenantContext, validate.allowBody(['slotNumber', 'relationship', 'contactlessMember', 'deskConsent']), controller.addDeskMember);
 module.exports = router;

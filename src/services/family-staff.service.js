@@ -51,4 +51,25 @@ const quote = async (req, input = {}) => {
   };
 };
 
-module.exports = { quote };
+const checkout = async (req, input = {}) => {
+  if (typeof input.paymentCollected !== 'undefined' && typeof input.paymentCollected !== 'boolean') throw createError('paymentCollected must be a boolean.', 422, 'validation_failed');
+  const method = input.collectionMethod || 'BANK_TRANSFER';
+  if (!['CASH', 'CARD', 'BANK_TRANSFER', 'ONLINE', 'POS'].includes(method)) throw createError('Invalid family collection method.', 422, 'validation_failed');
+  const quote = await req.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: input.quoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+  const familyId = quote?.pricingSnapshot?.familyId;
+  const family = familyId && await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId, branchId: req.branchId, status: 'PENDING', paymentId: null }, order: [['id', 'ASC']] });
+  if (!quote || !family) throw createError('Family quote not found at this branch.', 404, 'family_quote_not_found');
+  if (input.paymentCollected === true && !req.grants?.has('payments.record.direct')) throw createError('Direct payment recording permission is required.', 403, 'permission_denied');
+  const checkoutRequest = { ...req, user: { ...req.user, id: family.primaryUserId } };
+  const result = await require('./family-purchase.service').checkout(checkoutRequest, {
+    familyId: family.id, quoteId: input.quoteId, idempotencyKey: input.idempotencyKey, collectionMethod: method,
+  });
+  if (input.paymentCollected === true) {
+    await require('./payment.service').collectionAction(req.tenantDb, [result.payment.id], req.user.id || req.user.sub, method);
+    result.payment = await req.tenantDb.models.Payment.findByPk(result.payment.id);
+    delete result.bankInstructions;
+  }
+  return result;
+};
+
+module.exports = { quote, checkout };

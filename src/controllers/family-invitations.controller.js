@@ -35,6 +35,9 @@ const checkout = async (req, res, next) => {
 const staffQuote = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-staff.service').quote(req, req.body), 'Staff family quote created'); } catch (err) { return next(err); }
 };
+const staffCheckout = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-staff.service').checkout(req, req.body), 'Staff family checkout created', 200); } catch (err) { return next(err); }
+};
 const addDeskMember = async (req, res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
@@ -50,4 +53,4 @@ const addDeskMember = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, addDeskMember };
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, addDeskMember };
