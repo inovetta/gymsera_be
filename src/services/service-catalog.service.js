@@ -199,12 +199,14 @@ const updateOption = async (models, serviceId, optionId, input, actorUserId, bra
   validateOption({ ...option.toJSON(), ...input }, service.serviceType, true);
   await validateTrainers(models, branchId, [input]);
   const used = await models.ServicePurchase.count({ where: { optionId } });
-  if (used && ['price', 'durationType', 'durationValue', 'sessionCount', 'trainerId'].some((key) => input[key] !== undefined)) {
-    throw createError('An option used by a purchase cannot be repriced; create a new effective option.', 409, 'service_option_in_use');
+  if (used && ['durationType', 'durationValue', 'sessionCount'].some((key) => input[key] !== undefined)) {
+    throw createError('An option used by a purchase cannot change its duration or session count.', 409, 'service_option_in_use');
   }
   const values = { ...input, updatedBy: actorUserId };
   if (input.price !== undefined) values.price = fromMinorUnits(toMinorUnits(input.price));
-  if (input.status === 'ACTIVE') values.identityKey = optionIdentity(serviceId, { ...option.toJSON(), ...input });
+  if (input.status === 'ACTIVE' || (!input.status && option.status === 'ACTIVE')) {
+    values.identityKey = optionIdentity(serviceId, { ...option.toJSON(), ...input });
+  }
   if (input.status === 'INACTIVE' || input.status === 'DRAFT') values.identityKey = null;
   await option.update(values);
   return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId])) };
@@ -276,17 +278,25 @@ const quote = async (models, { userId, serviceId, optionId, branchId, quantity =
 const serializeQuote = (saved, trainerName = null) => {
   const snapshot = saved.pricingSnapshot || {};
   const option = snapshot.option || {};
+  const durationLabel = option.durationType
+    ? pricing.durationLabel({ durationUnit: option.durationType, durationValue: option.durationValue })
+    : 'One-time';
+  const effectiveMonthly = option.durationType === 'MONTH'
+    ? pricing.effectiveMonthlyMinor(require('../utils/money.utils').toMinorUnits(option.price), { durationUnit: option.durationType, durationValue: option.durationValue }) / 100
+    : null;
   return {
     quoteId: saved.quoteId, expiresAt: saved.expiresAt,
     service: snapshot.service || { id: saved.serviceId },
     option: {
       id: saved.optionId, label: option.label || null, durationType: option.durationType || null,
       durationValue: option.durationValue || null,
-      durationLabel: option.durationType ? pricing.durationLabel({ durationUnit: option.durationType, durationValue: option.durationValue }) : 'One-time',
-      effectiveMonthly: option.durationType === 'MONTH' ? pricing.effectiveMonthlyMinor(require('../utils/money.utils').toMinorUnits(option.price), { durationUnit: option.durationType, durationValue: option.durationValue }) / 100 : null,
+      durationLabel,
+      effectiveMonthly,
       trainerId: option.trainerId || null,
       ...(option.trainerId ? { trainerName } : {}),
     },
+    durationLabel,
+    effectiveMonthly,
     quantity: saved.quantity, currency: saved.currency, lines: saved.lines,
     subtotal: saved.amount, discountTotal: 0, taxLine: null, total: saved.amount, joiningFeeIncluded: false,
   };
@@ -340,7 +350,7 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserI
       }
       const payment = priorPurchase.paymentId ? await tenantDb.models.Payment.findByPk(priorPurchase.paymentId) : null;
       const invoice = priorPurchase.invoiceId ? await tenantDb.models.Invoice.findByPk(priorPurchase.invoiceId) : null;
-      return { purchase: await purchaseOutputWithTrainer(tenantDb.models, priorPurchase), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
+      return { quoteId, purchase: await purchaseContractOutput(tenantDb.models, priorPurchase, quoteId), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
     }
   }
   let purchase = null;
@@ -412,7 +422,7 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserI
   });
   const payment = purchase.paymentId ? await tenantDb.models.Payment.findByPk(purchase.paymentId) : null;
   const invoice = purchase.invoiceId ? await tenantDb.models.Invoice.findByPk(purchase.invoiceId) : null;
-  return { purchase: await purchaseOutputWithTrainer(tenantDb.models, purchase), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
+  return { quoteId, purchase: await purchaseContractOutput(tenantDb.models, purchase, quoteId), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
 };
 
 const servicePeriodEnd = (startDate, durationType, durationValue) => {
@@ -436,10 +446,24 @@ const purchaseOutput = (purchase) => {
   const row = purchase?.get ? purchase.get({ plain: true }) : (purchase?.toJSON ? purchase.toJSON() : purchase);
   if (!row) return null;
   return {
-    id: row.id, userId: row.userId, branchId: row.branchId, serviceId: row.serviceId, optionId: row.optionId,
+    id: row.id, userId: row.userId, branchId: row.branchId, serviceId: row.serviceId, optionId: row.optionId, quoteId: row.quoteId,
     trainerId: row.trainerId, status: row.status, amount: row.amount, currency: row.currency,
     periodStart: row.periodStart, periodEnd: row.periodEnd, remainingSessions: row.remainingSessions,
     createdAt: row.createdAt, updatedAt: row.updatedAt,
+  };
+};
+
+const purchaseContractOutput = async (models, purchase, quoteId = null) => {
+  const row = purchase?.get ? purchase.get({ plain: true }) : (purchase?.toJSON ? purchase.toJSON() : purchase);
+  const [output, branch] = await Promise.all([
+    purchaseOutputWithTrainer(models, row),
+    models.Branch?.findByPk ? models.Branch.findByPk(row.branchId, { attributes: ['id', 'branchName'] }) : null,
+  ]);
+  return {
+    ...output,
+    ...purchaseSnapshotNames(row),
+    quoteId: quoteId || row.quoteId || null,
+    branchName: branch?.branchName || null,
   };
 };
 

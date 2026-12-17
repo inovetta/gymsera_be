@@ -18,7 +18,7 @@ const routeInventory = [
   ['POST', '/host/services/:serviceId/options/:optionId/duplicate', 'host-services.routes.js', 'services.manage', 'DIRECT', 'service.branchId', 'no member rows'],
   ['POST', '/host/services/purchases/:purchaseId/sessions/use', 'host.routes.js', 'services.sessions.manage', 'DIRECT', 'purchase.branchId', 'purchase member gender scoped'],
   ['POST', '/host/services/purchases/:purchaseId/sessions/restore', 'host.routes.js', 'services.sessions.manage', 'DIRECT', 'purchase.branchId', 'purchase member gender scoped'],
-  ['GET', '/services', 'services.routes.js', 'public catalog', 'PUBLIC', 'query.branchId', 'ACTIVE and PUBLIC offer fields only'],
+  ['GET', '/services', 'services.routes.js', 'authenticated user', 'LOGIN', 'query.branchId', 'ACTIVE and PUBLIC offer fields only'],
   ['POST', '/services/quote', 'services.routes.js', 'authenticated member', 'MEMBER', 'body.branchId', 'quote owner only'],
   ['POST', '/services/:serviceId/purchases', 'services.routes.js', 'authenticated member', 'MEMBER', 'quote.branchId', 'purchase owner only'],
   ['GET', '/me/services', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenants', 'caller-owned purchases only'],
@@ -67,7 +67,7 @@ describe('NEW-433 service route registry', () => {
     expect(source).toContain('router.post(\'/services/:purchaseId/renew\', validate.strict(meValidators.serviceRenewal');
   });
 
-  test('only the public catalog GET allows anonymous access; member quote and purchase remain authenticated', () => {
+  test('the catalog, member quote and member purchase require authentication', () => {
     const source = fs.readFileSync(path.join(routesDir, 'services.routes.js'), 'utf8');
     expect(source).toMatch(/router\.get\('\/', authenticate, requireBranchId, publicBranchTenantContext, controller\.publicList\)/);
     expect(source).toContain('router.use(authenticate, tenantContext)');

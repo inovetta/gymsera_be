@@ -83,6 +83,8 @@ describe('NEW-433 service catalog', () => {
     });
     expect(result).toMatchObject({
       service: { id: 'service-1', name: 'Training' }, quantity: 2,
+      durationLabel: '1 month', effectiveMonthly: 1250.5,
+      option: { durationLabel: '1 month', effectiveMonthly: 1250.5 },
       currency: 'PKR', subtotal: '2501.00', total: '2501.00', joiningFeeIncluded: false,
       lines: [{ type: 'SERVICE', quantity: 2, unitAmount: '1250.50', amount: '2501.00' }],
     });
@@ -100,23 +102,65 @@ describe('NEW-433 service catalog', () => {
     const quote = {
       quoteId: 'quote-1', userId: 'member-1', branchId: 'branch-1', serviceId: 'service-1', optionId: 'option-1',
       quantity: 2, amount: '2501.00', currency: 'PKR', lines: [{ type: 'SERVICE', amount: '2501.00' }], expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
-      pricingSnapshot: { option: { price: '1250.50', durationType: 'MONTH', durationValue: 1 } },
+      pricingSnapshot: { service: { id: 'service-1', name: 'Training' }, option: { label: 'Service option', price: '1250.50', durationType: 'MONTH', durationValue: 1 } },
     };
-    const purchase = { id: 'purchase-1', paymentId: null, invoiceId: null, toJSON: () => ({ id: 'purchase-1', status: 'PENDING', remainingSessions: 10 }) };
+    const purchase = { id: 'purchase-1', paymentId: null, invoiceId: null };
     const models = {
       ServicePriceQuote: { findOne: jest.fn().mockResolvedValue(quote), update: jest.fn().mockResolvedValue([1]) },
-      ServicePurchase: { findOne: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue(purchase) },
+      ServicePurchase: { findOne: jest.fn().mockResolvedValue(null), create: jest.fn().mockImplementation(async (values) => ({ ...values, ...purchase, status: 'PENDING' })) },
       ServicePurchaseEvent: { findOne: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({}) },
       AdditionalService: { findOne: jest.fn().mockResolvedValue({ id: 'service-1', name: 'Training', serviceType: 'PACKAGE' }) },
       AdditionalServiceOption: { findOne: jest.fn().mockResolvedValue({ id: 'option-1', trainerId: 'trainer-1', price: '1250.50', sessionCount: 5 }) },
-      Branch: { findByPk: jest.fn().mockResolvedValue({ status: 'ACTIVE', timezone: 'Asia/Karachi' }) },
+      Branch: { findByPk: jest.fn().mockResolvedValue({ status: 'ACTIVE', timezone: 'Asia/Karachi', branchName: 'Main branch' }) },
     };
     const tenantDb = { models, sequelize: { transaction: jest.fn((callback) => callback({ LOCK: { UPDATE: 'UPDATE' } })) } };
     const result = await serviceCatalog.createPurchase(tenantDb, {
       serviceId: 'service-1', quoteId: 'quote-1', userId: 'member-1', actorUserId: 'staff-1', idempotencyKey: 'purchase-key',
     });
-    expect(result).toMatchObject({ purchase: { id: 'purchase-1', status: 'PENDING' }, payment: null, invoice: null, paymentRequired: true });
+    expect(result).toMatchObject({
+      quoteId: 'quote-1',
+      purchase: {
+        id: 'purchase-1', status: 'PENDING', quoteId: 'quote-1', serviceName: 'Training',
+        optionName: 'Service option', branchName: 'Main branch',
+      },
+      payment: null, invoice: null, paymentRequired: true,
+    });
     expect(models.ServicePriceQuote.update).toHaveBeenCalledWith(expect.objectContaining({ consumedAt: expect.any(Date) }), expect.any(Object));
     expect(models.ServicePurchaseEvent.create).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'PURCHASE_CREATED', actorUserId: 'staff-1', idempotencyKey: 'purchase-key' }), expect.any(Object));
+  });
+
+  test('allows snapshot-safe edits to an option with purchases and preserves its active identity key', async () => {
+    const option = {
+      id: 'option-1', status: 'ACTIVE', label: 'Five sessions', durationType: 'MONTH', durationValue: 1,
+      price: '100.00', sessionCount: 5, trainerId: null, identityKey: 'old',
+      toJSON() { return { ...this }; },
+      update: jest.fn(async function update(values) { Object.assign(this, values); }),
+    };
+    const models = {
+      AdditionalService: { findOne: jest.fn().mockResolvedValue({ id: 'service-1', serviceType: 'PACKAGE' }) },
+      AdditionalServiceOption: { findOne: jest.fn().mockResolvedValue(option) },
+      ServicePurchase: { count: jest.fn().mockResolvedValue(1) },
+    };
+    await serviceCatalog.updateOption(models, 'service-1', 'option-1', {
+      label: 'New label', price: '120.00', effectiveTo: '2030-01-01',
+    }, 'staff-1', 'branch-1');
+    expect(option.update).toHaveBeenCalledWith(expect.objectContaining({
+      label: 'New label', price: '120.00', effectiveTo: '2030-01-01', identityKey: expect.any(String),
+    }));
+  });
+
+  test.each(['durationType', 'durationValue', 'sessionCount'])('rejects changing %s on an option with purchases', async (field) => {
+    const option = {
+      id: 'option-1', status: 'ACTIVE', label: 'Five sessions', durationType: 'MONTH', durationValue: 1,
+      price: '100.00', sessionCount: 5, toJSON() { return { ...this }; }, update: jest.fn(),
+    };
+    const models = {
+      AdditionalService: { findOne: jest.fn().mockResolvedValue({ id: 'service-1', serviceType: 'PACKAGE' }) },
+      AdditionalServiceOption: { findOne: jest.fn().mockResolvedValue(option) },
+      ServicePurchase: { count: jest.fn().mockResolvedValue(1) },
+    };
+    await expect(serviceCatalog.updateOption(models, 'service-1', 'option-1', { [field]: field === 'durationType' ? 'YEAR' : 2 }, 'staff-1', 'branch-1'))
+      .rejects.toMatchObject({ code: 'service_option_in_use', statusCode: 409 });
+    expect(option.update).not.toHaveBeenCalled();
   });
 });
