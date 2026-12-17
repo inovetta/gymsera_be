@@ -32,6 +32,9 @@ const quote = async (req, res, next) => {
 const checkout = async (req, res, next) => {
   try { return sendSuccess(res, await familyPurchase.checkout(req, req.body), 'Family checkout created', 201); } catch (err) { return next(err); }
 };
+const staffQuote = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-staff.service').quote(req, req.body), 'Staff family quote created'); } catch (err) { return next(err); }
+};
 const addDeskMember = async (req, res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
@@ -47,4 +50,4 @@ const addDeskMember = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, addDeskMember };
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, addDeskMember };

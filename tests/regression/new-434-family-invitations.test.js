@@ -30,6 +30,16 @@ const request = (models, user = { id: 'payer-1', fullName: 'Payer One' }) => ({
 beforeEach(() => jest.clearAllMocks());
 
 describe('NEW-434 invitation agreement', () => {
+  test('rejects relationship values outside the family relationship enum with 422', async () => {
+    await expect(familyInvitations.invite(request({}), 'family-1', {
+      slotNumber: 2, email: 'member@example.test', relationship: 'ROOMMATE',
+    })).rejects.toMatchObject({ statusCode: 422, code: 'validation_failed' });
+    await expect(familyInvitations.addDeskMember(request({}), 'family-1', {
+      slotNumber: 2, relationship: 'ROOMMATE', contactlessMember: { fullName: 'No Contact', noContact: true },
+      deskConsent: { confirmed: true, note: 'Member consented at front desk' },
+    })).rejects.toMatchObject({ statusCode: 422, code: 'validation_failed' });
+  });
+
   test('creates an unpaid draft with the payer in an accepted primary slot', async () => {
     const primary = { id: 'member-primary' };
     const family = { id: 'family-1', status: 'PENDING' };

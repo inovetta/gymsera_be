@@ -20,7 +20,7 @@ describe('NEW-434 family pricing calculations', () => {
     };
 
     await expect(familyPurchase.checkout(req, { familyId: family.id, quoteId: quoteRow.quoteId, idempotencyKey: 'checkout-key-123' }))
-      .rejects.toMatchObject({ statusCode: 409, code: 'family_members_not_ready', data: { slots: [{ slotNumber: 2, state: 'INVITED' }] } });
+      .rejects.toMatchObject({ statusCode: 409, code: 'family_members_not_ready', data: { familyId: 'family-1', slots: [{ slotNumber: 2, state: 'INVITED' }] } });
   });
 
   test('applies percentage-by-size to the full regular per-member total using minor-unit rounding', () => {

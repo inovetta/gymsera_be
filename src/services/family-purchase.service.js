@@ -49,11 +49,12 @@ const validSlots = (people, maximum) => people.length <= maximum
   && new Set(people.map((row) => Number(row.slotNumber))).size === people.length
   && people.every((row) => Number.isInteger(Number(row.slotNumber)) && Number(row.slotNumber) >= 1 && Number(row.slotNumber) <= maximum);
 
-const quote = async (req, { familyId, pricingOptionId, concession = null } = {}) => {
+const quote = async (req, { familyId, pricingOptionId, concession = null, staffContext = false } = {}) => {
   const models = req.tenantDb.models;
-  const primaryUserId = req.user.id || req.user.sub;
-  const family = await models.FamilySubscription.findOne({ where: { id: familyId, primaryUserId, status: 'PENDING', paymentId: null }, order: [['id', 'ASC']] });
+  const callerId = req.user.id || req.user.sub;
+  const family = await models.FamilySubscription.findOne({ where: { id: familyId, ...(staffContext ? {} : { primaryUserId: callerId }), status: 'PENDING', paymentId: null }, order: [['id', 'ASC']] });
   if (!family) throw createError('Family not found.', 404, 'family_not_found');
+  const primaryUserId = family.primaryUserId;
   const { FamilyMember } = models;
   const roster = await FamilyMember.findAll({
     where: { familySubscriptionId: family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
@@ -63,7 +64,7 @@ const quote = async (req, { familyId, pricingOptionId, concession = null } = {})
   const notReady = roster.filter((row) => row.slotNumber !== 1 && !readyStates.has(row.state));
   if (notReady.length) {
     const error = createError('Every family member must accept or provide desk consent before checkout.', 409, 'family_members_not_ready');
-    error.data = { slots: notReady.map((row) => ({ slotNumber: row.slotNumber, state: row.state })) };
+    error.data = { familyId: family.id, slots: notReady.map((row) => ({ slotNumber: row.slotNumber, state: row.state })) };
     throw error;
   }
   const familyPlanId = family.familyPlanId;
@@ -194,7 +195,7 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey } = {}) => {
     const notReady = roster.filter((row) => Number(row.slotNumber) !== 1 && !['ACCEPTED', 'DESK_CONSENTED'].includes(row.state));
     if (notReady.length) {
       const error = createError('Every family member must accept or provide desk consent before checkout.', 409, 'family_members_not_ready');
-      error.data = { slots: notReady.map((row) => ({ slotNumber: row.slotNumber, state: row.state })) };
+      error.data = { familyId: family.id, slots: notReady.map((row) => ({ slotNumber: row.slotNumber, state: row.state })) };
       throw error;
     }
     const familyPlan = await models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });

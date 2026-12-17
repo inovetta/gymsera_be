@@ -247,8 +247,9 @@ async function addDeskMember(req, familyId, payload, actorId = idOf(req.user)) {
   if (note.length < 10 || note.length > 500) throw createError('A desk consent note of at least 10 characters is required.', 422, 'desk_consent_note_required');
   const fullName = String(payload.contactlessMember?.fullName || '').trim();
   const slotNumber = Number(payload.slotNumber);
+  if (!RELATIONSHIPS.has(payload.relationship)) throw createError('relationship must be SPOUSE, CHILD, PARENT, SIBLING or OTHER.', 422, 'validation_failed');
   if (!fullName || fullName.length > 100 || payload.contactlessMember?.noContact !== true || payload.contactlessMember?.email || payload.contactlessMember?.phone
-    || !Number.isInteger(slotNumber) || slotNumber < 2 || !payload.relationship) {
+    || !Number.isInteger(slotNumber) || slotNumber < 2) {
     throw createError('Contactless member fields are invalid.', 422, 'contactless_identity_incomplete');
   }
   const family = await FamilySubscription.findOne({ where: { id: familyId, branchId: payload.branchId, status: 'PENDING', paymentId: null }, order: [['id', 'ASC']] });
