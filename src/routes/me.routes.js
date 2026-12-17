@@ -197,6 +197,8 @@ router.get('/payment-requests', meController.getPaymentRequests);
 
 router.get('/services', validate(meValidators.servicePurchases), meController.getMyServicePurchases);
 router.get('/services/:purchaseId', validate(meValidators.servicePurchase), meController.getMyServicePurchase);
+router.post('/services/:purchaseId/renew-quote', validate.strict(meValidators.serviceRenewalQuote, { stage: 2 }), meController.createMyServiceRenewalQuote);
+router.post('/services/:purchaseId/renew', validate.strict(meValidators.serviceRenewal, { stage: 2 }), meController.renewMyServicePurchase);
 
 /**
  * @swagger

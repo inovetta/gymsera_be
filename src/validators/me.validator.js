@@ -48,6 +48,17 @@ const meValidators = {
     param('purchaseId').isUUID().withMessage('Invalid service purchase ID'),
   ],
 
+  serviceRenewalQuote: [
+    param('purchaseId').isUUID().withMessage('Invalid service purchase ID'),
+    body('optionId').isUUID().withMessage('Valid service option ID required'),
+  ],
+
+  serviceRenewal: [
+    param('purchaseId').isUUID().withMessage('Invalid service purchase ID'),
+    body('quoteId').isUUID().withMessage('Valid renewal quote ID required'),
+    body('idempotencyKey').isString().trim().notEmpty().isLength({ max: 128 }),
+  ],
+
   submitPaymentRequest: [
     body('subscriptionId').isUUID().withMessage('Valid subscription ID required'),
     body('quoteId').optional().isUUID().withMessage('Valid quote ID required'),

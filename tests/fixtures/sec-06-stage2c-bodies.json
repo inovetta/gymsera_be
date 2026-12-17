@@ -822,6 +822,28 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/me/services/:p/renew-quote",
+      "allowed": [
+        "optionId"
+      ],
+      "clientKeys": [
+        "optionId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/services/:p/renew",
+      "allowed": [
+        "idempotencyKey",
+        "quoteId"
+      ],
+      "clientKeys": [
+        "idempotencyKey",
+        "quoteId"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/me/saved-businesses/:p",
       "allowed": [],
       "clientKeys": []

@@ -6,6 +6,7 @@ const TenantDbManager = require('../database/TenantDbManager');
 const { createError } = require('../utils/response.utils');
 const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
 const { PaymentStatus } = require('../constants/payment-status');
+const serviceCatalog = require('./service-catalog.service');
 
 const _resolveBySubscriptionId = async (subscriptionId, userId) => {
   let index = await UserGymMembership.findOne({ where: { subscriptionId, userId } });
@@ -39,8 +40,8 @@ const _getAllTenantDbs = async (userId) => {
       try {
         const tenant = await Tenant.findOne({ where: { id: organizationId, status: 'ACTIVE' }, attributes: ['id', 'connectionStringEncrypted'] });
         if (!tenant) return null;
-        const { models } = await TenantDbManager.getConnection(tenant.id, tenant.connectionStringEncrypted);
-        return { organizationId, models };
+        const tenantDb = await TenantDbManager.getConnection(tenant.id, tenant.connectionStringEncrypted);
+        return { organizationId, models: tenantDb.models, tenantDb };
       } catch {
         return null;
       }
@@ -385,7 +386,6 @@ const servicePurchaseNames = (purchase) => {
 
 const serializeMyServicePurchase = async (models, purchase, { detail = false } = {}) => {
   const row = purchase.get ? purchase.get({ plain: true }) : purchase;
-  const serviceCatalog = require('./service-catalog.service');
   const purchaseOutput = await serviceCatalog.purchaseOutputWithTrainer(models, row);
   const status = String(row.status || '').toUpperCase();
   const result = {
@@ -445,6 +445,62 @@ const getMyServicePurchase = async (userId, purchaseId) => {
     if (!models.ServicePurchase?.findOne) continue;
     const purchase = await models.ServicePurchase.findOne({ where: { id: purchaseId, userId } });
     if (purchase) return { purchase: await serializeMyServicePurchase(models, purchase, { detail: true }) };
+  }
+  throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+};
+
+const createMyServiceRenewalQuote = async (userId, purchaseId, optionId) => {
+  const tenantDbs = await _getAllTenantDbs(userId);
+  for (const { models } of tenantDbs) {
+    if (!models.ServicePurchase?.findOne) continue;
+    const purchase = await models.ServicePurchase.findOne({ where: { id: purchaseId, userId } });
+    if (!purchase) continue;
+    if (purchase.status !== 'ACTIVE') throw createError('Only an active service purchase can be renewed.', 409, 'service_purchase_not_renewable');
+    const quote = await serviceCatalog.quote(models, {
+      userId, serviceId: purchase.serviceId, optionId, branchId: purchase.branchId, quantity: 1, allowPrivate: true,
+    });
+    const quoteRow = await models.ServicePriceQuote.findOne({ where: { quoteId: quote.quoteId, userId } });
+    if (!quoteRow) throw createError('Could not create the renewal quote.', 500, 'service_quote_unavailable');
+    const snapshot = typeof quoteRow.pricingSnapshot === 'string' ? JSON.parse(quoteRow.pricingSnapshot) : quoteRow.pricingSnapshot;
+    await quoteRow.update({ pricingSnapshot: { ...snapshot, renewalOfPurchaseId: purchase.id } });
+    return { ...quote, purchaseId: purchase.id };
+  }
+  throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+};
+
+const renewMyServicePurchase = async (userId, purchaseId, { quoteId, idempotencyKey }) => {
+  const tenantDbs = await _getAllTenantDbs(userId);
+  for (const tenant of tenantDbs) {
+    const { models } = tenant;
+    if (!models.ServicePurchase?.findOne) continue;
+    const original = await models.ServicePurchase.findOne({ where: { id: purchaseId, userId } });
+    if (!original) continue;
+    if (original.status !== 'ACTIVE') throw createError('Only an active service purchase can be renewed.', 409, 'service_purchase_not_renewable');
+    const quote = await models.ServicePriceQuote.findOne({ where: { quoteId, userId, serviceId: original.serviceId } });
+    if (!quote) throw createError('Renewal quote not found or does not belong to you.', 404, 'stale_quote');
+    const snapshot = typeof quote.pricingSnapshot === 'string' ? JSON.parse(quote.pricingSnapshot) : quote.pricingSnapshot;
+    if (snapshot?.renewalOfPurchaseId !== original.id || quote.branchId !== original.branchId) {
+      throw createError('Renewal quote no longer matches this service purchase.', 409, 'stale_quote');
+    }
+    const result = await serviceCatalog.createPurchase(tenant.tenantDb, {
+      serviceId: original.serviceId, quoteId, userId, actorUserId: userId,
+      idempotencyKey, expectedRenewalPurchaseId: original.id,
+    });
+    const payment = result.payment?.get ? result.payment.get({ plain: true }) : result.payment;
+    const invoice = result.invoice?.get ? result.invoice.get({ plain: true }) : result.invoice;
+    return {
+      purchase: result.purchase,
+      payment: payment ? {
+        id: payment.id, status: payment.status, amount: payment.amount,
+        currency: payment.currency, businessDate: payment.businessDate,
+      } : null,
+      invoice: invoice ? {
+        id: invoice.id, invoiceNo: invoice.invoiceNo, invoiceType: invoice.invoiceType,
+        status: invoice.status, subtotal: invoice.subtotal, discountAmount: invoice.discountAmount,
+        taxAmount: invoice.taxAmount, totalAmount: invoice.totalAmount, currency: invoice.currency,
+      } : null,
+      paymentRequired: result.paymentRequired,
+    };
   }
   throw createError('Service purchase not found', 404, 'service_purchase_not_found');
 };
@@ -688,6 +744,8 @@ module.exports = {
   getMyPaymentRequests,
   getMyServicePurchases,
   getMyServicePurchase,
+  createMyServiceRenewalQuote,
+  renewMyServicePurchase,
   submitPaymentRequest,
   uploadPaymentProof,
   getMyAttendance,

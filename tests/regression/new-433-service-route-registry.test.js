@@ -22,6 +22,8 @@ const routeInventory = [
   ['POST', '/services/:serviceId/purchases', 'services.routes.js', 'authenticated member', 'MEMBER', 'quote.branchId', 'purchase owner only'],
   ['GET', '/me/services', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenants', 'caller-owned purchases only'],
   ['GET', '/me/services/:purchaseId', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenants', 'purchase owner only; otherwise 404'],
+  ['POST', '/me/services/:purchaseId/renew-quote', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenant + owned purchase', 'purchase owner only'],
+  ['POST', '/me/services/:purchaseId/renew', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenant + owned purchase + quote', 'purchase and quote owner only'],
   ['GET', '/host/reports/services', 'host-reports.routes.js', 'services.reports.view', 'READ', 'query.branchId', 'aggregates only'],
   ['POST', '/payments', 'payments.routes.js', 'payments.record', 'existing payment tier', 'purchase.branchId', 'payment user ownership and member gender scope'],
 ];
@@ -46,18 +48,22 @@ describe('NEW-433 service route registry', () => {
 
   test('service subrouters have reviewed handler counts', () => {
     const count = (file) => (fs.readFileSync(path.join(routesDir, file), 'utf8').match(/router\.(?:get|post|put|patch|delete)\s*\(/g) || []).length;
-    expect({ hostServices: count('host-services.routes.js'), services: count('services.routes.js'), reports: count('host-reports.routes.js') })
-      .toEqual({ hostServices: 12, services: 3, reports: 1 });
+    expect({ hostServices: count('host-services.routes.js'), services: count('services.routes.js'), me: count('me.routes.js'), reports: count('host-reports.routes.js') })
+      .toEqual({ hostServices: 12, services: 3, me: 42, reports: 1 });
   });
 
   test('member service routes have explicit own-record visibility classifications', () => {
     expect(routeInventory.filter(([, route]) => route.startsWith('/me/services'))).toEqual([
       ['GET', '/me/services', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenants', 'caller-owned purchases only'],
       ['GET', '/me/services/:purchaseId', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenants', 'purchase owner only; otherwise 404'],
+      ['POST', '/me/services/:purchaseId/renew-quote', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenant + owned purchase', 'purchase owner only'],
+      ['POST', '/me/services/:purchaseId/renew', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenant + owned purchase + quote', 'purchase and quote owner only'],
     ]);
     const source = fs.readFileSync(path.join(routesDir, 'me.routes.js'), 'utf8');
     expect(source).toContain('router.get(\'/services\', validate(meValidators.servicePurchases), meController.getMyServicePurchases)');
     expect(source).toContain('router.get(\'/services/:purchaseId\', validate(meValidators.servicePurchase), meController.getMyServicePurchase)');
+    expect(source).toContain('router.post(\'/services/:purchaseId/renew-quote\', validate.strict(meValidators.serviceRenewalQuote');
+    expect(source).toContain('router.post(\'/services/:purchaseId/renew\', validate.strict(meValidators.serviceRenewal');
   });
 
   test('only the public catalog GET allows anonymous access; member quote and purchase remain authenticated', () => {

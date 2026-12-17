@@ -153,6 +153,20 @@ const getMyServicePurchase = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
+const createMyServiceRenewalQuote = async (req, res, next) => {
+  try {
+    const result = await meService.createMyServiceRenewalQuote(req.user.sub, req.params.purchaseId, req.body.optionId);
+    return sendSuccess(res, result, 'Service renewal quote created');
+  } catch (err) { return next(err); }
+};
+
+const renewMyServicePurchase = async (req, res, next) => {
+  try {
+    const result = await meService.renewMyServicePurchase(req.user.sub, req.params.purchaseId, req.body);
+    return sendSuccess(res, result, 'Service renewal created', 201);
+  } catch (err) { return next(err); }
+};
+
 // ── POST /me/payment-request ───────────────────────────────────────────────────
 const submitPaymentRequest = async (req, res, next) => {
   try {
@@ -418,6 +432,8 @@ module.exports = {
   getPaymentRequests,
   getMyServicePurchases,
   getMyServicePurchase,
+  createMyServiceRenewalQuote,
+  renewMyServicePurchase,
   submitPaymentRequest,
   uploadPaymentProof,
   getMyAttendance,

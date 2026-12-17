@@ -20,7 +20,7 @@ describe('NEW-424 duplicate-check route is gender-scoped', () => {
 
   test('authenticated member service reads are explicitly owner-scoped routes', () => {
     expect({ routeFile: 'me.routes.js', handlers: handlerCount('me.routes.js') })
-      .toEqual({ routeFile: 'me.routes.js', handlers: 40 });
+      .toEqual({ routeFile: 'me.routes.js', handlers: 42 });
     expect(registry).not.toContain('me.services.list');
     expect(registry).not.toContain('me.services.detail');
   });

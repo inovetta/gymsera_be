@@ -322,7 +322,7 @@ const listPublic = async (models, { branchId, serviceType = null, page = 1, limi
   };
 };
 
-const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserId = userId, idempotencyKey }) => {
+const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserId = userId, idempotencyKey, expectedRenewalPurchaseId = null }) => {
   const { Op } = require('sequelize');
   const { ServicePriceQuote, ServicePurchase, ServicePurchaseEvent, AdditionalService, AdditionalServiceOption, Branch } = tenantDb.models;
   if (!userId || !quoteId || (idempotencyKey != null && (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 128))) {
@@ -335,6 +335,9 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserI
       if (!priorPurchase || priorPurchase.userId !== userId || priorPurchase.serviceId !== serviceId || priorPurchase.quoteId !== quoteId) {
         throw createError('Idempotency key was already used for a different service purchase.', 422, 'idempotency_key_reuse');
       }
+      if (renewalOfPurchaseId(priorPurchase) !== expectedRenewalPurchaseId) {
+        throw createError('Idempotency key was already used for a different service purchase.', 422, 'idempotency_key_reuse');
+      }
       const payment = priorPurchase.paymentId ? await tenantDb.models.Payment.findByPk(priorPurchase.paymentId) : null;
       const invoice = priorPurchase.invoiceId ? await tenantDb.models.Invoice.findByPk(priorPurchase.invoiceId) : null;
       return { purchase: await purchaseOutputWithTrainer(tenantDb.models, priorPurchase), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
@@ -344,8 +347,15 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserI
   await tenantDb.sequelize.transaction(async (transaction) => {
     const quoteRow = await ServicePriceQuote.findOne({ where: { quoteId, userId, serviceId }, transaction, lock: transaction.LOCK.UPDATE });
     if (!quoteRow) throw createError('Service quote not found', 404, 'stale_quote');
+    const quoteSnapshot = typeof quoteRow.pricingSnapshot === 'string' ? JSON.parse(quoteRow.pricingSnapshot) : quoteRow.pricingSnapshot;
+    if ((quoteSnapshot?.renewalOfPurchaseId || null) !== expectedRenewalPurchaseId) {
+      throw createError('This quote does not match the requested service purchase action.', 409, 'stale_quote');
+    }
     const existing = await ServicePurchase.findOne({ where: { quoteId, userId }, transaction, lock: transaction.LOCK.UPDATE });
     if (existing) {
+      if (renewalOfPurchaseId(existing) !== expectedRenewalPurchaseId) {
+        throw createError('This quote does not match the requested service purchase action.', 409, 'stale_quote');
+      }
       purchase = existing;
       return;
     }
@@ -357,7 +367,20 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserI
     }
     const branch = await Branch.findByPk(quoteRow.branchId, { transaction });
     if (!branch || branch.status !== 'ACTIVE') throw createError('Service branch is not available', 409, 'branch_inactive');
-    const startDate = require('./ledger.service').computeBusinessDate(new Date(), branch.timezone);
+    let startDate = require('./ledger.service').computeBusinessDate(new Date(), branch.timezone);
+    let renewedPurchase = null;
+    if (expectedRenewalPurchaseId) {
+      renewedPurchase = await ServicePurchase.findOne({
+        where: { id: expectedRenewalPurchaseId, userId, serviceId, status: 'ACTIVE' },
+        transaction, lock: transaction.LOCK.UPDATE,
+      });
+      if (!renewedPurchase) throw createError('Service purchase not found or not renewable', 404, 'service_purchase_not_found');
+      if (renewedPurchase.branchId !== quoteRow.branchId) throw createError('Service purchase not found or not renewable', 404, 'service_purchase_not_found');
+      if (renewedPurchase.periodEnd && String(renewedPurchase.periodEnd) >= startDate) {
+        const [year, month, day] = String(renewedPurchase.periodEnd).split('-').map(Number);
+        startDate = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+      }
+    }
     const periodEnd = servicePeriodEnd(startDate, option.durationType, option.durationValue);
     const remainingSessions = option.sessionCount == null ? null : Number(option.sessionCount) * Number(quoteRow.quantity);
     const snapshot = {
@@ -366,6 +389,7 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserI
       quantity: quoteRow.quantity,
       lines: quoteRow.lines,
       period: { startDate, endDate: periodEnd },
+      ...(expectedRenewalPurchaseId ? { renewalOfPurchaseId: expectedRenewalPurchaseId } : {}),
     };
     const quoteLines = Array.isArray(quoteRow.lines) ? quoteRow.lines : JSON.parse(quoteRow.lines || '[]');
     if (quoteLines.reduce((sum, line) => sum + toMinorUnits(line.amount), 0) !== toMinorUnits(quoteRow.amount)) {
@@ -381,8 +405,8 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserI
     });
     if (claimed !== 1) throw createError('This quote expired or was already used. Request a new quote.', 409, 'stale_quote');
     await ServicePurchaseEvent.create({
-      purchaseId: purchase.id, eventType: 'PURCHASE_CREATED', quantity: remainingSessions || Number(quoteRow.quantity),
-      reason: 'Quote accepted; payment required', actorUserId, beforeBalance: 0, afterBalance: remainingSessions,
+      purchaseId: purchase.id, eventType: expectedRenewalPurchaseId ? 'PURCHASE_RENEWED' : 'PURCHASE_CREATED', quantity: remainingSessions || Number(quoteRow.quantity),
+      reason: expectedRenewalPurchaseId ? `Renewal of service purchase ${expectedRenewalPurchaseId}; payment required` : 'Quote accepted; payment required', actorUserId, beforeBalance: 0, afterBalance: remainingSessions,
       idempotencyKey: idempotencyKey || null,
     }, { transaction });
   });
@@ -424,6 +448,12 @@ const purchaseOutputWithTrainer = async (models, purchase) => {
   const output = purchaseOutput(purchase);
   if (output?.trainerId) output.trainerName = trainerNames.get(output.trainerId) || null;
   return output;
+};
+
+const renewalOfPurchaseId = (purchase) => {
+  const snapshot = purchase?.snapshot || {};
+  const parsed = typeof snapshot === 'string' ? JSON.parse(snapshot || '{}') : snapshot;
+  return parsed.renewalOfPurchaseId || null;
 };
 
 const purchaseSnapshotNames = (purchase) => {
