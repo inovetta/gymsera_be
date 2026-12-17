@@ -1048,7 +1048,22 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
       // A renewal marker is applied exactly once below. Activation first would
       // alter the dates and make the renewal extend the new period again.
       if (shouldActivate && change?.type !== 'RENEW') {
-        await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate, auditContext.reason);
+        const familyLifecycle = require('./family-lifecycle.service');
+        const familyLink = await familyLifecycle.familyForSubscription(tenantDb.models, payment.referenceEntityId);
+        if (familyLink) {
+          await tenantDb.sequelize.transaction(async (transaction) => familyLifecycle.activateGroup(
+            tenantDb,
+            payment.referenceEntityId,
+            {
+              transaction,
+              activateSubscription: _activateSubscription,
+              requestedStartDate,
+              startDateReason: auditContext.reason,
+            }
+          ));
+        } else {
+          await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate, auditContext.reason);
+        }
         await _applyGymGender(tenantDb, payment.referenceEntityId, auditContext.gymGender, verifiedByUserId, auditContext.actorRole, auditContext.req);
       } else if (auditContext.gymGender !== undefined) {
         await _applyGymGender(tenantDb, payment.referenceEntityId, auditContext.gymGender, verifiedByUserId, auditContext.actorRole, auditContext.req);

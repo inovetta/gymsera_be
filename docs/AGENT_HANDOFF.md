@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-17 (NEW-434 full contract pushed) |
+| Last updated | 2026-12-17 (NEW-434 family activation slice) |
 | Updated by | Codex (functions.exec + GPT-6) |
 | Current prompt | NEW-434 Phase 4 family membership, server only; branch `feat/new-434-family` / `feature/new-434-family`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | NEW-434 implementation; migration 042 reserved |
-| Step within issue | Full contract plus owner decision R-146 pushed in `f36e64d` to both aliases. Payment semantics are unchanged: payment/invoice reference the primary ordinary MemberSubscription; FamilySubscription links payment and invoice, and FamilyMember links every ordinary subscription. Staff initial enrollment uses `members.create` DIRECT/REQUEST, not `subscriptions.create`. Existing family plan config/migration 042 implementation is in `7dff283`; test notes: 3 suites / 14 focused tests and lint had passed. Next: inspect current branch/source and implement family-linked subscriptions and atomic payment lifecycle hooks in an isolated family service, keeping shared payment-file edits minimal and coordinated with Agent A's SERVICE edits. Then quote/apply, member consent/invites/roster, per-member QR/check-in, lifecycle, reports, and guard coverage. Do not edit device code; prove existing member sync with a regression test and report any gap. |
+| Step within issue | Full contract + R-146 `f36e64d`, handoff checkpoint `d617f8e`, family permission tier `0a59c70` pushed to both aliases. Initial staff enrollment uses existing `members.create` DIRECT/REQUEST. Existing family plan config/migration 042 is in `7dff283`. Family activation slice is implemented locally but not committed yet: `family-lifecycle.service.js` validates linked rows and activates all ordinary subscriptions in one transaction; `payment.service.js` delegates only family primary verification to it. Focused family lifecycle/plan suites passed 6/6. Next: inspect/test the payment verification integration and address transaction consistency; then implement quote/checkout one-payment composition, member add/invite/consent, per-member QR/check-in, lifecycle, reports and guards. Keep shared payment edits minimal and coordinated with Agent A. No device-code edits; prove per-member device sync by test and report any gap. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -926,6 +926,7 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | # | Date | Agent (tool + model) | Prompt | Issues finished | Ended because | Handoff clean? |
 |---|---|---|---|---|---|---|
 | 217 | 2026-12-17 | Codex (exec + GPT-6) | NEW-434 family contract checkpoint | Completed full route/field/permission/error/lifecycle/notification contract and recorded owner decision R-146; commit `f36e64d` pushed to both aliases; continuing implementation | in progress | no |
+| 218 | 2026-12-17 | Codex (exec + GPT-6) | NEW-434 family activation slice | Added family-linked activation validation/hook; focused suites pass 6/6; implementation slice awaiting commit and push | in progress | no |
 | 216 | 2026-12-14 | Codex (exec + GPT-6) | NEW-424 CI #665 fixes | Updated exact member response keys and narrowly reviewed frozen SQL identifier allowlist; targeted and selected regression tests plus lint pass, awaiting pushed CI | in progress | no |
 | 215 | 2026-12-14 | Codex (exec + GPT-6) | NEW-424 contract follow-up | Added the test-first transfer, scoped duplicate-check and claim-state contract; implementation awaits CI | context still active | no |
 | 161 | 2026-12-09 | Codex (exec + GPT-5) | NEW-424 | Contract pushed first (`6cb401a`); implementation and failing-first tests locally pass 11/11 on isolated MySQL 5.7; awaiting final commit and CI | in progress | no |

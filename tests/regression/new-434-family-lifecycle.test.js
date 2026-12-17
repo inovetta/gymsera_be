@@ -1,0 +1,55 @@
+const familyLifecycle = require('../../src/services/family-lifecycle.service');
+
+const setup = ({ filled = 2, minimum = 2 } = {}) => {
+  const transaction = { LOCK: { UPDATE: 'UPDATE' } };
+  const family = {
+    id: 'family-1', familyPlanId: 'plan-family-1', branchId: 'branch-1', status: 'PENDING',
+    update: jest.fn(async function update(values, options) { Object.assign(this, values); this.transaction = options.transaction; }),
+  };
+  const members = Array.from({ length: filled }, (_, index) => ({
+    id: `family-member-${index + 1}`, familySubscriptionId: family.id, branchId: family.branchId,
+    slotNumber: index + 1, memberSubscriptionId: `sub-${index + 1}`, state: 'READY',
+    update: jest.fn(async function update(values, options) { Object.assign(this, values); this.transaction = options.transaction; }),
+  }));
+  const subscriptions = members.map((member) => ({
+    id: member.memberSubscriptionId, branchId: family.branchId, status: 'PENDING', startDate: '2026-12-17', endDate: '2027-01-16',
+  }));
+  const models = {
+    FamilyMember: {
+      findOne: jest.fn(async () => members[0]),
+      findAll: jest.fn(async () => members),
+    },
+    FamilySubscription: { findOne: jest.fn(async () => family) },
+    FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-family-1', branchId: 'branch-1', minMembers: minimum, maxMembers: 2, capacity: 2, allowUnderfilledActivation: true })) },
+    MemberSubscription: { findAll: jest.fn(async () => subscriptions) },
+  };
+  return { tenantDb: { models }, transaction, family, members, subscriptions };
+};
+
+describe('NEW-434 family linked subscription lifecycle', () => {
+  test('activates primary and additional member subscriptions in the same transaction', async () => {
+    const ctx = setup();
+    const activateSubscription = jest.fn(async (_tenantDb, _id, tx) => expect(tx).toBe(ctx.transaction));
+
+    const family = await familyLifecycle.activateGroup(ctx.tenantDb, 'sub-1', {
+      transaction: ctx.transaction, activateSubscription,
+    });
+
+    expect(activateSubscription.mock.calls.map((call) => call[1])).toEqual(['sub-1', 'sub-2']);
+    expect(ctx.members.every((row) => row.state === 'ACTIVE' && row.transaction === ctx.transaction)).toBe(true);
+    expect(family.status).toBe('ACTIVE');
+    expect(family.transaction).toBe(ctx.transaction);
+  });
+
+  test('refuses to activate an under-minimum family before activating any subscription', async () => {
+    const ctx = setup({ filled: 1, minimum: 2 });
+    const activateSubscription = jest.fn();
+
+    await expect(familyLifecycle.activateGroup(ctx.tenantDb, 'sub-1', {
+      transaction: ctx.transaction, activateSubscription,
+    })).rejects.toMatchObject({ code: 'family_minimum_not_met', statusCode: 409 });
+
+    expect(activateSubscription).not.toHaveBeenCalled();
+    expect(ctx.family.update).not.toHaveBeenCalled();
+  });
+});
