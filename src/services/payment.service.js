@@ -906,6 +906,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
 
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
+  let verifiedServicePurchase = null;
   const requestedStartDate = auditContext.startDate || null;
   if (requestedStartDate && payment.paymentFor !== 'MEMBERSHIP') {
     throw createError('A start date can only be set when approving a membership payment', 422, 'start_date_not_allowed');
@@ -1027,7 +1028,42 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     }
   }
 
-  await payment.update(updatePayload, { fromPaymentServiceTransition: true });
+  let serviceInvoiceHandled = false;
+  if (payment.paymentFor === 'SERVICE') {
+    const transitionedPayment = await tenantDb.sequelize.transaction(async (transaction) => {
+      const lockedPayment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!lockedPayment || ![PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(lockedPayment.status)) {
+        throw createError('Payment is no longer awaiting verification.', 409, 'payment_not_verifiable');
+      }
+      const purchase = lockedPayment.referenceEntityId && tenantDb.models.ServicePurchase
+        ? await tenantDb.models.ServicePurchase.findByPk(lockedPayment.referenceEntityId, { transaction, lock: transaction.LOCK.UPDATE })
+        : null;
+      if (!purchase || purchase.paymentId !== lockedPayment.id) {
+        throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+      }
+      if (purchase.status !== 'PENDING') {
+        throw createError('Service purchase is no longer awaiting payment verification.', 409, 'service_purchase_not_pending');
+      }
+
+      await lockedPayment.update(updatePayload, { transaction, fromPaymentServiceTransition: true });
+      const [invoicesUpdated] = await Invoice.update(
+        { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount },
+        { where: { referenceEntityId: purchase.id, invoiceType: 'SERVICE', status: InvoiceStatus.ISSUED }, transaction }
+      );
+      if (invoicesUpdated === 0) {
+        throw createError('The service invoice was not found for this payment.', 409, 'service_invoice_not_found');
+      }
+      await purchase.update({ status: 'ACTIVE' }, { transaction });
+      verifiedServicePurchase = purchase;
+      return lockedPayment;
+    });
+    const values = transitionedPayment?.get ? transitionedPayment.get({ plain: true }) : transitionedPayment;
+    if (typeof payment.set === 'function') payment.set(values);
+    else Object.assign(payment, values);
+    serviceInvoiceHandled = true;
+  } else {
+    await payment.update(updatePayload, { fromPaymentServiceTransition: true });
+  }
 
   const finalBusinessDate = payment.businessDate || updatePayload.businessDate;
   if (payment.branchId && finalBusinessDate) {
@@ -1035,15 +1071,17 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   if (payment.referenceEntityId) {
-    const [invoicesUpdated] = await Invoice.update(
-      {
-        status: InvoiceStatus.PAID,
-        paidAt: new Date(),
-        totalAmount: finalAmount,
-        ...(waivedJoiningMinor > 0 ? { discountAmount: fromMinorUnits(waivedJoiningMinor) } : {}),
-      },
-      { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED } }
-    );
+    const [invoicesUpdated] = serviceInvoiceHandled
+      ? [1]
+      : await Invoice.update(
+        {
+          status: InvoiceStatus.PAID,
+          paidAt: new Date(),
+          totalAmount: finalAmount,
+          ...(waivedJoiningMinor > 0 ? { discountAmount: fromMinorUnits(waivedJoiningMinor) } : {}),
+        },
+        { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED } }
+      );
 
     // A verified payment with no matching ISSUED invoice to mark PAID used to
     // just stop here — the update matched zero rows and nothing was logged,
@@ -1159,9 +1197,14 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     const travelerUser = await User.findByPk(payment.userId);
     const memberName = travelerUser ? travelerUser.fullName : 'Member';
 
-    let planName = 'Membership';
+    let planName = payment.paymentFor === 'SERVICE' ? 'service' : 'Membership';
     let branchName = 'Branch';
-    if (payment.referenceEntityId) {
+    if (payment.paymentFor === 'SERVICE' && verifiedServicePurchase) {
+      const snapshot = verifiedServicePurchase.snapshot || {};
+      planName = snapshot.serviceName || snapshot.service?.name || 'service';
+      const branch = await tenantDb.models.Branch.findByPk(verifiedServicePurchase.branchId);
+      if (branch) branchName = branch.branchName;
+    } else if (payment.referenceEntityId) {
       const subscription = await MemberSubscription.findByPk(payment.referenceEntityId);
       if (subscription) {
         const plan = await MembershipPlan.findByPk(subscription.membershipPlanId);
@@ -1174,7 +1217,23 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     const isUpgrade = payment.notes && payment.notes.startsWith('Upgrade to ');
 
     // 1. Recipient: Traveler
-    await notificationsService.createNotification({
+    await notificationsService.createNotification(payment.paymentFor === 'SERVICE'
+      ? {
+        userId: payment.userId,
+        role: 'traveler',
+        type: 'service_purchase_activated',
+        title: 'Service Purchase Active',
+        message: `Your purchase of ${planName} is now active.`,
+        deepLink: `/me/services/${verifiedServicePurchase.id}`,
+        metadataJson: {
+          purchaseId: verifiedServicePurchase.id,
+          serviceId: verifiedServicePurchase.serviceId,
+          branchId: verifiedServicePurchase.branchId,
+          optionId: verifiedServicePurchase.optionId,
+          occurredAt: new Date().toISOString(),
+        },
+      }
+      : {
       userId: payment.userId,
       role: 'traveler',
       type: isUpgrade ? 'subscription_upgrade_activated' : 'subscription_activated',
@@ -1184,7 +1243,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         : `Your subscription to ${planName} is now active!`,
       deepLink: '/traveler/subscriptions',
       metadataJson: { subscriptionId: payment.referenceEntityId },
-    });
+      });
 
     // 2. Recipient: Host (keep current notification)
     if (tenant && tenant.ownerUserId) {
@@ -1194,8 +1253,12 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         type: 'payment_update',
         title: 'Payment Verification Successful',
         message: `Payment of PKR ${finalAmount} has been successfully verified.`,
-        deepLink: '/host/subscriptions',
-        metadataJson: { subscriptionId: payment.referenceEntityId },
+        deepLink: payment.paymentFor === 'SERVICE' && verifiedServicePurchase
+          ? `/host/services/purchases/${verifiedServicePurchase.id}`
+          : '/host/subscriptions',
+        metadataJson: payment.paymentFor === 'SERVICE' && verifiedServicePurchase
+          ? { purchaseId: verifiedServicePurchase.id, serviceId: verifiedServicePurchase.serviceId, branchId: verifiedServicePurchase.branchId }
+          : { subscriptionId: payment.referenceEntityId },
       });
     }
 
@@ -1208,11 +1271,15 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         await notificationsService.createNotification({
           userId: admin.id,
           role: 'admin',
-          type: 'subscription_verified_audit',
-          title: 'Subscription Verified',
-          message: `Subscription verified: ${memberName} → ${planName} at ${branchName} (Host: ${hostName}).`,
+          type: payment.paymentFor === 'SERVICE' ? 'service_purchase_activated' : 'subscription_verified_audit',
+          title: payment.paymentFor === 'SERVICE' ? 'Service Purchase Activated' : 'Subscription Verified',
+          message: payment.paymentFor === 'SERVICE'
+            ? `Service purchase activated: ${memberName} → ${planName} at ${branchName} (Host: ${hostName}).`
+            : `Subscription verified: ${memberName} → ${planName} at ${branchName} (Host: ${hostName}).`,
           deepLink: `/admin/organizations/${tenant.id}`,
-          metadataJson: { subscriptionId: payment.referenceEntityId, organizationId: tenant.id },
+          metadataJson: payment.paymentFor === 'SERVICE' && verifiedServicePurchase
+            ? { purchaseId: verifiedServicePurchase.id, serviceId: verifiedServicePurchase.serviceId, branchId: verifiedServicePurchase.branchId, organizationId: tenant.id }
+            : { subscriptionId: payment.referenceEntityId, organizationId: tenant.id },
         });
       }
     }
@@ -1257,6 +1324,8 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
 
   const payment = await Payment.findByPk(paymentId);
   if (!payment) throw createError('Payment not found', 404);
+  let serviceInvoiceHandled = false;
+  let rejectedServicePurchase = null;
 
   // Keep invalid gender and a missing target ahead of every payment mutation,
   // including the first half of collectAndVerify.
@@ -1440,13 +1509,45 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     const effectiveRejectedReason = legacyRejectReason
       ? 'No reason given (legacy app)'
       : String(rejectedReason).trim();
-    await payment.update({
+    const rejectPayload = {
       status: PaymentStatus.FAILED,
       verifiedAt: new Date(),
       verifiedBy: actorUserId,
       rejectedReason: effectiveRejectedReason,
       notes: notes || payment.notes,
-    });
+    };
+    if (payment.paymentFor === 'SERVICE') {
+      const transitionedPayment = await tenantDb.sequelize.transaction(async (transaction) => {
+        const lockedPayment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!lockedPayment || !rejectableStatuses.includes(lockedPayment.status)) {
+          throw createError('Payment is no longer awaiting a decision.', 409, 'payment_not_verifiable');
+        }
+        const purchase = lockedPayment.referenceEntityId && tenantDb.models.ServicePurchase
+          ? await tenantDb.models.ServicePurchase.findByPk(lockedPayment.referenceEntityId, { transaction, lock: transaction.LOCK.UPDATE })
+          : null;
+        if (!purchase || purchase.paymentId !== lockedPayment.id) {
+          throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+        }
+        if (purchase.status !== 'PENDING') {
+          throw createError('Service purchase is no longer awaiting payment verification.', 409, 'service_purchase_not_pending');
+        }
+
+        await lockedPayment.update(rejectPayload, { transaction });
+        await Invoice.update(
+          { status: InvoiceStatus.CANCELLED },
+          { where: { referenceEntityId: purchase.id, invoiceType: 'SERVICE', status: InvoiceStatus.ISSUED }, transaction }
+        );
+        await purchase.update({ status: 'FAILED' }, { transaction });
+        rejectedServicePurchase = purchase;
+        return lockedPayment;
+      });
+      const values = transitionedPayment?.get ? transitionedPayment.get({ plain: true }) : transitionedPayment;
+      if (typeof payment.set === 'function') payment.set(values);
+      else Object.assign(payment, values);
+      serviceInvoiceHandled = true;
+    } else {
+      await payment.update(rejectPayload);
+    }
     await require('./audit.service').record(
       { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: payment.branchId },
       {
@@ -1456,7 +1557,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
         after: { rejectedReason: effectiveRejectedReason, legacyReason: legacyRejectReason },
       }
     );
-    if (payment.referenceEntityId && Invoice) {
+    if (payment.referenceEntityId && Invoice && !serviceInvoiceHandled) {
       await Invoice.update(
         { status: InvoiceStatus.CANCELLED },
         { where: { referenceEntityId: payment.referenceEntityId, status: 'ISSUED' } }
@@ -1475,8 +1576,11 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       const travelerUser = await User.findByPk(payment.userId);
       const memberName = travelerUser ? travelerUser.fullName : 'Member';
 
-      let planName = 'Membership';
-      if (payment.referenceEntityId) {
+      let planName = payment.paymentFor === 'SERVICE' ? 'service' : 'Membership';
+      if (payment.paymentFor === 'SERVICE' && rejectedServicePurchase) {
+        const snapshot = rejectedServicePurchase.snapshot || {};
+        planName = snapshot.serviceName || snapshot.service?.name || 'service';
+      } else if (payment.referenceEntityId) {
         const subscription = await MemberSubscription.findByPk(payment.referenceEntityId);
         if (subscription) {
           const plan = await MembershipPlan.findByPk(subscription.membershipPlanId);
@@ -1493,8 +1597,10 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
         type: 'payment_rejected',
         title: 'Payment Verification Failed',
         message: `Your payment for ${planName} was not verified. Please review and resubmit.`,
-        deepLink: '/traveler/subscriptions',
-        metadataJson: { subscriptionId: payment.referenceEntityId },
+        deepLink: rejectedServicePurchase ? `/me/services/${rejectedServicePurchase.id}` : '/traveler/subscriptions',
+        metadataJson: rejectedServicePurchase
+          ? { purchaseId: rejectedServicePurchase.id, serviceId: rejectedServicePurchase.serviceId, branchId: rejectedServicePurchase.branchId, paymentId: payment.id }
+          : { subscriptionId: payment.referenceEntityId },
       });
 
       // 2. Recipient: Host (keep current notification)
@@ -1505,8 +1611,10 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
           type: 'payment_update',
           title: 'Payment Verification Rejected',
           message: `Payment of PKR ${payment.amount} was rejected. Reason: ${effectiveRejectedReason}`,
-          deepLink: '/host/subscriptions',
-          metadataJson: { subscriptionId: payment.referenceEntityId },
+          deepLink: rejectedServicePurchase ? `/host/services/purchases/${rejectedServicePurchase.id}` : '/host/subscriptions',
+          metadataJson: rejectedServicePurchase
+            ? { purchaseId: rejectedServicePurchase.id, serviceId: rejectedServicePurchase.serviceId, branchId: rejectedServicePurchase.branchId }
+            : { subscriptionId: payment.referenceEntityId },
         });
       }
 
@@ -1530,14 +1638,16 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
             type: 'payment_update',
             title: 'Payment Verification Rejected',
             message: `Payment of PKR ${payment.amount} was rejected. Reason: ${effectiveRejectedReason}`,
-            deepLink: '/host/subscriptions',
-            metadataJson: { subscriptionId: payment.referenceEntityId },
+            deepLink: rejectedServicePurchase ? `/host/services/purchases/${rejectedServicePurchase.id}` : '/host/subscriptions',
+            metadataJson: rejectedServicePurchase
+              ? { purchaseId: rejectedServicePurchase.id, serviceId: rejectedServicePurchase.serviceId, branchId: rejectedServicePurchase.branchId }
+              : { subscriptionId: payment.referenceEntityId },
           });
         }
       }
 
       // 3. Recipient: Staff (if this payment was recorded by staff)
-      if (payment.createdBy && tenant && payment.createdBy !== tenant.ownerUserId) {
+      if (payment.paymentFor !== 'SERVICE' && payment.createdBy && tenant && payment.createdBy !== tenant.ownerUserId) {
         let actionText = 'add member';
         if (isUpgrade) actionText = 'upgrade';
         else if (payment.notes && payment.notes.toLowerCase().includes('renew')) actionText = 'renew';
