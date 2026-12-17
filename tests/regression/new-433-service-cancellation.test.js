@@ -15,6 +15,7 @@ const build = ({ status = 'ACTIVE', remainingSessions = 3 } = {}) => {
     models: {
       ServicePurchase: { findByPk: jest.fn().mockResolvedValue(purchase) },
       ServicePurchaseEvent,
+      Payment: { findOne: jest.fn().mockResolvedValue(null) },
       Trainer: { findAll: jest.fn().mockResolvedValue([]) },
     },
   };
@@ -51,5 +52,14 @@ describe('NEW-433 service cancellation', () => {
     await expect(serviceCatalog.cancelPurchase(active.tenantDb, 'purchase-1', 'staff-1', ' '))
       .rejects.toMatchObject({ code: 'validation_failed', statusCode: 422 });
     expect(active.purchase.update).not.toHaveBeenCalled();
+  });
+
+  test('requires unresolved collected payments to follow the payment decision path first', async () => {
+    const state = build({ status: 'PENDING' });
+    state.tenantDb.models.Payment.findOne.mockResolvedValue({ status: 'STAFF_COLLECTED' });
+    await expect(serviceCatalog.cancelPurchase(state.tenantDb, 'purchase-1', 'staff-1', 'Sale withdrawn'))
+      .rejects.toMatchObject({ code: 'service_payment_decision_required', statusCode: 409 });
+    expect(state.purchase.update).not.toHaveBeenCalled();
+    expect(state.ServicePurchaseEvent.create).not.toHaveBeenCalled();
   });
 });

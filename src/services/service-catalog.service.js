@@ -548,6 +548,13 @@ const cancelPurchase = async (tenantDb, purchaseId, actorUserId, reason) => {
     if (!['PENDING', 'ACTIVE'].includes(purchase.status)) {
       throw createError('Only pending or active service purchases can be cancelled.', 409, 'service_purchase_not_cancellable');
     }
+    const payment = await tenantDb.models.Payment?.findOne({
+      where: { paymentFor: 'SERVICE', referenceEntityId: purchase.id, branchId: purchase.branchId },
+      transaction, lock: transaction.LOCK.UPDATE,
+    });
+    if (payment && ['PENDING', 'STAFF_COLLECTED'].includes(payment.status)) {
+      throw createError('Resolve the pending service payment before cancelling this purchase.', 409, 'service_payment_decision_required');
+    }
     const beforeBalance = purchase.remainingSessions;
     await purchase.update({ status: 'CANCELLED' }, { transaction });
     await ServicePurchaseEvent.create({
