@@ -99,15 +99,25 @@ const refundPaymentInTransaction = async (ctx, payload, tx) => {
 
   // 3. Adjust membership if full refund
   if (isFullRefund && payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId && MemberSubscription) {
-    await MemberSubscription.update(
-      { status: 'CANCELLED' },
-      { where: { id: payment.referenceEntityId }, transaction: tx }
-    );
+    const familyLifecycle = require('../family-lifecycle.service');
+    const familyLink = await familyLifecycle.familyForSubscription(ctx.tenantDb.models, payment.referenceEntityId, tx);
+    const group = familyLink && Number(familyLink.member.slotNumber) === 1
+      ? await familyLifecycle.cancelRefundedGroup(ctx.tenantDb, payment.referenceEntityId, {
+        transaction: tx, actorUserId: ctx.requestedBy || ctx.userId, reason: payload.reason,
+      })
+      : null;
+    const cancelledIds = group?.subscriptionIds || [payment.referenceEntityId];
+    if (!group) {
+      await MemberSubscription.update(
+        { status: 'CANCELLED' },
+        { where: { id: payment.referenceEntityId }, transaction: tx }
+      );
+    }
 
     tx.afterCommit(async () => {
       await UserGymMembership.update(
         { status: 'CANCELLED' },
-        { where: { subscriptionId: payment.referenceEntityId } }
+        { where: { subscriptionId: { [require('sequelize').Op.in]: cancelledIds } } }
       ).catch((err) => {
         console.warn('[Refund] Failed to sync UserGymMembership cancellation:', err.message);
       });

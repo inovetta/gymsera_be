@@ -169,6 +169,31 @@ const expireStalePendingPayments = async (tenantDb, { now = new Date(), batchSiz
     if (due.length === 0) break;
 
     for (const payment of due) {
+      const familyLifecycle = payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP' ? require('./family-lifecycle.service') : null;
+      const familyLink = familyLifecycle && await familyLifecycle.familyForSubscription(tenantDb.models, payment.referenceEntityId);
+      if (familyLink && Number(familyLink.member.slotNumber) === 1 && familyLink.family.status === 'PENDING' && !payment.pendingChangeJson) {
+        const released = await tenantDb.sequelize.transaction(async (transaction) => {
+          const locked = await Payment.findOne({ where: { id: payment.id, status: PaymentStatus.PENDING }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+          if (!locked) return null;
+          const group = await familyLifecycle.releasePendingGroup(tenantDb, payment.referenceEntityId, {
+            transaction, actorUserId: locked.createdBy || familyLink.family.primaryUserId,
+            reason: 'Primary family payment expired before verification.', action: 'FAMILY_PAYMENT_EXPIRED',
+          });
+          if (!group) return null;
+          const [changed] = await Payment.update({ status: PaymentStatus.EXPIRED }, { where: { id: payment.id, status: PaymentStatus.PENDING }, transaction });
+          if (changed !== 1) throw createError('Family payment changed while expiry was processed.', 409, 'stale_payment');
+          await Invoice.update({ status: InvoiceStatus.CANCELLED }, { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED }, transaction });
+          return group;
+        });
+        if (released) {
+          result.expired += 1;
+          result.membershipsCancelled += released.subscriptionIds.length;
+          await UserGymMembership.update({ status: 'CANCELLED' }, { where: { subscriptionId: { [Op.in]: released.subscriptionIds } } }).catch((err) => {
+            console.warn('[payments] Failed to sync UserGymMembership after family payment expiry:', err.message);
+          });
+          continue;
+        }
+      }
       const [changed] = await Payment.update(
         { status: PaymentStatus.EXPIRED },
         { where: { id: payment.id, status: PaymentStatus.PENDING } }
@@ -1467,13 +1492,25 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     const effectiveRejectedReason = legacyRejectReason
       ? 'No reason given (legacy app)'
       : String(rejectedReason).trim();
-    await payment.update({
+    const rejectionValues = {
       status: PaymentStatus.FAILED,
       verifiedAt: new Date(),
       verifiedBy: actorUserId,
       rejectedReason: effectiveRejectedReason,
       notes: notes || payment.notes,
-    });
+    };
+    let releasedFamily = null;
+    const familyLifecycle = payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP' ? require('./family-lifecycle.service') : null;
+    const familyLink = familyLifecycle && await familyLifecycle.familyForSubscription(tenantDb.models, payment.referenceEntityId);
+    if (familyLink && Number(familyLink.member.slotNumber) === 1 && familyLink.family.status === 'PENDING') {
+      await tenantDb.sequelize.transaction(async (transaction) => {
+        await payment.update(rejectionValues, { transaction });
+        if (Invoice) await Invoice.update({ status: InvoiceStatus.CANCELLED }, { where: { referenceEntityId: payment.referenceEntityId, status: 'ISSUED' }, transaction });
+        releasedFamily = await familyLifecycle.releasePendingGroup(tenantDb, payment.referenceEntityId, {
+          transaction, actorUserId, reason: effectiveRejectedReason, action: 'FAMILY_PAYMENT_REJECTED',
+        });
+      });
+    } else await payment.update(rejectionValues);
     await require('./audit.service').record(
       { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: payment.branchId },
       {
@@ -1483,7 +1520,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
         after: { rejectedReason: effectiveRejectedReason, legacyReason: legacyRejectReason },
       }
     );
-    if (payment.referenceEntityId && Invoice) {
+    if (!releasedFamily && payment.referenceEntityId && Invoice) {
       await Invoice.update(
         { status: InvoiceStatus.CANCELLED },
         { where: { referenceEntityId: payment.referenceEntityId, status: 'ISSUED' } }

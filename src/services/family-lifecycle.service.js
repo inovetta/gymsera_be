@@ -125,4 +125,52 @@ const activateGroup = async (tenantDb, primarySubscriptionId, { transaction, act
   return family;
 };
 
-module.exports = { familyForSubscription, activateGroup };
+const releasePendingGroup = async (tenantDb, primarySubscriptionId, { transaction, actorUserId, reason, action = 'FAMILY_PAYMENT_REJECTED' } = {}) => {
+  if (!transaction) throw new TypeError('Family release requires the caller transaction.');
+  const { FamilyMember, MemberSubscription } = tenantDb.models;
+  const link = await familyForSubscription(tenantDb.models, primarySubscriptionId, transaction);
+  if (!link || Number(link.member.slotNumber) !== 1) return null;
+  const { family } = link;
+  if (family.status !== 'PENDING') return null;
+  const members = await FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+  const ids = members.map((member) => member.memberSubscriptionId).filter(Boolean);
+  const subscriptions = ids.length ? await MemberSubscription.findAll({ where: { id: { [Op.in]: ids } }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE }) : [];
+  for (const subscription of subscriptions) {
+    if (subscription.status === 'PENDING') await subscription.update({ status: 'CANCELLED', cancelledAt: new Date() }, { transaction });
+  }
+  const now = new Date();
+  await Promise.all(members.map((member) => member.update({ state: 'REMOVED', removedAt: now }, { transaction })));
+  if (tenantDb.models.FamilyInvitation) await tenantDb.models.FamilyInvitation.update({ status: 'REMOVED', revokedAt: now }, { where: { familySubscriptionId: family.id, status: 'INVITED' }, transaction });
+  await family.update({ status: 'CANCELLED', updatedBy: actorUserId || family.primaryUserId }, { transaction });
+  await tenantDb.models.FamilyRosterEvent.create({
+    familySubscriptionId: family.id, actorUserId: actorUserId || family.primaryUserId, action,
+    reason: String(reason || 'Family payment was not completed.').slice(0, 500), occurredAt: now,
+  }, { transaction });
+  return { family, members, subscriptionIds: subscriptions.map((subscription) => subscription.id) };
+};
+
+const cancelRefundedGroup = async (tenantDb, primarySubscriptionId, { transaction, actorUserId, reason } = {}) => {
+  if (!transaction) throw new TypeError('Family refund cancellation requires the caller transaction.');
+  const { FamilyMember, MemberSubscription } = tenantDb.models;
+  const link = await familyForSubscription(tenantDb.models, primarySubscriptionId, transaction);
+  if (!link || Number(link.member.slotNumber) !== 1) return null;
+  const { family } = link;
+  if (!['ACTIVE', 'FROZEN', 'PENDING'].includes(family.status)) return null;
+  const members = await FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+  const ids = members.map((member) => member.memberSubscriptionId).filter(Boolean);
+  const subscriptions = ids.length ? await MemberSubscription.findAll({ where: { id: { [Op.in]: ids } }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE }) : [];
+  const now = new Date();
+  for (const subscription of subscriptions) {
+    if (subscription.status !== 'CANCELLED') await subscription.update({ status: 'CANCELLED', cancelledAt: subscription.cancelledAt || now }, { transaction });
+  }
+  await Promise.all(members.map((member) => member.update({ state: 'REMOVED', removedAt: member.removedAt || now }, { transaction })));
+  if (tenantDb.models.FamilyInvitation) await tenantDb.models.FamilyInvitation.update({ status: 'REMOVED', revokedAt: now }, { where: { familySubscriptionId: family.id, status: 'INVITED' }, transaction });
+  await family.update({ status: 'CANCELLED', updatedBy: actorUserId || family.primaryUserId }, { transaction });
+  await tenantDb.models.FamilyRosterEvent.create({
+    familySubscriptionId: family.id, actorUserId: actorUserId || family.primaryUserId, action: 'FAMILY_FULL_REFUND',
+    reason: String(reason || 'Primary family payment was fully refunded.').slice(0, 500), occurredAt: now,
+  }, { transaction });
+  return { family, members, subscriptionIds: subscriptions.map((subscription) => subscription.id) };
+};
+
+module.exports = { familyForSubscription, activateGroup, releasePendingGroup, cancelRefundedGroup };

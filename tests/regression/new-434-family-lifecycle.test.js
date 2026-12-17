@@ -82,4 +82,45 @@ describe('NEW-434 family linked subscription lifecycle', () => {
 
     expect(activateSubscription).not.toHaveBeenCalled();
   });
+
+  test('releases every pending linked subscription and invitation as one group', async () => {
+    const ctx = setup();
+    const events = { create: jest.fn(async () => ({})) };
+    const invitations = { update: jest.fn(async () => [1]) };
+    const subscriptions = ctx.subscriptions.map((row) => ({
+      ...row, update: jest.fn(async function update(values, options) { Object.assign(this, values); this.transaction = options.transaction; }),
+    }));
+    ctx.tenantDb.models.MemberSubscription.findAll = jest.fn(async () => subscriptions);
+    ctx.tenantDb.models.FamilyInvitation = invitations;
+    ctx.tenantDb.models.FamilyRosterEvent = events;
+    const released = await familyLifecycle.releasePendingGroup(ctx.tenantDb, 'sub-1', {
+      transaction: ctx.transaction, actorUserId: 'staff-1', reason: 'Payment was refused at reception.',
+    });
+    expect(subscriptions.every((row) => row.status === 'CANCELLED' && row.transaction === ctx.transaction)).toBe(true);
+    expect(ctx.members.every((row) => row.state === 'REMOVED' && row.transaction === ctx.transaction)).toBe(true);
+    expect(ctx.family.status).toBe('CANCELLED');
+    expect(invitations.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'REMOVED' }), expect.objectContaining({ transaction: ctx.transaction }));
+    expect(events.create).toHaveBeenCalledWith(expect.objectContaining({ action: 'FAMILY_PAYMENT_REJECTED', actorUserId: 'staff-1' }), { transaction: ctx.transaction });
+    expect(released.subscriptionIds).toEqual(['sub-1', 'sub-2']);
+  });
+
+  test('cancels the entire active family on a full primary payment refund', async () => {
+    const ctx = setup();
+    ctx.family.status = 'ACTIVE';
+    ctx.members.forEach((row) => { row.state = 'ACTIVE'; });
+    const subscriptions = ctx.subscriptions.map((row) => ({
+      ...row, status: 'ACTIVE', update: jest.fn(async function update(values, options) { Object.assign(this, values); this.transaction = options.transaction; }),
+    }));
+    ctx.tenantDb.models.MemberSubscription.findAll = jest.fn(async () => subscriptions);
+    ctx.tenantDb.models.FamilyInvitation = { update: jest.fn(async () => [0]) };
+    ctx.tenantDb.models.FamilyRosterEvent = { create: jest.fn(async () => ({})) };
+    const result = await familyLifecycle.cancelRefundedGroup(ctx.tenantDb, 'sub-1', {
+      transaction: ctx.transaction, actorUserId: 'staff-1', reason: 'Full primary payment refund approved.',
+    });
+    expect(subscriptions.every((row) => row.status === 'CANCELLED' && row.transaction === ctx.transaction)).toBe(true);
+    expect(ctx.members.every((row) => row.state === 'REMOVED')).toBe(true);
+    expect(ctx.family.status).toBe('CANCELLED');
+    expect(ctx.tenantDb.models.FamilyRosterEvent.create).toHaveBeenCalledWith(expect.objectContaining({ action: 'FAMILY_FULL_REFUND' }), { transaction: ctx.transaction });
+    expect(result.subscriptionIds).toEqual(['sub-1', 'sub-2']);
+  });
 });
