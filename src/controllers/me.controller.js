@@ -138,6 +138,21 @@ const getPaymentRequests = async (req, res, next) => {
   }
 };
 
+const getMyServicePurchases = async (req, res, next) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const result = await meService.getMyServicePurchases(req.user.sub, { status: req.query.status || null, page, limit });
+    return sendSuccess(res, result);
+  } catch (err) { return next(err); }
+};
+
+const getMyServicePurchase = async (req, res, next) => {
+  try {
+    return sendSuccess(res, await meService.getMyServicePurchase(req.user.sub, req.params.purchaseId));
+  } catch (err) { return next(err); }
+};
+
 // ── POST /me/payment-request ───────────────────────────────────────────────────
 const submitPaymentRequest = async (req, res, next) => {
   try {
@@ -401,6 +416,8 @@ module.exports = {
   accountStatement,
   accountStatementExport,
   getPaymentRequests,
+  getMyServicePurchases,
+  getMyServicePurchase,
   submitPaymentRequest,
   uploadPaymentProof,
   getMyAttendance,

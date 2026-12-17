@@ -195,6 +195,9 @@ router.get('/account-statement/export', meController.accountStatementExport);
  */
 router.get('/payment-requests', meController.getPaymentRequests);
 
+router.get('/services', validate(meValidators.servicePurchases), meController.getMyServicePurchases);
+router.get('/services/:purchaseId', validate(meValidators.servicePurchase), meController.getMyServicePurchase);
+
 /**
  * @swagger
  * /me/payment-request:

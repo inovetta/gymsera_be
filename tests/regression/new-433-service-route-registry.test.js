@@ -20,6 +20,8 @@ const routeInventory = [
   ['GET', '/services', 'services.routes.js', 'public catalog', 'PUBLIC', 'query.branchId', 'ACTIVE and PUBLIC offer fields only'],
   ['POST', '/services/quote', 'services.routes.js', 'authenticated member', 'MEMBER', 'body.branchId', 'quote owner only'],
   ['POST', '/services/:serviceId/purchases', 'services.routes.js', 'authenticated member', 'MEMBER', 'quote.branchId', 'purchase owner only'],
+  ['GET', '/me/services', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenants', 'caller-owned purchases only'],
+  ['GET', '/me/services/:purchaseId', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenants', 'purchase owner only; otherwise 404'],
   ['GET', '/host/reports/services', 'host-reports.routes.js', 'services.reports.view', 'READ', 'query.branchId', 'aggregates only'],
   ['POST', '/payments', 'payments.routes.js', 'payments.record', 'existing payment tier', 'purchase.branchId', 'payment user ownership and member gender scope'],
 ];
@@ -29,7 +31,7 @@ const sourceDeclares = (file, method, route) => {
   if (file === 'host.routes.js') return source.includes(`router.${method.toLowerCase()}('${route.replace('/host', '')}'`);
   if (file === 'payments.routes.js') return source.includes(`router.${method.toLowerCase()}(`) && route === '/payments';
   const prefix = file === 'host-services.routes.js' ? '/host/services'
-    : (file === 'host-reports.routes.js' ? '/host/reports' : (file === 'services.routes.js' ? '/services' : ''));
+    : (file === 'host-reports.routes.js' ? '/host/reports' : (file === 'services.routes.js' ? '/services' : (file === 'me.routes.js' ? '/me' : '')));
   const localPath = route.slice(prefix.length) || '/';
   return source.includes(`router.${method.toLowerCase()}('${localPath}'`);
 };
@@ -46,6 +48,16 @@ describe('NEW-433 service route registry', () => {
     const count = (file) => (fs.readFileSync(path.join(routesDir, file), 'utf8').match(/router\.(?:get|post|put|patch|delete)\s*\(/g) || []).length;
     expect({ hostServices: count('host-services.routes.js'), services: count('services.routes.js'), reports: count('host-reports.routes.js') })
       .toEqual({ hostServices: 12, services: 3, reports: 1 });
+  });
+
+  test('member service routes have explicit own-record visibility classifications', () => {
+    expect(routeInventory.filter(([, route]) => route.startsWith('/me/services'))).toEqual([
+      ['GET', '/me/services', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenants', 'caller-owned purchases only'],
+      ['GET', '/me/services/:purchaseId', 'me.routes.js', 'authenticated member', 'MEMBER', 'indexed tenants', 'purchase owner only; otherwise 404'],
+    ]);
+    const source = fs.readFileSync(path.join(routesDir, 'me.routes.js'), 'utf8');
+    expect(source).toContain('router.get(\'/services\', validate(meValidators.servicePurchases), meController.getMyServicePurchases)');
+    expect(source).toContain('router.get(\'/services/:purchaseId\', validate(meValidators.servicePurchase), meController.getMyServicePurchase)');
   });
 
   test('only the public catalog GET allows anonymous access; member quote and purchase remain authenticated', () => {

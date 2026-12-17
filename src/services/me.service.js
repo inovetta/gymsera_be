@@ -375,6 +375,80 @@ const getMyPaymentRequests = async (userId, { page, limit, offset }) => {
   return { payments, total: all.length };
 };
 
+const servicePurchaseNames = (purchase) => {
+  const snapshot = _serviceSnapshot(purchase);
+  return {
+    serviceName: snapshot.service?.name || snapshot.serviceName || 'Service',
+    optionName: snapshot.option?.label || snapshot.optionName || null,
+  };
+};
+
+const serializeMyServicePurchase = async (models, purchase, { detail = false } = {}) => {
+  const row = purchase.get ? purchase.get({ plain: true }) : purchase;
+  const serviceCatalog = require('./service-catalog.service');
+  const purchaseOutput = await serviceCatalog.purchaseOutputWithTrainer(models, row);
+  const status = String(row.status || '').toUpperCase();
+  const result = {
+    ...purchaseOutput,
+    ...servicePurchaseNames(row),
+    allowedActions: { view: true, requestCancel: status === 'ACTIVE', renew: status === 'ACTIVE' },
+  };
+  if (!detail) return result;
+
+  const [payment, invoice] = await Promise.all([
+    row.paymentId ? models.Payment.findOne({ where: { id: row.paymentId, userId: row.userId, paymentFor: 'SERVICE', referenceEntityId: row.id } }) : null,
+    row.invoiceId ? models.Invoice.findOne({ where: { id: row.invoiceId, userId: row.userId, invoiceType: 'SERVICE', referenceEntityId: row.id } }) : null,
+  ]);
+  const paymentRow = payment?.get ? payment.get({ plain: true }) : payment;
+  const invoiceRow = invoice?.get ? invoice.get({ plain: true }) : invoice;
+  const lines = invoiceRow ? await models.InvoiceLine.findAll({ where: { invoiceId: invoiceRow.id }, order: [['createdAt', 'ASC'], ['id', 'ASC']] }) : [];
+  return {
+    ...result,
+    payment: paymentRow ? {
+      id: paymentRow.id, status: paymentRow.status, amount: paymentRow.amount,
+      currency: paymentRow.currency, businessDate: paymentRow.businessDate,
+    } : null,
+    invoice: invoiceRow ? {
+      id: invoiceRow.id, invoiceNo: invoiceRow.invoiceNo, invoiceType: invoiceRow.invoiceType,
+      status: invoiceRow.status, subtotal: invoiceRow.subtotal, discountAmount: invoiceRow.discountAmount,
+      taxAmount: invoiceRow.taxAmount, totalAmount: invoiceRow.totalAmount, currency: invoiceRow.currency,
+      lines: lines.map((line) => {
+        const item = line.get ? line.get({ plain: true }) : line;
+        return { id: item.id, type: item.type, description: item.description, quantity: item.quantity, unitAmount: item.unitAmount, amount: item.amount, currency: item.currency };
+      }),
+    } : null,
+  };
+};
+
+const getMyServicePurchases = async (userId, { status = null, page = 1, limit = 20 }) => {
+  const tenantDbs = await _getAllTenantDbs(userId);
+  const allowedStatuses = ['PENDING', 'ACTIVE', 'FAILED', 'CANCELLED', 'EXPIRED'];
+  if (status && !allowedStatuses.includes(status)) throw createError('status is invalid', 400, 'validation_failed');
+  const perTenant = await Promise.all(tenantDbs.map(async ({ models }) => {
+    if (!models.ServicePurchase?.findAll) return { models, rows: [] };
+    const rows = await models.ServicePurchase.findAll({
+      where: { userId, ...(status ? { status } : {}) },
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
+    });
+    return { models, rows };
+  }));
+  const all = perTenant.flatMap(({ models, rows }) => rows.map((purchase) => ({ models, purchase })))
+    .sort((a, b) => new Date(b.purchase.createdAt) - new Date(a.purchase.createdAt));
+  const selected = all.slice((page - 1) * limit, page * limit);
+  const outputs = await Promise.all(selected.map(({ models, purchase }) => serializeMyServicePurchase(models, purchase)));
+  return { purchases: outputs, pagination: { page, limit, total: all.length } };
+};
+
+const getMyServicePurchase = async (userId, purchaseId) => {
+  const tenantDbs = await _getAllTenantDbs(userId);
+  for (const { models } of tenantDbs) {
+    if (!models.ServicePurchase?.findOne) continue;
+    const purchase = await models.ServicePurchase.findOne({ where: { id: purchaseId, userId } });
+    if (purchase) return { purchase: await serializeMyServicePurchase(models, purchase, { detail: true }) };
+  }
+  throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+};
+
 /**
  * Member submits a payment request.
  * Resolves tenant via subscriptionId — no tenantDb arg needed.
@@ -612,6 +686,8 @@ module.exports = {
   updateProfileImage,
   getMyAccountStatement,
   getMyPaymentRequests,
+  getMyServicePurchases,
+  getMyServicePurchase,
   submitPaymentRequest,
   uploadPaymentProof,
   getMyAttendance,

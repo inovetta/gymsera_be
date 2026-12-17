@@ -38,6 +38,16 @@ const meValidators = {
     query('to').optional().isDate(),
   ],
 
+  servicePurchases: [
+    query('status').optional().isIn(['PENDING', 'ACTIVE', 'FAILED', 'CANCELLED', 'EXPIRED']),
+    query('page').optional().isInt({ min: 1 }).toInt(),
+    query('limit').optional().isInt({ min: 1, max: 100 }).toInt(),
+  ],
+
+  servicePurchase: [
+    param('purchaseId').isUUID().withMessage('Invalid service purchase ID'),
+  ],
+
   submitPaymentRequest: [
     body('subscriptionId').isUUID().withMessage('Valid subscription ID required'),
     body('quoteId').optional().isUUID().withMessage('Valid quote ID required'),
