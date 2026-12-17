@@ -1,11 +1,12 @@
 const serviceCatalog = require('../../src/services/service-catalog.service');
 const { isKnownPermission } = require('../../src/constants/permissions');
+const { daysFromToday } = require('../harness/dates');
 
 const build = ({ status = 'ACTIVE', remainingSessions = 3 } = {}) => {
   const transaction = { LOCK: { UPDATE: 'UPDATE' } };
   const purchase = {
     id: 'purchase-1', userId: 'member-1', branchId: 'branch-1', serviceId: 'service-1', optionId: 'option-1',
-    trainerId: null, status, amount: '100.00', currency: 'PKR', periodStart: '2026-12-01', periodEnd: '2026-12-31',
+    trainerId: null, status, amount: '100.00', currency: 'PKR', periodStart: daysFromToday(-2), periodEnd: daysFromToday(-1),
     remainingSessions,
     update: jest.fn(async function update(values) { Object.assign(this, values); }),
   };

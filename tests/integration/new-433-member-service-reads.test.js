@@ -3,6 +3,7 @@ const { v4: uuid } = require('uuid');
 const { setupTestDatabases, teardownTestDatabases, setupPersonas } = require('../harness');
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { UserGymMembership, Tenant } = require('../../src/models/platform');
+const { daysFromToday } = require('../harness/dates');
 
 describe('NEW-433 member service reads', () => {
   let h;
@@ -13,6 +14,7 @@ describe('NEW-433 member service reads', () => {
   let branchId;
   let member;
   let owner;
+  let activePeriodEnd;
 
   beforeAll(async () => {
     h = await setupTestDatabases();
@@ -40,6 +42,7 @@ describe('NEW-433 member service reads', () => {
       subscriptionId: uuid(),
       status: 'ACTIVE',
     });
+    activePeriodEnd = daysFromToday(30);
     await h.tenant1.models.ServicePurchase.create({
       id: purchaseId,
       userId: member.user.id,
@@ -50,8 +53,8 @@ describe('NEW-433 member service reads', () => {
       amount: '120.00',
       currency: 'PKR',
       status: 'ACTIVE',
-      periodStart: '2098-12-16',
-      periodEnd: '2099-01-15',
+      periodStart: daysFromToday(0),
+      periodEnd: activePeriodEnd,
       remainingSessions: 4,
       snapshot: { service: { name: 'Coaching' }, option: { label: 'Four sessions' } },
     });
@@ -98,7 +101,7 @@ describe('NEW-433 member service reads', () => {
       .set('Authorization', `Bearer ${member.token}`).send(body);
     expect(renewed.status).toBe(201);
     expect(renewed.body.data).toMatchObject({
-      purchase: { userId: member.user.id, serviceId, optionId, status: 'PENDING', periodStart: '2099-01-16', remainingSessions: 4 },
+      purchase: { userId: member.user.id, serviceId, optionId, status: 'PENDING', periodStart: daysFromToday(31), remainingSessions: 4 },
       payment: null, invoice: null, paymentRequired: true,
     });
     expect(renewed.body.data.purchase.id).not.toBe(purchaseId);

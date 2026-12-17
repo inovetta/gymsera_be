@@ -8,10 +8,11 @@ describe('NEW-433 public service catalog', () => {
   let app;
   let branch;
   let publicServiceId;
+  let member;
 
   beforeAll(async () => {
     h = await setupTestDatabases();
-    await setupPersonas(h);
+    ({ member } = await setupPersonas(h));
     branch = await h.tenant1.models.Branch.findOne({ where: { status: 'ACTIVE' } });
     const { AdditionalService, AdditionalServiceOption } = h.tenant1.models;
     const publicService = await AdditionalService.create({
@@ -37,8 +38,9 @@ describe('NEW-433 public service catalog', () => {
     await teardownTestDatabases();
   });
 
-  test('logged-out visitors receive only active public offers and public pricing fields', async () => {
-    const response = await request(app).get(`/api/v1/services?branchId=${branch.id}`);
+  test('logged-in members receive only active public offers and public pricing fields', async () => {
+    const response = await request(app).get(`/api/v1/services?branchId=${branch.id}`)
+      .set('Authorization', `Bearer ${member.token}`);
 
     expect(response.status).toBe(200);
     expect(response.body.data.services.map((service) => service.id)).toEqual([publicServiceId]);
@@ -52,8 +54,14 @@ describe('NEW-433 public service catalog', () => {
     expect(JSON.stringify(response.body)).not.toMatch(/email|phone|userId|memberId/i);
   });
 
-  test('a missing branch selector fails before public tenant resolution', async () => {
-    const response = await request(app).get('/api/v1/services');
+  test('requests without a token receive 401', async () => {
+    const response = await request(app).get(`/api/v1/services?branchId=${branch.id}`);
+    expect(response.status).toBe(401);
+  });
+
+  test('an authenticated request with a missing branch selector fails before tenant resolution', async () => {
+    const response = await request(app).get('/api/v1/services')
+      .set('Authorization', `Bearer ${member.token}`);
     expect(response.status).toBe(422);
     expect(response.body).toMatchObject({ code: 'branch_required' });
   });

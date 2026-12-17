@@ -12,6 +12,7 @@ jest.mock('../../src/database/TenantDbManager', () => ({ getConnection: jest.fn(
 const { UserGymMembership, Tenant } = require('../../src/models/platform');
 const TenantDbManager = require('../../src/database/TenantDbManager');
 const meService = require('../../src/services/me.service');
+const { daysFromToday } = require('../harness/dates');
 
 const modelRow = (values) => ({ ...values, toJSON() { return { ...values }; } });
 
@@ -39,7 +40,7 @@ describe('NEW-433 SERVICE member payment history', () => {
         findAll: jest.fn().mockResolvedValue([{
           id: 'purchase-1', userId: 'member-1', paymentId: 'payment-service', invoiceId: 'invoice-1',
           branchId: 'branch-1', serviceId: 'service-1', optionId: 'option-1', amount: '125.00', currency: 'PKR',
-          status: 'ACTIVE', periodStart: null, periodEnd: '2027-01-17', remainingSessions: 2,
+          status: 'ACTIVE', periodStart: null, periodEnd: daysFromToday(30), remainingSessions: 2,
           snapshot: { serviceName: 'Personal Training', optionName: 'Five sessions', manualConcessionReason: 'private note' },
         }]),
       },
@@ -47,7 +48,7 @@ describe('NEW-433 SERVICE member payment history', () => {
         findAll: jest.fn().mockResolvedValue([{
           id: 'invoice-1', userId: 'member-1', referenceEntityId: 'purchase-1', invoiceNo: 'INV-1',
           invoiceType: 'SERVICE', status: 'PAID', subtotal: '125.00', discountAmount: '0.00', taxAmount: '0.00',
-          totalAmount: '125.00', dueDate: '2026-12-17', paidAt: '2026-12-17T08:00:00.000Z',
+          totalAmount: '125.00', dueDate: daysFromToday(-1), paidAt: '2026-12-17T08:00:00.000Z',
         }]),
       },
       InvoiceLine: {
