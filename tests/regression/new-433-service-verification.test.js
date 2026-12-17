@@ -52,6 +52,7 @@ const buildTenant = ({ payment, purchase }) => ({
     Payment: { findByPk: jest.fn().mockResolvedValue(payment) },
     ServicePurchase: { findByPk: jest.fn().mockResolvedValue(purchase) },
     Invoice: { update: jest.fn().mockResolvedValue([1]) },
+    ServicePurchaseEvent: { create: jest.fn().mockResolvedValue({}) },
     Branch: { findByPk: jest.fn().mockResolvedValue({ id: 'branch-1', branchName: 'Central', status: 'ACTIVE' }) },
     LedgerDay: { findOne: jest.fn().mockResolvedValue(null) },
     RoleAssignment: { findAll: jest.fn().mockResolvedValue([]) },
@@ -70,6 +71,10 @@ describe('NEW-433 SERVICE payment verification', () => {
     expect(tenantDb.sequelize.transaction).toHaveBeenCalledTimes(1);
     expect(rows.payment.status).toBe('COMPLETED');
     expect(rows.purchase.status).toBe('ACTIVE');
+    expect(tenantDb.models.ServicePurchaseEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({ purchaseId: rows.purchase.id, eventType: 'PURCHASE_ACTIVATED', reason: 'Payment verified' }),
+      expect.objectContaining({ transaction })
+    );
     expect(tenantDb.models.Invoice.update).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'PAID', totalAmount: '125.00' }),
       expect.objectContaining({
@@ -93,6 +98,10 @@ describe('NEW-433 SERVICE payment verification', () => {
 
     expect(rows.payment.status).toBe('FAILED');
     expect(rows.purchase.status).toBe('FAILED');
+    expect(tenantDb.models.ServicePurchaseEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({ purchaseId: rows.purchase.id, eventType: 'PAYMENT_REFUSED', reason: 'Payment proof does not match' }),
+      expect.objectContaining({ transaction })
+    );
     expect(tenantDb.models.Invoice.update).toHaveBeenCalledWith(
       { status: 'CANCELLED' },
       expect.objectContaining({

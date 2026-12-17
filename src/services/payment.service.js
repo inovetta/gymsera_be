@@ -412,7 +412,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
     if (data.paymentFor === 'SERVICE') {
       servicePurchase = await tenantDb.models.ServicePurchase.findByPk(data.referenceEntityId, { transaction: tx, lock: tx.LOCK.UPDATE });
       serviceQuote = await tenantDb.models.ServicePriceQuote.findOne({ where: { quoteId: data.quoteId, userId: data.userId, branchId: targetBranchId }, transaction: tx, lock: tx.LOCK.UPDATE });
-      if (!servicePurchase || !serviceQuote || servicePurchase.userId !== data.actorUserId || servicePurchase.quoteId !== data.quoteId) {
+      if (!servicePurchase || !serviceQuote || servicePurchase.userId !== data.userId || servicePurchase.quoteId !== data.quoteId) {
         throw createError('Service purchase not found', 404, 'service_purchase_not_found');
       }
       if (servicePurchase.paymentId) throw createError('This service purchase already has a payment.', 409, 'pending_payment_exists');
@@ -428,7 +428,18 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
         { purchase: servicePurchase, quote: serviceQuote, payment: createdPayment, createdBy: staffUserId, createdByRole: resolvedRole },
         tx
       );
-      await servicePurchase.update({ paymentId: createdPayment.id, invoiceId: invoice.id }, { transaction: tx });
+      await servicePurchase.update({
+        paymentId: createdPayment.id,
+        invoiceId: invoice.id,
+        ...(createdPayment.status === PaymentStatus.COMPLETED ? { status: 'ACTIVE' } : {}),
+      }, { transaction: tx });
+      if (createdPayment.status === PaymentStatus.COMPLETED && tenantDb.models.ServicePurchaseEvent) {
+        await tenantDb.models.ServicePurchaseEvent.create({
+          purchaseId: servicePurchase.id, eventType: 'PURCHASE_ACTIVATED', quantity: 0,
+          reason: 'Payment verified at creation', actorUserId: staffUserId, beforeBalance: servicePurchase.remainingSessions,
+          afterBalance: servicePurchase.remainingSessions,
+        }, { transaction: tx });
+      }
       createdInvoice = invoice;
     } else if ((data.paymentFor || 'MEMBERSHIP') === 'MEMBERSHIP' && data.referenceEntityId) {
       // Serialize requests for one membership before checking its open payment.
@@ -1055,6 +1066,13 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         throw createError('The service invoice was not found for this payment.', 409, 'service_invoice_not_found');
       }
       await purchase.update({ status: 'ACTIVE' }, { transaction });
+        if (tenantDb.models.ServicePurchaseEvent) {
+          await tenantDb.models.ServicePurchaseEvent.create({
+            purchaseId: purchase.id, eventType: 'PURCHASE_ACTIVATED', quantity: 0,
+            reason: 'Payment verified', actorUserId: verifiedByUserId, beforeBalance: purchase.remainingSessions,
+            afterBalance: purchase.remainingSessions,
+          }, { transaction });
+        }
       verifiedServicePurchase = purchase;
       return lockedPayment;
     });
@@ -1539,6 +1557,13 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
           { where: { referenceEntityId: purchase.id, invoiceType: 'SERVICE', status: InvoiceStatus.ISSUED }, transaction }
         );
         await purchase.update({ status: 'FAILED' }, { transaction });
+        if (tenantDb.models.ServicePurchaseEvent) {
+          await tenantDb.models.ServicePurchaseEvent.create({
+            purchaseId: purchase.id, eventType: 'PAYMENT_REFUSED', quantity: 0,
+            reason: effectiveRejectedReason, actorUserId, beforeBalance: purchase.remainingSessions,
+            afterBalance: purchase.remainingSessions,
+          }, { transaction });
+        }
         rejectedServicePurchase = purchase;
         return lockedPayment;
       });
