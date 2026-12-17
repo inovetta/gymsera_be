@@ -292,6 +292,92 @@ const listPublic = async (models, { branchId, serviceType = null, page = 1, limi
   };
 };
 
+const createPurchase = async (tenantDb, { serviceId, quoteId, userId, idempotencyKey }) => {
+  const { Op } = require('sequelize');
+  const { ServicePriceQuote, ServicePurchase, ServicePurchaseEvent, AdditionalService, AdditionalServiceOption, Branch } = tenantDb.models;
+  if (!userId || !quoteId || (idempotencyKey != null && (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 128))) {
+    throw createError('quoteId and a valid idempotencyKey are required', 422, 'validation_failed');
+  }
+  if (idempotencyKey) {
+    const priorEvent = await ServicePurchaseEvent.findOne({ where: { idempotencyKey } });
+    if (priorEvent) {
+      const priorPurchase = await ServicePurchase.findByPk(priorEvent.purchaseId);
+      if (!priorPurchase || priorPurchase.userId !== userId || priorPurchase.serviceId !== serviceId || priorPurchase.quoteId !== quoteId) {
+        throw createError('Idempotency key was already used for a different service purchase.', 422, 'idempotency_key_reuse');
+      }
+      const payment = priorPurchase.paymentId ? await tenantDb.models.Payment.findByPk(priorPurchase.paymentId) : null;
+      const invoice = priorPurchase.invoiceId ? await tenantDb.models.Invoice.findByPk(priorPurchase.invoiceId) : null;
+      return { purchase: priorPurchase.toJSON(), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
+    }
+  }
+  let purchase = null;
+  await tenantDb.sequelize.transaction(async (transaction) => {
+    const quoteRow = await ServicePriceQuote.findOne({ where: { quoteId, userId, serviceId }, transaction, lock: transaction.LOCK.UPDATE });
+    if (!quoteRow) throw createError('Service quote not found', 404, 'stale_quote');
+    const existing = await ServicePurchase.findOne({ where: { quoteId, userId }, transaction, lock: transaction.LOCK.UPDATE });
+    if (existing) {
+      purchase = existing;
+      return;
+    }
+    if (quoteRow.consumedAt || new Date(quoteRow.expiresAt) <= new Date()) throw createError('This quote expired or was already used. Request a new quote.', 409, 'stale_quote');
+    const service = await AdditionalService.findOne({ where: { id: serviceId, branchId: quoteRow.branchId, status: 'ACTIVE' }, transaction, lock: transaction.LOCK.UPDATE });
+    const option = await AdditionalServiceOption.findOne({ where: { id: quoteRow.optionId, serviceId, status: 'ACTIVE' }, transaction, lock: transaction.LOCK.UPDATE });
+    if (!service || !option || toMinorUnits(option.price) !== toMinorUnits(quoteRow.pricingSnapshot?.option?.price)) {
+      throw createError('This quote no longer matches the current service offer. Request a new quote.', 409, 'stale_quote');
+    }
+    const branch = await Branch.findByPk(quoteRow.branchId, { transaction });
+    if (!branch || branch.status !== 'ACTIVE') throw createError('Service branch is not available', 409, 'branch_inactive');
+    const startDate = require('./ledger.service').computeBusinessDate(new Date(), branch.timezone);
+    const periodEnd = servicePeriodEnd(startDate, option.durationType, option.durationValue);
+    const remainingSessions = option.sessionCount == null ? null : Number(option.sessionCount) * Number(quoteRow.quantity);
+    const snapshot = {
+      service: { id: service.id, name: service.name, serviceType: service.serviceType },
+      option: quoteRow.pricingSnapshot.option,
+      quantity: quoteRow.quantity,
+      lines: quoteRow.lines,
+      period: { startDate, endDate: periodEnd },
+    };
+    const quoteLines = Array.isArray(quoteRow.lines) ? quoteRow.lines : JSON.parse(quoteRow.lines || '[]');
+    if (quoteLines.reduce((sum, line) => sum + toMinorUnits(line.amount), 0) !== toMinorUnits(quoteRow.amount)) {
+      throw createError('This quote no longer matches its saved line totals. Request a new quote.', 409, 'stale_quote');
+    }
+    purchase = await ServicePurchase.create({
+      userId, branchId: quoteRow.branchId, serviceId, optionId: quoteRow.optionId,
+      trainerId: option.trainerId || null, quoteId, amount: quoteRow.amount, currency: quoteRow.currency,
+      status: 'PENDING', periodStart: startDate, periodEnd, remainingSessions, snapshot,
+    }, { transaction });
+    const [claimed] = await ServicePriceQuote.update({ consumedAt: new Date() }, {
+      where: { quoteId, userId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } }, transaction,
+    });
+    if (claimed !== 1) throw createError('This quote expired or was already used. Request a new quote.', 409, 'stale_quote');
+    await ServicePurchaseEvent.create({
+      purchaseId: purchase.id, eventType: 'PURCHASE_CREATED', quantity: remainingSessions || Number(quoteRow.quantity),
+      reason: 'Quote accepted; payment required', actorUserId: userId, beforeBalance: 0, afterBalance: remainingSessions,
+      idempotencyKey: idempotencyKey || null,
+    }, { transaction });
+  });
+  const payment = purchase.paymentId ? await tenantDb.models.Payment.findByPk(purchase.paymentId) : null;
+  const invoice = purchase.invoiceId ? await tenantDb.models.Invoice.findByPk(purchase.invoiceId) : null;
+  return { purchase: purchase.toJSON(), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
+};
+
+const servicePeriodEnd = (startDate, durationType, durationValue) => {
+  if (!durationType || !durationValue) return null;
+  const [year, month, day] = String(startDate).split('-').map(Number);
+  const amount = Number(durationValue);
+  let date;
+  if (durationType === 'DAY' || durationType === 'WEEK') {
+    date = new Date(Date.UTC(year, month - 1, day + (durationType === 'DAY' ? amount : amount * 7) - 1));
+  } else if (durationType === 'MONTH' || durationType === 'YEAR') {
+    const targetMonth = month - 1 + (durationType === 'MONTH' ? amount : amount * 12);
+    const targetYear = year + Math.floor(targetMonth / 12);
+    const zeroBasedMonth = ((targetMonth % 12) + 12) % 12;
+    const lastDay = new Date(Date.UTC(targetYear, zeroBasedMonth + 1, 0)).getUTCDate();
+    date = new Date(Date.UTC(targetYear, zeroBasedMonth, Math.min(day, lastDay) - 1));
+  } else return null;
+  return date.toISOString().slice(0, 10);
+};
+
 const validateTrainers = async (models, branchId, options) => {
   for (const option of options) {
     if (!option.trainerId) continue;
@@ -302,4 +388,4 @@ const validateTrainers = async (models, branchId, options) => {
   }
 };
 
-module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };
+module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, createPurchase, servicePeriodEnd, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };

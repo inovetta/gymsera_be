@@ -241,6 +241,12 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/services/:p/purchases",
+      "allowed": ["idempotencyKey", "quoteId"],
+      "clientKeys": ["quoteId", "idempotencyKey"]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/host/branches/:p/expenses",
       "allowed": [
         "amount",

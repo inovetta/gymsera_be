@@ -2,19 +2,19 @@ const { toMinorUnits } = require('../utils/money.utils');
 const { createError } = require('../utils/response.utils');
 const { assertAtBranch } = require('../utils/branchAccess.utils');
 
-const resolveServicePaymentContext = async ({ models, actorUserId, userId, purchaseId, quoteId, branchId, amount }) => {
-  if (!actorUserId || !userId || actorUserId !== userId || !purchaseId || !quoteId) {
+const resolveServicePaymentContext = async ({ models, actorUserId, userId, purchaseId, quoteId, branchId, amount, allowStaff = false }) => {
+  if (!actorUserId || !userId || (!allowStaff && actorUserId !== userId) || !purchaseId || !quoteId) {
     throw createError('Service purchase not found', 404, 'service_purchase_not_found');
   }
   const purchase = await models.ServicePurchase.findByPk(purchaseId);
-  if (!purchase || purchase.userId !== actorUserId || purchase.quoteId !== quoteId) {
+  if (!purchase || purchase.userId !== userId || purchase.quoteId !== quoteId) {
     throw createError('Service purchase not found', 404, 'service_purchase_not_found');
   }
   assertAtBranch(branchId, purchase.branchId, 'That service purchase');
   const quote = await models.ServicePriceQuote.findOne({
     where: {
       quoteId: purchase.quoteId,
-      userId: actorUserId,
+      userId,
       branchId: purchase.branchId,
       serviceId: purchase.serviceId,
       optionId: purchase.optionId,

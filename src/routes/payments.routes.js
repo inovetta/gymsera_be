@@ -83,6 +83,7 @@ const requirePaymentBranchAccess = async (req, _res, next) => {
         quoteId: req.body?.quoteId,
         branchId,
         amount: req.body?.amount,
+        allowStaff: true,
       });
       branchId = resolved.branchId;
       req.resolvedServicePurchase = resolved.purchase;

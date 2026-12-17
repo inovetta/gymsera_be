@@ -8,5 +8,6 @@ const router = Router();
 router.use(authenticate, tenantContext);
 router.get('/', controller.publicList);
 router.post('/quote', validate.allowBody(['serviceId', 'optionId', 'branchId', 'quantity', 'idempotencyKey']), controller.quote);
+router.post('/:serviceId/purchases', validate.allowBody(['quoteId', 'idempotencyKey']), controller.purchase);
 
 module.exports = router;

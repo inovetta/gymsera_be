@@ -127,6 +127,21 @@ const quote = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
+const purchase = async (req, res, next) => {
+  try {
+    if (req.params.serviceId == null || !req.body.quoteId || !req.body.idempotencyKey) {
+      return next(Object.assign(new Error('quoteId and idempotencyKey are required'), { statusCode: 422, code: 'validation_failed' }));
+    }
+    const result = await serviceCatalog.createPurchase(req.tenantDb, {
+      serviceId: req.params.serviceId,
+      quoteId: req.body.quoteId,
+      userId: req.user?.id || req.user?.sub,
+      idempotencyKey: req.body.idempotencyKey,
+    });
+    return sendSuccess(res, result, 'Service purchase created; payment is required', 201);
+  } catch (err) { return next(err); }
+};
+
 const pricingPreview = async (req, res, next) => {
   try {
     const service = await req.tenantDb.models.AdditionalService.findByPk(req.params.serviceId, { attributes: ['id', 'branchId'] });
@@ -141,4 +156,4 @@ const pricingPreview = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
-module.exports = { list, publicList, quote, pricingPreview, create, get, update, createOption, updateOption, deactivateOption, duplicateOption };
+module.exports = { list, publicList, quote, purchase, pricingPreview, create, get, update, createOption, updateOption, deactivateOption, duplicateOption };

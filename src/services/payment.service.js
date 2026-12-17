@@ -316,6 +316,7 @@ const recordPayment = async (tenantDb, staffUserId, creatorRole, data, isDirect 
       quoteId: data.quoteId,
       branchId: data.branchId,
       amount: data.amount,
+      allowStaff: true,
     });
     data.branchId = resolved.branchId;
   }

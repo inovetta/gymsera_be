@@ -95,4 +95,28 @@ describe('NEW-433 service catalog', () => {
       userId: 'member-1', serviceId: 'service-1', optionId: 'option-1', branchId: 'branch-1', idempotencyKey: 'quote-key',
     })).rejects.toMatchObject({ code: 'idempotency_key_reuse' });
   });
+
+  test('consumes a live quote once and creates a pending service purchase', async () => {
+    const quote = {
+      quoteId: 'quote-1', userId: 'member-1', branchId: 'branch-1', serviceId: 'service-1', optionId: 'option-1',
+      quantity: 2, amount: '2501.00', currency: 'PKR', lines: [{ type: 'SERVICE', amount: '2501.00' }], expiresAt: new Date(Date.now() + 60_000), consumedAt: null,
+      pricingSnapshot: { option: { price: '1250.50', durationType: 'MONTH', durationValue: 1 } },
+    };
+    const purchase = { id: 'purchase-1', paymentId: null, invoiceId: null, toJSON: () => ({ id: 'purchase-1', status: 'PENDING', remainingSessions: 10 }) };
+    const models = {
+      ServicePriceQuote: { findOne: jest.fn().mockResolvedValue(quote), update: jest.fn().mockResolvedValue([1]) },
+      ServicePurchase: { findOne: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue(purchase) },
+      ServicePurchaseEvent: { findOne: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({}) },
+      AdditionalService: { findOne: jest.fn().mockResolvedValue({ id: 'service-1', name: 'Training', serviceType: 'PACKAGE' }) },
+      AdditionalServiceOption: { findOne: jest.fn().mockResolvedValue({ id: 'option-1', trainerId: 'trainer-1', price: '1250.50', sessionCount: 5 }) },
+      Branch: { findByPk: jest.fn().mockResolvedValue({ status: 'ACTIVE', timezone: 'Asia/Karachi' }) },
+    };
+    const tenantDb = { models, sequelize: { transaction: jest.fn((callback) => callback({ LOCK: { UPDATE: 'UPDATE' } })) } };
+    const result = await serviceCatalog.createPurchase(tenantDb, {
+      serviceId: 'service-1', quoteId: 'quote-1', userId: 'member-1', idempotencyKey: 'purchase-key',
+    });
+    expect(result).toMatchObject({ purchase: { id: 'purchase-1', status: 'PENDING' }, payment: null, invoice: null, paymentRequired: true });
+    expect(models.ServicePriceQuote.update).toHaveBeenCalledWith(expect.objectContaining({ consumedAt: expect.any(Date) }), expect.any(Object));
+    expect(models.ServicePurchaseEvent.create).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'PURCHASE_CREATED', idempotencyKey: 'purchase-key' }), expect.any(Object));
+  });
 });
