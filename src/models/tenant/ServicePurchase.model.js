@@ -5,6 +5,7 @@ module.exports = (sequelize) => sequelize.define('ServicePurchase', {
   branchId: { field: 'branch_id', type: DataTypes.UUID, allowNull: false },
   serviceId: { field: 'service_id', type: DataTypes.UUID, allowNull: false },
   optionId: { field: 'option_id', type: DataTypes.UUID, allowNull: false },
+  trainerId: { field: 'trainer_id', type: DataTypes.UUID, allowNull: true },
   quoteId: { field: 'quote_id', type: DataTypes.UUID, allowNull: false },
   amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
   currency: { type: DataTypes.STRING(3), allowNull: false },

@@ -37,7 +37,9 @@ test('041 dry-run is read-only, preserves enum values/defaults, and rerun is a n
   let cols = await readEnumSchema();
   expect(cols).toHaveLength(2);
   expect(cols).toEqual(original);
-  const beforeApplyTables = await tenant.query('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (\'service_price_quotes\',\'service_purchases\')', { type: require('sequelize').QueryTypes.SELECT });
+  const serviceTables = ['additional_services', 'additional_service_options', 'service_price_quotes', 'service_purchases', 'service_purchase_events'];
+  const quotedTables = serviceTables.map((table) => `'${table}'`).join(',');
+  const beforeApplyTables = await tenant.query(`SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (${quotedTables})`, { type: require('sequelize').QueryTypes.SELECT });
   expect(beforeApplyTables).toEqual([]);
   expect(cols[0]).toMatchObject({ COLUMN_TYPE: 'enum(\'MEMBERSHIP\',\'TRAINER\',\'PRODUCT\')', COLUMN_DEFAULT: 'MEMBERSHIP', COLUMN_COMMENT: 'invoice purpose' });
   expect(cols[1]).toMatchObject({ COLUMN_TYPE: 'enum(\'MEMBERSHIP\',\'TRAINER\',\'PRODUCT\',\'OTHER\')', COLUMN_DEFAULT: 'MEMBERSHIP', COLUMN_COMMENT: 'payment purpose' });
@@ -49,6 +51,6 @@ test('041 dry-run is read-only, preserves enum values/defaults, and rerun is a n
   const afterApply = JSON.parse(JSON.stringify(cols));
   expect((await runTenantMigrations(tenant, { targetVersion: 41 })).applied).toEqual([]);
   expect(await readEnumSchema()).toEqual(afterApply);
-  const tables = await tenant.query('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (\'service_price_quotes\',\'service_purchases\')', { type: require('sequelize').QueryTypes.SELECT });
-  expect(tables.map((row) => row.TABLE_NAME).sort()).toEqual(['service_price_quotes', 'service_purchases']);
+  const tables = await tenant.query(`SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (${quotedTables})`, { type: require('sequelize').QueryTypes.SELECT });
+  expect(tables.map((row) => row.TABLE_NAME).sort()).toEqual(serviceTables.sort());
 });

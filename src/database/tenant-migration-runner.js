@@ -2044,6 +2044,23 @@ const MIGRATIONS = [
       };
       await ensureEnumValue('payments', 'payment_for', 'SERVICE');
       await ensureEnumValue('invoices', 'invoice_type', 'SERVICE');
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS additional_services (
+        id CHAR(36) NOT NULL PRIMARY KEY, branch_id CHAR(36) NOT NULL, name VARCHAR(160) NOT NULL,
+        description TEXT NULL, service_type VARCHAR(32) NOT NULL, visibility VARCHAR(24) NOT NULL DEFAULT 'PUBLIC',
+        status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE', created_by CHAR(36) NULL, updated_by CHAR(36) NULL,
+        created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+        KEY ix_additional_services_branch_status_type (branch_id,status,service_type)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS additional_service_options (
+        id CHAR(36) NOT NULL PRIMARY KEY, service_id CHAR(36) NOT NULL, trainer_id CHAR(36) NULL,
+        label VARCHAR(160) NOT NULL, duration_type VARCHAR(24) NULL, duration_value INT NULL,
+        price DECIMAL(12,2) NOT NULL, currency CHAR(3) NOT NULL, session_count INT NULL,
+        effective_from DATE NULL, effective_to DATE NULL, status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
+        identity_key CHAR(64) NULL, created_by CHAR(36) NULL, updated_by CHAR(36) NULL,
+        created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+        UNIQUE KEY uq_service_option_identity (identity_key), KEY ix_service_options_status (service_id,status),
+        KEY ix_service_options_trainer_status (trainer_id,status), KEY ix_service_options_effective (service_id,effective_from,effective_to)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
       await sequelize.query(`CREATE TABLE IF NOT EXISTS service_price_quotes (
         quote_id CHAR(36) NOT NULL PRIMARY KEY, user_id CHAR(36) NOT NULL, branch_id CHAR(36) NOT NULL,
         service_id CHAR(36) NOT NULL, option_id CHAR(36) NOT NULL, quantity INT NOT NULL DEFAULT 1,
@@ -2055,13 +2072,20 @@ const MIGRATIONS = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
       await sequelize.query(`CREATE TABLE IF NOT EXISTS service_purchases (
         id CHAR(36) NOT NULL PRIMARY KEY, user_id CHAR(36) NOT NULL, branch_id CHAR(36) NOT NULL,
-        service_id CHAR(36) NOT NULL, option_id CHAR(36) NOT NULL, quote_id CHAR(36) NOT NULL,
+        service_id CHAR(36) NOT NULL, option_id CHAR(36) NOT NULL, trainer_id CHAR(36) NULL, quote_id CHAR(36) NOT NULL,
         amount DECIMAL(12,2) NOT NULL, currency CHAR(3) NOT NULL,
         status VARCHAR(24) NOT NULL DEFAULT 'PENDING', period_start DATE NULL, period_end DATE NULL,
         remaining_sessions INT NULL, snapshot JSON NOT NULL, payment_id CHAR(36) NULL, invoice_id CHAR(36) NULL,
         created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
         KEY ix_service_purchases_user_status (user_id,status), KEY ix_service_purchases_branch_status (branch_id,status),
         KEY ix_service_purchases_quote (quote_id), KEY ix_service_purchases_payment (payment_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS service_purchase_events (
+        id CHAR(36) NOT NULL PRIMARY KEY, purchase_id CHAR(36) NOT NULL, event_type VARCHAR(32) NOT NULL,
+        quantity INT NOT NULL DEFAULT 0, reason VARCHAR(500) NULL, actor_user_id CHAR(36) NULL,
+        before_balance INT NULL, after_balance INT NULL, idempotency_key VARCHAR(128) NULL,
+        created_at DATETIME NOT NULL, UNIQUE KEY uq_service_event_idempotency (idempotency_key),
+        KEY ix_service_events_purchase_time (purchase_id,created_at), KEY ix_service_events_actor_time (actor_user_id,created_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
       return null;
     },
