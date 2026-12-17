@@ -890,8 +890,8 @@
     {
       "method": "POST",
       "path": "/api/v1/host/subscriptions/quote",
-      "allowed": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId", "quoteId", "reason", "startDate", "waiveJoiningFee"],
-      "clientKeys": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId", "quoteId", "reason", "startDate", "waiveJoiningFee"]
+      "allowed": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId", "quoteId", "reason", "referralPartnerId", "referralReason", "startDate", "waiveJoiningFee"],
+      "clientKeys": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId", "quoteId", "reason", "referralPartnerId", "referralReason", "startDate", "waiveJoiningFee"]
     },
     {
       "method": "POST",

@@ -193,10 +193,16 @@ const pricingQuoteFields = [
   body('pricingOptionId').optional().isUUID(4).withMessage('pricingOptionId must be a valid UUID'),
   body('membershipType').optional().isIn(['INDIVIDUAL', 'FAMILY']).withMessage('membershipType must be INDIVIDUAL or FAMILY'),
   body('quoteId').optional().isUUID(4).withMessage('quoteId must be a valid UUID'),
+];
+const referralAttachFields = [
   body('referralPartnerId').optional().isUUID(4).withMessage('referralPartnerId must be a valid UUID'),
+  body('referralPartnerId').optional().custom((value, { req }) => {
+    if (!req.body.referralReason) throw new Error('referralPartnerId and referralReason must be provided together');
+    return true;
+  }),
   body('referralReason').optional().isString().trim().isLength({ min: 10, max: 500 }).withMessage('referralReason must be 10 to 500 characters'),
-  body().custom((value) => {
-    if (Boolean(value.referralPartnerId) !== Boolean(value.referralReason)) throw new Error('referralPartnerId and referralReason must be provided together');
+  body('referralReason').optional().custom((value, { req }) => {
+    if (!req.body.referralPartnerId) throw new Error('referralPartnerId and referralReason must be provided together');
     return true;
   }),
 ];
@@ -210,4 +216,4 @@ const staffLifecycleApply = [
   body('reason').optional().isString().trim().isLength({ min: 3, max: 500 }).withMessage('reason must be 3 to 500 characters'),
 ];
 
-module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, renewQuote, changePlanQuote, changePlan, staffCancel, refundRequest, decideRefund, freezeDecision, expiryReminder, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate, pricingQuoteFields, staffLifecycleApply };
+module.exports = { subscribe, quote, listMySubscriptions, freeze, cancel, renew, renewQuote, changePlanQuote, changePlan, staffCancel, refundRequest, decideRefund, freezeDecision, expiryReminder, refundPolicy, manualJoiningFeeFields, gymGender, staffPreview, staffCreate, activate, pricingQuoteFields, referralAttachFields, staffLifecycleApply };

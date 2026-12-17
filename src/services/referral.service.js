@@ -60,7 +60,7 @@ const assertDiscount = (rule, { allowZero = false } = {}) => {
 
 const businessForBranch = async (models, branchId, transaction = null) => {
   if (!branchId) {
-    const business = await models.Gym.findOne({ attributes: ['id'], transaction });
+    const business = await models.Gym.findOne({ attributes: ['id'], order: [['id', 'ASC']], transaction });
     if (!business) fail('not_found', 404, 'Not found.');
     return { businessId: business.id, branch: null };
   }
@@ -324,7 +324,11 @@ const findUser = async (userId) => {
 };
 const getPartnerForUser = async (tenantDb, userId) => {
   const partner = await tenantDb.models.ReferralPartner.findOne({ where: { userId, status: 'ACTIVE' } });
-  if (!partner) fail('not_found', 404, 'Not found.');
+  if (!partner) return {
+    partner: null,
+    counts: { totalLimit: null, yearlyLimit: null, totalUsed: 0, yearlyUsed: 0, totalRemaining: null, yearlyRemaining: null },
+    invitations: [],
+  };
   const counts = await countPartnerSlots(tenantDb.models, partner);
   const rows = await tenantDb.models.ReferralInvitation.findAll({ where: { partnerId: partner.id }, attributes: ['id', 'status', 'createdAt', 'expiresAt'], order: [['createdAt', 'DESC']], limit: 100 });
   return { partner: { id: partner.id, status: partner.status }, counts, invitations: rows.map((row) => ({ id: row.id,
@@ -573,6 +577,7 @@ const report = async (tenantDb, query = {}, branchIds = null) => {
 
 const transitionForPayment = async (tenantDb, payment, { action, actorId = null, transaction: suppliedTransaction = null } = {}) => {
   const { models, sequelize } = tenantDb;
+  if (!models?.ReferralInvitation || !models?.ReferralPartner) return null;
   const run = async (transaction) => {
     const invitation = await models.ReferralInvitation.findOne({ where: { subscriptionId: payment.referenceEntityId, status: action === 'REFUND' ? 'CONFIRMED' : 'RESERVED' }, transaction, lock: transaction.LOCK.UPDATE });
     if (!invitation) return null;

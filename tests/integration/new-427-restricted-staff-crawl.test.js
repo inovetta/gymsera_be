@@ -295,6 +295,16 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     expect(requests).toHaveLength(memberRouteRegistry.length * 2);
   });
 
+  test('returns an empty referral view for an authenticated non-partner', async () => {
+    const response = await call(staff.male.token, routeDefinitions['referrals.me'](branch, {}));
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual({
+      partner: null,
+      counts: { totalLimit: null, yearlyLimit: null, totalUsed: 0, yearlyUsed: 0, totalRemaining: null, yearlyRemaining: null },
+      invitations: [],
+    });
+  });
+
   test('direct out-of-scope detail and action routes return 404', async () => {
     for (const [staffName, actor] of Object.entries(staff)) {
       const out = staffName === 'male' ? members.female : members.male;

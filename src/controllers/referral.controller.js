@@ -28,7 +28,7 @@ const assertPartnerGenderScope = async (req, partner) => {
   }
   throw createError('Not found.', 404, 'not_found');
 };
-const businessId = async (models) => (await models.Gym.findOne({ attributes: ['id'] }))?.id;
+const businessId = async (models) => (await models.Gym.findOne({ attributes: ['id'], order: [['id', 'ASC']] }))?.id;
 const handler = (fn, status = 200) => async (req, res, next) => {
   try { return sendSuccess(res, await fn(req), 'Success', status); } catch (err) { return next(err); }
 };
