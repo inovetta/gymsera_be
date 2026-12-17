@@ -535,6 +535,34 @@ const getStaffPurchase = async (models, purchase) => {
   };
 };
 
+const cancelPurchase = async (tenantDb, purchaseId, actorUserId, reason) => {
+  const { ServicePurchase, ServicePurchaseEvent } = tenantDb.models;
+  const normalizedReason = typeof reason === 'string' ? reason.trim() : '';
+  if (!normalizedReason || normalizedReason.length > 500) {
+    throw createError('reason must be a non-empty string of at most 500 characters', 422, 'validation_failed');
+  }
+  let purchase;
+  await tenantDb.sequelize.transaction(async (transaction) => {
+    purchase = await ServicePurchase.findByPk(purchaseId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!purchase) throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+    if (!['PENDING', 'ACTIVE'].includes(purchase.status)) {
+      throw createError('Only pending or active service purchases can be cancelled.', 409, 'service_purchase_not_cancellable');
+    }
+    const beforeBalance = purchase.remainingSessions;
+    await purchase.update({ status: 'CANCELLED' }, { transaction });
+    await ServicePurchaseEvent.create({
+      purchaseId: purchase.id,
+      eventType: 'PURCHASE_CANCELLED',
+      quantity: beforeBalance || 0,
+      reason: normalizedReason,
+      actorUserId,
+      beforeBalance,
+      afterBalance: 0,
+    }, { transaction });
+  });
+  return { purchase: await purchaseOutputWithTrainer(tenantDb.models, purchase), reason: normalizedReason };
+};
+
 const validateTrainers = async (models, branchId, options) => {
   for (const option of options) {
     if (!option.trainerId) continue;
@@ -545,4 +573,4 @@ const validateTrainers = async (models, branchId, options) => {
   }
 };
 
-module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, createPurchase, servicePeriodEnd, purchaseOutput, purchaseOutputWithTrainer, listStaffPurchases, getStaffPurchase, trainerNamesFor, formatTrainerName, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };
+module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, createPurchase, cancelPurchase, servicePeriodEnd, purchaseOutput, purchaseOutputWithTrainer, listStaffPurchases, getStaffPurchase, trainerNamesFor, formatTrainerName, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };

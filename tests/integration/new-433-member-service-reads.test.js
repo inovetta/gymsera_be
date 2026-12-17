@@ -68,7 +68,7 @@ describe('NEW-433 member service reads', () => {
       .set('Authorization', `Bearer ${member.token}`);
     expect(response.status).toBe(200);
     expect(response.body.data).toMatchObject({
-      purchases: [{ id: purchaseId, status: 'ACTIVE', serviceName: 'Coaching', optionName: 'Four sessions', allowedActions: { view: true, requestCancel: true, renew: true } }],
+      purchases: [{ id: purchaseId, status: 'ACTIVE', serviceName: 'Coaching', optionName: 'Four sessions', allowedActions: { view: true, requestCancel: false, renew: true } }],
       pagination: { page: 1, limit: 5, total: 1 },
     });
     expect(response.body.data.purchases[0]).not.toHaveProperty('snapshot');

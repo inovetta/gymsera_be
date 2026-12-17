@@ -23,7 +23,7 @@ const registry = [
   'subscriptions.freeze-request.withdraw',
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
   'host.services.sessions.use', 'host.services.sessions.restore',
-  'host.services.purchases.list', 'host.services.purchases.detail',
+  'host.services.purchases.list', 'host.services.purchases.detail', 'host.services.purchases.cancel',
 ];
 
 registry.classification = Object.freeze({
@@ -90,6 +90,10 @@ registry.classification = Object.freeze({
   'host.services.purchases.detail': {
     kind: 'scoped', permissionKey: 'services.view', scope: 'purchase.branchId', tier: 'FLEX',
     reason: 'Returns one purchase only within its stored branch and after the purchase owner passes the authoritative restricted-staff gender scope.',
+  },
+  'host.services.purchases.cancel': {
+    kind: 'scoped', permissionKey: 'services.cancel', scope: 'purchase.branchId', tier: 'DIRECT',
+    reason: 'Cancels one purchase only after its owner passes the branch gender scope; the actor then needs services.cancel.direct.',
   },
 });
 

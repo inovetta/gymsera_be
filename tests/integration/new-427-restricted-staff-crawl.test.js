@@ -79,6 +79,7 @@ const routeDefinitions = {
   'host.services.sessions.restore': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/sessions/restore`, body: { quantity: 1 }, detail: true }),
   'host.services.purchases.list': (b) => ({ method: 'get', path: `/host/services/purchases?branchId=${b.id}&limit=100` }),
   'host.services.purchases.detail': (_b, m) => ({ method: 'get', path: `/host/services/purchases/${m.out.servicePurchase.id}`, detail: true }),
+  'host.services.purchases.cancel': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/cancel`, body: { reason: 'Scope guard test' }, detail: true }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'host.members.duplicate-check', 'attendance.list', 'attendance.today', 'attendance.range',
@@ -313,5 +314,16 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       invoice: null,
       sessionEvents: [],
     });
+  });
+
+  test('branch owner can cancel a visible purchase and receives an audited lifecycle event', async () => {
+    const target = members.male.servicePurchase;
+    const response = await call(personas.owner.token, {
+      method: 'post', path: `/host/services/purchases/${target.id}/cancel`, body: { reason: 'Member requested cancellation' },
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({ purchase: { id: target.id, status: 'CANCELLED' }, reason: 'Member requested cancellation' });
+    const event = await h.tenant1.models.ServicePurchaseEvent.findOne({ where: { purchaseId: target.id, eventType: 'PURCHASE_CANCELLED' } });
+    expect(event).toMatchObject({ actorUserId: personas.owner.user.id, reason: 'Member requested cancellation', beforeBalance: 3, afterBalance: 0 });
   });
 });

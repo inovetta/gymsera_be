@@ -12,6 +12,7 @@ router.get('/', controller.list);
 router.post('/purchases', validate.allowBody(['memberId', 'serviceId', 'optionId', 'quantity', 'method', 'idempotencyKey']), controller.receptionSale);
 router.get('/purchases', purchasesController.list);
 router.get('/purchases/:purchaseId', purchasesController.get);
+router.post('/purchases/:purchaseId/cancel', validate.allowBody(['reason']), purchasesController.cancel);
 router.post('/', validate.allowBody(['branchId', 'name', 'description', 'serviceType', 'status', 'visibility', 'options']), controller.create);
 router.get('/:serviceId', controller.get);
 router.get('/:serviceId/pricing-preview', controller.pricingPreview);

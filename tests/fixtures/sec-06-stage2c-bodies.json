@@ -189,6 +189,12 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/host/services/purchases/:p/cancel",
+      "allowed": ["reason"],
+      "clientKeys": ["reason"]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/host/expense-categories",
       "allowed": [
         "name"

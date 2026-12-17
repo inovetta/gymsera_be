@@ -50,4 +50,62 @@ const get = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
-module.exports = { list, get };
+const cancel = async (req, res, next) => {
+  try {
+    const purchase = await req.tenantDb.models.ServicePurchase.findByPk(req.params.purchaseId);
+    if (!purchase) throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+    const grants = await require('../services/access.service').resolve(
+      req.tenantDb,
+      req.user?.organizationId || req.tenantDb.organizationId,
+      req.user?.id || req.user?.sub,
+      purchase.branchId,
+    );
+    await memberGenderScope.assertInScope(req.tenantDb, {
+      memberId: purchase.userId, branchId: purchase.branchId, genderScope: grants.genderScope,
+    });
+    if (!(await require('../utils/branchAccess.utils').hasDirectBranchAccess(req, purchase.branchId, 'services.cancel'))) {
+      throw createError('You do not have permission to cancel services at this branch.', 403, 'permission_denied');
+    }
+    const actorUserId = req.user?.id || req.user?.sub;
+    const result = await serviceCatalog.cancelPurchase(req.tenantDb, purchase.id, actorUserId, req.body.reason);
+    await require('../services/audit.service').record(
+      { tenantDb: req.tenantDb, userId: actorUserId, roleKey: req.user?.role, branchId: purchase.branchId, req },
+      { action: 'services.purchase.cancel', targetType: 'ServicePurchase', targetId: purchase.id,
+        before: { status: purchase.status }, after: { status: 'CANCELLED', reason: result.reason } }
+    );
+    const snapshot = purchase.snapshot || {};
+    const parsed = typeof snapshot === 'string' ? JSON.parse(snapshot || '{}') : snapshot;
+    const notifications = require('../services/notifications.service');
+    await notifications.createNotification({
+      userId: purchase.userId,
+      role: 'traveler',
+      type: 'service_purchase_cancelled',
+      title: 'Service purchase cancelled',
+      message: `${parsed.service?.name || parsed.serviceName || 'Your service purchase'} was cancelled by staff.`,
+      deepLink: `/me/services/${purchase.id}`,
+      metadataJson: { event: 'service_purchase_cancelled', purchaseId: purchase.id, serviceId: purchase.serviceId,
+        branchId: purchase.branchId, reasonCode: 'staff_cancelled', occurredAt: new Date().toISOString() },
+    }).catch((err) => console.warn('[ServicePurchase] cancellation notification failed:', err.message));
+    try {
+      const { Tenant } = require('../models/platform');
+      const tenant = await Tenant.findByPk(req.tenantDb.organizationId, { attributes: ['ownerUserId'] });
+      if (tenant?.ownerUserId && tenant.ownerUserId !== actorUserId) {
+        await notifications.createNotification({
+          userId: tenant.ownerUserId,
+          role: 'host',
+          type: 'service_purchase_cancelled',
+          title: 'Service purchase cancelled',
+          message: `A staff member cancelled ${parsed.service?.name || parsed.serviceName || 'a service purchase'}.`,
+          deepLink: `/host/services/purchases/${purchase.id}`,
+          metadataJson: { event: 'service_purchase_cancelled', purchaseId: purchase.id, serviceId: purchase.serviceId,
+            branchId: purchase.branchId, reasonCode: 'staff_cancelled', occurredAt: new Date().toISOString() },
+        });
+      }
+    } catch (err) {
+      console.warn('[ServicePurchase] host cancellation notification failed:', err.message);
+    }
+    return sendSuccess(res, result, 'Service purchase cancelled');
+  } catch (err) { return next(err); }
+};
+
+module.exports = { list, get, cancel };
