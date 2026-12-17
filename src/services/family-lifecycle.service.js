@@ -87,7 +87,7 @@ const activateGroup = async (tenantDb, primarySubscriptionId, { transaction, act
   for (const row of members) {
     const subscription = byId.get(row.memberSubscriptionId);
     await require('./membership-audience.service').assertAudience(tenantDb.models, membershipPlan, subscription.userId, {
-      staffManaged: true,
+      staffManaged: false,
       gymGender: subscription.gymGender,
     });
   }

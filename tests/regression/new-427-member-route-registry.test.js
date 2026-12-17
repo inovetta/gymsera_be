@@ -56,7 +56,7 @@ describe('NEW-427 member route registry guard', () => {
       'host.routes.js': [directRoutes('host.routes.js'), 73],
       'host-family-plans.routes.js': [directRoutes('host-family-plans.routes.js'), 4],
       'family-invitations.routes.js': [directRoutes('family-invitations.routes.js'), 6],
-      'family-checkout.routes.js': [directRoutes('family-checkout.routes.js'), 1],
+      'family-checkout.routes.js': [directRoutes('family-checkout.routes.js'), 2],
       'host-families.routes.js': [directRoutes('host-families.routes.js'), 1],
       'auth.routes.js': [directRoutes('auth.routes.js'), 18],
     };

@@ -24,6 +24,7 @@ const registry = [
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
   'host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update',
   'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
+  'me.family.quote', 'me.family.checkout',
   'me.family-invitations.list', 'me.family-invitation.accept', 'me.family-invitation.decline',
 ];
 
@@ -82,10 +83,11 @@ registry.classification = Object.freeze({
   }])),
   ...Object.fromEntries([
     'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
+    'me.family.quote', 'me.family.checkout',
     'me.family-invitations.list', 'me.family-invitation.accept', 'me.family-invitation.decline',
   ].map((key) => [key, {
     kind: 'not_applicable',
-    reason: 'The family draft and invitation surfaces are authenticated relationship-scoped actions; recipients see only their own invitation and the payer/plan names allowed by the contract.',
+    reason: 'Family draft, quote, checkout and invitation actions are scoped to the authenticated primary or recipient; checkout revalidates every member audience and recipient invitation reads expose only payer and plan names.',
   }])),
 });
 

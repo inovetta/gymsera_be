@@ -23,6 +23,9 @@ const remove = async (req, res, next) => {
 const quote = async (req, res, next) => {
   try { return sendSuccess(res, await familyPurchase.quote(req, req.body), 'Family quote created'); } catch (err) { return next(err); }
 };
+const checkout = async (req, res, next) => {
+  try { return sendSuccess(res, await familyPurchase.checkout(req, req.body), 'Family checkout created', 201); } catch (err) { return next(err); }
+};
 const addDeskMember = async (req, res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
@@ -38,4 +41,4 @@ const addDeskMember = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, invite, list, accept, decline, remove, quote, addDeskMember };
+module.exports = { createDraft, invite, list, accept, decline, remove, quote, checkout, addDeskMember };

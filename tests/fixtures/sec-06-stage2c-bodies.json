@@ -1072,6 +1072,40 @@
         "pricingRules",
         "status"
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/families/quote",
+      "allowed": [
+        "concession",
+        "familyId",
+        "pricingOptionId"
+      ],
+      "clientKeys": [
+        "concession",
+        "familyId",
+        "pricingOptionId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/families",
+      "allowed": [
+        "familyId",
+        "idempotencyKey",
+        "quoteId"
+      ],
+      "clientKeys": [
+        "familyId",
+        "idempotencyKey",
+        "quoteId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/me/families/:p/invitations/:p",
+      "allowed": [],
+      "clientKeys": []
     }
   ]
 }

@@ -25,6 +25,7 @@ const setup = ({ filled = 2, minimum = 2 } = {}) => {
     MembershipPricingOption: { findOne: jest.fn(async () => ({ id: 'option-1', membershipPlanId: 'membership-plan-1' })) },
     MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', audience: 'EVERYONE' })) },
     FamilyMemberConsent: { findAll: jest.fn(async () => []) },
+    MemberProfile: { findOne: jest.fn(async ({ where }) => ({ gender: where.userId === 'user-2' ? 'MALE' : 'FEMALE' })) },
     MemberSubscription: { findAll: jest.fn(async () => subscriptions) },
   };
   return { tenantDb: { models }, transaction, family, members, subscriptions };
@@ -60,7 +61,6 @@ describe('NEW-434 family linked subscription lifecycle', () => {
   test('rechecks the plan audience for each linked member before activation', async () => {
     const ctx = setup();
     ctx.tenantDb.models.MembershipPlan.findOne = jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', audience: 'WOMEN' }));
-    ctx.subscriptions[1].gymGender = 'MALE';
     const activateSubscription = jest.fn();
 
     await expect(familyLifecycle.activateGroup(ctx.tenantDb, 'sub-1', {
