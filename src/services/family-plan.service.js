@@ -80,10 +80,12 @@ const create = async (req, input) => {
 
 const list = async (req, { branchId, status } = {}) => {
   const { FamilyMembershipPlan } = req.tenantDb.models;
+  const forSale = req.query?.forSale === 'true';
   const where = {};
   if (branchId) where.branchId = branchId;
   else if (Array.isArray(req.permittedBranchIds)) where.branchId = { [Op.in]: req.permittedBranchIds };
-  if (status) where.status = status;
+  if (forSale) where.status = 'ACTIVE';
+  else if (status) where.status = status;
   if (!req.grants?.isOwner && !branchId && !where.branchId) return [];
   const plans = await FamilyMembershipPlan.findAll({ where, order: [['createdAt', 'DESC'], ['id', 'ASC']] });
   const visible = [];
@@ -93,7 +95,16 @@ const list = async (req, { branchId, status } = {}) => {
     if (!membershipPlan) continue;
     try {
       await require('../controllers/membership-plans.controller').assertPlanAudienceScope(req, membershipPlan);
-      visible.push(familyPlan);
+      if (!forSale) visible.push(familyPlan);
+      else {
+        const currency = (await req.tenantDb.models.Branch.findOne({ where: { id: familyPlan.branchId }, order: [['id', 'ASC']], attributes: ['currency'] }))?.currency || 'PKR';
+        const summary = (Array.isArray(familyPlan.pricingRules) ? familyPlan.pricingRules : []).map((rule) => {
+          if (familyPlan.pricingMethod === 'PERCENT_BY_SIZE') return `${Number(rule.percent)}% off for ${rule.minMembers}–${rule.maxMembers} members`;
+          if (familyPlan.pricingMethod === 'FIXED_PACKAGE_BY_SIZE_AND_DURATION') return `${currency} ${Number(rule.amount).toLocaleString('en')} for ${rule.memberCount} members / ${rule.durationValue} ${String(rule.durationUnit).toLowerCase()}`;
+          return `${currency} ${Number(rule.primaryAmount).toLocaleString('en')} for the first member + ${currency} ${Number(rule.perAdditionalAmount).toLocaleString('en')} per additional member / ${String(rule.durationUnit).toLowerCase()}`;
+        });
+        visible.push({ id: familyPlan.id, name: familyPlan.name, branchId: familyPlan.branchId, pricingOptionId: familyPlan.pricingOptionId, capacity: familyPlan.capacity, minMembers: familyPlan.minMembers, maxMembers: familyPlan.maxMembers, allowUnderfilledActivation: familyPlan.allowUnderfilledActivation, pricingMethod: familyPlan.pricingMethod, pricingRules: familyPlan.pricingRules, summary });
+      }
     } catch (err) {
       if (err.statusCode !== 404) throw err;
     }

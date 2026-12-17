@@ -26,7 +26,31 @@ const canForFamilyPlan = (permissionKey) => async (req, _res, next) => {
   } catch (err) { return next(err); }
 };
 
-router.get('/family-plans', authenticate, tenantContext, can.atAnyBranch('family.view'), controller.list);
+const familyPlanListAccess = async (req, _res, next) => {
+  try {
+    const branchId = req.query.branchId || null;
+    const forSale = req.query.forSale === 'true';
+    const permissions = forSale ? ['members.create', 'family.view'] : ['family.view'];
+    const access = require('../utils/branchAccess.utils');
+    const owner = await access.hasAllBranches(req);
+    let permitted = owner ? null : [];
+    for (const permission of permissions) {
+      const ids = await access.branchIdsWithPermission(req, permission);
+      if (ids === null) { permitted = null; break; }
+      permitted = [...new Set([...permitted, ...ids])];
+    }
+    if (branchId && permitted !== null && !permitted.includes(branchId)) return next(createError('You do not have permission to access family plans here', 403, 'permission_denied'));
+    if (!branchId && permitted !== null && permitted.length === 0) return next(createError('You do not have permission to access family plans here', 403, 'permission_denied'));
+    if (branchId) {
+      const grants = owner ? accessService.ownerGrants() : await accessService.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, branchId);
+      req.grants = grants;
+      req.branchId = branchId;
+    } else if (owner) req.grants = accessService.ownerGrants();
+    req.permittedBranchIds = permitted;
+    return next();
+  } catch (err) { return next(err); }
+};
+router.get('/family-plans', authenticate, tenantContext, familyPlanListAccess, controller.list);
 router.get('/family-plans/:planId', authenticate, tenantContext, canForFamilyPlan('family.view'), controller.get);
 router.post('/family-plans', authenticate, tenantContext, can('family.manage', { branch: 'body.branchId' }), validate.allowBody(bodyFields), controller.create);
 router.patch('/family-plans/:planId', authenticate, tenantContext, canForFamilyPlan('family.manage'), validate.allowBody(bodyFields.filter((field) => field !== 'branchId')), controller.update);
