@@ -124,6 +124,7 @@ test('G11 source deep links all use the contract paths', () => {
     '/host/operations?tab=subscriptions&filter=PENDING&subscriptionId=<id>',
     '/membership-plans/host/<id>/pricing-options/<id>',
     '/membership-plans/host/<id>',
+    '/traveler/family-invitations/<id>', '/traveler/families/<id>',
     '/host/committees/<id>',
     '/staff/dashboard', '/admin/organizations/<id>', '/admin/plan-payments', '/notifications',
   ]);

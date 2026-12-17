@@ -37,6 +37,16 @@ register({
   },
 
   validate: async (ctx, payload) => {
+    if (payload?.familyDraftId) {
+      const note = String(payload.deskConsent?.note || '').trim();
+      if (payload.noContact !== true || !payload.fullName || payload.email || payload.phone || payload.deskConsent?.confirmed !== true || note.length < 10 || note.length > 500) {
+        throw createError('A contactless family addition requires name and affirmative desk consent with a 10-character note.', 422, 'consent_required');
+      }
+      if (!ctx.branchId || (payload.branchId && payload.branchId !== ctx.branchId) || !Number.isInteger(Number(payload.slotNumber)) || Number(payload.slotNumber) < 2 || !payload.relationship) {
+        throw createError('Family member fields are invalid for this branch.', 400, 'validation_failed');
+      }
+      return;
+    }
     if (!payload || (!payload.email && !payload.phone && payload.noContact !== true)) {
       throw createError('A member needs at least an email address or a phone number', 400);
     }
@@ -79,6 +89,13 @@ register({
   },
 
   execute: async (ctx, payload) => {
+    if (payload.familyDraftId) {
+      const actorId = ctx.approvalId ? ctx.requestedBy : ctx.userId;
+      return require('../family-invitation.service').addDeskMember({
+        tenantDb: ctx.tenantDb,
+        user: { id: actorId },
+      }, payload.familyDraftId, { ...payload, branchId: payload.branchId || ctx.branchId }, actorId);
+    }
     const gymService = require('../gym.service');
     // enrollMember destructures branchId straight off this object — it is not
     // a separate argument the way ctx.branchId is here. The engine keeps

@@ -496,6 +496,41 @@ const sendTenantInvitationEmail = async (to, fullName, organizationName, inviteU
   });
 };
 
+const sendFamilyInvitationEmail = async (to, payerName, planName, invitationPath) => {
+  const base = (process.env.APP_URL || process.env.FRONTEND_URL || 'https://gymsera.com').replace(/\/+$/, '');
+  const url = `${base}${invitationPath}`;
+  if (!smtpConfig.auth.user) return false;
+  try {
+    await mailTransport.send({
+      from: smtpConfig.from, to,
+      subject: 'GymsEra — family membership invitation',
+      text: `You have a family membership invitation from ${payerName} for ${planName}. Open GymsEra to review and accept or decline: ${url}`,
+      html: `<p>You have a family membership invitation from <strong>${esc(payerName)}</strong> for <strong>${esc(planName)}</strong>.</p><p><a href="${url}">Review invitation</a> in GymsEra. You may accept or decline it there.</p>`,
+    });
+    return true;
+  } catch (err) {
+    console.error('[Email] Family invitation email was not sent:', err.message);
+    return false;
+  }
+};
+
+const sendFamilyInvitationUpdateEmail = async (to, event, personName, planName) => {
+  const content = {
+    accepted: ['Family invitation accepted', `${personName} accepted the family invitation for ${planName}.`],
+    declined: ['Family invitation declined', `${personName} declined the family invitation for ${planName}.`],
+    expired: ['Family invitation expired', `The family invitation for ${planName} expired.`],
+    removed: ['Family invitation removed', `${personName} removed your invitation to ${planName}.`],
+  }[event];
+  if (!content || !smtpConfig.auth.user) return false;
+  try {
+    await mailTransport.send({ from: smtpConfig.from, to, subject: `GymsEra — ${content[0]}`, text: content[1], html: `<p>${esc(content[1])}</p>` });
+    return true;
+  } catch (err) {
+    console.error('[Email] Family invitation update email was not sent:', err.message);
+    return false;
+  }
+};
+
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' };
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
 
@@ -558,5 +593,7 @@ module.exports = {
   sendTenantSubscriptionSuspendedEmail,
   sendTenantAccountReactivatedEmail,
   sendTenantInvitationEmail,
+  sendFamilyInvitationEmail,
+  sendFamilyInvitationUpdateEmail,
   sendMail,
 };

@@ -23,6 +23,8 @@ const registry = [
   'subscriptions.freeze-request.withdraw',
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
   'host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update',
+  'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
+  'me.family-invitations.list', 'me.family-invitation.accept', 'me.family-invitation.decline',
 ];
 
 registry.classification = Object.freeze({
@@ -77,6 +79,13 @@ registry.classification = Object.freeze({
   ...Object.fromEntries(['host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update'].map((key) => [key, {
     kind: 'not_applicable',
     reason: 'Family plan configuration contains no family-member rows or member identity; member audience and visibility are checked again on every family quote and roster operation.',
+  }])),
+  ...Object.fromEntries([
+    'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
+    'me.family-invitations.list', 'me.family-invitation.accept', 'me.family-invitation.decline',
+  ].map((key) => [key, {
+    kind: 'not_applicable',
+    reason: 'The family draft and invitation surfaces are authenticated relationship-scoped actions; recipients see only their own invitation and the payer/plan names allowed by the contract.',
   }])),
 });
 

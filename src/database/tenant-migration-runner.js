@@ -75,7 +75,7 @@ const FAMILY_MIGRATION_042_DDL = Object.freeze([
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   `CREATE TABLE IF NOT EXISTS family_invitations (
     id CHAR(36) NOT NULL PRIMARY KEY, family_subscription_id CHAR(36) NOT NULL, family_member_id CHAR(36) NOT NULL,
-    token_hash CHAR(64) NOT NULL, contact_hash CHAR(64) NULL, contact_type ENUM('MOBILE','EMAIL') NOT NULL,
+    token_hash CHAR(64) NULL, contact_hash CHAR(64) NULL, contact_type ENUM('MOBILE','EMAIL') NOT NULL,
     recipient_user_id CHAR(36) NOT NULL,
     status ENUM('INVITED','ACCEPTED','DECLINED','EXPIRED','REMOVED') NOT NULL DEFAULT 'INVITED',
     expires_at DATETIME NOT NULL, accepted_at DATETIME NULL, accepted_by_user_id CHAR(36) NULL,
@@ -2123,20 +2123,21 @@ const MIGRATIONS = [
       const createTables = async (transaction = null) => {
         for (const ddl of FAMILY_MIGRATION_042_DDL) await sequelize.query(ddl, { transaction });
         await sequelize.query(
-          "ALTER TABLE family_members MODIFY state ENUM('INVITED','ACCEPTED','DECLINED','EXPIRED','DESK_CONSENTED','NEEDS_DESK_COMPLETION','READY','ACTIVE','REMOVED','REPLACED') NOT NULL",
+          'ALTER TABLE family_members MODIFY state ENUM(\'INVITED\',\'ACCEPTED\',\'DECLINED\',\'EXPIRED\',\'DESK_CONSENTED\',\'NEEDS_DESK_COMPLETION\',\'READY\',\'ACTIVE\',\'REMOVED\',\'REPLACED\') NOT NULL',
           { transaction }
         );
         await sequelize.query(
-          "ALTER TABLE family_invitations MODIFY status ENUM('INVITED','ACCEPTED','DECLINED','EXPIRED','REMOVED','PENDING','REVOKED') NOT NULL DEFAULT 'INVITED'",
+          'ALTER TABLE family_invitations MODIFY status ENUM(\'INVITED\',\'ACCEPTED\',\'DECLINED\',\'EXPIRED\',\'REMOVED\',\'PENDING\',\'REVOKED\') NOT NULL DEFAULT \'INVITED\'',
           { transaction }
         );
+        await sequelize.query('ALTER TABLE family_invitations MODIFY token_hash CHAR(64) NULL', { transaction });
         const invitationColumns = await sequelize.getQueryInterface().describeTable('family_invitations', { transaction }).catch(() => ({}));
         if (!invitationColumns.recipient_user_id) {
           await sequelize.query('ALTER TABLE family_invitations ADD COLUMN recipient_user_id CHAR(36) NULL AFTER contact_type', { transaction });
         }
         const consentColumns = await sequelize.getQueryInterface().describeTable('family_member_consents', { transaction }).catch(() => ({}));
         if (!consentColumns.confirmation_note) {
-          await sequelize.query("ALTER TABLE family_member_consents ADD COLUMN confirmation_note VARCHAR(500) NOT NULL DEFAULT '' AFTER consent_text_version_hash", { transaction });
+          await sequelize.query('ALTER TABLE family_member_consents ADD COLUMN confirmation_note VARCHAR(500) NOT NULL DEFAULT \'\' AFTER consent_text_version_hash', { transaction });
         }
         const memberColumns = await sequelize.getQueryInterface().describeTable('family_members', { transaction }).catch(() => ({}));
         if (Object.keys(memberColumns).length) {
@@ -2147,11 +2148,24 @@ const MIGRATIONS = [
             );
           } else {
             const [column] = await sequelize.query(
-              'SELECT EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?',
+              'SELECT EXTRA, GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?',
               { replacements: ['family_members', 'active_identity_key'], type: QueryTypes.SELECT, transaction }
             );
             if (!String(column?.EXTRA || '').includes('STORED GENERATED')) {
               throw new Error('042 schema conflict: family_members.active_identity_key is not generated');
+            }
+            const expression = String(column?.GENERATION_EXPRESSION || '');
+            if (!expression.includes('ACCEPTED') || !expression.includes('DESK_CONSENTED')) {
+              const [index] = await sequelize.query(
+                'SELECT COUNT(*) AS n FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?',
+                { replacements: ['family_members', 'uq_family_members_live_identity'], type: QueryTypes.SELECT, transaction }
+              );
+              if (Number(index?.n || 0)) await sequelize.query('ALTER TABLE family_members DROP INDEX uq_family_members_live_identity', { transaction });
+              await sequelize.query('ALTER TABLE family_members DROP COLUMN active_identity_key', { transaction });
+              await sequelize.query(
+                'ALTER TABLE family_members ADD COLUMN active_identity_key VARCHAR(80) GENERATED ALWAYS AS (CASE WHEN state IN (\'INVITED\',\'ACCEPTED\',\'DESK_CONSENTED\',\'NEEDS_DESK_COMPLETION\',\'READY\',\'ACTIVE\') AND COALESCE(user_id,contactless_member_id) IS NOT NULL THEN CONCAT(branch_id,\':\',COALESCE(user_id,contactless_member_id)) ELSE NULL END) STORED',
+                { transaction }
+              );
             }
           }
           const [index] = await sequelize.query(

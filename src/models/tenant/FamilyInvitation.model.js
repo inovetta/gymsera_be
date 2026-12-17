@@ -4,7 +4,7 @@ module.exports = (sequelize) => sequelize.define('FamilyInvitation', {
   id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4 },
   familySubscriptionId: { field: 'family_subscription_id', type: DataTypes.UUID, allowNull: false },
   familyMemberId: { field: 'family_member_id', type: DataTypes.UUID, allowNull: false },
-  tokenHash: { field: 'token_hash', type: DataTypes.STRING(64), allowNull: false, unique: true },
+  tokenHash: { field: 'token_hash', type: DataTypes.STRING(64), allowNull: true, unique: true },
   contactHash: { field: 'contact_hash', type: DataTypes.STRING(64), allowNull: true },
   contactType: { field: 'contact_type', type: DataTypes.ENUM('MOBILE', 'EMAIL'), allowNull: false },
   recipientUserId: { field: 'recipient_user_id', type: DataTypes.UUID, allowNull: true },

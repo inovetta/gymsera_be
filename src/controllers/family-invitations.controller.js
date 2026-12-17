@@ -1,0 +1,41 @@
+const familyInvitations = require('../services/family-invitation.service');
+const familyPurchase = require('../services/family-purchase.service');
+const { sendSuccess } = require('../utils/response.utils');
+
+const createDraft = async (req, res, next) => {
+  try { return sendSuccess(res, await familyInvitations.createDraft(req, req.body), 'Family draft created', 201); } catch (err) { return next(err); }
+};
+const invite = async (req, res, next) => {
+  try { return sendSuccess(res, await familyInvitations.invite(req, req.params.familyId, req.body), 'Invitation sent', 202); } catch (err) { return next(err); }
+};
+const list = async (req, res, next) => {
+  try { return sendSuccess(res, { invitations: await familyInvitations.listInvitations(req) }); } catch (err) { return next(err); }
+};
+const accept = async (req, res, next) => {
+  try { return sendSuccess(res, await familyInvitations.decide(req, req.params.invitationId, 'accept')); } catch (err) { return next(err); }
+};
+const decline = async (req, res, next) => {
+  try { return sendSuccess(res, await familyInvitations.decide(req, req.params.invitationId, 'decline')); } catch (err) { return next(err); }
+};
+const remove = async (req, res, next) => {
+  try { return sendSuccess(res, await familyInvitations.remove(req, req.params.familyId, req.params.invitationId)); } catch (err) { return next(err); }
+};
+const quote = async (req, res, next) => {
+  try { return sendSuccess(res, await familyPurchase.quote(req, req.body), 'Family quote created'); } catch (err) { return next(err); }
+};
+const addDeskMember = async (req, res, next) => {
+  try {
+    const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
+    if (!family) return next(require('../utils/response.utils').createError('Family not found.', 404, 'family_not_found'));
+    const owner = await require('../utils/branchAccess.utils').hasAllBranches(req);
+    const grants = owner
+      ? require('../services/access.service').ownerGrants()
+      : await require('../services/access.service').resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    if (!grants.has('members.create.direct')) return next(require('../utils/response.utils').createError('Direct member creation permission is required; submit a members.create action request instead.', 403, 'permission_denied'));
+    req.grants = grants;
+    const data = await familyInvitations.addDeskMember(req, family.id, { ...req.body, branchId: family.branchId }, req.user.id || req.user.sub);
+    return sendSuccess(res, data, 'Family member added with desk consent', 201);
+  } catch (err) { return next(err); }
+};
+
+module.exports = { createDraft, invite, list, accept, decline, remove, quote, addDeskMember };

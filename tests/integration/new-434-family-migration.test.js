@@ -75,6 +75,12 @@ test('042 previews without writes, applies and reruns safely, isolates tenants, 
   );
   expect(memberState.COLUMN_TYPE).toContain('DESK_CONSENTED');
   expect(memberState.COLUMN_TYPE).toContain('DECLINED');
+  const [identityKey] = await dbA.query(
+    'SELECT GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?',
+    { replacements: ['family_members', 'active_identity_key'], type: QueryTypes.SELECT }
+  );
+  expect(identityKey.GENERATION_EXPRESSION).toContain('ACCEPTED');
+  expect(identityKey.GENERATION_EXPRESSION).toContain('DESK_CONSENTED');
   const memberColumns = '(id,family_subscription_id,branch_id,slot_number,user_id,relationship,state,created_at,updated_at)';
   const samePerson = '\'55555555-5555-4555-8555-555555555555\',\'66666666-6666-4666-8666-666666666666\',\'22222222-2222-4222-8222-222222222222\',1,\'44444444-4444-4444-8444-444444444444\',\'CHILD\',\'READY\',NOW(),NOW()';
   await dbB.query('INSERT INTO family_members ' + memberColumns + ' VALUES (' + samePerson + ')');
