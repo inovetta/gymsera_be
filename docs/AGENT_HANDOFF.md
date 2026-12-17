@@ -354,7 +354,7 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 
 ## 2. Done in the current prompt (checklist)
 
-**NEW-432 Phase 2 audience and revenue closure:** implementation commits `5bb7093` and `c5f655d` are pushed to both aliases. Focused MySQL 5.7 run: 9 suites / 84 tests passed; strengthened audience unit run: 17/17; changed-file ESLint 0 errors / 47 existing warnings. Backend CI run `49777078848` and secret scan `49777078751` were still running; check Next action above. Staff contract amendment `44324f8` is pushed to both docs aliases. Do not begin Phase 3/4.
+**NEW-434 current session:** contract-only change adds the staff reception direct/request tier route and route permission/response index to `docs/changes/NEW-434.md`. Worktree was clean before edits on `feat/new-434-family` at `cab943f`. Docs-only commit and both branch aliases must be pushed before implementation; then proceed to slice 4a (migration 042/models).
 
 **NEW-429 Phase 1:** [contract](changes/NEW-429.md); commits `2c47c4b`, `67cc454`, `72c07a8`; migration 038; pushed to both aliases. Full CI run `49571387917` passed lint and all three shards. Duplicate alias-triggered run `49571370311` has shard 1 pending. No merge/deploy.
 
@@ -615,6 +615,9 @@ Added 2026-10-31 after be `ef72b38` (a "merge main into P8" commit) kept both si
 - [x] Backend 3× 77/77 suites 516/516; CMS 3× vitest 8/8, Playwright 1/1
 
 ## 3. Notes for the next agent
+
+**NEW-434 active continuation (2026-12-17):** Use the existing worktree `/private/tmp/gymsera-new434` on `feat/new-434-family`; contract changes are docs only and must be pushed to both `feat/new-434-family` and `feature/new-434-family` before coding. Contract source: `docs/changes/NEW-434.md`. Next implementation slice is migration 042 and models; use an agent-owned MySQL 5.7 container on an approved free port, never a production database. Phase 3 and Phase 5 agents own their branches/migrations.
+
 
 ### NEW-432 Phase 2 audience / final CI continuation (2026-12-16)
 
@@ -1177,3 +1180,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 230 | 2026-12-16 | Codex (functions.exec + GPT-6) | NEW-432 host apply approval-tier check | Found and fixed a real bypass: `canSubscriptionBranch` accepted the permission base key for direct apply routes, so REQUEST-tier Front Desk staff could execute renew/change-plan/upgrade without approval. Apply routes now require `.direct`; quote and action-request paths remain available. MySQL 5.7 integration verified REQUEST tiers, 403 for each apply, and successful quote-bound action requests for all three actions. Committed and pushed as `b1249e1`; hosted CI is running. | awaiting hosted CI | no |
 | 231 | 2026-12-16 | Codex (functions.exec + GPT-6) | PR #279 CI failure follow-up | Corrected host route inventory and DIRECT-tier metadata, restricted crawl grants, SEC-06/SEC-16 guards, and legacy unquoted waiver validation. Branch affected suites: 9/9, 145 tests. Clean-main comparison: `new-424-member-route-registry`, `new-360-staff-request-waiver`, and `new-365-cross-branch-actions` pass; the first two remain five previously compared suites / 91 tests, plus 15 cross-branch tests. CI's public job pages expose shard failures but not private logs; the three shard-1 failures identified locally are covered by these passing regressions. | commit/push, then inspect hosted CI head | no |
 | 232 | 2026-12-16 | Codex (functions.exec + GPT-6) | NEW-432 lifecycle permission-key alignment | Aligned staff renewal quote/apply to `subscriptions.create`, the key exposed for renewal by `/actions/available`; change-plan and upgrade use `subscriptions.plan.change`. Added route/registry/source guard assertions and integration coverage for advertised tiers, direct application, REQUEST-tier 403, and action-request submission. Pricing integration, route registry, and route middleware tests pass. Restricted-staff crawl and SEC-16 database calls fail locally because the temporary container rejects the app's root connection; static guards pass. | commit/push both aliases, then wait for hosted CI | no |
+| 233 | 2026-12-17 | Codex (functions.exec + GPT-6) | NEW-434 Phase 4 family membership contract | Confirmed existing worktree clean at cab943f on feat/new-434-family. Added staff reception direct/request-tier contract and route permission/response index to docs/changes/NEW-434.md. Docs-only commit/push to both aliases is next; implementation begins with migration 042. | in progress | no |
