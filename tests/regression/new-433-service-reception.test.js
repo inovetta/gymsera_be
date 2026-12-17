@@ -2,6 +2,7 @@ jest.mock('../../src/services/service-catalog.service', () => ({
   quote: jest.fn().mockResolvedValue({ quoteId: 'quote-1', total: '250.00', currency: 'PKR' }),
   createPurchase: jest.fn().mockResolvedValue({ purchase: { id: 'purchase-1' }, payment: null, invoice: null }),
   purchaseOutput: jest.fn((row) => row && row.toJSON()),
+  purchaseOutputWithTrainer: jest.fn().mockResolvedValue({ id: 'purchase-1' }),
 }));
 jest.mock('../../src/utils/branchAccess.utils', () => ({ hasBranchAccess: jest.fn(), hasDirectBranchAccess: jest.fn() }));
 jest.mock('../../src/services/access.service', () => ({ resolve: jest.fn().mockResolvedValue({ genderScope: 'BOTH' }) }));

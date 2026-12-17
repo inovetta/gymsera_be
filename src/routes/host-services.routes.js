@@ -3,12 +3,15 @@ const authenticate = require('../middleware/authenticate');
 const tenantContext = require('../middleware/tenantContext');
 const validate = require('../middleware/validate');
 const controller = require('../controllers/service-catalog.controller');
+const purchasesController = require('../controllers/service-purchases.controller');
 
 const router = Router();
 router.use(authenticate, tenantContext);
 
 router.get('/', controller.list);
 router.post('/purchases', validate.allowBody(['memberId', 'serviceId', 'optionId', 'quantity', 'method', 'idempotencyKey']), controller.receptionSale);
+router.get('/purchases', purchasesController.list);
+router.get('/purchases/:purchaseId', purchasesController.get);
 router.post('/', validate.allowBody(['branchId', 'name', 'description', 'serviceType', 'status', 'visibility', 'options']), controller.create);
 router.get('/:serviceId', controller.get);
 router.get('/:serviceId/pricing-preview', controller.pricingPreview);

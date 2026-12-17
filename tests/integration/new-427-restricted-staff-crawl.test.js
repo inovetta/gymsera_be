@@ -77,10 +77,13 @@ const routeDefinitions = {
   'host.subscriptions.upgrade': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/upgrade`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.services.sessions.use': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/sessions/use`, body: { quantity: 1 }, detail: true }),
   'host.services.sessions.restore': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/sessions/restore`, body: { quantity: 1 }, detail: true }),
+  'host.services.purchases.list': (b) => ({ method: 'get', path: `/host/services/purchases?branchId=${b.id}&limit=100` }),
+  'host.services.purchases.detail': (_b, m) => ({ method: 'get', path: `/host/services/purchases/${m.out.servicePurchase.id}`, detail: true }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'host.members.duplicate-check', 'attendance.list', 'attendance.today', 'attendance.range',
   'devices.members.list', 'devices.access-events', 'devices.branch.access-events',
+  'host.services.purchases.list',
 ]);
 
 const walk = (value, fn, _path = '$') => {
@@ -221,6 +224,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       'subscriptions.freeze.request.review',
       'subscriptions.plan.change', 'subscriptions.plan.change.direct',
       'services.sessions.manage.direct',
+      'services.view',
     ];
     const makeStaff = async (scope) => {
       const result = await teamMember({
@@ -294,5 +298,20 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       expect({ status: contactClaim.status, code: contactClaim.body?.error?.code || contactClaim.body?.code })
         .toEqual({ status: 404, code: 'not_found' });
     }
+  });
+
+  test('service purchase queue and detail return branch-scoped purchase, payment, invoice, and session fields', async () => {
+    const queue = await call(personas.owner.token, routeDefinitions['host.services.purchases.list'](branch));
+    expect(queue.status).toBe(200);
+    expect(queue.body.data.purchases.map((row) => row.userId)).toEqual(expect.arrayContaining(Object.values(members).map((row) => row.id)));
+
+    const detail = await call(personas.owner.token, routeDefinitions['host.services.purchases.detail'](branch, { out: members.male }));
+    expect(detail.status).toBe(200);
+    expect(detail.body.data).toMatchObject({
+      purchase: { id: members.male.servicePurchase.id, userId: members.male.id, serviceName: 'Scope Crawl', trainerId: null },
+      payment: null,
+      invoice: null,
+      sessionEvents: [],
+    });
   });
 });

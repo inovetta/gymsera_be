@@ -6,6 +6,8 @@ const routeInventory = [
   ['GET', '/host/services', 'host-services.routes.js', 'services.view', 'READ', 'query.branchId', 'service catalog only'],
   ['POST', '/host/services', 'host-services.routes.js', 'services.manage', 'DIRECT', 'body.branchId', 'no member rows'],
   ['POST', '/host/services/purchases', 'host-services.routes.js', 'services.sell + payments.record', 'DIRECT', 'offer.branchId', 'target member gender scoped'],
+  ['GET', '/host/services/purchases', 'host-services.routes.js', 'services.view', 'READ', 'query.branchId', 'member visibility filtered before pagination'],
+  ['GET', '/host/services/purchases/:purchaseId', 'host-services.routes.js', 'services.view', 'READ', 'purchase.branchId', 'purchase member gender scoped'],
   ['GET', '/host/services/:serviceId', 'host-services.routes.js', 'services.view', 'READ', 'service.branchId', 'service catalog only'],
   ['GET', '/host/services/:serviceId/pricing-preview', 'host-services.routes.js', 'services.view', 'READ', 'service.branchId', 'target member gender scoped'],
   ['PATCH', '/host/services/:serviceId', 'host-services.routes.js', 'services.manage', 'DIRECT', 'service.branchId', 'no member rows'],
@@ -43,6 +45,6 @@ describe('NEW-433 service route registry', () => {
   test('service subrouters have reviewed handler counts', () => {
     const count = (file) => (fs.readFileSync(path.join(routesDir, file), 'utf8').match(/router\.(?:get|post|put|patch|delete)\s*\(/g) || []).length;
     expect({ hostServices: count('host-services.routes.js'), services: count('services.routes.js'), reports: count('host-reports.routes.js') })
-      .toEqual({ hostServices: 10, services: 3, reports: 1 });
+      .toEqual({ hostServices: 12, services: 3, reports: 1 });
   });
 });

@@ -226,7 +226,7 @@ const receptionSale = async (req, res, next) => {
       };
     }
     return sendSuccess(res, {
-      purchase: serviceCatalog.purchaseOutput(purchase) || result.purchase,
+      purchase: await serviceCatalog.purchaseOutputWithTrainer(req.tenantDb.models, purchase) || result.purchase,
       quote,
       payment,
       invoice,

@@ -23,6 +23,7 @@ const registry = [
   'subscriptions.freeze-request.withdraw',
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
   'host.services.sessions.use', 'host.services.sessions.restore',
+  'host.services.purchases.list', 'host.services.purchases.detail',
 ];
 
 registry.classification = Object.freeze({
@@ -81,6 +82,14 @@ registry.classification = Object.freeze({
   'host.services.sessions.restore': {
     kind: 'scoped', permissionKey: 'services.sessions.manage', scope: 'purchase.branchId', tier: 'DIRECT',
     reason: 'Restores sessions on one member purchase; the actor needs a direct branch session grant and the purchase member must be visible under the branch gender scope.',
+  },
+  'host.services.purchases.list': {
+    kind: 'scoped', permissionKey: 'services.view', scope: 'purchase.branchId', tier: 'FLEX',
+    reason: 'Lists branch purchases only after filtering member IDs through the authoritative restricted-staff gender scope before pagination.',
+  },
+  'host.services.purchases.detail': {
+    kind: 'scoped', permissionKey: 'services.view', scope: 'purchase.branchId', tier: 'FLEX',
+    reason: 'Returns one purchase only within its stored branch and after the purchase owner passes the authoritative restricted-staff gender scope.',
   },
 });
 

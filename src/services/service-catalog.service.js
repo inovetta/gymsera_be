@@ -59,7 +59,27 @@ const optionFields = (service, input, actorUserId, status = input.status || 'ACT
   return option;
 };
 
-const optionOutput = (option) => ({
+const formatTrainerName = (fullName) => {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1].charAt(0).toUpperCase()}.` : parts[0];
+};
+
+const trainerNamesFor = async (models, trainerIds) => {
+  const ids = [...new Set((trainerIds || []).filter(Boolean))];
+  const names = new Map();
+  if (!ids.length || typeof models.Trainer?.findAll !== 'function') return names;
+  const trainers = await models.Trainer.findAll({ where: { id: { [Op.in]: ids } }, attributes: ['id', 'userId'], raw: true });
+  const userIds = [...new Set(trainers.map((trainer) => trainer.userId).filter(Boolean))];
+  if (!userIds.length) return names;
+  const { User } = require('../models/platform');
+  const users = await User.findAll({ where: { id: { [Op.in]: userIds } }, attributes: ['id', 'fullName'], raw: true });
+  const fullNameByUser = new Map(users.map((user) => [user.id, user.fullName]));
+  trainers.forEach((trainer) => names.set(trainer.id, formatTrainerName(fullNameByUser.get(trainer.userId))));
+  return names;
+};
+
+const optionOutput = (option, trainerNames = new Map()) => ({
   id: option.id,
   label: option.label,
   durationType: option.durationType,
@@ -72,15 +92,16 @@ const optionOutput = (option) => ({
   currency: option.currency,
   sessionCount: option.sessionCount,
   trainerId: option.trainerId,
+  ...(option.trainerId ? { trainerName: trainerNames.get(option.trainerId) || null } : {}),
   status: option.status,
   effectiveFrom: option.effectiveFrom,
   effectiveTo: option.effectiveTo,
 });
 
-const serviceOutput = (service, options = []) => ({
+const serviceOutput = (service, options = [], trainerNames = new Map()) => ({
   id: service.id, branchId: service.branchId, name: service.name, description: service.description,
   serviceType: service.serviceType, visibility: service.visibility, status: service.status,
-  pricingOptions: options.map(optionOutput), createdAt: service.createdAt, updatedAt: service.updatedAt,
+  pricingOptions: options.map((option) => optionOutput(option, trainerNames)), createdAt: service.createdAt, updatedAt: service.updatedAt,
 });
 
 const optionsFor = async (models, serviceIds, where = {}) => {
@@ -105,14 +126,16 @@ const list = async (models, { branchId, status = null, page = 1, limit = 20 }) =
     order: [['createdAt', 'DESC']], limit, offset: (page - 1) * limit,
   });
   const options = await optionsFor(models, rows.map((row) => row.id));
-  return { services: rows.map((row) => serviceOutput(row, options.get(row.id) || [])), pagination: { page, limit, total: count } };
+  const trainerNames = await trainerNamesFor(models, [...options.values()].flat().map((option) => option.trainerId));
+  return { services: rows.map((row) => serviceOutput(row, options.get(row.id) || [], trainerNames)), pagination: { page, limit, total: count } };
 };
 
 const get = async (models, serviceId, branchId = null) => {
   const service = await models.AdditionalService.findOne({ where: { id: serviceId, ...(branchId ? { branchId } : {}) } });
   if (!service) throw createError('Service not found', 404, 'service_not_found');
   const options = await models.AdditionalServiceOption.findAll({ where: { serviceId }, order: [['createdAt', 'ASC']] });
-  return { service: serviceOutput(service, options) };
+  const trainerNames = await trainerNamesFor(models, options.map((option) => option.trainerId));
+  return { service: serviceOutput(service, options, trainerNames) };
 };
 
 const create = async (tenantDb, input, actorUserId) => {
@@ -136,7 +159,8 @@ const create = async (tenantDb, input, actorUserId) => {
     );
     return { service, options };
   });
-  return { service: serviceOutput(result.service, result.options) };
+  const trainerNames = await trainerNamesFor(tenantDb.models, result.options.map((option) => option.trainerId));
+  return { service: serviceOutput(result.service, result.options, trainerNames) };
 };
 
 const update = async (models, serviceId, input, actorUserId, branchId) => {
@@ -164,7 +188,7 @@ const createOption = async (models, serviceId, input, actorUserId, branchId) => 
   const branch = await models.Branch.findByPk(branchId, { attributes: ['currency'] });
   const optionStatus = service.status === 'ACTIVE' ? (input.status || 'ACTIVE') : 'DRAFT';
   const option = await models.AdditionalServiceOption.create(optionFields(service, input, actorUserId, optionStatus, branch?.currency));
-  return { option: optionOutput(option) };
+  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId])) };
 };
 
 const updateOption = async (models, serviceId, optionId, input, actorUserId, branchId) => {
@@ -183,7 +207,7 @@ const updateOption = async (models, serviceId, optionId, input, actorUserId, bra
   if (input.status === 'ACTIVE') values.identityKey = optionIdentity(serviceId, { ...option.toJSON(), ...input });
   if (input.status === 'INACTIVE' || input.status === 'DRAFT') values.identityKey = null;
   await option.update(values);
-  return { option: optionOutput(option) };
+  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId])) };
 };
 
 const deactivateOption = async (models, serviceId, optionId, reason, actorUserId, branchId) => {
@@ -195,7 +219,7 @@ const deactivateOption = async (models, serviceId, optionId, reason, actorUserId
     action: 'services.option.deactivate', targetType: 'service_option', targetId: option.id,
     actorUserId, afterState: { serviceId, optionId, reason: reason || null },
   });
-  return { option: optionOutput(option) };
+  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId])) };
 };
 
 const duplicateOption = async (models, serviceId, optionId, input, actorUserId, branchId) => {
@@ -208,7 +232,7 @@ const duplicateOption = async (models, serviceId, optionId, input, actorUserId, 
   delete values.createdAt;
   delete values.updatedAt;
   const option = await models.AdditionalServiceOption.create(optionFields(service, values, actorUserId, 'DRAFT'));
-  return { option: optionOutput(option) };
+  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId])) };
 };
 
 const quote = async (models, { userId, serviceId, optionId, branchId, quantity = 1, idempotencyKey = null, allowPrivate = false }) => {
@@ -224,7 +248,7 @@ const quote = async (models, { userId, serviceId, optionId, branchId, quantity =
         || previous.branchId !== branchId || previous.quantity !== parsedQuantity) {
         throw createError('Idempotency key was already used for a different service quote.', 422, 'idempotency_key_reuse');
       }
-      return serializeQuote(previous);
+      return serializeQuote(previous, (await trainerNamesFor(models, [previous.pricingSnapshot?.option?.trainerId])).get(previous.pricingSnapshot?.option?.trainerId));
     }
   }
   const service = await models.AdditionalService.findOne({ where: { id: serviceId, branchId, status: 'ACTIVE', ...(!allowPrivate ? { visibility: 'PUBLIC' } : {}) } });
@@ -246,10 +270,10 @@ const quote = async (models, { userId, serviceId, optionId, branchId, quantity =
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
   const pricingSnapshot = { service: { id: service.id, name: service.name, serviceType: service.serviceType }, option: option.get({ plain: true }) };
   const saved = await models.ServicePriceQuote.create({ quoteId, userId, branchId, serviceId, optionId, quantity: parsedQuantity, amount, currency: option.currency, lines, pricingSnapshot, expiresAt, idempotencyKey });
-  return serializeQuote(saved);
+  return serializeQuote(saved, (await trainerNamesFor(models, [option.trainerId])).get(option.trainerId));
 };
 
-const serializeQuote = (saved) => {
+const serializeQuote = (saved, trainerName = null) => {
   const snapshot = saved.pricingSnapshot || {};
   const option = snapshot.option || {};
   return {
@@ -261,6 +285,7 @@ const serializeQuote = (saved) => {
       durationLabel: option.durationType ? pricing.durationLabel({ durationUnit: option.durationType, durationValue: option.durationValue }) : 'One-time',
       effectiveMonthly: option.durationType === 'MONTH' ? pricing.effectiveMonthlyMinor(require('../utils/money.utils').toMinorUnits(option.price), { durationUnit: option.durationType, durationValue: option.durationValue }) / 100 : null,
       trainerId: option.trainerId || null,
+      ...(option.trainerId ? { trainerName } : {}),
     },
     quantity: saved.quantity, currency: saved.currency, lines: saved.lines,
     subtotal: saved.amount, discountTotal: 0, taxLine: null, total: saved.amount, joiningFeeIncluded: false,
@@ -274,9 +299,10 @@ const listPublic = async (models, { branchId, serviceType = null, page = 1, limi
     order: [['createdAt', 'DESC']], limit, offset: (page - 1) * limit,
   });
   const options = await optionsFor(models, rows.map((row) => row.id), { status: 'ACTIVE' });
+  const trainerNames = await trainerNamesFor(models, [...options.values()].flat().map((option) => option.trainerId));
   return {
     services: rows.map((row) => {
-      const serialized = serviceOutput(row, options.get(row.id) || []);
+      const serialized = serviceOutput(row, options.get(row.id) || [], trainerNames);
       return {
         ...serialized,
         pricingOptions: serialized.pricingOptions.map((option) => {
@@ -307,7 +333,7 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserI
       }
       const payment = priorPurchase.paymentId ? await tenantDb.models.Payment.findByPk(priorPurchase.paymentId) : null;
       const invoice = priorPurchase.invoiceId ? await tenantDb.models.Invoice.findByPk(priorPurchase.invoiceId) : null;
-      return { purchase: purchaseOutput(priorPurchase), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
+      return { purchase: await purchaseOutputWithTrainer(tenantDb.models, priorPurchase), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
     }
   }
   let purchase = null;
@@ -358,7 +384,7 @@ const createPurchase = async (tenantDb, { serviceId, quoteId, userId, actorUserI
   });
   const payment = purchase.paymentId ? await tenantDb.models.Payment.findByPk(purchase.paymentId) : null;
   const invoice = purchase.invoiceId ? await tenantDb.models.Invoice.findByPk(purchase.invoiceId) : null;
-  return { purchase: purchaseOutput(purchase), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
+  return { purchase: await purchaseOutputWithTrainer(tenantDb.models, purchase), payment, invoice, paymentRequired: !payment || payment.status !== 'COMPLETED' };
 };
 
 const servicePeriodEnd = (startDate, durationType, durationValue) => {
@@ -389,6 +415,92 @@ const purchaseOutput = (purchase) => {
   };
 };
 
+const purchaseOutputWithTrainer = async (models, purchase) => {
+  const trainerNames = await trainerNamesFor(models, [purchase?.trainerId]);
+  const output = purchaseOutput(purchase);
+  if (output?.trainerId) output.trainerName = trainerNames.get(output.trainerId) || null;
+  return output;
+};
+
+const purchaseSnapshotNames = (purchase) => {
+  const snapshot = purchase?.snapshot || {};
+  const parsed = typeof snapshot === 'string' ? JSON.parse(snapshot || '{}') : snapshot;
+  return {
+    serviceName: parsed.service?.name || parsed.serviceName || 'Service',
+    optionName: parsed.option?.label || parsed.optionName || null,
+  };
+};
+
+const listStaffPurchases = async (models, { branchId, status = null, memberId = null, visibleUserIds = null, page = 1, limit = 20 } = {}) => {
+  if (!branchId) throw createError('Select a branch for service purchases.', 422, 'branch_required');
+  const allowedStatuses = ['PENDING', 'ACTIVE', 'FAILED', 'CANCELLED', 'EXPIRED'];
+  if (status && !allowedStatuses.includes(status)) throw createError('status is invalid', 400, 'validation_failed');
+  const userIdWhere = visibleUserIds == null ? undefined : { [Op.in]: [...visibleUserIds] };
+  const where = {
+    branchId,
+    ...(status ? { status } : {}),
+    ...(memberId ? { userId: memberId } : (userIdWhere ? { userId: userIdWhere } : {})),
+  };
+  if (memberId && userIdWhere && !visibleUserIds.has(memberId)) {
+    return { purchases: [], pagination: { page, limit, total: 0 } };
+  }
+  const { count, rows } = await models.ServicePurchase.findAndCountAll({
+    where, order: [['createdAt', 'DESC'], ['id', 'DESC']], limit, offset: (page - 1) * limit,
+  });
+  const purchaseIds = rows.map((row) => row.id);
+  const payments = purchaseIds.length ? await models.Payment.findAll({
+    where: { paymentFor: 'SERVICE', referenceEntityId: { [Op.in]: purchaseIds }, branchId },
+    attributes: ['referenceEntityId', 'status'], order: [['createdAt', 'DESC']], raw: true,
+  }) : [];
+  const paymentStatusByPurchase = new Map();
+  payments.forEach((payment) => {
+    if (!paymentStatusByPurchase.has(payment.referenceEntityId)) paymentStatusByPurchase.set(payment.referenceEntityId, payment.status);
+  });
+  const trainerNames = await trainerNamesFor(models, rows.map((row) => row.trainerId));
+  return {
+    purchases: rows.map((row) => ({
+      ...purchaseOutput(row), ...purchaseSnapshotNames(row),
+      trainerName: row.trainerId ? trainerNames.get(row.trainerId) || null : undefined,
+      paymentStatus: paymentStatusByPurchase.get(row.id) || null,
+    })),
+    pagination: { page, limit, total: count },
+  };
+};
+
+const getStaffPurchase = async (models, purchase) => {
+  const row = purchase?.get ? purchase.get({ plain: true }) : purchase;
+  if (!row) return null;
+  const [payment, invoice, sessionEvents, purchaseWithTrainer] = await Promise.all([
+    row.paymentId ? models.Payment.findByPk(row.paymentId) : models.Payment.findOne({ where: { paymentFor: 'SERVICE', referenceEntityId: row.id, branchId: row.branchId } }),
+    row.invoiceId ? models.Invoice.findByPk(row.invoiceId) : models.Invoice.findOne({ where: { invoiceType: 'SERVICE', referenceEntityId: row.id, branchId: row.branchId } }),
+    models.ServicePurchaseEvent.findAll({ where: { purchaseId: row.id }, order: [['createdAt', 'ASC'], ['id', 'ASC']] }),
+    purchaseOutputWithTrainer(models, row),
+  ]);
+  const invoiceRow = invoice?.get ? invoice.get({ plain: true }) : invoice;
+  const lines = invoiceRow ? await models.InvoiceLine.findAll({ where: { invoiceId: invoiceRow.id }, order: [['createdAt', 'ASC'], ['id', 'ASC']] }) : [];
+  const paymentRow = payment?.get ? payment.get({ plain: true }) : payment;
+  return {
+    purchase: { ...purchaseWithTrainer, ...purchaseSnapshotNames(row) },
+    payment: paymentRow ? {
+      id: paymentRow.id, status: paymentRow.status, amount: paymentRow.amount, currency: paymentRow.currency,
+      method: paymentRow.method, businessDate: paymentRow.businessDate, collectedAt: paymentRow.collectedAt, collectedBy: paymentRow.collectedBy,
+    } : null,
+    invoice: invoiceRow ? {
+      id: invoiceRow.id, invoiceNo: invoiceRow.invoiceNo, invoiceType: invoiceRow.invoiceType, status: invoiceRow.status,
+      subtotal: invoiceRow.subtotal, discountAmount: invoiceRow.discountAmount, taxAmount: invoiceRow.taxAmount,
+      totalAmount: invoiceRow.totalAmount, currency: invoiceRow.currency,
+      lines: lines.map((line) => {
+        const item = line.get ? line.get({ plain: true }) : line;
+        return { id: item.id, type: item.type, description: item.description, quantity: item.quantity, unitAmount: item.unitAmount, amount: item.amount, currency: item.currency };
+      }),
+    } : null,
+    sessionEvents: sessionEvents.map((event) => {
+      const item = event.get ? event.get({ plain: true }) : event;
+      return { id: item.id, eventType: item.eventType, quantity: item.quantity, reason: item.reason, actorUserId: item.actorUserId, beforeBalance: item.beforeBalance, afterBalance: item.afterBalance, createdAt: item.createdAt };
+    }),
+  };
+};
+
 const validateTrainers = async (models, branchId, options) => {
   for (const option of options) {
     if (!option.trainerId) continue;
@@ -399,4 +511,4 @@ const validateTrainers = async (models, branchId, options) => {
   }
 };
 
-module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, createPurchase, servicePeriodEnd, purchaseOutput, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };
+module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, createPurchase, servicePeriodEnd, purchaseOutput, purchaseOutputWithTrainer, listStaffPurchases, getStaffPurchase, trainerNamesFor, formatTrainerName, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };
