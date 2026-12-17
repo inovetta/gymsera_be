@@ -47,4 +47,12 @@ describe('NEW-433 service route registry', () => {
     expect({ hostServices: count('host-services.routes.js'), services: count('services.routes.js'), reports: count('host-reports.routes.js') })
       .toEqual({ hostServices: 12, services: 3, reports: 1 });
   });
+
+  test('only the public catalog GET allows anonymous access; member quote and purchase remain authenticated', () => {
+    const source = fs.readFileSync(path.join(routesDir, 'services.routes.js'), 'utf8');
+    expect(source).toMatch(/router\.get\('\/', optionalAuthenticate, requireBranchId, publicBranchTenantContext, controller\.publicList\)/);
+    expect(source).toContain('router.use(authenticate, tenantContext)');
+    expect(source).toMatch(/router\.post\('\/quote'/);
+    expect(source).toMatch(/router\.post\('\/:serviceId\/purchases'/);
+  });
 });

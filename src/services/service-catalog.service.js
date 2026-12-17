@@ -304,7 +304,11 @@ const listPublic = async (models, { branchId, serviceType = null, page = 1, limi
     services: rows.map((row) => {
       const serialized = serviceOutput(row, options.get(row.id) || [], trainerNames);
       return {
-        ...serialized,
+        id: serialized.id,
+        name: serialized.name,
+        description: serialized.description,
+        serviceType: serialized.serviceType,
+        branchId: serialized.branchId,
         pricingOptions: serialized.pricingOptions.map((option) => {
           const visible = { ...option };
           delete visible.status;
