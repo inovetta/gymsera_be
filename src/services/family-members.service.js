@@ -434,4 +434,123 @@ const removeMember = async (req, familyId, familyMemberId, { reason, idempotency
   });
 };
 
-module.exports = { quoteAddMember, applyAddMember, pendingAddForPayment, activateAddPayment, releaseAddPayment, previewRemove, removeMember };
+const replacementCandidate = async (req, family, replacement = {}) => {
+  const { User } = require('../models/platform');
+  if (replacement.identityType === 'EXISTING_USER') {
+    const email = String(replacement.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw createError('A verified replacement email is required.', 422, 'validation_failed');
+    const account = await User.findOne({
+      where: { [Op.and]: [User.sequelize.where(User.sequelize.fn('LOWER', User.sequelize.col('email')), email), { isVerified: true, contactless: false, loginDisabled: false, status: 'ACTIVE' }] },
+      attributes: ['id', 'fullName'], order: [['id', 'ASC']],
+    });
+    if (!account) throw createError('No active account with that verified email was found.', 404, 'verified_email_not_found');
+    const member = await req.tenantDb.models.FamilyMember.findOne({
+      where: { familySubscriptionId: family.id, userId: account.id, state: 'ACCEPTED', memberSubscriptionId: null },
+      order: [['slotNumber', 'ASC'], ['id', 'ASC']],
+    });
+    const invitation = member && await req.tenantDb.models.FamilyInvitation.findOne({
+      where: { familySubscriptionId: family.id, familyMemberId: member.id, recipientUserId: account.id, status: 'ACCEPTED' },
+      order: [['createdAt', 'DESC'], ['id', 'ASC']],
+    });
+    if (!member || !invitation) throw createError('Replacement account must accept a family invitation first.', 409, 'family_member_not_ready');
+    return { member, memberId: account.id, displayName: account.fullName || null, identityType: 'EXISTING_USER' };
+  }
+  if (replacement.identityType === 'CONTACTLESS') {
+    const code = String(replacement.contactlessMember?.memberCode || '').trim().toUpperCase();
+    const match = /^M-(\d{1,9})$/.exec(code);
+    if (!match) throw createError('A NEW-424 contactless memberCode is required.', 422, 'validation_failed');
+    const candidates = await req.tenantDb.models.FamilyMember.findAll({
+      where: { familySubscriptionId: family.id, state: 'DESK_CONSENTED', memberSubscriptionId: null, contactlessMemberId: { [Op.ne]: null } },
+      order: [['slotNumber', 'ASC'], ['id', 'ASC']],
+    });
+    const identities = await Promise.all(candidates.map(async (member) => ({
+      member,
+      identity: await require('./devices/device-identity.service').identityOf(req.tenantDb, member.contactlessMemberId),
+    })));
+    const matching = identities.filter(({ identity }) => identity && !identity.retired_at && Number(identity.pin) === Number(match[1]));
+    if (matching.length !== 1) throw createError('Contactless replacement is not an eligible desk-consented family member.', 404, 'family_member_not_found');
+    const { member } = matching[0];
+    const consent = await req.tenantDb.models.FamilyMemberConsent.findOne({
+      where: { familySubscriptionId: family.id, familyMemberId: member.id, contactlessMemberId: member.contactlessMemberId, scope: 'FAMILY_MEMBERSHIP', revokedAt: null },
+      order: [['confirmedAt', 'DESC'], ['id', 'ASC']],
+    });
+    const account = await User.findByPk(member.contactlessMemberId, { attributes: ['id', 'fullName', 'contactless', 'phone', 'loginDisabled'] });
+    if (!consent || String(consent.confirmationNote || '').trim().length < 10 || !account?.contactless || account.phone || !account.loginDisabled) {
+      throw createError('Recorded desk consent is required for a contactless replacement.', 409, 'desk_consent_required');
+    }
+    return { member, memberId: member.contactlessMemberId, displayName: account.fullName || null, identityType: 'CONTACTLESS' };
+  }
+  throw createError('Replacement identityType must be EXISTING_USER or CONTACTLESS.', 422, 'validation_failed');
+};
+
+const quoteReplaceMember = async (req, familyId, oldFamilyMemberId, { replacement, relationship } = {}) => {
+  if (!['SPOUSE', 'CHILD', 'PARENT', 'SIBLING', 'OTHER'].includes(relationship)) throw createError('Invalid family relationship.', 422, 'validation_failed');
+  const { family, member: oldMember, subscription: oldSubscription } = await removalContext(req, familyId, oldFamilyMemberId);
+  const candidate = await replacementCandidate(req, family, replacement);
+  if (String(candidate.member.id) === String(oldMember.id) || String(candidate.memberId) === String(oldMember.userId || oldMember.contactlessMemberId)) {
+    throw createError('Choose a different family member to replace this person.', 409, 'family_member_not_ready');
+  }
+  if (candidate.member.relationship !== relationship) throw createError('Replacement relationship does not match the accepted family slot.', 409, 'stale_quote');
+  if (candidate.member.branchId !== family.branchId) throw createError('Replacement member is outside the family branch.', 409, 'branch_out_of_scope');
+  const [familyPlan, option, membershipPlan, branch] = await Promise.all([
+    req.tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] }),
+    req.tenantDb.models.MembershipPricingOption.findOne({ where: { id: oldSubscription.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']] }),
+    req.tenantDb.models.MembershipPlan.findOne({ where: { id: oldSubscription.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']] }),
+    req.tenantDb.models.Branch.findOne({ where: { id: family.branchId }, order: [['id', 'ASC']] }),
+  ]);
+  if (!familyPlan || !option || !membershipPlan || !branch || familyPlan.pricingOptionId !== option.id) throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
+  if (!req.grants?.has('members.create')) throw createError('Member creation permission is required.', 403, 'permission_denied');
+  const roster = await req.tenantDb.models.FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']] });
+  const linked = roster.filter((row) => row.memberSubscriptionId && ['ACTIVE', 'FROZEN'].includes(row.state) && row.id !== oldMember.id);
+  for (const memberId of new Set([...linked.map((row) => row.userId || row.contactlessMemberId).filter(Boolean), candidate.memberId])) {
+    await require('./membership-audience.service').assertAudience(req.tenantDb.models, membershipPlan, memberId);
+  }
+  const overlap = await req.tenantDb.models.MemberSubscription.findOne({
+    where: { userId: candidate.memberId, branchId: family.branchId, status: { [Op.in]: ['PENDING', 'ACTIVE', 'FROZEN'] } },
+    order: [['createdAt', 'DESC'], ['id', 'ASC']],
+  });
+  if (overlap) throw createError('Replacement member already has an overlapping membership at this branch.', 409, 'member_subscription_exists');
+  const firstPayment = await require('./subscription.service').priceFirstPayment(req.tenantDb.models, membershipPlan, candidate.memberId, family.branchId);
+  const discountRules = await req.tenantDb.models.MembershipPricingDiscountRule.findAll({ where: { pricingOptionId: option.id, status: 'ACTIVE' }, order: [['id', 'ASC']] });
+  const currency = branch.currency || 'PKR';
+  const computed = require('./membership-pricing.service').calculateQuote({
+    option: { ...option.get({ plain: true }), price: 0, currency },
+    joiningFeeMinor: firstPayment.joiningMinor, joiningFeeIncluded: firstPayment.joiningMinor > 0,
+    securityDepositMinor: firstPayment.securityMinor,
+    discountCandidates: discountRules.map((rule) => ({ eligibilityKind: 'OPTION_DURATION', kind: rule.kind, value: rule.value })),
+    maxDiscountMinor: option.maxDiscountAmount == null ? null : toMinorUnits(option.maxDiscountAmount),
+  });
+  const quoteId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  const period = { startDate: require('./ledger.service').computeBusinessDate(new Date(), branch.timezone), endDate: dateText(oldSubscription.endDate) };
+  const lines = computed.lines.map((line) => ({
+    type: line.type, description: line.description, quantity: line.quantity, unitAmount: line.unitAmount, amount: line.amount,
+    memberName: req.grants?.has('members.pii.view') ? candidate.displayName : null, slotNumber: oldMember.slotNumber,
+  }));
+  const snapshot = {
+    operation: 'FAMILY_MEMBER_REPLACE', familyId: family.id, familyPlanId: familyPlan.id,
+    familyPlanUpdatedAt: familyPlan.updatedAt, pricingOptionUpdatedAt: option.updatedAt, membershipPlanUpdatedAt: membershipPlan.updatedAt,
+    oldFamilyMemberId: oldMember.id, oldMemberSubscriptionId: oldSubscription.id, oldMemberId: oldMember.userId || oldMember.contactlessMemberId,
+    newFamilyMemberId: candidate.member.id, newMemberSubscriptionId: null, newMemberId: candidate.memberId,
+    replacementSlotNumber: candidate.member.slotNumber, relationship, amountDelta: computed.total,
+    period, priorState: candidate.member.state, identityType: candidate.identityType,
+  };
+  await req.tenantDb.models.MembershipPriceQuote.create({
+    quoteId, userId: family.primaryUserId, memberId: family.primaryUserId, branchId: family.branchId,
+    membershipPlanId: membershipPlan.id, pricingOptionId: option.id, membershipType: 'FAMILY',
+    currency: computed.currency, amount: computed.total, lines, pricingSnapshot: snapshot, expiresAt,
+  });
+  const pii = req.grants?.has('members.pii.view') === true;
+  return {
+    familyId: family.id, quoteId, expiresAt,
+    oldMember: { familyMemberId: oldMember.id, slotNumber: oldMember.slotNumber, displayName: pii ? (await require('../models/platform').User.findByPk(snapshot.oldMemberId, { attributes: ['fullName'] }))?.fullName || null : null, relationship: oldMember.relationship, state: oldMember.state },
+    replacement: { familyMemberId: candidate.member.id, slotNumber: candidate.member.slotNumber, displayName: pii ? candidate.displayName : null, relationship },
+    period, lines, amountDelta: computed.total, total: computed.total, currency: computed.currency,
+    allowedActions: {
+      apply: { allowed: req.grants?.has('members.create.direct') === true, reasonCode: req.grants?.has('members.create.direct') ? null : 'permission_denied' },
+      request: { allowed: req.grants?.has('members.create') === true, reasonCode: req.grants?.has('members.create') ? null : 'permission_denied' },
+    },
+  };
+};
+
+module.exports = { quoteAddMember, applyAddMember, pendingAddForPayment, activateAddPayment, releaseAddPayment, previewRemove, removeMember, quoteReplaceMember };

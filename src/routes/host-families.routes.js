@@ -130,5 +130,11 @@ router.post('/families/:familyId/members/add-quote', authenticate, tenantContext
 router.post('/families/:familyId/members/add', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey']), familyMemberAddAccess, controller.applyFamilyMemberAdd);
 router.post('/families/:familyId/members/:memberId/remove-preview', authenticate, tenantContext, validate.allowBody([]), familyMemberManageAccess, controller.previewFamilyMemberRemoval);
 router.post('/families/:familyId/members/:memberId/remove', authenticate, tenantContext, validate.allowBody(['reason', 'idempotencyKey']), familyMemberManageAccess, controller.removeFamilyMember);
+router.post('/families/:familyId/members/:memberId/replace-preview', authenticate, tenantContext, validate.allowBody(['replacement', 'relationship']), familyMemberManageAccess, async (req, res, next) => {
+  try {
+    if (!req.grants.has('members.create')) return next(createError('Member creation permission is required.', 403, 'permission_denied'));
+    return controller.previewFamilyMemberReplacement(req, res, next);
+  } catch (err) { return next(err); }
+});
 router.get('/families/:familyId/members/:memberId/print-card', authenticate, tenantContext, familyMemberReadAccess, controller.printFamilyMemberCard);
 module.exports = router;

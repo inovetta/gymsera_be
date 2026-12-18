@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-18 (NEW-434 active-family desk action ID) |
+| Last updated | 2026-12-18 (NEW-434 replacement preview) |
 | Updated by | Codex (functions.exec + GPT-6) |
 | Current prompt | NEW-434 Phase 4 family membership, server only; branch `feat/new-434-family` / `feature/new-434-family`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | NEW-434 implementation; migration 042 reserved |
-| Step within issue | Step 1, `8582493`, is pushed to both aliases: caller-only `myFamilyMemberId` and active/non-frozen QR action; five suites / 32 tests and lint pass. Step 2 now specifies `familyDraftId` as the target `FamilySubscription.id` for PENDING and ACTIVE families. The command checks branch/state and adapts the CMS's flat contactless fields into the existing identity service shape; four suites / 28 tests and lint pass. Next: push step 2, then resume replace member. |
+| Step within issue | `d33baa5` is pushed to both aliases. NEW-434 replacement preview is now implemented and verified locally: 5 suites / 95 tests, including SEC-06, NEW-424/NEW-427 inventories and restricted-staff crawl; changed-file ESLint passes. Next: push preview, then implement transactional replacement apply and continue the requested lifecycle sequence. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
