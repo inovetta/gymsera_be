@@ -12,6 +12,8 @@ const readActions = (family, grants, member = null) => {
   const canRefund = grants.has('payments.refund');
   const canViewPayment = grants.has('payments.view');
   const canView = grants.has('family.view');
+  const renewalState = ['ACTIVE', 'FROZEN', 'EXPIRED'].includes(family.status);
+  const canRenew = !member && renewalState && grants.has('subscriptions.create');
   const actions = {
     invite: action(pending && canManage, pending ? 'permission_denied' : 'family_not_pending'),
     add: action(pending && canCreate, pending ? 'permission_denied' : 'family_not_pending'),
@@ -23,7 +25,7 @@ const readActions = (family, grants, member = null) => {
     printCard: action(Boolean(member?.memberSubscriptionId) && canView, canView ? 'member_not_active' : 'permission_denied'),
     cancel: action(false, !active ? 'cancel_not_available' : 'not_applicable'),
     refund: action(Boolean(family.paymentId) && canRefund && canViewPayment, !family.paymentId ? 'family_payment_not_created' : 'permission_denied'),
-    renew: action(false, 'renewal_not_available'),
+    renew: action(canRenew, !renewalState ? 'renewal_not_available' : (!grants.has('subscriptions.create') ? 'permission_denied' : 'not_applicable')),
   };
   return actions;
 };

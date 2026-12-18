@@ -42,7 +42,8 @@ describe('NEW-434 staff family roster', () => {
     const result = await roster.detail(makeReq(), family.id);
     expect(result.family).toMatchObject({ id: 'family', state: 'ACTIVE', familyPlanId: 'family-plan', planName: 'Family Plan', pricingOptionId: 'option', primaryUserId: 'male', primaryName: 'male name', primarySubscriptionId: 'sub-1', paymentId: 'payment', invoiceId: 'invoice', memberCount: 2, branchId: 'branch' });
     expect(result.members[0]).toMatchObject({ familyMemberId: 'fm-1', slotNumber: 1, displayName: 'male name', relationship: 'PRIMARY', state: 'ACTIVE', status: 'ACTIVE', memberSubscriptionId: 'sub-1', branchId: 'branch' });
-    expect(result.members[0].allowedActions.renew).toEqual({ allowed: false, reasonCode: 'renewal_not_available' });
+    expect(result.members[0].allowedActions.renew).toEqual({ allowed: false, reasonCode: 'not_applicable' });
+    expect(result.family.allowedActions.renew).toEqual({ allowed: true, reasonCode: null });
     expect(result.members[1].allowedActions.remove).toEqual({ allowed: true, reasonCode: null });
     expect(Object.values(result.members[0].allowedActions).every((value) => typeof value.allowed === 'boolean' && Object.hasOwn(value, 'reasonCode'))).toBe(true);
   });

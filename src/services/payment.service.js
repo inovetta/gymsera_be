@@ -938,6 +938,8 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   let familyLink = null;
   let familyMemberAddLifecycle = null;
   let familyMemberAdd = null;
+  let familyRenewalLifecycle = null;
+  let familyRenewal = null;
   let familyActivationCommitted = false;
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
     membershipSubscription = await MemberSubscription.findByPk(payment.referenceEntityId);
@@ -973,10 +975,12 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     familyMemberAdd = familyLink?.family.status === 'ACTIVE'
       ? await familyMemberAddLifecycle.pendingAddForPayment(tenantDb, payment.id)
       : null;
-    if (familyLink && require('./subscription.service').parsePendingChange(payment)) {
+    familyRenewalLifecycle = require('./family-renewal.service');
+    familyRenewal = familyLink ? await familyRenewalLifecycle.findPendingRenewal(tenantDb, payment) : null;
+    if (familyLink && require('./subscription.service').parsePendingChange(payment) && !familyRenewal) {
       throw createError('Family lifecycle payments must use the family quote and renewal flow.', 409, 'family_quote_required');
     }
-    if (familyLink && familyLink.family.status !== 'PENDING' && !familyMemberAdd) {
+    if (familyLink && familyLink.family.status !== 'PENDING' && !familyMemberAdd && !familyRenewal) {
       throw createError('Family lifecycle payments must use the family quote and renewal flow.', 409, 'family_quote_required');
     }
     if (familyLink && (waiveJoiningFee === true || waiveJoiningFee === 'true')) {
@@ -1054,7 +1058,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   const shouldActivateFamily = familyLink && membershipSubscription && familyLink.family.status === 'PENDING';
-  if (shouldActivateFamily || familyMemberAdd) {
+  if (shouldActivateFamily || familyMemberAdd || familyRenewal) {
     await tenantDb.sequelize.transaction(async (transaction) => {
       await payment.update(updatePayload, { transaction, fromPaymentServiceTransition: true });
       const invoiceWhere = familyMemberAdd
@@ -1075,6 +1079,8 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
       if (familyMemberAdd) {
         const activated = await familyMemberAddLifecycle.activateAddPayment(tenantDb, payment, transaction);
         if (!activated) throw createError('Pending family member add was not found.', 409, 'family_member_add_missing');
+      } else if (familyRenewal) {
+        await familyRenewalLifecycle.applyVerifiedPayment(tenantDb, payment, transaction);
       } else {
         await familyLifecycle.activateGroup(tenantDb, payment.referenceEntityId, {
           transaction,

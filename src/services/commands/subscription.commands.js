@@ -33,10 +33,21 @@ register({
   validate: async (ctx, payload) => {
     const sub = await requireSubscription(ctx, payload);
     assertAtBranch(ctx.branchId, sub.branchId, 'That subscription');
+    if (payload.familySubscriptionId) {
+      if (!payload.quoteId) throw createError('A family renewal quote is required', 400, 'quote_required');
+      await require('../family-renewal.service').validateActionRequest(ctx, payload, sub);
+      return;
+    }
     // NEW-369: refused when asked, not only when it would run.
     require('../subscription.service').assertNotAwaitingFirstPayment(sub);
   },
-  execute: async (_ctx, payload) => {
+  execute: async (ctx, payload) => {
+    if (payload.familySubscriptionId) {
+      const idempotencyKey = `family-renewal-${payload.quoteId}`;
+      return require('../family-renewal.service').createPendingPayment(
+        { tenantDb: ctx.tenantDb }, payload.familySubscriptionId, { quoteId: payload.quoteId, idempotencyKey }
+      );
+    }
     const subscriptionService = require('../subscription.service');
     // planId/startDate are optional — omitted, renew() extends the current plan
     // from the current end date, which is what a plain "Renew" action means.

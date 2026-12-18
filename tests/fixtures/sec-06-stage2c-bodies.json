@@ -1027,6 +1027,12 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/host/families/:p/renew",
+      "allowed": ["idempotencyKey", "quoteId"],
+      "clientKeys": ["idempotencyKey", "quoteId"]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/host/family-plans",
       "allowed": [
         "allowUnderfilledActivation",

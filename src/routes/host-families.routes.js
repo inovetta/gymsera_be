@@ -53,6 +53,10 @@ const familyRenewalAccess = async (req, _res, next) => {
     return next();
   } catch (err) { return next(err); }
 };
+const familyRenewalDirectAccess = (req, _res, next) => {
+  if (!req.grants?.has('subscriptions.create.direct')) return next(createError('Direct subscription creation permission is required.', 403, 'permission_denied'));
+  return next();
+};
 const familyMemberReadAccess = async (req, _res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
@@ -141,6 +145,7 @@ router.get('/families/:familyId', authenticate, tenantContext, controller.getHos
 router.post('/families/staff/quote', authenticate, tenantContext, validate.allowBody(['familyId', 'familyPlanId', 'pricingOptionId', 'branchId', 'primaryMemberId', 'members', 'concession', 'waiveJoiningFee', 'waiverReason']), staffQuoteAccess, controller.staffQuote);
 router.post('/families/staff', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey', 'paymentCollected', 'collectionMethod']), staffCheckoutAccess, controller.staffCheckout);
 router.post('/families/:familyId/renew-quote', authenticate, tenantContext, validate.allowBody(['pricingOptionId']), familyRenewalAccess, controller.familyRenewQuote);
+router.post('/families/:familyId/renew', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey']), familyRenewalAccess, familyRenewalDirectAccess, controller.renewFamily);
 router.post('/families/:familyId/members/contactless', authenticate, tenantContext, validate.allowBody(['slotNumber', 'relationship', 'contactlessMember', 'deskConsent']), controller.addDeskMember);
 router.post('/families/:familyId/members/add-quote', authenticate, tenantContext, validate.allowBody(['identityType', 'slotNumber', 'email', 'contactlessMember', 'relationship', 'deskConsent']), familyMemberAddAccess, controller.quoteFamilyMemberAdd);
 router.post('/families/:familyId/members/add', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey']), familyMemberAddAccess, controller.applyFamilyMemberAdd);

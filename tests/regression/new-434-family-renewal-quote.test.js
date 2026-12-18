@@ -10,7 +10,6 @@ jest.mock('../../src/services/family-purchase.service', () => ({
 }));
 jest.mock('../../src/services/membership-pricing.service', () => ({ calculateQuote: jest.fn(() => ({ total: 100, lines: [{ type: 'MEMBERSHIP', description: 'Family rate', quantity: 1, unitAmount: 100, amount: 100 }] })) }));
 const mockDateOffset = (days) => { const date = new Date(); date.setDate(date.getDate() + days); return date.toISOString().slice(0, 10); };
-jest.mock('../../src/services/subscription.service', () => ({ paymentPeriodFor: jest.fn(async () => ({ startDate: mockDateOffset(0), endDate: mockDateOffset(31) })) }));
 
 const fs = require('fs');
 const renewal = require('../../src/services/family-renewal.service');
@@ -25,7 +24,7 @@ const makeReq = ({ audience = 'EVERYONE' } = {}) => {
     { id: 'family-member-1', slotNumber: 1, userId: 'payer-1', memberSubscriptionId: 'subscription-1', state: 'ACTIVE' },
     { id: 'family-member-2', slotNumber: 2, userId: 'member-2', memberSubscriptionId: 'subscription-2', state: 'ACTIVE' },
   ];
-  const subscriptions = members.map((member, index) => ({ id: member.memberSubscriptionId, userId: member.userId, branchId: 'branch-1', status: 'ACTIVE', gymGender: index === 0 ? 'MALE' : 'FEMALE' }));
+  const subscriptions = members.map((member, index) => ({ id: member.memberSubscriptionId, userId: member.userId, branchId: 'branch-1', status: 'ACTIVE', endDate: mockDateOffset(31), gymGender: index === 0 ? 'MALE' : 'FEMALE' }));
   const models = {
     FamilySubscription: { findOne: jest.fn(async () => family) },
     FamilyMembershipPlan: { findOne: jest.fn(async () => familyPlan) },
@@ -46,6 +45,11 @@ describe('NEW-434 family renewal quote', () => {
     expect(source).toMatch(/router\.post\(['"]\/families\/:familyId\/renew-quote['"]/);
     expect(source).toMatch(/validate\.allowBody\(\[['"]pricingOptionId['"]\]\)/);
     expect(source).toMatch(/grants\.has\(['"]subscriptions\.create['"]\)/);
+    expect(source).toMatch(/router\.post\(['"]\/families\/:familyId\/renew['"]/);
+    expect(source).toMatch(/validate\.allowBody\(\[['"]quoteId['"], ['"]idempotencyKey['"]\]\)/);
+    const actionSource = fs.readFileSync(require.resolve('../../src/services/commands/subscription.commands'), 'utf8');
+    expect(actionSource).toContain('validateActionRequest(ctx, payload, sub)');
+    expect(actionSource).toContain('createPendingPayment(');
   });
 
   test('quotes one FAMILY price and records every linked member and period in the server snapshot', async () => {
@@ -55,7 +59,8 @@ describe('NEW-434 family renewal quote', () => {
     const saved = req.tenantDb.models.MembershipPriceQuote.create.mock.calls[0][0];
     expect(saved.pricingSnapshot.operation).toBe('FAMILY_RENEW');
     expect(saved.pricingSnapshot.roster).toHaveLength(2);
-    expect(saved.pricingSnapshot.periods['family-member-1']).toEqual({ startDate: mockDateOffset(0), endDate: mockDateOffset(31) });
+    const expectedStart = mockDateOffset(31);
+    expect(saved.pricingSnapshot.periods['family-member-1']).toEqual({ startDate: expectedStart, endDate: require('../../src/utils/business-date.utils').addPlanDuration(expectedStart, 'MONTHLY', 1) });
   });
 
   test('rechecks the plan audience for every member before saving a quote', async () => {
