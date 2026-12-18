@@ -252,6 +252,7 @@ const applyVerifiedPayment = async (tenantDb, payment, transaction) => {
   }
   await family.update({ status: 'ACTIVE', startDate: checked.snapshot.period.startDate, endDate: checked.snapshot.period.endDate, updatedBy: payment.verifiedBy || family.primaryUserId }, { transaction });
   await payment.update({ pendingChangeJson: null }, { transaction });
+  if (typeof transaction.afterCommit === 'function') transaction.afterCommit(() => require('./family-notifications.service').notifyFamilyEvent(tenantDb, family.id, 'family_renewed', { paymentId: payment.id }));
   return family;
 };
 

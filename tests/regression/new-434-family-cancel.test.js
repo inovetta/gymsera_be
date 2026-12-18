@@ -5,6 +5,7 @@ jest.mock('../../src/services/subscription.service', () => ({
     return { id: subscriptionId, status: 'CANCELLED' };
   }),
 }));
+jest.mock('../../src/services/family-notifications.service', () => ({ notifyFamilyEvent: jest.fn(async () => {}) }));
 jest.mock('../../src/models/platform', () => ({
   ...jest.requireActual('../../src/models/platform'),
   UserGymMembership: { update: jest.fn(async () => [2]) },
@@ -12,6 +13,7 @@ jest.mock('../../src/models/platform', () => ({
 
 const familyCancel = require('../../src/services/family-cancel.service');
 const subscriptionService = require('../../src/services/subscription.service');
+const familyNotifications = require('../../src/services/family-notifications.service');
 const { UserGymMembership } = require('../../src/models/platform');
 
 const setup = () => {
@@ -52,6 +54,7 @@ describe('NEW-434 family cancellation', () => {
     expect(ctx.tenantDb.models.FamilyRosterEvent.create).toHaveBeenCalledWith(expect.objectContaining({ action: 'FAMILY_CANCELLED', actorUserId: 'staff-1' }), expect.anything());
     expect(UserGymMembership.update).toHaveBeenCalledWith({ status: 'CANCELLED' }, { where: { subscriptionId: { [require('sequelize').Op.in]: ['sub-1', 'sub-2'] } } });
     expect(result).toMatchObject({ familyId: 'family-1', state: 'CANCELLED' });
+    expect(familyNotifications.notifyFamilyEvent).toHaveBeenCalledWith(ctx.tenantDb, 'family-1', 'family_cancelled', { memberUserIds: ['payer-1', 'member-2'] });
   });
 
   test('requires a meaningful cancellation reason', async () => {

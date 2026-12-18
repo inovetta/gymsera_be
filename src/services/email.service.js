@@ -514,16 +514,28 @@ const sendFamilyInvitationEmail = async (to, payerName, planName, invitationPath
   }
 };
 
-const sendFamilyInvitationUpdateEmail = async (to, event, personName, planName) => {
+const sendFamilyInvitationUpdateEmail = async (to, event, personName, planName, familyId = null) => {
   const content = {
     accepted: ['Family invitation accepted', `${personName} accepted the family invitation for ${planName}.`],
     declined: ['Family invitation declined', `${personName} declined the family invitation for ${planName}.`],
     expired: ['Family invitation expired', `The family invitation for ${planName} expired.`],
     removed: ['Family invitation removed', `${personName} removed your invitation to ${planName}.`],
+    family_payment_failed: ['Family payment was not completed', `A payment for ${planName} was not completed.`],
+    family_activated: ['Family membership activated', `The family membership for ${planName} is active.`],
+    family_renewed: ['Family membership renewed', `The family membership for ${planName} has been renewed.`],
+    family_member_added: ['Family member added', `A person was added to the family membership for ${planName}.`],
+    family_member_removed: ['Family member removed', `A person was removed from the family membership for ${planName}.`],
+    family_member_replaced: ['Family member replaced', `A family membership slot in ${planName} has a new member.`],
+    family_member_frozen: ['Family member frozen', `A family member's membership in ${planName} has been frozen.`],
+    family_cancelled: ['Family membership cancelled', `The family membership for ${planName} has been cancelled.`],
+    family_refunded: ['Family membership refunded', `The family membership for ${planName} was cancelled after a full refund.`],
+    family_expired: ['Family membership expired', `The family membership for ${planName} has expired.`],
   }[event];
   if (!content || !smtpConfig.auth.user) return false;
+  const base = (process.env.APP_URL || process.env.FRONTEND_URL || 'https://gymsera.com').replace(/\/+$/, '');
+  const familyLink = familyId ? `${base}/traveler/families/${encodeURIComponent(familyId)}` : null;
   try {
-    await mailTransport.send({ from: smtpConfig.from, to, subject: `GymsEra — ${content[0]}`, text: content[1], html: `<p>${esc(content[1])}</p>` });
+    await mailTransport.send({ from: smtpConfig.from, to, subject: `GymsEra — ${content[0]}`, text: `${content[1]}${familyLink ? ` Open GymsEra: ${familyLink}` : ''}`, html: `<p>${esc(content[1])}</p>${familyLink ? `<p><a href="${esc(familyLink)}">Open family membership</a> in GymsEra.</p>` : ''}` });
     return true;
   } catch (err) {
     console.error('[Email] Family invitation update email was not sent:', err.message);

@@ -58,6 +58,9 @@ const freezeFamilyMember = async (req, res, next) => {
       { tenantDb: req.tenantDb, userId: req.user.id || req.user.sub, branchId: req.family.branchId, organizationId: req.tenantDb.organizationId },
     );
     await require('../services/family-lifecycle.service').refreshFamilyStateForSubscription(req.tenantDb, req.familyMember.memberSubscriptionId);
+    if (result.status === 'FROZEN') await require('../services/family-notifications.service').notifyFamilyEvent(req.tenantDb, req.family.id, 'family_member_frozen', {
+      familyMemberId: req.familyMember.id, memberSubscriptionId: req.familyMember.memberSubscriptionId,
+    });
     return sendSuccess(res, { familyId: req.family.id, familyMemberId: req.familyMember.id, subscription: result }, 'Family member frozen', 200);
   } catch (err) { return next(err); }
 };

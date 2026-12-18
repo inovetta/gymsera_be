@@ -110,6 +110,10 @@ const _processTenant = async (organizationId, tenantDb) => {
       const freeze = await tenantDb.models.MembershipFreeze.findOne({ where: { subscriptionId: sub.id, status: 'APPROVED' }, order: [['createdAt', 'DESC']] });
       await require('../services/membership-lifecycle.service').addStatus(tenantDb, sub.id, 'freeze_started', 'Membership freeze started', 'Your approved membership freeze has started.', `/traveler/subscriptions/${sub.id}`, 'freeze_started', { freezeRequestId: freeze?.id || null });
       await require('../services/family-lifecycle.service').refreshFamilyStateForSubscription(tenantDb, sub.id);
+      const familyLink = await require('../services/family-lifecycle.service').familyForSubscription(tenantDb.models, sub.id);
+      if (familyLink) await require('../services/family-notifications.service').notifyFamilyEvent(tenantDb, familyLink.family.id, 'family_member_frozen', {
+        familyMemberId: familyLink.member.id, memberSubscriptionId: sub.id,
+      });
     }
 
     // ── 2. Unfreeze / transition elapsed FROZEN subscriptions (FLOW-06) ────────

@@ -118,7 +118,14 @@ register({
   execute: async (ctx, payload) => {
     const subscriptionService = require('../subscription.service');
     const result = await subscriptionService.staffFreeze(ctx.tenantDb, payload.subscriptionId, payload, ctx);
-    if (payload.familySubscriptionId) await require('../family-lifecycle.service').refreshFamilyStateForSubscription(ctx.tenantDb, payload.subscriptionId);
+    if (payload.familySubscriptionId) {
+      await require('../family-lifecycle.service').refreshFamilyStateForSubscription(ctx.tenantDb, payload.subscriptionId);
+      if (result.status === 'FROZEN') {
+        await require('../family-notifications.service').notifyFamilyEvent(ctx.tenantDb, payload.familySubscriptionId, 'family_member_frozen', {
+          familyMemberId: payload.familyMemberId, memberSubscriptionId: payload.subscriptionId,
+        });
+      }
+    }
     return result;
   },
 });

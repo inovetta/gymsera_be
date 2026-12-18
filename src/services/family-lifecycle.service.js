@@ -122,6 +122,7 @@ const activateGroup = async (tenantDb, primarySubscriptionId, { transaction, act
     startDate: primary.startDate || family.startDate,
     endDate: primary.endDate || family.endDate,
   }, { transaction });
+  if (typeof transaction.afterCommit === 'function') transaction.afterCommit(() => require('./family-notifications.service').notifyFamilyEvent(tenantDb, family.id, 'family_activated'));
   return family;
 };
 
@@ -133,6 +134,8 @@ const releasePendingGroup = async (tenantDb, primarySubscriptionId, { transactio
   const { family } = link;
   if (family.status !== 'PENDING') return null;
   const members = await FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+  const memberUserIds = members.filter((member) => ['ACCEPTED', 'DESK_CONSENTED', 'READY', 'ACTIVE', 'FROZEN'].includes(member.state))
+    .map((member) => member.userId || member.contactlessMemberId).filter(Boolean);
   const ids = members.map((member) => member.memberSubscriptionId).filter(Boolean);
   const subscriptions = ids.length ? await MemberSubscription.findAll({ where: { id: { [Op.in]: ids } }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE }) : [];
   for (const subscription of subscriptions) {
@@ -146,6 +149,7 @@ const releasePendingGroup = async (tenantDb, primarySubscriptionId, { transactio
     familySubscriptionId: family.id, actorUserId: actorUserId || family.primaryUserId, action,
     reason: String(reason || 'Family payment was not completed.').slice(0, 500), occurredAt: now,
   }, { transaction });
+  if (typeof transaction.afterCommit === 'function') transaction.afterCommit(() => require('./family-notifications.service').notifyFamilyEvent(tenantDb, family.id, 'family_payment_failed', { memberUserIds }));
   return { family, members, subscriptionIds: subscriptions.map((subscription) => subscription.id) };
 };
 
@@ -170,6 +174,13 @@ const cancelRefundedGroup = async (tenantDb, primarySubscriptionId, { transactio
     familySubscriptionId: family.id, actorUserId: actorUserId || family.primaryUserId, action: 'FAMILY_FULL_REFUND',
     reason: String(reason || 'Primary family payment was fully refunded.').slice(0, 500), occurredAt: now,
   }, { transaction });
+  const memberUserIds = members.filter((member) => ['ACCEPTED', 'DESK_CONSENTED', 'READY', 'ACTIVE', 'FROZEN'].includes(member.state))
+    .map((member) => member.userId || member.contactlessMemberId).filter(Boolean);
+  if (typeof transaction.afterCommit === 'function') transaction.afterCommit(async () => {
+    const notify = require('./family-notifications.service').notifyFamilyEvent;
+    await notify(tenantDb, family.id, 'family_refunded', { memberUserIds });
+    await notify(tenantDb, family.id, 'family_cancelled', { memberUserIds });
+  });
   return { family, members, subscriptionIds: subscriptions.map((subscription) => subscription.id) };
 };
 
@@ -192,7 +203,13 @@ const refreshFamilyStateForSubscription = async (tenantDb, subscriptionId, trans
   else if (statuses.length && statuses.every((status) => status === 'EXPIRED' || status === 'CANCELLED')) state = 'EXPIRED';
   else if (statuses.length && statuses.every((status) => status === 'FROZEN' || status === 'CANCELLED')) state = 'FROZEN';
   else if (statuses.includes('ACTIVE') || statuses.includes('PENDING')) state = 'ACTIVE';
-  if (state !== match.family.status) await match.family.update({ status: state }, transaction ? { transaction } : undefined);
+  const changed = state !== match.family.status;
+  if (changed) await match.family.update({ status: state }, transaction ? { transaction } : undefined);
+  if (changed && state === 'EXPIRED' && transaction && typeof transaction.afterCommit === 'function') {
+    transaction.afterCommit(() => require('./family-notifications.service').notifyFamilyEvent(tenantDb, match.family.id, 'family_expired'));
+  } else if (changed && state === 'EXPIRED' && !transaction) {
+    await require('./family-notifications.service').notifyFamilyEvent(tenantDb, match.family.id, 'family_expired');
+  }
   return match.family;
 };
 

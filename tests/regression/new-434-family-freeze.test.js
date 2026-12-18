@@ -8,10 +8,12 @@ jest.mock('../../src/services/membership-lifecycle.service', () => ({
 jest.mock('../../src/services/family-lifecycle.service', () => ({
   refreshFamilyStateForSubscription: jest.fn(async () => ({ id: 'family-1', status: 'ACTIVE' })),
 }));
+jest.mock('../../src/services/family-notifications.service', () => ({ notifyFamilyEvent: jest.fn(async () => {}) }));
 
 const commands = require('../../src/services/commands');
 const subscriptionService = require('../../src/services/subscription.service');
 const familyLifecycle = require('../../src/services/family-lifecycle.service');
+const familyNotifications = require('../../src/services/family-notifications.service');
 const registry = require('../../src/guards/member-gender-scope.registry');
 const dateFromNow = (days) => {
   const date = new Date();
@@ -48,6 +50,7 @@ describe('NEW-434 per-member family freeze', () => {
     await command.execute(ctx, { subscriptionId: sub.id, familySubscriptionId: 'family-1', familyMemberId: 'member-row-1' });
     expect(subscriptionService.staffFreeze).toHaveBeenCalledWith(ctx.tenantDb, sub.id, expect.objectContaining({ familyMemberId: 'member-row-1' }), ctx);
     expect(familyLifecycle.refreshFamilyStateForSubscription).toHaveBeenCalledWith(ctx.tenantDb, sub.id);
+    expect(familyNotifications.notifyFamilyEvent).toHaveBeenCalledWith(ctx.tenantDb, 'family-1', 'family_member_frozen', expect.objectContaining({ memberSubscriptionId: sub.id }));
   });
 
   test('direct family freeze is explicitly registered for a scoped direct pause tier', () => {

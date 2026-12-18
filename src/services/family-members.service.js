@@ -329,6 +329,13 @@ const applyAddMember = async (req, familyId, { quoteId, idempotencyKey, reason }
     const { UserGymMembership } = require('../models/platform');
     await UserGymMembership.update({ status: 'CANCELLED' }, { where: { subscriptionId: result.snapshot.oldMemberSubscriptionId } }).catch(() => {});
   }
+  if (!result.replay && !result.positive) {
+    await require('./family-notifications.service').notifyFamilyEvent(req.tenantDb, result.family.id,
+      result.snapshot.operation === 'FAMILY_MEMBER_REPLACE' ? 'family_member_replaced' : 'family_member_added', {
+        familyMemberId: result.member.id, memberSubscriptionId: result.subscription.id,
+        memberUserId: result.member.userId || result.member.contactlessMemberId,
+      });
+  }
   const invoice = result.invoice ? {
     ...result.invoice.get({ plain: true }),
     lines: await req.tenantDb.models.InvoiceLine.findAll({ where: { invoiceId: result.invoice.id }, order: [['id', 'ASC']] }),
@@ -387,6 +394,9 @@ const activateAddPayment = async (tenantDb, payment, transaction) => {
       console.warn('[Family] Failed to sync added member subscription index after verification:', err.message);
     });
     if (replacing) await UserGymMembership.update({ status: 'CANCELLED' }, { where: { subscriptionId: snapshot.oldMemberSubscriptionId } }).catch(() => {});
+    await require('./family-notifications.service').notifyFamilyEvent(tenantDb, family.id, replacing ? 'family_member_replaced' : 'family_member_added', {
+      familyMemberId: member.id, memberSubscriptionId: subscription.id, memberUserId: member.userId || member.contactlessMemberId, paymentId: payment.id,
+    });
   });
   return true;
 };
@@ -443,7 +453,7 @@ const removeMember = async (req, familyId, familyMemberId, { reason, idempotency
   if (cleanReason.length < 10 || cleanReason.length > 500) throw createError('A 10 to 500 character reason is required.', 422, 'validation_failed');
   if (key.length < 8 || key.length > 128) throw createError('A valid idempotencyKey is required.', 422, 'validation_failed');
   const actorUserId = req.user.id || req.user.sub;
-  return req.tenantDb.sequelize.transaction(async (transaction) => {
+  const result = await req.tenantDb.sequelize.transaction(async (transaction) => {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     const member = family && await req.tenantDb.models.FamilyMember.findOne({ where: { id: familyMemberId, familySubscriptionId: family.id, branchId: family.branchId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     if (!family || !member) throw createError('Family member not found.', 404, 'family_member_not_found');
@@ -452,7 +462,7 @@ const removeMember = async (req, familyId, familyMemberId, { reason, idempotency
       order: [['occurredAt', 'DESC'], ['id', 'ASC']], transaction,
     });
     if (member.state === 'REMOVED' && priorEvent?.priceImpactSnapshot?.idempotencyKey === key) {
-      return { replay: true, familyId: family.id, familyMemberId: member.id, memberSubscriptionId: member.memberSubscriptionId, state: 'REMOVED', paymentId: family.paymentId, invoiceId: family.invoiceId };
+      return { replay: true, familyId: family.id, familyMemberId: member.id, memberSubscriptionId: member.memberSubscriptionId, memberUserId: member.userId || member.contactlessMemberId, state: 'REMOVED', paymentId: family.paymentId, invoiceId: family.invoiceId };
     }
     if (Number(member.slotNumber) === 1) throw createError('The primary family member cannot be removed.', 409, 'primary_member');
     if (family.status !== 'ACTIVE') throw createError('Only active family members can be removed.', 409, 'family_not_active');
@@ -470,8 +480,12 @@ const removeMember = async (req, familyId, familyMemberId, { reason, idempotency
       oldMemberSubscriptionId: subscription.id, occurredAt: now,
       priceImpactSnapshot: { amountDelta: 0, paymentId: family.paymentId, invoiceId: family.invoiceId, idempotencyKey: key },
     }, { transaction });
-    return { replay: false, familyId: family.id, familyMemberId: member.id, memberSubscriptionId: subscription.id, state: 'REMOVED', paymentId: family.paymentId, invoiceId: family.invoiceId };
+    return { replay: false, familyId: family.id, familyMemberId: member.id, memberSubscriptionId: subscription.id, memberUserId: member.userId || member.contactlessMemberId, state: 'REMOVED', paymentId: family.paymentId, invoiceId: family.invoiceId };
   });
+  if (!result.replay) await require('./family-notifications.service').notifyFamilyEvent(req.tenantDb, result.familyId, 'family_member_removed', {
+    familyMemberId: result.familyMemberId, memberSubscriptionId: result.memberSubscriptionId, memberUserId: result.memberUserId,
+  });
+  return result;
 };
 
 const replacementCandidate = async (req, family, replacement = {}) => {

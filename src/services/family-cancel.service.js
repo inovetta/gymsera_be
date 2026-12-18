@@ -30,6 +30,8 @@ const assertStaffScope = async (tenantDb, members, branchId, genderScope) => {
 const cancel = async (tenantDb, familyId, { actorUserId, reason, genderScope = null } = {}) => {
   const note = assertReason(reason);
   const { family, members, primary } = await loadFamily(tenantDb, familyId);
+  const memberUserIds = members.filter((member) => ['ACCEPTED', 'DESK_CONSENTED', 'READY', 'ACTIVE', 'FROZEN'].includes(member.state))
+    .map((member) => member.userId || member.contactlessMemberId).filter(Boolean);
   if (genderScope) await assertStaffScope(tenantDb, members, family.branchId, genderScope);
 
   let subscriptionIds = [];
@@ -91,6 +93,9 @@ const cancel = async (tenantDb, familyId, { actorUserId, reason, genderScope = n
   // Keep the existing cross-tenant membership index in step with ordinary staff cancellation.
   const UserGymMembership = require('../models/platform').UserGymMembership;
   await UserGymMembership.update({ status: 'CANCELLED' }, { where: { subscriptionId: { [Op.in]: subscriptionIds.length ? subscriptionIds : [primary.memberSubscriptionId] } } });
+  await require('./family-notifications.service').notifyFamilyEvent(tenantDb, family.id, 'family_cancelled', {
+    memberUserIds,
+  });
   return { familyId: family.id, state: 'CANCELLED' };
 };
 
