@@ -8,6 +8,40 @@ const pagination = (query = {}) => ({
   limit: Math.min(100, Math.max(1, Number(query.limit) || 20)),
 });
 
+const action = (allowed, reasonCode = null) => ({ allowed, reasonCode: allowed ? null : reasonCode });
+
+const purchaseActions = async (req, purchase, details) => {
+  const branchId = purchase.branchId;
+  const status = String(purchase.status || '').toUpperCase();
+  const paymentStatus = String(details.payment?.status || '').toUpperCase();
+  const [canRecordPayment, canManageSessions, canCancel] = await Promise.all([
+    hasBranchAccess(req, branchId, 'payments.record'),
+    require('../utils/branchAccess.utils').hasDirectBranchAccess(req, branchId, 'services.sessions.manage'),
+    require('../utils/branchAccess.utils').hasDirectBranchAccess(req, branchId, 'services.cancel'),
+  ]);
+  const events = details.sessionEvents || [];
+  const netSessionsUsed = events.reduce((balance, event) => {
+    if (event.eventType === 'SESSION_USED') return balance + Number(event.quantity || 0);
+    if (event.eventType === 'SESSION_RESTORED') return balance - Number(event.quantity || 0);
+    return balance;
+  }, 0);
+  const paymentDecisionPending = ['PENDING', 'STAFF_COLLECTED'].includes(paymentStatus);
+  const active = status === 'ACTIVE';
+  const hasSessionBalance = purchase.remainingSessions !== null && purchase.remainingSessions !== undefined;
+
+  return {
+    view: action(true),
+    recordPayment: action(canRecordPayment && !details.payment,
+      !canRecordPayment ? 'permission_denied' : 'pending_payment_exists'),
+    useSession: action(canManageSessions && active && hasSessionBalance && Number(purchase.remainingSessions) > 0,
+      !canManageSessions ? 'permission_denied' : !active ? 'service_purchase_not_active' : !hasSessionBalance ? 'sessions_not_applicable' : 'insufficient_sessions'),
+    restoreSession: action(canManageSessions && active && hasSessionBalance && netSessionsUsed > 0,
+      !canManageSessions ? 'permission_denied' : !active ? 'service_purchase_not_active' : !hasSessionBalance ? 'sessions_not_applicable' : 'restore_exceeds_used_sessions'),
+    cancel: action(canCancel && ['PENDING', 'ACTIVE'].includes(status) && !paymentDecisionPending,
+      !canCancel ? 'permission_denied' : !['PENDING', 'ACTIVE'].includes(status) ? 'service_purchase_not_cancellable' : 'service_payment_decision_required'),
+  };
+};
+
 const list = async (req, res, next) => {
   try {
     const branchId = req.query.branchId;
@@ -26,6 +60,8 @@ const list = async (req, res, next) => {
       visibleUserIds,
       ...pagination(req.query),
     });
+    // `listStaffPurchases` filters member visibility before paging and returns
+    // only the minimum member display name and service/payment context.
     return sendSuccess(res, result);
   } catch (err) { return next(err); }
 };
@@ -46,6 +82,7 @@ const get = async (req, res, next) => {
       memberId: purchase.userId, branchId: purchase.branchId, genderScope: grants.genderScope,
     });
     const details = await serviceCatalog.getStaffPurchase(req.tenantDb.models, purchase);
+    details.purchase.allowedActions = await purchaseActions(req, purchase, details);
     return sendSuccess(res, details);
   } catch (err) { return next(err); }
 };
@@ -108,4 +145,4 @@ const cancel = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
-module.exports = { list, get, cancel };
+module.exports = { list, get, cancel, purchaseActions };

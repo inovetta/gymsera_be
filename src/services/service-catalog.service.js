@@ -446,7 +446,8 @@ const purchaseOutput = (purchase) => {
   const row = purchase?.get ? purchase.get({ plain: true }) : (purchase?.toJSON ? purchase.toJSON() : purchase);
   if (!row) return null;
   return {
-    id: row.id, userId: row.userId, branchId: row.branchId, serviceId: row.serviceId, optionId: row.optionId, quoteId: row.quoteId,
+    id: row.id, userId: row.userId, branchId: row.branchId, serviceId: row.serviceId, optionId: row.optionId,
+    quoteId: row.quoteId, paymentId: row.paymentId,
     trainerId: row.trainerId, status: row.status, amount: row.amount, currency: row.currency,
     periodStart: row.periodStart, periodEnd: row.periodEnd, remainingSessions: row.remainingSessions,
     createdAt: row.createdAt, updatedAt: row.updatedAt,
@@ -489,6 +490,14 @@ const purchaseSnapshotNames = (purchase) => {
   };
 };
 
+const memberNamesFor = async (userIds) => {
+  const ids = [...new Set((userIds || []).filter(Boolean))];
+  if (!ids.length) return new Map();
+  const { User } = require('../models/platform');
+  const users = await User.findAll({ where: { id: { [Op.in]: ids } }, attributes: ['id', 'fullName'], raw: true });
+  return new Map(users.map((user) => [user.id, user.fullName || 'Member']));
+};
+
 const listStaffPurchases = async (models, { branchId, status = null, memberId = null, visibleUserIds = null, page = 1, limit = 20 } = {}) => {
   if (!branchId) throw createError('Select a branch for service purchases.', 422, 'branch_required');
   const allowedStatuses = ['PENDING', 'ACTIVE', 'FAILED', 'CANCELLED', 'EXPIRED'];
@@ -506,21 +515,51 @@ const listStaffPurchases = async (models, { branchId, status = null, memberId = 
     where, order: [['createdAt', 'DESC'], ['id', 'DESC']], limit, offset: (page - 1) * limit,
   });
   const purchaseIds = rows.map((row) => row.id);
-  const payments = purchaseIds.length ? await models.Payment.findAll({
+  const payments = purchaseIds.length && models.Payment?.findAll ? await models.Payment.findAll({
     where: { paymentFor: 'SERVICE', referenceEntityId: { [Op.in]: purchaseIds }, branchId },
-    attributes: ['referenceEntityId', 'status'], order: [['createdAt', 'DESC']], raw: true,
+    attributes: ['id', 'referenceEntityId', 'status', 'amount', 'method', 'createdAt'], order: [['createdAt', 'DESC']], raw: true,
   }) : [];
-  const paymentStatusByPurchase = new Map();
+  const paymentByPurchase = new Map();
   payments.forEach((payment) => {
-    if (!paymentStatusByPurchase.has(payment.referenceEntityId)) paymentStatusByPurchase.set(payment.referenceEntityId, payment.status);
+    if (!paymentByPurchase.has(payment.referenceEntityId)) paymentByPurchase.set(payment.referenceEntityId, payment);
   });
   const trainerNames = await trainerNamesFor(models, rows.map((row) => row.trainerId));
+  const memberNames = await memberNamesFor(rows.map((row) => row.userId));
+  const invoices = purchaseIds.length && models.Invoice?.findAll ? await models.Invoice.findAll({
+    where: { invoiceType: 'SERVICE', referenceEntityId: { [Op.in]: purchaseIds }, branchId },
+    attributes: ['id', 'referenceEntityId', 'invoiceNo', 'status'], raw: true,
+  }) : [];
+  const invoiceByPurchase = new Map();
+  invoices.forEach((invoice) => {
+    if (!invoiceByPurchase.has(invoice.referenceEntityId)) invoiceByPurchase.set(invoice.referenceEntityId, invoice);
+  });
+  const invoiceIds = invoices.map((invoice) => invoice.id);
+  const invoiceLines = invoiceIds.length && models.InvoiceLine?.findAll ? await models.InvoiceLine.findAll({
+    where: { invoiceId: { [Op.in]: invoiceIds } },
+    attributes: ['id', 'invoiceId', 'type', 'description', 'quantity', 'unitAmount', 'amount', 'currency'],
+    order: [['createdAt', 'ASC'], ['id', 'ASC']], raw: true,
+  }) : [];
+  const linesByInvoice = new Map();
+  invoiceLines.forEach((line) => {
+    const lines = linesByInvoice.get(line.invoiceId) || [];
+    lines.push({ id: line.id, type: line.type, description: line.description, quantity: line.quantity, unitAmount: line.unitAmount, amount: line.amount, currency: line.currency });
+    linesByInvoice.set(line.invoiceId, lines);
+  });
   return {
-    purchases: rows.map((row) => ({
-      ...purchaseOutput(row), ...purchaseSnapshotNames(row),
-      trainerName: row.trainerId ? trainerNames.get(row.trainerId) || null : undefined,
-      paymentStatus: paymentStatusByPurchase.get(row.id) || null,
-    })),
+    purchases: rows.map((row) => {
+      const candidatePayment = paymentByPurchase.get(row.id);
+      const payment = candidatePayment && (!row.paymentId || row.paymentId === candidatePayment.id) ? candidatePayment : null;
+      const candidateInvoice = invoiceByPurchase.get(row.id);
+      const invoice = candidateInvoice && (!row.invoiceId || row.invoiceId === candidateInvoice.id) ? candidateInvoice : null;
+      return {
+        ...purchaseOutput(row), memberId: row.userId, memberName: memberNames.get(row.userId) || 'Member',
+        ...purchaseSnapshotNames(row),
+        trainerName: row.trainerId ? trainerNames.get(row.trainerId) || null : undefined,
+        paymentStatus: payment?.status || null,
+        payment: payment ? { id: payment.id, status: payment.status, amount: payment.amount, method: payment.method } : null,
+        invoice: invoice ? { id: invoice.id, invoiceNo: invoice.invoiceNo, status: invoice.status, lines: linesByInvoice.get(invoice.id) || [] } : null,
+      };
+    }),
     pagination: { page, limit, total: count },
   };
 };
@@ -528,17 +567,21 @@ const listStaffPurchases = async (models, { branchId, status = null, memberId = 
 const getStaffPurchase = async (models, purchase) => {
   const row = purchase?.get ? purchase.get({ plain: true }) : purchase;
   if (!row) return null;
-  const [payment, invoice, sessionEvents, purchaseWithTrainer] = await Promise.all([
+  const [payment, invoice, sessionEvents, purchaseWithTrainer, memberNames] = await Promise.all([
     row.paymentId ? models.Payment.findByPk(row.paymentId) : models.Payment.findOne({ where: { paymentFor: 'SERVICE', referenceEntityId: row.id, branchId: row.branchId } }),
     row.invoiceId ? models.Invoice.findByPk(row.invoiceId) : models.Invoice.findOne({ where: { invoiceType: 'SERVICE', referenceEntityId: row.id, branchId: row.branchId } }),
     models.ServicePurchaseEvent.findAll({ where: { purchaseId: row.id }, order: [['createdAt', 'ASC'], ['id', 'ASC']] }),
     purchaseOutputWithTrainer(models, row),
+    memberNamesFor([row.userId]),
   ]);
   const invoiceRow = invoice?.get ? invoice.get({ plain: true }) : invoice;
   const lines = invoiceRow ? await models.InvoiceLine.findAll({ where: { invoiceId: invoiceRow.id }, order: [['createdAt', 'ASC'], ['id', 'ASC']] }) : [];
   const paymentRow = payment?.get ? payment.get({ plain: true }) : payment;
   return {
-    purchase: { ...purchaseWithTrainer, ...purchaseSnapshotNames(row) },
+    purchase: {
+      ...purchaseWithTrainer, memberId: row.userId, memberName: memberNames.get(row.userId) || 'Member',
+      ...purchaseSnapshotNames(row),
+    },
     payment: paymentRow ? {
       id: paymentRow.id, status: paymentRow.status, amount: paymentRow.amount, currency: paymentRow.currency,
       method: paymentRow.method, businessDate: paymentRow.businessDate, collectedAt: paymentRow.collectedAt, collectedBy: paymentRow.collectedBy,

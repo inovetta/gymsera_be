@@ -305,14 +305,41 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     const queue = await call(personas.owner.token, routeDefinitions['host.services.purchases.list'](branch));
     expect(queue.status).toBe(200);
     expect(queue.body.data.purchases.map((row) => row.userId)).toEqual(expect.arrayContaining(Object.values(members).map((row) => row.id)));
+    expect(queue.body.data.purchases[0]).toMatchObject({
+      memberId: expect.any(String), memberName: expect.any(String), quoteId: expect.any(String),
+      payment: null, invoice: null,
+    });
 
     const detail = await call(personas.owner.token, routeDefinitions['host.services.purchases.detail'](branch, { out: members.male }));
     expect(detail.status).toBe(200);
     expect(detail.body.data).toMatchObject({
-      purchase: { id: members.male.servicePurchase.id, userId: members.male.id, serviceName: 'Scope Crawl', trainerId: null },
+      purchase: {
+        id: members.male.servicePurchase.id, userId: members.male.id, memberId: members.male.id,
+        memberName: 'Crawl male', quoteId: members.male.servicePurchase.quoteId,
+        serviceName: 'Scope Crawl', trainerId: null,
+        allowedActions: {
+          view: { allowed: true, reasonCode: null },
+          recordPayment: { allowed: true, reasonCode: null },
+          useSession: { allowed: true, reasonCode: null },
+          restoreSession: { allowed: false, reasonCode: 'restore_exceeds_used_sessions' },
+          cancel: { allowed: true, reasonCode: null },
+        },
+      },
       payment: null,
       invoice: null,
       sessionEvents: [],
+    });
+
+    for (const actionDecision of Object.values(detail.body.data.purchase.allowedActions)) {
+      expect(typeof actionDecision.allowed).toBe('boolean');
+      expect(actionDecision.reasonCode === null || typeof actionDecision.reasonCode === 'string').toBe(true);
+    }
+
+    const staffDetail = await call(staff.male.token, routeDefinitions['host.services.purchases.detail'](branch, { out: members.male }));
+    expect(staffDetail.status).toBe(200);
+    expect(staffDetail.body.data.purchase.allowedActions).toMatchObject({
+      recordPayment: { allowed: true, reasonCode: null },
+      cancel: { allowed: false, reasonCode: 'permission_denied' },
     });
   });
 
