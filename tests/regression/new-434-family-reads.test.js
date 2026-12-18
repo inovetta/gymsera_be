@@ -17,7 +17,7 @@ describe('NEW-434 family list and payer draft reads', () => {
     { id: 'member-family', primaryUserId: 'payer-2', status: 'ACTIVE', familyPlanId: 'plan-2', branchId: 'branch-2', paymentId: 'payment-2', createdAt: new Date(Date.now() - 2 * 86400000) },
     { id: 'cancelled-member-family', primaryUserId: 'payer-2', status: 'CANCELLED', familyPlanId: 'plan-2', branchId: 'branch-2', paymentId: 'payment-3', createdAt: new Date(Date.now() - 3 * 86400000) },
   ];
-  const createModels = (membershipRows = []) => {
+  const createModels = (ownRows = [], subscriptionStatuses = {}) => {
     const allFamilies = familyRows();
     const models = {
       FamilySubscription: {
@@ -45,24 +45,33 @@ describe('NEW-434 family list and payer draft reads', () => {
         { id: 'branch-1', branchName: 'Downtown', businessId: 'business-1' },
         { id: 'branch-2', branchName: 'North Branch', businessId: 'business-2' },
       ]) },
-      FamilyMember: { findAll: jest.fn(async ({ where }) => where.userId ? membershipRows : allFamilies
+      FamilyMember: { findAll: jest.fn(async ({ where }) => where.userId ? ownRows : allFamilies
         .filter((family) => where.familySubscriptionId[require('sequelize').Op.in].includes(family.id))
         .map((family) => ({ familySubscriptionId: family.id, state: family.id === 'draft-1' ? 'INVITED' : 'ACTIVE' }))) },
+      MemberSubscription: { findAll: jest.fn(async ({ where }) => where.id[require('sequelize').Op.in]
+        .filter((id) => subscriptionStatuses[id]).map((id) => ({ id, status: subscriptionStatuses[id] }))) },
       sequelize: { transaction: jest.fn() },
     };
     return models;
   };
 
   test('payer sees paid families and drafts newest first with safe display fields and pagination', async () => {
-    const models = createModels();
+    const models = createModels([
+      { id: 'payer-draft-row', familySubscriptionId: 'draft-1', state: 'ACCEPTED', memberSubscriptionId: null },
+      { id: 'payer-active-row', familySubscriptionId: 'paid-1', state: 'ACTIVE', memberSubscriptionId: 'payer-sub-active' },
+    ], { 'payer-sub-active': 'ACTIVE' });
     const result = await familyInvitations.listFamilies(reqFor(models), { page: 1, limit: 20, offset: 0 });
     expect(result.total).toBe(2);
     expect(result.families.map((family) => family.familyId)).toEqual(['paid-1', 'draft-1']);
     expect(result.families[0]).toMatchObject({
       state: 'ACTIVE', isDraft: false, role: 'PAYER', planName: 'Family Gold', branchName: 'Downtown',
       primaryName: 'Sam M.', membershipPlanId: 'membership-plan-1', pricingOptionId: 'option-1', businessId: 'business-1',
+      myFamilyMemberId: 'payer-active-row', allowedActions: { qr: { allowed: true, reasonCode: null } },
     });
-    expect(result.families[1]).toMatchObject({ isDraft: true, role: 'PAYER', memberCount: 1 });
+    expect(result.families[1]).toMatchObject({
+      isDraft: true, role: 'PAYER', memberCount: 1, myFamilyMemberId: 'payer-draft-row',
+      allowedActions: { qr: { allowed: false, reasonCode: 'member_not_active' } },
+    });
     expect(models.FamilySubscription.findAndCountAll).toHaveBeenCalledWith(expect.objectContaining({ limit: 20, offset: 0 }));
     expect(JSON.stringify(result)).not.toContain('sam.private@example.test');
     expect(JSON.stringify(result)).not.toContain('payer-1');
@@ -70,15 +79,34 @@ describe('NEW-434 family list and payer draft reads', () => {
 
   test('accepted member sees only their own enrolled and ended family rows', async () => {
     const models = createModels([
-      { familySubscriptionId: 'member-family', state: 'ACTIVE' },
-      { familySubscriptionId: 'cancelled-member-family', state: 'REMOVED' },
-    ]);
+      { id: 'member-own-row', familySubscriptionId: 'member-family', state: 'ACTIVE', memberSubscriptionId: 'member-sub-active' },
+      { id: 'member-ended-row', familySubscriptionId: 'cancelled-member-family', state: 'REMOVED', memberSubscriptionId: 'member-sub-ended' },
+    ], { 'member-sub-active': 'ACTIVE', 'member-sub-ended': 'CANCELLED' });
     const result = await familyInvitations.listFamilies(reqFor(models, 'member-1'), { page: 1, limit: 20, offset: 0 });
     expect(result.families.map((family) => family.familyId)).toEqual(['member-family', 'cancelled-member-family']);
     expect(result.families.every((family) => family.role === 'MEMBER' && family.isDraft === false)).toBe(true);
-    expect(result.families[0]).toMatchObject({ planName: 'Family Silver', branchName: 'North Branch', primaryName: 'Taylor N.' });
+    expect(result.families[0]).toMatchObject({
+      planName: 'Family Silver', branchName: 'North Branch', primaryName: 'Taylor N.', myFamilyMemberId: 'member-own-row',
+      allowedActions: { qr: { allowed: true, reasonCode: null } },
+    });
+    expect(result.families[1]).toMatchObject({
+      myFamilyMemberId: 'member-ended-row', allowedActions: { qr: { allowed: false, reasonCode: 'member_not_active' } },
+    });
+    expect(JSON.stringify(result)).not.toContain('another-member-row-id');
     expect(JSON.stringify(result)).not.toContain('payer-2');
     expect(JSON.stringify(result)).not.toContain('email');
+  });
+
+  test('frozen member subscription cannot advertise QR access', async () => {
+    const models = createModels([
+      { id: 'member-frozen-row', familySubscriptionId: 'member-family', state: 'FROZEN', memberSubscriptionId: 'member-sub-frozen' },
+    ], { 'member-sub-frozen': 'FROZEN' });
+    const result = await familyInvitations.listFamilies(reqFor(models, 'member-1'), { page: 1, limit: 20, offset: 0 });
+    expect(result.families).toHaveLength(1);
+    expect(result.families[0]).toMatchObject({
+      myFamilyMemberId: 'member-frozen-row',
+      allowedActions: { qr: { allowed: false, reasonCode: 'member_frozen' } },
+    });
   });
 
   test('outsider receives no payer or member family rows', async () => {
@@ -86,6 +114,7 @@ describe('NEW-434 family list and payer draft reads', () => {
     const result = await familyInvitations.listFamilies(reqFor(models, 'outsider-1'), { page: 1, limit: 20, offset: 0 });
     expect(result.families).toHaveLength(0);
     expect(result.total).toBe(0);
+    expect(result.families.some((family) => family.myFamilyMemberId)).toBe(false);
   });
 
   test('family list controller returns the standard pagination envelope', async () => {

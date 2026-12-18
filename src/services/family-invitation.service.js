@@ -346,10 +346,12 @@ async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * l
   const userId = idOf(req.user);
   const { Op } = require('sequelize');
   const { FamilyMember, FamilySubscription } = req.tenantDb.models;
-  const memberships = await FamilyMember.findAll({
-    where: { userId, state: { [Op.in]: ['ACCEPTED', 'DESK_CONSENTED', 'READY', 'ACTIVE', 'FROZEN', 'REMOVED'] } },
-    attributes: ['familySubscriptionId', 'state'], order: [['familySubscriptionId', 'ASC'], ['id', 'ASC']],
+  const ownRosterRows = await FamilyMember.findAll({
+    where: { userId },
+    attributes: ['id', 'familySubscriptionId', 'state', 'memberSubscriptionId'],
+    order: [['familySubscriptionId', 'ASC'], ['slotNumber', 'ASC'], ['id', 'ASC']],
   });
+  const memberships = ownRosterRows.filter((row) => ['ACCEPTED', 'DESK_CONSENTED', 'READY', 'ACTIVE', 'FROZEN', 'REMOVED'].includes(row.state));
   const activeFamilyIds = [...new Set(memberships.filter((row) => row.state !== 'REMOVED').map((row) => row.familySubscriptionId))];
   const removedFamilyIds = [...new Set(memberships.filter((row) => row.state === 'REMOVED').map((row) => row.familySubscriptionId))];
   const endedFamilies = removedFamilyIds.length ? await FamilySubscription.findAll({
@@ -374,14 +376,22 @@ async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * l
     payerIds.length ? require('../models/platform').User.findAll({ where: { id: { [Op.in]: payerIds } }, attributes: ['id', 'fullName'], order: [['id', 'ASC']] }) : [],
   ]);
   const pricingOptionIds = [...new Set(plans.map((plan) => plan.pricingOptionId).filter(Boolean))];
-  const [pricingOptions, roster] = await Promise.all([
+  const ownSubscriptionIds = [...new Set(ownRosterRows.map((row) => row.memberSubscriptionId).filter(Boolean))];
+  const [pricingOptions, roster, ownSubscriptions] = await Promise.all([
     pricingOptionIds.length ? req.tenantDb.models.MembershipPricingOption.findAll({ where: { id: { [Op.in]: pricingOptionIds } }, attributes: ['id', 'membershipPlanId'], order: [['id', 'ASC']] }) : [],
     families.length ? FamilyMember.findAll({ where: { familySubscriptionId: { [Op.in]: families.map((family) => family.id) } }, attributes: ['familySubscriptionId', 'state'], order: [['familySubscriptionId', 'ASC'], ['slotNumber', 'ASC'], ['id', 'ASC']] }) : [],
+    ownSubscriptionIds.length ? req.tenantDb.models.MemberSubscription.findAll({ where: { id: { [Op.in]: ownSubscriptionIds }, userId }, attributes: ['id', 'status'], order: [['id', 'ASC']] }) : [],
   ]);
   const plansById = new Map(plans.map((plan) => [String(plan.id), plan]));
   const branchesById = new Map(branches.map((branch) => [String(branch.id), branch]));
   const payersById = new Map(payers.map((payer) => [String(payer.id), payer]));
   const optionsById = new Map(pricingOptions.map((option) => [String(option.id), option]));
+  const ownRowsByFamilyId = new Map();
+  for (const row of ownRosterRows) {
+    const key = String(row.familySubscriptionId);
+    if (!ownRowsByFamilyId.has(key)) ownRowsByFamilyId.set(key, row);
+  }
+  const ownSubscriptionsById = new Map(ownSubscriptions.map((subscription) => [String(subscription.id), subscription]));
   const memberCountByFamilyId = new Map();
   for (const member of roster) {
     if (['REMOVED', 'REPLACED', 'DECLINED', 'EXPIRED'].includes(member.state)) continue;
@@ -396,6 +406,13 @@ async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * l
       const role = String(family.primaryUserId) === String(userId) ? 'PAYER' : 'MEMBER';
       const isDraft = role === 'PAYER' && family.status === 'PENDING' && !family.paymentId;
       const payerName = familyPayerName(payersById.get(String(family.primaryUserId))?.fullName);
+      const ownRosterRow = ownRowsByFamilyId.get(String(family.id)) || null;
+      const ownSubscription = ownRosterRow?.memberSubscriptionId
+        ? ownSubscriptionsById.get(String(ownRosterRow.memberSubscriptionId))
+        : null;
+      const qrAllowed = ownSubscription?.status === 'ACTIVE';
+      const qrReason = qrAllowed ? null
+        : (!ownRosterRow ? 'family_member_not_found' : (ownSubscription?.status === 'FROZEN' ? 'member_frozen' : 'member_not_active'));
       const canQuote = isDraft;
       const canCancel = isDraft;
       const canRenew = role === 'PAYER' && family.status === 'ACTIVE';
@@ -405,10 +422,12 @@ async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * l
         membershipPlanId: pricingOption?.membershipPlanId || null, pricingOptionId: familyPlan?.pricingOptionId || null,
         memberCount: memberCountByFamilyId.get(String(family.id)) || 0, createdAt: family.createdAt,
         planName: familyPlan?.name || null, branchName: branch?.branchName || null, primaryName: payerName, role,
+        myFamilyMemberId: ownRosterRow?.id || null,
         allowedActions: {
           quote: { allowed: canQuote, reasonCode: canQuote ? null : (role !== 'PAYER' ? 'member_not_owned' : 'family_not_pending') },
           cancel: { allowed: canCancel, reasonCode: canCancel ? null : (role !== 'PAYER' ? 'member_not_owned' : (family.paymentId ? 'payment_exists' : 'family_not_pending')) },
           renew: { allowed: canRenew, reasonCode: canRenew ? null : (role !== 'PAYER' ? 'member_not_owned' : 'family_not_active') },
+          qr: { allowed: qrAllowed, reasonCode: qrReason },
         },
       };
     }),
