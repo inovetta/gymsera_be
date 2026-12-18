@@ -49,11 +49,20 @@ const validSlots = (people, maximum) => people.length <= maximum
   && new Set(people.map((row) => Number(row.slotNumber))).size === people.length
   && people.every((row) => Number.isInteger(Number(row.slotNumber)) && Number(row.slotNumber) >= 1 && Number(row.slotNumber) <= maximum);
 
-const quote = async (req, { familyId, pricingOptionId, concession = null, staffContext = false } = {}) => {
+const quote = async (req, { familyId, pricingOptionId, concession = null, staffContext = false, waiveJoiningFee = false, waiverReason = null } = {}) => {
   const models = req.tenantDb.models;
   const callerId = req.user.id || req.user.sub;
   const family = await models.FamilySubscription.findOne({ where: { id: familyId, ...(staffContext ? {} : { primaryUserId: callerId }), status: 'PENDING', paymentId: null }, order: [['id', 'ASC']] });
   if (!family) throw createError('Family not found.', 404, 'family_not_found');
+  if (typeof waiveJoiningFee !== 'boolean') throw createError('waiveJoiningFee must be a boolean.', 422, 'validation_failed');
+  if (waiveJoiningFee) {
+    if (!staffContext || !req.grants?.has('payments.waive_joining_fee')) throw createError('You do not have permission to waive the family joining fee.', 403, 'permission_denied');
+    const reason = String(waiverReason || '').trim();
+    if (reason.length < 10 || reason.length > 500) throw createError('A 10 to 500 character waiverReason is required.', 422, 'validation_failed');
+    waiverReason = reason;
+  } else if (waiverReason != null && String(waiverReason).trim()) {
+    throw createError('waiverReason requires waiveJoiningFee:true.', 422, 'validation_failed');
+  }
   const primaryUserId = family.primaryUserId;
   const { FamilyMember } = models;
   const roster = await FamilyMember.findAll({
@@ -108,10 +117,11 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   const familyBaseMinor = calculateFamilyBaseMinor(familyPlan, option, memberCount);
   const memberPrices = [];
   for (const person of people) {
-    const price = await require('./subscription.service').priceFirstPayment(models, plan, person.userId, branchId);
-    memberPrices.push({ ...person, joiningMinor: price.joiningMinor, securityMinor: price.securityMinor, isNewMember: price.isNewMember });
+    const price = await require('./subscription.service').priceFirstPayment(models, plan, person.userId, branchId, { waiveJoiningFee });
+    memberPrices.push({ ...person, joiningMinor: price.joiningMinor, waivedJoiningMinor: price.waivedJoiningMinor || 0, securityMinor: price.securityMinor, isNewMember: price.isNewMember });
   }
   const joiningMinor = memberPrices.reduce((sum, row) => sum + row.joiningMinor, 0);
+  const waivedJoiningMinor = memberPrices.reduce((sum, row) => sum + row.waivedJoiningMinor, 0);
   const securityMinor = memberPrices.reduce((sum, row) => sum + row.securityMinor, 0);
   const discountRules = await models.MembershipPricingDiscountRule.findAll({ where: { pricingOptionId: option.id, status: 'ACTIVE' }, order: [['id', 'ASC']] });
   const discountCandidates = discountRules.map((rule) => ({ eligibilityKind: 'OPTION_DURATION', kind: rule.kind, value: rule.value }));
@@ -135,6 +145,7 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   const lines = memberPrices.flatMap((person, index) => [
     { type: 'MEMBERSHIP', description: `Family membership — slot ${person.slotNumber}`, quantity: 1, unitAmount: toMajorUnitsNumber(shares[index]), amount: toMajorUnitsNumber(shares[index]), memberId: person.userId, memberName: person.memberName, slotNumber: person.slotNumber },
     ...(person.joiningMinor > 0 ? [{ type: 'JOINING_FEE', description: `Joining fee — slot ${person.slotNumber}`, quantity: 1, unitAmount: toMajorUnitsNumber(person.joiningMinor), amount: toMajorUnitsNumber(person.joiningMinor), memberId: person.userId, memberName: person.memberName, slotNumber: person.slotNumber }] : []),
+    ...(person.waivedJoiningMinor > 0 ? [{ type: 'JOINING_FEE', description: `Joining fee waived — slot ${person.slotNumber}`, quantity: 1, unitAmount: toMajorUnitsNumber(person.waivedJoiningMinor), amount: 0, waived: true, memberId: person.userId, memberName: person.memberName, slotNumber: person.slotNumber }] : []),
     ...(person.securityMinor > 0 ? [{ type: 'SECURITY_DEPOSIT', description: `Security deposit — slot ${person.slotNumber}`, quantity: 1, unitAmount: toMajorUnitsNumber(person.securityMinor), amount: toMajorUnitsNumber(person.securityMinor), memberId: person.userId, memberName: person.memberName, slotNumber: person.slotNumber }] : []),
   ]);
   if (pricing.discountTotal > 0) lines.push({ type: 'DISCOUNT', description: 'Family membership discount', quantity: 1, unitAmount: -pricing.discountTotal, amount: -pricing.discountTotal });
@@ -146,6 +157,7 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
     operation: 'FAMILY_INITIAL', familyId: family.id, familyPlanId: familyPlan.id, familyPlanUpdatedAt: familyPlan.updatedAt,
     pricingOptionUpdatedAt: option.updatedAt, membershipPlanUpdatedAt: plan.updatedAt,
     familyBase: fromMinorUnits(familyBaseMinor), memberPrices, audience: plan.audience || 'EVERYONE',
+    joiningFeeWaived: waivedJoiningMinor > 0, waivedJoiningMinor: fromMinorUnits(waivedJoiningMinor), waiverReason: waivedJoiningMinor > 0 ? waiverReason : null,
     roster: people.map((person) => ({ familyMemberId: person.familyMemberId, userId: person.userId, slotNumber: person.slotNumber, state: person.state })),
     period: { startDate, endDate }, pricing, activation: required,
   };
@@ -158,7 +170,11 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
     await models.MembershipPriceQuote.create({ quoteId, userId: primaryUserId, memberId: primaryUserId, branchId, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType: 'FAMILY', currency: branch.currency || 'PKR', amount: pricing.total, lines, pricingSnapshot: snapshot, expiresAt }, { transaction });
     await currentFamily.update({ quoteId, updatedBy: primaryUserId }, { transaction });
   });
-  return { quoteId, expiresAt, branchId, familyPlanId: familyPlan.id, pricingOptionId: option.id, membershipType: 'FAMILY', currency: branch.currency || 'PKR', durationLabel: pricing.durationLabel, effectiveMonthly: pricing.effectiveMonthly, joiningFeeIncluded: joiningMinor > 0, lines, subtotal: pricing.subtotal, discountTotal: pricing.discountTotal, taxLine: pricing.taxLine, total: pricing.total, period: snapshot.period, memberCount, activation: required };
+  if (waivedJoiningMinor > 0) await require('./audit.service').record({ tenantDb: req.tenantDb, userId: callerId, branchId, req }, {
+    action: 'payments.waive_joining_fee.quote', targetType: 'family_price_quote', targetId: quoteId,
+    after: { familyId: family.id, familyPlanId: familyPlan.id, pricingOptionId: option.id, waivedAmount: toMajorUnitsNumber(waivedJoiningMinor), reason: waiverReason },
+  });
+  return { familyId: family.id, quoteId, expiresAt, branchId, familyPlanId: familyPlan.id, pricingOptionId: option.id, membershipType: 'FAMILY', currency: branch.currency || 'PKR', durationLabel: pricing.durationLabel, effectiveMonthly: pricing.effectiveMonthly, joiningFeeIncluded: joiningMinor > 0, joiningFeeWaived: waivedJoiningMinor > 0, lines, subtotal: pricing.subtotal, discountTotal: pricing.discountTotal, taxLine: pricing.taxLine, total: pricing.total, period: snapshot.period, memberCount, activation: required };
 };
 
 const sameDate = (left, right) => String(left instanceof Date ? left.toISOString() : left || '') === String(right instanceof Date ? right.toISOString() : right || '');

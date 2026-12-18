@@ -3,6 +3,12 @@ const { createError } = require('../utils/response.utils');
 const quote = async (req, input = {}) => {
   const { FamilySubscription, FamilyMember, FamilyMembershipPlan, Branch } = req.tenantDb.models;
   const branchId = input.branchId || req.branchId;
+  if (input.waiveJoiningFee !== undefined && typeof input.waiveJoiningFee !== 'boolean') throw createError('waiveJoiningFee must be a boolean.', 422, 'validation_failed');
+  if (input.waiveJoiningFee === true) {
+    if (!req.grants?.has('payments.waive_joining_fee')) throw createError('You do not have permission to waive the family joining fee.', 403, 'permission_denied');
+    const reason = String(input.waiverReason || '').trim();
+    if (reason.length < 10 || reason.length > 500) throw createError('A 10 to 500 character waiverReason is required.', 422, 'validation_failed');
+  } else if (input.waiverReason != null && String(input.waiverReason).trim()) throw createError('waiverReason requires waiveJoiningFee:true.', 422, 'validation_failed');
   let family;
   if (input.familyId) {
     family = await FamilySubscription.findOne({ where: { id: input.familyId, branchId, status: 'PENDING', paymentId: null }, order: [['id', 'ASC']] });
@@ -38,7 +44,10 @@ const quote = async (req, input = {}) => {
       }, req.user.id || req.user.sub);
     } else throw createError('identityType must be EXISTING_USER or CONTACTLESS.', 422, 'validation_failed');
   }
-  const result = await require('./family-purchase.service').quote(req, { familyId: family.id, pricingOptionId: input.pricingOptionId, concession: input.concession, staffContext: true });
+  const result = await require('./family-purchase.service').quote(req, {
+    familyId: family.id, pricingOptionId: input.pricingOptionId, concession: input.concession, staffContext: true,
+    waiveJoiningFee: input.waiveJoiningFee === undefined ? false : input.waiveJoiningFee, waiverReason: input.waiverReason,
+  });
   const canApply = req.grants?.has('members.create.direct') === true;
   const canRequest = req.grants?.has('members.create') === true;
   return {

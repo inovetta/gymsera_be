@@ -336,10 +336,23 @@ async function listFamilies(req) {
   const userId = idOf(req.user);
   const families = await req.tenantDb.models.FamilySubscription.findAll({ where: { primaryUserId: userId }, order: [['createdAt', 'DESC'], ['id', 'ASC']] });
   for (const family of families) if (family.status === 'PENDING') await expireFamilyInvitations(req.tenantDb, family);
-  return families.filter((family) => family.status === 'PENDING').map((family) => ({
-    familyId: family.id, state: family.status, familyPlanId: family.familyPlanId, branchId: family.branchId,
-    memberCount: 1, createdAt: family.createdAt,
-    allowedActions: { quote: { allowed: true, reasonCode: null }, cancel: { allowed: false, reasonCode: 'family_payment_not_created' }, renew: { allowed: false, reasonCode: 'family_not_active' } },
+  return Promise.all(families.filter((family) => family.status === 'PENDING' && !family.paymentId).map(async (family) => {
+    const [familyPlan, branch, members] = await Promise.all([
+      req.tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId }, order: [['id', 'ASC']] }),
+      req.tenantDb.models.Branch.findOne({ where: { id: family.branchId }, order: [['id', 'ASC']] }),
+      req.tenantDb.models.FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']] }),
+    ]);
+    const option = familyPlan?.pricingOptionId
+      ? await req.tenantDb.models.MembershipPricingOption.findOne({ where: { id: familyPlan.pricingOptionId }, order: [['id', 'ASC']] })
+      : null;
+    const included = members.filter((member) => !['REMOVED', 'REPLACED', 'DECLINED', 'EXPIRED'].includes(member.state));
+    return {
+      familyId: family.id, state: family.status, isDraft: true, familyPlanId: family.familyPlanId,
+      branchId: family.branchId, businessId: branch?.businessId || null,
+      membershipPlanId: option?.membershipPlanId || null, pricingOptionId: familyPlan?.pricingOptionId || null,
+      memberCount: included.length, createdAt: family.createdAt,
+      allowedActions: { quote: { allowed: true, reasonCode: null }, cancel: { allowed: false, reasonCode: 'family_payment_not_created' }, renew: { allowed: false, reasonCode: 'family_not_active' } },
+    };
   }));
 }
 

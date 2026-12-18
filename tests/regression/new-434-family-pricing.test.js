@@ -2,6 +2,16 @@ const familyPurchase = require('../../src/services/family-purchase.service');
 const { toMinorUnits } = require('../../src/utils/money.utils');
 
 describe('NEW-434 family pricing calculations', () => {
+  test('requires the individual joining-fee permission and a meaningful waiver reason', async () => {
+    const family = { id: 'family-1', primaryUserId: 'payer-1', status: 'PENDING', paymentId: null };
+    const req = { user: { id: 'staff-1' }, grants: { has: () => false }, tenantDb: { models: { FamilySubscription: { findOne: jest.fn(async () => family) } } } };
+    await expect(familyPurchase.quote(req, { familyId: family.id, staffContext: true, waiveJoiningFee: true, waiverReason: 'Approved waiver reason' }))
+      .rejects.toMatchObject({ statusCode: 403, code: 'permission_denied' });
+    req.grants.has = (permission) => permission === 'payments.waive_joining_fee';
+    await expect(familyPurchase.quote(req, { familyId: family.id, staffContext: true, waiveJoiningFee: true, waiverReason: 'short' }))
+      .rejects.toMatchObject({ statusCode: 422, code: 'validation_failed' });
+  });
+
   test('checkout refuses an unaccepted invitation and returns the exact not-ready slots', async () => {
     const family = { id: 'family-1', primaryUserId: 'payer-1', status: 'PENDING', paymentId: null, quoteId: 'quote-1' };
     const quoteRow = { quoteId: 'quote-1', expiresAt: new Date(Date.now() + 60_000), consumedAt: null };

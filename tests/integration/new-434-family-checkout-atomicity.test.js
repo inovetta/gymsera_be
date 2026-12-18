@@ -23,7 +23,7 @@ describe('NEW-434 family checkout and payment verification atomicity', () => {
     const { MembershipPlan, MembershipPricingOption, FamilyMembershipPlan, FamilySubscription, FamilyMember } = ctx.tenant1Db.models;
     const plan = await MembershipPlan.create({
       businessId: ctx.branch1.businessId, branchId: ctx.branch1.id, name: 'NEW-434 Atomic Family',
-      price: '3000.00', joiningFee: 0, securityFee: 0, durationType: 'MONTHLY', durationValue: 1,
+      price: '3000.00', joiningFee: '500.00', securityFee: 0, durationType: 'MONTHLY', durationValue: 1,
       status: 'ACTIVE', isPublic: true, isDeactivated: false, audience: 'EVERYONE',
     });
     const option = await MembershipPricingOption.create({
@@ -46,11 +46,23 @@ describe('NEW-434 family checkout and payment verification atomicity', () => {
     ]);
 
     const req = { user: { id: payer.id }, tenantDb: ctx.tenant1Db };
-    const quote = await familyPurchase.quote(req, { familyId: family.id, pricingOptionId: option.id });
+    const staffQuoteReq = {
+      user: { id: personas.owner.user.id }, tenantDb: ctx.tenant1Db, headers: {},
+      grants: { has: (permission) => permission === 'payments.waive_joining_fee' },
+    };
+    const quote = await familyPurchase.quote(staffQuoteReq, {
+      familyId: family.id, pricingOptionId: option.id, staffContext: true,
+      waiveJoiningFee: true, waiverReason: 'Approved family joining fee waiver',
+    });
+    expect(quote.familyId).toBe(family.id);
+    expect(quote.joiningFeeWaived).toBe(true);
+    expect(quote.lines.filter((line) => line.type === 'JOINING_FEE' && line.waived)).toHaveLength(2);
     const checkout = await familyPurchase.checkout(req, { familyId: family.id, quoteId: quote.quoteId, idempotencyKey: 'atomic-family-checkout-1' });
     expect(checkout.payment.method).toBe('BANK_TRANSFER');
     expect(checkout.payment.status).toBe('PENDING');
     expect(checkout.invoice.dueDate).toBeTruthy();
+    expect(Number(checkout.payment.amount)).toBe(5000);
+    expect(Number(checkout.invoice.totalAmount)).toBe(5000);
     expect(checkout.bankInstructions).toHaveProperty('bankName');
     expect(checkout.payment.referenceEntityId).toBe(checkout.primarySubscription.id);
     expect(checkout.subscriptions).toHaveLength(2);

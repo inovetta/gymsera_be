@@ -13,7 +13,7 @@ describe('NEW-434 staff family quote', () => {
   test('is registered with an explicit request body key allow-list', () => {
     const source = fs.readFileSync(require.resolve('../../src/routes/host-families.routes'), 'utf8');
     expect(source).toContain('router.post(\'/families/staff/quote\'');
-    expect(source).toContain('validate.allowBody([\'familyId\', \'familyPlanId\', \'pricingOptionId\', \'branchId\', \'primaryMemberId\', \'members\', \'concession\'])');
+    expect(source).toContain('validate.allowBody([\'familyId\', \'familyPlanId\', \'pricingOptionId\', \'branchId\', \'primaryMemberId\', \'members\', \'concession\', \'waiveJoiningFee\', \'waiverReason\'])');
     expect(source).toContain('router.post(\'/families/staff\'');
     expect(source).toContain('validate.allowBody([\'quoteId\', \'idempotencyKey\', \'paymentCollected\', \'collectionMethod\'])');
   });
@@ -30,7 +30,19 @@ describe('NEW-434 staff family quote', () => {
         request: { allowed: true, reasonCode: null },
       },
     });
-    expect(familyPurchase.quote).toHaveBeenCalledWith(req, { familyId: 'family-1', pricingOptionId: 'option-1', concession: undefined, staffContext: true });
+    expect(familyPurchase.quote).toHaveBeenCalledWith(req, { familyId: 'family-1', pricingOptionId: 'option-1', concession: undefined, staffContext: true, waiveJoiningFee: false, waiverReason: undefined });
+  });
+
+  test('forwards the explicit joining-fee waiver and reason to the shared family quote', async () => {
+    const req = {
+      user: { id: 'staff-1' }, grants: { has: (permission) => permission === 'members.create' || permission === 'payments.waive_joining_fee' },
+      tenantDb: { models: { FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', primaryUserId: 'payer-1' })) } } },
+    };
+    await familyStaff.quote(req, { familyId: 'family-1', branchId: 'branch-1', pricingOptionId: 'option-1', waiveJoiningFee: true, waiverReason: 'Owner approved the joining fee waiver.' });
+    expect(familyPurchase.quote).toHaveBeenCalledWith(req, {
+      familyId: 'family-1', pricingOptionId: 'option-1', concession: undefined, staffContext: true,
+      waiveJoiningFee: true, waiverReason: 'Owner approved the joining fee waiver.',
+    });
   });
 
   test('rejects attempts to quote a missing or non-pending family at a branch', async () => {

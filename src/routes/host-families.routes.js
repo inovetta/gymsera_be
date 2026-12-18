@@ -37,7 +37,7 @@ const staffCheckoutAccess = async (req, _res, next) => {
     return next();
   } catch (err) { return next(err); }
 };
-router.post('/families/staff/quote', authenticate, tenantContext, validate.allowBody(['familyId', 'familyPlanId', 'pricingOptionId', 'branchId', 'primaryMemberId', 'members', 'concession']), staffQuoteAccess, controller.staffQuote);
+router.post('/families/staff/quote', authenticate, tenantContext, validate.allowBody(['familyId', 'familyPlanId', 'pricingOptionId', 'branchId', 'primaryMemberId', 'members', 'concession', 'waiveJoiningFee', 'waiverReason']), staffQuoteAccess, controller.staffQuote);
 router.post('/families/staff', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey', 'paymentCollected', 'collectionMethod']), staffCheckoutAccess, controller.staffCheckout);
 router.post('/families/:familyId/members/contactless', authenticate, tenantContext, validate.allowBody(['slotNumber', 'relationship', 'contactlessMember', 'deskConsent']), controller.addDeskMember);
 module.exports = router;
