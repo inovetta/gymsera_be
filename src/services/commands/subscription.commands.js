@@ -100,8 +100,11 @@ register({
   summarize: (p) => `Freeze — ${p.memberName || 'member'} (${p.freezeFrom} to ${p.freezeTo})`,
   validate: async (ctx, payload) => {
     if (!payload.freezeFrom || !payload.freezeTo) throw createError('freezeFrom and freezeTo are required', 400);
-    const reason = String(payload.reason || '').trim();
-    if (reason.length < 10 || reason.length > 500) throw createError('reason must contain 10 to 500 characters', 422, 'validation_failed');
+    const hasFamilyContext = Boolean(payload.familySubscriptionId || payload.familyMemberId);
+    if (hasFamilyContext) {
+      const reason = String(payload.reason || '').trim();
+      if (reason.length < 10 || reason.length > 500) throw createError('reason must contain 10 to 500 characters', 422, 'validation_failed');
+    }
     const sub = await requireSubscriptionAtBranch(ctx, payload);
     if (payload.familySubscriptionId || payload.familyMemberId) {
       const member = payload.familyMemberId && await ctx.tenantDb.models.FamilyMember.findOne({ where: {
