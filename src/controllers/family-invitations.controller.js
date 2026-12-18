@@ -85,6 +85,9 @@ const cancelFamilyAsStaff = async (req, res, next) => {
     return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id }, 'Sent for approval.', 202);
   } catch (err) { return next(err); }
 };
+const familyRefundQuote = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-refund.service').quote(req, req.params.familyId)); } catch (err) { return next(err); }
+};
 const addDeskMember = async (req, res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
@@ -131,4 +134,4 @@ const applyFamilyMemberAdd = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-members.service').applyAddMember(req, req.params.familyId, req.body), 'Family member add applied', 200); } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, familyRenewQuote, renewFamily, freezeFamilyMember, cancelFamilyAsPayer, cancelFamilyAsStaff, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, familyRenewQuote, renewFamily, freezeFamilyMember, cancelFamilyAsPayer, cancelFamilyAsStaff, familyRefundQuote, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };

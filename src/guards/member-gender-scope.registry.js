@@ -26,6 +26,7 @@ const registry = [
   'host.family.member.print-card',
   'host.family.member.freeze',
   'host.family.cancel',
+  'host.family.refund-quote',
   'host.family.member.add-quote', 'host.family.member.add', 'host.family.member.remove-preview', 'host.family.member.remove', 'host.family.member.replace-preview', 'host.family.member.replace',
   'host.family.roster.list', 'host.family.roster.detail',
   'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
@@ -98,6 +99,10 @@ registry.classification = Object.freeze({
   'host.family.cancel': {
     kind: 'scoped', permissionKey: 'subscriptions.cancel', scope: 'family.branchId', tier: 'DIRECT',
     reason: 'Family cancellation validates every linked member against NEW-427 scope and changes subscriptions only in the stored family branch; request tier uses the existing subscriptions.cancel approval action.',
+  },
+  'host.family.refund-quote': {
+    kind: 'scoped', permissionKey: 'payments.refund', scope: 'family.branchId', tier: 'DIRECT',
+    reason: 'The refund quote reads only the payer subscription at the stored family branch, checks every current member through NEW-427 scope, and delegates eligibility and limits to the ordinary subscription refund policy.',
   },
   'host.family.member.remove-preview': {
     kind: 'scoped',
