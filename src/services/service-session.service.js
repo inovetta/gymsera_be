@@ -45,7 +45,16 @@ const changeSessions = async (tenantDb, purchaseId, { quantity = 1, reason = nul
       purchaseId: purchase.id,
       status: purchase.status,
       remainingSessions: after,
-      allowedActions: { use: after > 0, restore: netUsed > 0 },
+      allowedActions: {
+        use: {
+          allowed: after > 0,
+          reasonCode: after > 0 ? null : 'insufficient_sessions',
+        },
+        restore: {
+          allowed: netUsed > 0,
+          reasonCode: netUsed > 0 ? null : 'restore_exceeds_used_sessions',
+        },
+      },
     };
   });
 };

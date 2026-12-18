@@ -33,7 +33,10 @@ describe('NEW-433 service session balances', () => {
       quantity: 2, reason: 'Attended session', actorUserId: 'staff-1',
     })).resolves.toEqual({
       purchaseId: 'purchase-1', status: 'ACTIVE', remainingSessions: 3,
-      allowedActions: { use: true, restore: true },
+      allowedActions: {
+        use: { allowed: true, reasonCode: null },
+        restore: { allowed: true, reasonCode: null },
+      },
     });
 
     expect(state.tenantDb.models.ServicePurchase.findByPk).toHaveBeenCalledWith('purchase-1', {
@@ -64,10 +67,23 @@ describe('NEW-433 service session balances', () => {
       quantity: 1, reason: 'Incorrectly consumed', actorUserId: 'manager-1',
     })).resolves.toEqual({
       purchaseId: 'purchase-1', status: 'ACTIVE', remainingSessions: 3,
-      allowedActions: { use: true, restore: true },
+      allowedActions: {
+        use: { allowed: true, reasonCode: null },
+        restore: { allowed: true, reasonCode: null },
+      },
     });
     expect(state.ServicePurchaseEvent.create).toHaveBeenCalledWith(expect.objectContaining({
       eventType: 'SESSION_RESTORED', beforeBalance: 2, afterBalance: 3,
     }), { transaction: state.transaction });
+  });
+
+  test('returns reason codes when no sessions can be used or restored', async () => {
+    const exhausted = build({ remainingSessions: 1 });
+    const useResult = await serviceSessions.useSessions(exhausted.tenantDb, 'purchase-1', { quantity: 1 });
+    expect(useResult.allowedActions.use).toEqual({ allowed: false, reasonCode: 'insufficient_sessions' });
+
+    const fullyRestored = build({ remainingSessions: 5, events: [{ eventType: 'SESSION_USED', quantity: 1 }] });
+    const restoreResult = await serviceSessions.restoreSessions(fullyRestored.tenantDb, 'purchase-1', { quantity: 1 });
+    expect(restoreResult.allowedActions.restore).toEqual({ allowed: false, reasonCode: 'restore_exceeds_used_sessions' });
   });
 });
