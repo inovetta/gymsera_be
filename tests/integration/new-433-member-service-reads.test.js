@@ -124,6 +124,7 @@ describe('NEW-433 member service reads', () => {
       .set('Authorization', `Bearer ${member.token}`).send(body);
     expect(renewed.status).toBe(201);
     expect(renewed.body.data).toMatchObject({
+      quoteId: body.quoteId,
       purchase: { userId: member.user.id, serviceId, optionId, status: 'PENDING', periodStart: daysFromToday(31), remainingSessions: 4 },
       payment: null, invoice: null, paymentRequired: true,
     });
@@ -133,7 +134,7 @@ describe('NEW-433 member service reads', () => {
     const retry = await request(app).post(`/api/v1/me/services/${purchaseId}/renew`)
       .set('Authorization', `Bearer ${member.token}`).send(body);
     expect(retry.status).toBe(201);
-    expect(retry.body.data.purchase.id).toBe(renewed.body.data.purchase.id);
+    expect(retry.body.data).toMatchObject({ quoteId: body.quoteId, purchase: { id: renewed.body.data.purchase.id } });
 
     const renewedPurchase = await h.tenant1.models.ServicePurchase.findByPk(renewed.body.data.purchase.id);
     const payment = await h.tenant1.models.Payment.create({
@@ -150,6 +151,7 @@ describe('NEW-433 member service reads', () => {
       .set('Authorization', `Bearer ${member.token}`).send(body);
     expect(retryAfterPayment.status).toBe(201);
     expect(retryAfterPayment.body.data).toMatchObject({
+      quoteId: body.quoteId,
       payment: { id: payment.id, status: 'PENDING', amount: '80.00', currency: 'PKR' },
       invoice: { id: invoice.id, invoiceType: 'SERVICE', status: 'ISSUED', totalAmount: '80.00' },
     });

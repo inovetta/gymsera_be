@@ -500,6 +500,7 @@ const renewMyServicePurchase = async (userId, purchaseId, { quoteId, idempotency
     const payment = result.payment?.get ? result.payment.get({ plain: true }) : result.payment;
     const invoice = result.invoice?.get ? result.invoice.get({ plain: true }) : result.invoice;
     return {
+      quoteId: result.quoteId,
       purchase: result.purchase,
       payment: payment ? {
         id: payment.id, status: payment.status, amount: payment.amount,
