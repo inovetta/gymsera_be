@@ -44,6 +44,8 @@ describe('NEW-434 staff family roster', () => {
     expect(result.members[0]).toMatchObject({ familyMemberId: 'fm-1', slotNumber: 1, displayName: 'male name', relationship: 'PRIMARY', state: 'ACTIVE', status: 'ACTIVE', memberSubscriptionId: 'sub-1', branchId: 'branch' });
     expect(result.members[0].allowedActions.renew).toEqual({ allowed: false, reasonCode: 'not_applicable' });
     expect(result.family.allowedActions.renew).toEqual({ allowed: true, reasonCode: null });
+    expect(result.family.allowedActions.cancel).toEqual({ allowed: true, reasonCode: null });
+    expect(result.members[1].allowedActions.freeze).toEqual({ allowed: true, reasonCode: null });
     expect(result.members[1].allowedActions.remove).toEqual({ allowed: true, reasonCode: null });
     expect(Object.values(result.members[0].allowedActions).every((value) => typeof value.allowed === 'boolean' && Object.hasOwn(value, 'reasonCode'))).toBe(true);
   });

@@ -128,9 +128,20 @@ register({
   summarize: (p) => `Cancel subscription — ${p.memberName || 'member'}`,
   validate: async (ctx, payload) => {
     const sub = await requireSubscriptionAtBranch(ctx, payload);
+    if (payload.familySubscriptionId) {
+      const reason = String(payload.reason || '').trim();
+      if (reason.length < 10 || reason.length > 500) throw createError('reason must contain 10 to 500 characters', 422, 'validation_failed');
+      await require('../family-cancel.service').validateAction(ctx, payload, sub);
+      return;
+    }
     require('../subscription.service').assertCancellable(sub);
   },
   execute: async (ctx, payload) => {
+    if (payload.familySubscriptionId) {
+      return require('../family-cancel.service').cancel(ctx.tenantDb, payload.familySubscriptionId, {
+        actorUserId: ctx.userId, reason: payload.reason, genderScope: ctx.grants?.genderScope,
+      });
+    }
     const subscriptionService = require('../subscription.service');
     return subscriptionService.staffCancel(ctx.tenantDb, payload.subscriptionId, {
       voidReason: payload.voidReason,

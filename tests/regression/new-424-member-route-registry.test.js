@@ -17,9 +17,9 @@ describe('NEW-424 duplicate-check route is gender-scoped', () => {
     expect({ routeFile: 'host.routes.js', handlers: handlerCount('host.routes.js') })
       .toEqual({ routeFile: 'host.routes.js', handlers: 73 });
     expect(handlerCount('host-family-plans.routes.js')).toBe(4);
-    expect(handlerCount('family-invitations.routes.js')).toBe(9);
+    expect(handlerCount('family-invitations.routes.js')).toBe(10);
     expect(handlerCount('family-checkout.routes.js')).toBe(2);
-    expect(handlerCount('host-families.routes.js')).toBe(15);
+    expect(handlerCount('host-families.routes.js')).toBe(16);
   });
 
   test.each([

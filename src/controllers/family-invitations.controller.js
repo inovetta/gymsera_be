@@ -61,6 +61,30 @@ const freezeFamilyMember = async (req, res, next) => {
     return sendSuccess(res, { familyId: req.family.id, familyMemberId: req.familyMember.id, subscription: result }, 'Family member frozen', 200);
   } catch (err) { return next(err); }
 };
+const cancelFamilyAsPayer = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-cancel.service').cancelAsPayer(req, req.params.familyId, req.body.reason), 'Family cancellation requested', 200); } catch (err) { return next(err); }
+};
+const cancelFamilyAsStaff = async (req, res, next) => {
+  try {
+    const { family, primary } = await require('../services/family-cancel.service').loadFamily(req.tenantDb, req.params.familyId);
+    const { User } = require('../models/platform');
+    const primarySubscription = await req.tenantDb.models.MemberSubscription.findOne({ where: { id: primary.memberSubscriptionId, branchId: family.branchId }, order: [['id', 'ASC']] });
+    if (!primarySubscription) throw require('../utils/response.utils').createError('Family payer subscription is missing.', 409, 'family_primary_subscription_missing');
+    const member = await User.findByPk(primarySubscription.userId, { attributes: ['fullName'] });
+    const approvalService = require('../services/approval.service');
+    const organizationId = req.tenantDb.organizationId || req.user.organizationId;
+    const userId = req.user.id || req.user.sub;
+    const outcome = await approvalService.perform({
+      tenantDb: req.tenantDb, organizationId, userId, branchId: family.branchId, grants: req.grants,
+      roleKey: (req.grants.roleKeys || [])[0] || null, req,
+    }, 'subscriptions.cancel', {
+      subscriptionId: primarySubscription.id, memberName: member?.fullName || null,
+      familySubscriptionId: family.id, reason: req.body.reason,
+    }, { idempotencyKey: req.headers['idempotency-key'] || null });
+    if (outcome.status === 'EXECUTED') return sendSuccess(res, { status: 'EXECUTED', familyId: family.id, state: outcome.result.state }, 'Family cancelled', 200);
+    return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id }, 'Sent for approval.', 202);
+  } catch (err) { return next(err); }
+};
 const addDeskMember = async (req, res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
@@ -107,4 +131,4 @@ const applyFamilyMemberAdd = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-members.service').applyAddMember(req, req.params.familyId, req.body), 'Family member add applied', 200); } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, familyRenewQuote, renewFamily, freezeFamilyMember, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, familyRenewQuote, renewFamily, freezeFamilyMember, cancelFamilyAsPayer, cancelFamilyAsStaff, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };

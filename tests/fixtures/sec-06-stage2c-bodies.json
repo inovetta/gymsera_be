@@ -1039,6 +1039,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/host/families/:p/cancel",
+      "allowed": ["reason"],
+      "clientKeys": ["reason"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/families/:p/cancel",
+      "allowed": ["reason"],
+      "clientKeys": ["reason"]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/host/family-plans",
       "allowed": [
         "allowUnderfilledActivation",

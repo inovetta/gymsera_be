@@ -117,6 +117,21 @@ const familyMemberFreezeAccess = async (req, _res, next) => {
     return next();
   } catch (err) { return next(err); }
 };
+const familyCancelAccess = async (req, _res, next) => {
+  try {
+    const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
+    if (!family) return next(createError('Family not found.', 404, 'family_not_found'));
+    const owner = await branchAccess.hasAllBranches(req);
+    const grants = owner
+      ? access.ownerGrants()
+      : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    if (!grants.has('subscriptions.cancel')) return next(createError('Subscription cancellation permission is required.', 403, 'permission_denied'));
+    req.family = family;
+    req.grants = grants;
+    req.branchId = family.branchId;
+    return next();
+  } catch (err) { return next(err); }
+};
 const familyMemberAddAccess = async (req, _res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
@@ -167,6 +182,7 @@ router.post('/families/staff', authenticate, tenantContext, validate.allowBody([
 router.post('/families/:familyId/renew-quote', authenticate, tenantContext, validate.allowBody(['pricingOptionId']), familyRenewalAccess, controller.familyRenewQuote);
 router.post('/families/:familyId/renew', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey']), familyRenewalAccess, familyRenewalDirectAccess, controller.renewFamily);
 router.post('/families/:familyId/members/:memberId/freeze', authenticate, tenantContext, validate.allowBody(['freezeFrom', 'freezeTo', 'reason']), familyMemberFreezeAccess, controller.freezeFamilyMember);
+router.post('/families/:familyId/cancel', authenticate, tenantContext, validate.allowBody(['reason']), familyCancelAccess, controller.cancelFamilyAsStaff);
 router.post('/families/:familyId/members/contactless', authenticate, tenantContext, validate.allowBody(['slotNumber', 'relationship', 'contactlessMember', 'deskConsent']), controller.addDeskMember);
 router.post('/families/:familyId/members/add-quote', authenticate, tenantContext, validate.allowBody(['identityType', 'slotNumber', 'email', 'contactlessMember', 'relationship', 'deskConsent']), familyMemberAddAccess, controller.quoteFamilyMemberAdd);
 router.post('/families/:familyId/members/add', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey']), familyMemberAddAccess, controller.applyFamilyMemberAdd);

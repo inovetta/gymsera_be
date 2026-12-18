@@ -14,16 +14,18 @@ const readActions = (family, grants, member = null) => {
   const canView = grants.has('family.view');
   const renewalState = ['ACTIVE', 'FROZEN', 'EXPIRED'].includes(family.status);
   const canRenew = !member && renewalState && grants.has('subscriptions.create');
+  const canFreeze = Boolean(member) && active && subActive && grants.has('subscriptions.pause');
+  const canCancel = !member && active && grants.has('subscriptions.cancel');
   const actions = {
     invite: action(pending && canManage, pending ? 'permission_denied' : 'family_not_pending'),
     add: action(pending && canCreate, pending ? 'permission_denied' : 'family_not_pending'),
     remove: action(active && canManage && subActive && member?.slotNumber !== 1, !active ? 'family_not_active' : (member?.slotNumber === 1 ? 'primary_member' : (!subActive ? 'member_not_active' : 'permission_denied'))),
     replace: action(false, member?.slotNumber === 1 ? 'primary_member' : 'not_applicable'),
-    freeze: action(false, !active ? 'family_not_active' : (!subActive ? 'member_not_active' : 'not_applicable')),
+    freeze: action(canFreeze, !active ? 'family_not_active' : (!subActive ? 'member_not_active' : (!grants.has('subscriptions.pause') ? 'permission_denied' : 'not_applicable'))),
     activate: action(pending && canCreate, pending ? 'permission_denied' : 'family_not_pending'),
     qr: action(false, 'not_applicable'),
     printCard: action(Boolean(member?.memberSubscriptionId) && canView, canView ? 'member_not_active' : 'permission_denied'),
-    cancel: action(false, !active ? 'cancel_not_available' : 'not_applicable'),
+    cancel: action(canCancel, !active ? 'cancel_not_available' : (!grants.has('subscriptions.cancel') ? 'permission_denied' : 'not_applicable')),
     refund: action(Boolean(family.paymentId) && canRefund && canViewPayment, !family.paymentId ? 'family_payment_not_created' : 'permission_denied'),
     renew: action(canRenew, !renewalState ? 'renewal_not_available' : (!grants.has('subscriptions.create') ? 'permission_denied' : 'not_applicable')),
   };
