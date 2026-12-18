@@ -1,5 +1,11 @@
 const familyLifecycle = require('../../src/services/family-lifecycle.service');
 
+const dateFromNow = (days) => {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+
 const setup = ({ filled = 2, minimum = 2 } = {}) => {
   const transaction = { LOCK: { UPDATE: 'UPDATE' } };
   const family = {
@@ -13,7 +19,7 @@ const setup = ({ filled = 2, minimum = 2 } = {}) => {
     update: jest.fn(async function update(values, options) { Object.assign(this, values); this.transaction = options.transaction; }),
   }));
   const subscriptions = members.map((member) => ({
-    id: member.memberSubscriptionId, userId: member.userId, branchId: family.branchId, status: 'PENDING', gymGender: 'FEMALE', startDate: '2026-12-17', endDate: '2027-01-16',
+    id: member.memberSubscriptionId, userId: member.userId, branchId: family.branchId, status: 'PENDING', gymGender: 'FEMALE', startDate: dateFromNow(-1), endDate: dateFromNow(29),
   }));
   const models = {
     FamilyMember: {

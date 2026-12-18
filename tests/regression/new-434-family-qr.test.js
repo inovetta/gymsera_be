@@ -12,10 +12,16 @@ const { User } = require('../../src/models/platform');
 const qrUtils = require('../../src/utils/qr.utils');
 const identityService = require('../../src/services/devices/device-identity.service');
 
+const validUntil = (() => {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + 30);
+  return date.toISOString().slice(0, 10);
+})();
+
 const makeReq = ({ callerId = 'member-1', memberState = 'ACCEPTED', subscriptionStatus = 'ACTIVE', consent = null, grants = { has: () => true } } = {}) => {
   const family = { id: 'family-1', primaryUserId: 'member-1', branchId: 'branch-1' };
   const member = { id: 'family-member-2', familySubscriptionId: family.id, branchId: family.branchId, slotNumber: 2, state: memberState, userId: 'member-2', memberSubscriptionId: 'subscription-2' };
-  const subscription = { id: 'subscription-2', userId: 'member-2', branchId: family.branchId, membershipPlanId: 'plan-1', status: subscriptionStatus, endDate: '2027-01-31' };
+  const subscription = { id: 'subscription-2', userId: 'member-2', branchId: family.branchId, membershipPlanId: 'plan-1', status: subscriptionStatus, endDate: validUntil };
   const models = {
     FamilySubscription: { findOne: jest.fn(async () => family) },
     FamilyMember: { findOne: jest.fn(async () => member) },
@@ -61,7 +67,7 @@ describe('NEW-434 per-member rotating QR and print card', () => {
   test('returns a QR-free printable desk card using the NEW-424 member code', async () => {
     const req = makeReq({ callerId: 'staff-1' });
     const card = await familyQr.getPrintCard(req, 'family-1', 'family-member-2');
-    expect(card).toEqual({ memberId: 'member-2', memberName: 'Phone-less Member', deskCode: 'M-123456', branchName: 'Central', planName: 'Family Plan', validUntil: '2027-01-31', generatedAt: expect.any(String) });
+    expect(card).toEqual({ memberId: 'member-2', memberName: 'Phone-less Member', deskCode: 'M-123456', branchName: 'Central', planName: 'Family Plan', validUntil, generatedAt: expect.any(String) });
     expect(card).not.toHaveProperty('qrToken');
     expect(card).not.toHaveProperty('pin');
     expect(identityService.identityOf).toHaveBeenCalledWith(req.tenantDb, 'member-2');
