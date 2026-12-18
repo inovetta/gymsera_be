@@ -63,6 +63,14 @@ register({
       if (!ctx.branchId || (payload.branchId && payload.branchId !== ctx.branchId) || !Number.isInteger(Number(payload.slotNumber)) || Number(payload.slotNumber) < 2 || !payload.relationship) {
         throw createError('Family member fields are invalid for this branch.', 400, 'validation_failed');
       }
+      const family = await ctx.tenantDb.models.FamilySubscription.findOne({
+        where: {
+          id: payload.familyDraftId, branchId: ctx.branchId,
+          status: { [require('sequelize').Op.in]: ['PENDING', 'ACTIVE'] },
+        },
+        order: [['id', 'ASC']],
+      });
+      if (!family) throw createError('Family not found at this branch.', 404, 'family_not_found');
       return;
     }
     if (!payload || (!payload.email && !payload.phone && payload.noContact !== true)) {
@@ -136,7 +144,16 @@ register({
       return require('../family-invitation.service').addDeskMember({
         tenantDb: ctx.tenantDb,
         user: { id: actorId },
-      }, payload.familyDraftId, { ...payload, branchId: payload.branchId || ctx.branchId }, actorId);
+      }, payload.familyDraftId, {
+        ...payload,
+        branchId: payload.branchId || ctx.branchId,
+        contactlessMember: {
+          fullName: payload.fullName,
+          dateOfBirth: payload.dateOfBirth,
+          gender: payload.gender,
+          noContact: payload.noContact,
+        },
+      }, actorId);
     }
     const gymService = require('../gym.service');
     // enrollMember destructures branchId straight off this object — it is not
