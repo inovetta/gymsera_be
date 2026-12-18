@@ -165,6 +165,24 @@ describe('NEW-434 invitation agreement', () => {
     expect(target.state).toBe('DESK_CONSENTED');
   });
 
+  test('repeating the same desk-consent request for an occupied slot returns 409 without another identity', async () => {
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'ACTIVE', branchId: 'branch-1', familyPlanId: 'plan-1', paymentId: 'payment-1' })) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4, pricingOptionId: 'option-1' })) },
+      FamilyMember: { findOne: jest.fn(async () => ({ id: 'family-member-2', state: 'DESK_CONSENTED', contactlessMemberId: 'contactless-member-1' })) },
+    };
+    const createMember = require('../../src/services/user.service').createMember;
+    const repeatedRequest = {
+      branchId: 'branch-1', slotNumber: 2, relationship: 'CHILD',
+      contactlessMember: { fullName: 'No Contact', noContact: true },
+      deskConsent: { confirmed: true, note: 'Confirmed in person at desk' },
+    };
+
+    await expect(familyInvitations.addDeskMember(request(models), 'family-1', repeatedRequest))
+      .rejects.toMatchObject({ statusCode: 409, code: 'family_slot_occupied' });
+    expect(createMember).not.toHaveBeenCalled();
+  });
+
   test('quote returns all non-ready slots without accepting client-supplied identities', async () => {
     const models = {
       FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', familyPlanId: 'plan-1', branchId: 'branch-1' })) },
