@@ -70,11 +70,17 @@ describe('NEW-433 member service reads', () => {
     const response = await request(app).get('/api/v1/me/services?status=ACTIVE&page=1&limit=5')
       .set('Authorization', `Bearer ${member.token}`);
     expect(response.status).toBe(200);
+    const listedPurchase = response.body.data.purchases[0];
     expect(response.body.data).toMatchObject({
-      purchases: [{ id: purchaseId, status: 'ACTIVE', serviceName: 'Coaching', optionName: 'Four sessions', allowedActions: { view: true, requestCancel: false, renew: true } }],
+      purchases: [{ id: purchaseId, status: 'ACTIVE', serviceName: 'Coaching', optionName: 'Four sessions' }],
       pagination: { page: 1, limit: 5, total: 1 },
     });
-    expect(response.body.data.purchases[0]).not.toHaveProperty('snapshot');
+    expect(listedPurchase.allowedActions).toEqual({
+      view: { allowed: true, reasonCode: null },
+      renew: { allowed: true, reasonCode: null },
+    });
+    expect(listedPurchase.allowedActions).not.toHaveProperty('requestCancel');
+    expect(listedPurchase).not.toHaveProperty('snapshot');
   });
 
   test('detail returns caller-owned purchase only; another account gets the same 404 as missing', async () => {
@@ -82,11 +88,28 @@ describe('NEW-433 member service reads', () => {
       .set('Authorization', `Bearer ${member.token}`);
     expect(own.status).toBe(200);
     expect(own.body.data.purchase).toMatchObject({ id: purchaseId, serviceName: 'Coaching', payment: null, invoice: null });
+    expect(own.body.data.purchase.allowedActions).toEqual({
+      view: { allowed: true, reasonCode: null },
+      renew: { allowed: true, reasonCode: null },
+    });
+    expect(own.body.data.purchase.allowedActions).not.toHaveProperty('requestCancel');
 
     const other = await request(app).get(`/api/v1/me/services/${purchaseId}`)
       .set('Authorization', `Bearer ${owner.token}`);
     expect(other.status).toBe(404);
     expect(other.body.code).toBe('service_purchase_not_found');
+  });
+
+  test('renew is disallowed with a reason on purchases that are not active', async () => {
+    await h.tenant1.models.ServicePurchase.update({ status: 'PENDING' }, { where: { id: purchaseId } });
+    const response = await request(app).get(`/api/v1/me/services/${purchaseId}`)
+      .set('Authorization', `Bearer ${member.token}`);
+    expect(response.status).toBe(200);
+    expect(response.body.data.purchase.allowedActions).toEqual({
+      view: { allowed: true, reasonCode: null },
+      renew: { allowed: false, reasonCode: 'service_purchase_not_renewable' },
+    });
+    await h.tenant1.models.ServicePurchase.update({ status: 'ACTIVE' }, { where: { id: purchaseId } });
   });
 
   test('renews a private active purchase as a separate quote-bound purchase and preserves the prior term', async () => {

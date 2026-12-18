@@ -391,7 +391,13 @@ const serializeMyServicePurchase = async (models, purchase, { detail = false } =
   const result = {
     ...purchaseOutput,
     ...servicePurchaseNames(row),
-    allowedActions: { view: true, requestCancel: false, renew: status === 'ACTIVE' },
+    allowedActions: {
+      view: { allowed: true, reasonCode: null },
+      renew: {
+        allowed: status === 'ACTIVE',
+        reasonCode: status === 'ACTIVE' ? null : 'service_purchase_not_renewable',
+      },
+    },
   };
   if (!detail) return result;
 
