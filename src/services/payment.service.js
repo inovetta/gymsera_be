@@ -859,10 +859,12 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
   }) : [];
   const subscriptionStatus = new Map(subscriptions.map((s) => [s.id, s.status]));
   const snapshotMap = new Map(snapshotRows.map((row) => [row.paymentId, row]));
-  return { payments: enrichedPayments.map((p) => {
+  const serializedPayments = enrichedPayments.map((p) => {
     const snapshot = snapshotMap.get(p.id);
     return { ...p, optionId: snapshot?.pricingOptionId || null, durationLabel: snapshot ? require('./membership-pricing.service').durationLabel(snapshot) : 'LEGACY', membershipType: snapshot?.membershipType || null, audience: snapshot?.audience || 'EVERYONE', ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) };
-  }), pagination: buildPagination(count, page, limit) };
+  });
+  const withServiceContext = await require('./service-catalog.service').servicePaymentContexts(tenantDb.models, serializedPayments);
+  return { payments: withServiceContext, pagination: buildPagination(count, page, limit) };
 };
 
 // ── GET /payments/:id ─────────────────────────────────────────────────────────
@@ -882,7 +884,9 @@ const getPayment = async (tenantDb, paymentId, permissions = {}) => {
     const subscription = await tenantDb.models.MemberSubscription.findByPk(enriched.referenceEntityId, { attributes: ['status'] });
     subscriptionStatus = subscription?.status;
   }
-  return { ...enriched, ...paymentCapabilities(enriched, { ...permissions, subscriptionStatus }) };
+  const serialized = { ...enriched, ...paymentCapabilities(enriched, { ...permissions, subscriptionStatus }) };
+  const [withServiceContext] = await require('./service-catalog.service').servicePaymentContexts(tenantDb.models, [serialized]);
+  return withServiceContext;
 };
 
 // ── POST /payments/:id/verify ──────────────────────────────────────────────────

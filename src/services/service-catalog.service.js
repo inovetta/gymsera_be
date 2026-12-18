@@ -602,6 +602,76 @@ const getStaffPurchase = async (models, purchase) => {
   };
 };
 
+const servicePaymentContexts = async (models, payments = []) => {
+  const rows = payments.map((payment) => (payment?.get ? payment.get({ plain: true }) : (payment?.toJSON ? payment.toJSON() : payment)));
+  const servicePayments = rows.filter((payment) => payment?.paymentFor === 'SERVICE' && payment.referenceEntityId);
+  if (!servicePayments.length) return rows;
+  if (!models.ServicePurchase?.findAll) {
+    return rows.map((payment) => (payment?.paymentFor === 'SERVICE' ? { ...payment, servicePurchase: null, invoice: null } : payment));
+  }
+  const purchaseIds = [...new Set(servicePayments.map((payment) => payment.referenceEntityId))];
+  const purchases = await models.ServicePurchase.findAll({
+    where: { id: { [Op.in]: purchaseIds } },
+    attributes: ['id', 'userId', 'branchId', 'serviceId', 'optionId', 'trainerId', 'quoteId', 'paymentId', 'invoiceId', 'status', 'amount', 'currency', 'periodStart', 'periodEnd', 'remainingSessions', 'snapshot'],
+    raw: true,
+  });
+  const purchaseById = new Map(purchases.map((purchase) => [purchase.id, purchase]));
+  const matchedPurchases = servicePayments.map((payment) => purchaseById.get(payment.referenceEntityId)).filter(Boolean);
+  const trainerNames = await trainerNamesFor(models, matchedPurchases.map((purchase) => purchase.trainerId));
+  const invoiceIds = [...new Set(matchedPurchases.map((purchase) => purchase.invoiceId).filter(Boolean))];
+  const invoices = invoiceIds.length && models.Invoice?.findAll ? await models.Invoice.findAll({
+    where: { id: { [Op.in]: invoiceIds }, invoiceType: 'SERVICE' },
+    attributes: ['id', 'userId', 'branchId', 'referenceEntityId', 'invoiceNo', 'invoiceType', 'status', 'subtotal', 'discountAmount', 'taxAmount', 'totalAmount', 'dueDate', 'paidAt', 'currency'],
+    raw: true,
+  }) : [];
+  const invoiceById = new Map(invoices.map((invoice) => [invoice.id, invoice]));
+  const validInvoices = invoices.filter((invoice) => {
+    const purchase = purchaseById.get(invoice.referenceEntityId);
+    return purchase && purchase.invoiceId === invoice.id && invoice.userId === purchase.userId && invoice.branchId === purchase.branchId;
+  });
+  const invoiceIdsWithContext = validInvoices.map((invoice) => invoice.id);
+  const invoiceLines = invoiceIdsWithContext.length && models.InvoiceLine?.findAll ? await models.InvoiceLine.findAll({
+    where: { invoiceId: { [Op.in]: invoiceIdsWithContext } },
+    attributes: ['id', 'invoiceId', 'type', 'description', 'quantity', 'unitAmount', 'amount', 'currency'],
+    order: [['createdAt', 'ASC'], ['id', 'ASC']], raw: true,
+  }) : [];
+  const linesByInvoice = new Map();
+  invoiceLines.forEach((line) => {
+    const lines = linesByInvoice.get(line.invoiceId) || [];
+    lines.push({ id: line.id, type: line.type, description: line.description, quantity: line.quantity, unitAmount: line.unitAmount, amount: line.amount, currency: line.currency });
+    linesByInvoice.set(line.invoiceId, lines);
+  });
+
+  return rows.map((payment) => {
+    if (payment?.paymentFor !== 'SERVICE') return payment;
+    const purchase = purchaseById.get(payment.referenceEntityId);
+    const ownedLink = purchase && purchase.paymentId === payment.id && purchase.userId === payment.userId
+      && purchase.branchId === payment.branchId;
+    if (!ownedLink) return { ...payment, servicePurchase: null, invoice: null };
+    const snapshot = typeof purchase.snapshot === 'string' ? JSON.parse(purchase.snapshot || '{}') : (purchase.snapshot || {});
+    const invoice = invoiceById.get(purchase.invoiceId);
+    const invoiceContext = validInvoices.includes(invoice) ? {
+      id: invoice.id, invoiceNo: invoice.invoiceNo, invoiceType: invoice.invoiceType, status: invoice.status,
+      subtotal: invoice.subtotal, discountAmount: invoice.discountAmount, taxAmount: invoice.taxAmount,
+      totalAmount: invoice.totalAmount, dueDate: invoice.dueDate, paidAt: invoice.paidAt, currency: invoice.currency,
+      lines: linesByInvoice.get(invoice.id) || [],
+    } : null;
+    return {
+      ...payment,
+      servicePurchase: {
+        id: purchase.id, branchId: purchase.branchId, serviceId: purchase.serviceId, optionId: purchase.optionId,
+        serviceName: snapshot.service?.name || snapshot.serviceName || 'Service',
+        optionName: snapshot.option?.label || snapshot.optionName || null,
+        trainerId: purchase.trainerId,
+        ...(purchase.trainerId ? { trainerName: trainerNames.get(purchase.trainerId) || null } : {}),
+        status: purchase.status, amount: purchase.amount, currency: purchase.currency,
+        periodStart: purchase.periodStart, periodEnd: purchase.periodEnd, remainingSessions: purchase.remainingSessions,
+      },
+      invoice: invoiceContext,
+    };
+  });
+};
+
 const cancelPurchase = async (tenantDb, purchaseId, actorUserId, reason) => {
   const { ServicePurchase, ServicePurchaseEvent } = tenantDb.models;
   const normalizedReason = typeof reason === 'string' ? reason.trim() : '';
@@ -647,4 +717,4 @@ const validateTrainers = async (models, branchId, options) => {
   }
 };
 
-module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, createPurchase, cancelPurchase, servicePeriodEnd, purchaseOutput, purchaseOutputWithTrainer, listStaffPurchases, getStaffPurchase, trainerNamesFor, formatTrainerName, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };
+module.exports = { SERVICE_TYPES, DURATIONS, list, listPublic, quote, serializeQuote, createPurchase, cancelPurchase, servicePeriodEnd, purchaseOutput, purchaseOutputWithTrainer, listStaffPurchases, getStaffPurchase, servicePaymentContexts, trainerNamesFor, formatTrainerName, get, create, update, createOption, updateOption, deactivateOption, duplicateOption, serviceOutput, optionOutput };
