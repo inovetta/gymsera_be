@@ -36,9 +36,31 @@ describe('NEW-433 service catalog', () => {
       pricingOptions: [{
         id: 'option-1', label: 'Five sessions', price: '1250.50', currency: 'PKR',
         status: 'ACTIVE', sessionCount: 5, durationLabel: '1 month', effectiveMonthly: 1250.5,
+        inUse: false, purchaseCount: 0,
       }],
     });
     expect(optionRows[0].identityKey).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  test('staff catalog options include grouped purchase counts and inUse', async () => {
+    const models = {
+      AdditionalService: { findAndCountAll: jest.fn().mockResolvedValue({
+        count: 1, rows: [{ id: 'service-1', branchId: 'branch-1', name: 'Coaching', serviceType: 'PACKAGE', status: 'ACTIVE' }],
+      }) },
+      AdditionalServiceOption: { findAll: jest.fn().mockResolvedValue([
+        { id: 'option-used', serviceId: 'service-1', label: 'Used', durationType: 'MONTH', durationValue: 1, price: '80.00', currency: 'PKR', status: 'ACTIVE' },
+        { id: 'option-new', serviceId: 'service-1', label: 'New', durationType: 'MONTH', durationValue: 1, price: '90.00', currency: 'PKR', status: 'ACTIVE' },
+      ]) },
+      ServicePurchase: { findAll: jest.fn().mockResolvedValue([{ optionId: 'option-used', purchaseCount: '3' }]) },
+    };
+    const result = await serviceCatalog.list(models, { branchId: 'branch-1' });
+    expect(result.services[0].pricingOptions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'option-used', purchaseCount: 3, inUse: true }),
+      expect.objectContaining({ id: 'option-new', purchaseCount: 0, inUse: false }),
+    ]));
+    expect(models.ServicePurchase.findAll).toHaveBeenCalledWith(expect.objectContaining({
+      group: ['optionId'], raw: true,
+    }));
   });
 
   test('rejects recurring options without a valid duration', async () => {

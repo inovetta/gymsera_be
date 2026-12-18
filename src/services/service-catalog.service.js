@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { Op } = require('sequelize');
+const { Op, fn, col } = require('sequelize');
 const { createError } = require('../utils/response.utils');
 const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
 const pricing = require('./membership-pricing.service');
@@ -79,7 +79,7 @@ const trainerNamesFor = async (models, trainerIds) => {
   return names;
 };
 
-const optionOutput = (option, trainerNames = new Map()) => ({
+const optionOutput = (option, trainerNames = new Map(), purchaseCount = Number(option.purchaseCount || 0)) => ({
   id: option.id,
   label: option.label,
   durationType: option.durationType,
@@ -96,13 +96,25 @@ const optionOutput = (option, trainerNames = new Map()) => ({
   status: option.status,
   effectiveFrom: option.effectiveFrom,
   effectiveTo: option.effectiveTo,
+  purchaseCount,
+  inUse: purchaseCount > 0,
 });
 
-const serviceOutput = (service, options = [], trainerNames = new Map()) => ({
+const serviceOutput = (service, options = [], trainerNames = new Map(), purchaseCounts = new Map()) => ({
   id: service.id, branchId: service.branchId, name: service.name, description: service.description,
   serviceType: service.serviceType, visibility: service.visibility, status: service.status,
-  pricingOptions: options.map((option) => optionOutput(option, trainerNames)), createdAt: service.createdAt, updatedAt: service.updatedAt,
+  pricingOptions: options.map((option) => optionOutput(option, trainerNames, purchaseCounts.get(option.id) || 0)), createdAt: service.createdAt, updatedAt: service.updatedAt,
 });
+
+const purchaseCountsFor = async (models, optionIds) => {
+  const ids = [...new Set((optionIds || []).filter(Boolean))];
+  if (!ids.length || !models.ServicePurchase?.findAll) return new Map();
+  const rows = await models.ServicePurchase.findAll({
+    attributes: ['optionId', [fn('COUNT', col('id')), 'purchaseCount']],
+    where: { optionId: { [Op.in]: ids } }, group: ['optionId'], raw: true,
+  });
+  return new Map(rows.map((row) => [row.optionId, Number(row.purchaseCount) || 0]));
+};
 
 const optionsFor = async (models, serviceIds, where = {}) => {
   if (!serviceIds.length) return new Map();
@@ -126,16 +138,23 @@ const list = async (models, { branchId, status = null, page = 1, limit = 20 }) =
     order: [['createdAt', 'DESC']], limit, offset: (page - 1) * limit,
   });
   const options = await optionsFor(models, rows.map((row) => row.id));
-  const trainerNames = await trainerNamesFor(models, [...options.values()].flat().map((option) => option.trainerId));
-  return { services: rows.map((row) => serviceOutput(row, options.get(row.id) || [], trainerNames)), pagination: { page, limit, total: count } };
+  const optionRows = [...options.values()].flat();
+  const [trainerNames, purchaseCounts] = await Promise.all([
+    trainerNamesFor(models, optionRows.map((option) => option.trainerId)),
+    purchaseCountsFor(models, optionRows.map((option) => option.id)),
+  ]);
+  return { services: rows.map((row) => serviceOutput(row, options.get(row.id) || [], trainerNames, purchaseCounts)), pagination: { page, limit, total: count } };
 };
 
 const get = async (models, serviceId, branchId = null) => {
   const service = await models.AdditionalService.findOne({ where: { id: serviceId, ...(branchId ? { branchId } : {}) } });
   if (!service) throw createError('Service not found', 404, 'service_not_found');
   const options = await models.AdditionalServiceOption.findAll({ where: { serviceId }, order: [['createdAt', 'ASC']] });
-  const trainerNames = await trainerNamesFor(models, options.map((option) => option.trainerId));
-  return { service: serviceOutput(service, options, trainerNames) };
+  const [trainerNames, purchaseCounts] = await Promise.all([
+    trainerNamesFor(models, options.map((option) => option.trainerId)),
+    purchaseCountsFor(models, options.map((option) => option.id)),
+  ]);
+  return { service: serviceOutput(service, options, trainerNames, purchaseCounts) };
 };
 
 const create = async (tenantDb, input, actorUserId) => {
@@ -188,7 +207,7 @@ const createOption = async (models, serviceId, input, actorUserId, branchId) => 
   const branch = await models.Branch.findByPk(branchId, { attributes: ['currency'] });
   const optionStatus = service.status === 'ACTIVE' ? (input.status || 'ACTIVE') : 'DRAFT';
   const option = await models.AdditionalServiceOption.create(optionFields(service, input, actorUserId, optionStatus, branch?.currency));
-  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId])) };
+  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId]), 0) };
 };
 
 const updateOption = async (models, serviceId, optionId, input, actorUserId, branchId) => {
@@ -209,7 +228,7 @@ const updateOption = async (models, serviceId, optionId, input, actorUserId, bra
   }
   if (input.status === 'INACTIVE' || input.status === 'DRAFT') values.identityKey = null;
   await option.update(values);
-  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId])) };
+  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId]), used) };
 };
 
 const deactivateOption = async (models, serviceId, optionId, reason, actorUserId, branchId) => {
@@ -221,7 +240,8 @@ const deactivateOption = async (models, serviceId, optionId, reason, actorUserId
     action: 'services.option.deactivate', targetType: 'service_option', targetId: option.id,
     actorUserId, afterState: { serviceId, optionId, reason: reason || null },
   });
-  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId])) };
+  const purchaseCount = await models.ServicePurchase.count({ where: { optionId } });
+  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId]), purchaseCount) };
 };
 
 const duplicateOption = async (models, serviceId, optionId, input, actorUserId, branchId) => {
@@ -234,7 +254,7 @@ const duplicateOption = async (models, serviceId, optionId, input, actorUserId, 
   delete values.createdAt;
   delete values.updatedAt;
   const option = await models.AdditionalServiceOption.create(optionFields(service, values, actorUserId, 'DRAFT'));
-  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId])) };
+  return { option: optionOutput(option, await trainerNamesFor(models, [option.trainerId]), 0) };
 };
 
 const quote = async (models, { userId, serviceId, optionId, branchId, quantity = 1, idempotencyKey = null, allowPrivate = false }) => {
