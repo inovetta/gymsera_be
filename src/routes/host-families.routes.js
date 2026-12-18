@@ -136,5 +136,11 @@ router.post('/families/:familyId/members/:memberId/replace-preview', authenticat
     return controller.previewFamilyMemberReplacement(req, res, next);
   } catch (err) { return next(err); }
 });
+router.post('/families/:familyId/members/:memberId/replace', authenticate, tenantContext, validate.allowBody(['quoteId', 'reason', 'idempotencyKey']), familyMemberManageAccess, async (req, res, next) => {
+  try {
+    if (!req.grants.has('members.create.direct')) return next(createError('Direct member creation permission is required; submit a members.create action request instead.', 403, 'permission_denied'));
+    return controller.replaceFamilyMember(req, res, next);
+  } catch (err) { return next(err); }
+});
 router.get('/families/:familyId/members/:memberId/print-card', authenticate, tenantContext, familyMemberReadAccess, controller.printFamilyMemberCard);
 module.exports = router;

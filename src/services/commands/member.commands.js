@@ -37,6 +37,16 @@ register({
   },
 
   validate: async (ctx, payload) => {
+    if (payload?.familyMemberReplaceQuoteId) {
+      const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberReplaceQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+      const familyId = quote?.pricingSnapshot?.familyId;
+      const family = familyId && await ctx.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId, branchId: ctx.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
+      const reason = String(payload.reason || '').trim();
+      if (!quote || quote.pricingSnapshot?.operation !== 'FAMILY_MEMBER_REPLACE' || !family) throw createError('Family replacement quote not found at this branch.', 404, 'family_quote_not_found');
+      if (reason.length < 10 || reason.length > 500) throw createError('A 10 to 500 character replacement reason is required.', 422, 'validation_failed');
+      if (!ctx.grants?.has('family.manage')) throw createError('Family management permission is required.', 403, 'permission_denied');
+      return;
+    }
     if (payload?.familyMemberAddQuoteId) {
       const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberAddQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
       const familyId = quote?.pricingSnapshot?.familyId;
@@ -115,6 +125,19 @@ register({
   },
 
   execute: async (ctx, payload) => {
+    if (payload.familyMemberReplaceQuoteId) {
+      const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberReplaceQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+      const familyId = quote?.pricingSnapshot?.familyId;
+      const actorId = ctx.approvalId ? ctx.requestedBy : ctx.userId;
+      const result = await require('../family-members.service').applyAddMember({
+        tenantDb: ctx.tenantDb, user: { id: actorId }, grants: ctx.grants,
+      }, familyId, {
+        quoteId: payload.familyMemberReplaceQuoteId,
+        reason: payload.reason,
+        idempotencyKey: ctx.approvalId || ctx.idempotencyKey || `family-replace-${payload.familyMemberReplaceQuoteId}-${actorId}`,
+      }, { approvedRequest: Boolean(ctx.approvalId) || ctx.grants?.has('members.create.direct') === true });
+      return { ...result, id: result.payment?.id || result.memberSubscription.id };
+    }
     if (payload.familyMemberAddQuoteId) {
       const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberAddQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
       const familyId = quote?.pricingSnapshot?.familyId;

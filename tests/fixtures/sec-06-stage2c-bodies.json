@@ -1150,6 +1150,20 @@
         "relationship",
         "replacement"
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/families/:p/members/:p/replace",
+      "allowed": [
+        "idempotencyKey",
+        "quoteId",
+        "reason"
+      ],
+      "clientKeys": [
+        "idempotencyKey",
+        "quoteId",
+        "reason"
+      ]
     }
   ]
 }

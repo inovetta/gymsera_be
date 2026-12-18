@@ -108,7 +108,7 @@ async function invite(req, familyId, { slotNumber, email, relationship } = {}) {
     let member;
     if (slot) {
       if (!['DECLINED', 'EXPIRED', 'REMOVED', 'REPLACED'].includes(slot.state)) throw createError('This family slot is already occupied.', 409, 'family_slot_occupied');
-      member = await slot.update({ userId: account.id, contactlessMemberId: null, relationship: String(relationship).slice(0, 40), state: 'INVITED', acceptedAt: null, addedAt: null, removedAt: null, updatedBy: userId }, { transaction });
+      member = await slot.update({ userId: account.id, contactlessMemberId: null, memberSubscriptionId: null, relationship: String(relationship).slice(0, 40), state: 'INVITED', acceptedAt: null, addedAt: null, removedAt: null, updatedBy: userId }, { transaction });
     } else {
       member = await FamilyMember.create({
         familySubscriptionId: family.id, branchId: family.branchId, slotNumber, userId: account.id,

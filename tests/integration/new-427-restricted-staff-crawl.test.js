@@ -93,6 +93,7 @@ const routeDefinitions = {
   'host.family.member.remove-preview': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove-preview`, body: {}, detail: true }),
   'host.family.member.remove': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove`, body: { reason: 'Scope crawl removal attempt.', idempotencyKey: `scope-${uuid()}` }, detail: true }),
   'host.family.member.replace-preview': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/replace-preview`, body: { replacement: { identityType: 'EXISTING_USER', email: m.unset.user.email }, relationship: 'SIBLING' }, detail: true }),
+  'host.family.member.replace': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/replace`, body: { quoteId: uuid(), reason: 'Scope crawl replacement attempt.', idempotencyKey: `scope-${uuid()}` }, detail: true }),
   'host.family.roster.list': (b) => ({ method: 'get', path: `/host/families?branchId=${b.id}` }),
   'host.family.roster.detail': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}` }),
   'me.family.member.qr': (_b, m) => ({ method: 'get', path: `/me/families/${m.familyId}/members/${m.familyMemberId}/qr`, detail: true }),

@@ -45,6 +45,21 @@ describe('NEW-434 family quote staff apply/request action', () => {
     expect(familyMembers.applyAddMember).toHaveBeenCalledWith(expect.objectContaining({ user: { id: 'staff-1' } }), 'family-1', expect.objectContaining({ quoteId: 'quote-add-1' }), { approvedRequest: true });
   });
 
+  test('members.create supports an active-family replacement quote with a required reason', async () => {
+    const cmd = commands.get('members.create');
+    const ctx = {
+      userId: 'staff-1', branchId: 'branch-1', tenantDb: { models: {
+        MembershipPriceQuote: { findOne: jest.fn(async () => ({ pricingSnapshot: { operation: 'FAMILY_MEMBER_REPLACE', familyId: 'family-1' } })) },
+        FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'ACTIVE' })) },
+      } }, grants: { has: () => true },
+    };
+    const payload = { familyMemberReplaceQuoteId: 'quote-replace-1', reason: 'Replace the member at their request.' };
+    await expect(cmd.validate(ctx, payload)).resolves.toBeUndefined();
+    await expect(cmd.execute(ctx, payload)).resolves.toMatchObject({ id: 'payment-add-1' });
+    expect(familyMembers.applyAddMember).toHaveBeenCalledWith(expect.objectContaining({ user: { id: 'staff-1' } }), 'family-1', expect.objectContaining({ quoteId: 'quote-replace-1', reason: payload.reason }), { approvedRequest: true });
+    await expect(cmd.validate(ctx, { ...payload, reason: 'short' })).rejects.toMatchObject({ statusCode: 422, code: 'validation_failed' });
+  });
+
   test('familyDraftId is the FamilySubscription.id for an active-family contactless request', async () => {
     const { Op } = require('sequelize');
     const target = { id: 'active-family-member-row', update: jest.fn(async function update(values) { Object.assign(this, values); }) };
