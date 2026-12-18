@@ -89,6 +89,7 @@ const routeDefinitions = {
   'me.family-invitation.decline': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/decline`, body: {}, detail: true }),
   'host.family.member.print-card': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}/members/${m.familyMemberId}/print-card` }),
   'host.family.member.add-quote': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/add-quote`, body: { identityType: 'EXISTING_USER', slotNumber: m.out.id === m.female.id ? 2 : 3, email: m.out.user.email, relationship: m.out.id === m.female.id ? 'SIBLING' : 'OTHER' }, detail: true }),
+  'host.family.member.add': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/add`, body: { quoteId: uuid(), idempotencyKey: `scope-${uuid()}` }, detail: true }),
   'host.family.member.remove-preview': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove-preview`, body: {}, detail: true }),
   'host.family.member.remove': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove`, body: { reason: 'Scope crawl removal attempt.', idempotencyKey: `scope-${uuid()}` }, detail: true }),
   'host.family.roster.list': (b) => ({ method: 'get', path: `/host/families?branchId=${b.id}` }),

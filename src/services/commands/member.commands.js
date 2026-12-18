@@ -37,6 +37,14 @@ register({
   },
 
   validate: async (ctx, payload) => {
+    if (payload?.familyMemberAddQuoteId) {
+      const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberAddQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+      const familyId = quote?.pricingSnapshot?.familyId;
+      const family = familyId && await ctx.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId, branchId: ctx.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
+      if (!quote || quote.pricingSnapshot?.operation !== 'FAMILY_MEMBER_ADD' || !family) throw createError('Family member quote not found at this branch.', 404, 'family_quote_not_found');
+      if (!ctx.grants?.has('family.manage')) throw createError('Family management permission is required.', 403, 'permission_denied');
+      return;
+    }
     if (payload?.familyQuoteId) {
       if (typeof payload.paymentCollected !== 'undefined' && typeof payload.paymentCollected !== 'boolean') throw createError('paymentCollected must be a boolean.', 422, 'validation_failed');
       if (payload.collectionMethod && !['CASH', 'CARD', 'BANK_TRANSFER', 'ONLINE', 'POS'].includes(payload.collectionMethod)) throw createError('Invalid family collection method.', 422, 'validation_failed');
@@ -99,6 +107,18 @@ register({
   },
 
   execute: async (ctx, payload) => {
+    if (payload.familyMemberAddQuoteId) {
+      const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberAddQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+      const familyId = quote?.pricingSnapshot?.familyId;
+      const actorId = ctx.approvalId ? ctx.requestedBy : ctx.userId;
+      const result = await require('../family-members.service').applyAddMember({
+        tenantDb: ctx.tenantDb, user: { id: actorId }, grants: ctx.grants,
+      }, familyId, {
+        quoteId: payload.familyMemberAddQuoteId,
+        idempotencyKey: ctx.approvalId || ctx.idempotencyKey || `family-add-${payload.familyMemberAddQuoteId}-${actorId}`,
+      }, { approvedRequest: Boolean(ctx.approvalId) || ctx.grants?.has('members.create.direct') === true });
+      return { ...result, id: result.payment?.id || result.memberSubscription.id };
+    }
     if (payload.familyQuoteId) {
       const actorId = ctx.approvalId ? ctx.userId : ctx.userId;
       const result = await require('../family-staff.service').checkout({

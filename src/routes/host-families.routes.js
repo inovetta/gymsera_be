@@ -87,7 +87,14 @@ const familyMemberAddAccess = async (req, _res, next) => {
       ? access.ownerGrants()
       : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
     if (!grants.has('family.manage') || !grants.has('members.create')) return next(createError('Family management and member creation permissions are required.', 403, 'permission_denied'));
-    const slot = await req.tenantDb.models.FamilyMember.findOne({ where: { familySubscriptionId: family.id, slotNumber: Number(req.body.slotNumber) }, order: [['id', 'ASC']] });
+    let slot;
+    if (req.body.quoteId) {
+      const quote = await req.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: req.body.quoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+      if (!quote || quote.pricingSnapshot?.familyId !== family.id) return next(createError('Family member quote not found.', 404, 'family_quote_not_found'));
+      slot = await req.tenantDb.models.FamilyMember.findOne({ where: { id: quote.pricingSnapshot.familyMemberId, familySubscriptionId: family.id }, order: [['id', 'ASC']] });
+    } else {
+      slot = await req.tenantDb.models.FamilyMember.findOne({ where: { familySubscriptionId: family.id, slotNumber: Number(req.body.slotNumber) }, order: [['id', 'ASC']] });
+    }
     if (slot) await require('../services/member-gender-scope.service').assertInScope(req.tenantDb, {
       memberId: slot.userId || slot.contactlessMemberId, branchId: family.branchId, genderScope: grants.genderScope,
     });
@@ -120,6 +127,7 @@ router.post('/families/staff/quote', authenticate, tenantContext, validate.allow
 router.post('/families/staff', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey', 'paymentCollected', 'collectionMethod']), staffCheckoutAccess, controller.staffCheckout);
 router.post('/families/:familyId/members/contactless', authenticate, tenantContext, validate.allowBody(['slotNumber', 'relationship', 'contactlessMember', 'deskConsent']), controller.addDeskMember);
 router.post('/families/:familyId/members/add-quote', authenticate, tenantContext, validate.allowBody(['identityType', 'slotNumber', 'email', 'contactlessMember', 'relationship', 'deskConsent']), familyMemberAddAccess, controller.quoteFamilyMemberAdd);
+router.post('/families/:familyId/members/add', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey']), familyMemberAddAccess, controller.applyFamilyMemberAdd);
 router.post('/families/:familyId/members/:memberId/remove-preview', authenticate, tenantContext, validate.allowBody([]), familyMemberManageAccess, controller.previewFamilyMemberRemoval);
 router.post('/families/:familyId/members/:memberId/remove', authenticate, tenantContext, validate.allowBody(['reason', 'idempotencyKey']), familyMemberManageAccess, controller.removeFamilyMember);
 router.get('/families/:familyId/members/:memberId/print-card', authenticate, tenantContext, familyMemberReadAccess, controller.printFamilyMemberCard);

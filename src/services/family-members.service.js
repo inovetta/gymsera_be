@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { createError } = require('../utils/response.utils');
+const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
+const { PaymentStatus, PaymentMethod, InvoiceStatus } = require('../constants/payment-status');
 
 const dateText = (value) => (value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10));
 const dateOrdinal = (value) => {
@@ -132,13 +134,238 @@ const quoteAddMember = async (req, familyId, input = {}) => {
     currency: computed.currency, amount: computed.total, lines, pricingSnapshot: snapshot, expiresAt,
   });
   return {
-    quoteId, expiresAt, member, period, lines, amountDelta: computed.total, total: computed.total,
+    familyId: family.id, quoteId, expiresAt, member, period, lines, amountDelta: computed.total, total: computed.total,
     currency: computed.currency,
     allowedActions: {
       apply: { allowed: req.grants?.has('members.create.direct') === true, reasonCode: req.grants?.has('members.create.direct') ? null : 'permission_denied' },
       request: { allowed: req.grants?.has('members.create') === true, reasonCode: req.grants?.has('members.create') ? null : 'permission_denied' },
     },
   };
+};
+
+const sameDate = (left, right) => {
+  if (!left || !right) return left === right;
+  return dateText(left) === dateText(right);
+};
+
+const familyMemberIndex = async (tenantDb, family, subscription, status) => {
+  const { UserGymMembership, GymListing } = require('../models/platform');
+  const branch = await tenantDb.models.Branch.findByPk(family.branchId, { attributes: ['id', 'businessId'] });
+  if (!branch?.businessId) return;
+  const [listing, plan, prior] = await Promise.all([
+    GymListing.findByPk(branch.businessId, { attributes: ['id', 'name', 'organizationId'] }),
+    tenantDb.models.MembershipPlan.findByPk(subscription.membershipPlanId, { attributes: ['name'] }),
+    UserGymMembership.findOne({ where: { subscriptionId: subscription.id } }),
+  ]);
+  if (!listing || listing.organizationId !== tenantDb.organizationId || prior) return;
+  await UserGymMembership.create({
+    userId: subscription.userId, organizationId: tenantDb.organizationId, businessId: listing.id,
+    branchId: family.branchId, subscriptionId: subscription.id, businessName: listing.name,
+    planName: plan?.name || 'Family membership', startDate: subscription.startDate, endDate: subscription.endDate, status,
+  });
+};
+
+const addEventsForQuote = async (models, familyId, quoteId, transaction = null) => models.FamilyRosterEvent.findAll({
+  where: {
+    familySubscriptionId: familyId, quoteId,
+    action: { [Op.in]: ['MEMBER_ADD_PAYMENT_PENDING', 'MEMBER_ADDED', 'MEMBER_ADD_PAYMENT_REJECTED', 'MEMBER_ADD_PAYMENT_EXPIRED'] },
+  }, order: [['occurredAt', 'DESC'], ['id', 'ASC']], ...(transaction ? { transaction } : {}),
+});
+
+const pendingAddForPayment = async (tenantDb, paymentId, transaction = null) => {
+  const events = await tenantDb.models.FamilyRosterEvent.findAll({
+    where: { action: 'MEMBER_ADD_PAYMENT_PENDING' }, order: [['occurredAt', 'DESC'], ['id', 'ASC']],
+    ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
+  });
+  const event = events.find((row) => row.priceImpactSnapshot?.paymentId === paymentId);
+  if (!event) return null;
+  const snapshot = event.priceImpactSnapshot || {};
+  const [family, member, subscription, invoice] = await Promise.all([
+    tenantDb.models.FamilySubscription.findOne({ where: { id: event.familySubscriptionId }, order: [['id', 'ASC']], ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}) }),
+    tenantDb.models.FamilyMember.findOne({ where: { id: event.familyMemberId, familySubscriptionId: event.familySubscriptionId }, order: [['id', 'ASC']], ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}) }),
+    tenantDb.models.MemberSubscription.findOne({ where: { id: snapshot.memberSubscriptionId }, order: [['id', 'ASC']], ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}) }),
+    snapshot.invoiceId ? tenantDb.models.Invoice.findOne({ where: { id: snapshot.invoiceId }, order: [['id', 'ASC']], ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}) }) : null,
+  ]);
+  if (!family || !member || !subscription) return null;
+  return { event, snapshot, family, member, subscription, invoice };
+};
+
+const applyAddMember = async (req, familyId, { quoteId, idempotencyKey } = {}, { approvedRequest = false } = {}) => {
+  const key = String(idempotencyKey || '').trim();
+  if (!quoteId || key.length < 8 || key.length > 128) throw createError('quoteId and a valid idempotencyKey are required.', 422, 'validation_failed');
+  if (req.grants?.has('members.create.direct') !== true && !approvedRequest) throw createError('Direct member creation permission is required.', 403, 'permission_denied');
+  const actorUserId = req.user.id || req.user.sub;
+  const result = await req.tenantDb.sequelize.transaction(async (transaction) => {
+    const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+    if (!family || family.status !== 'ACTIVE') throw createError('Only an active family can add a member.', 409, 'family_not_active');
+    const quote = await req.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId, userId: family.primaryUserId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+    if (!quote || quote.pricingSnapshot?.operation !== 'FAMILY_MEMBER_ADD' || quote.pricingSnapshot.familyId !== family.id) throw createError('Family member quote not found.', 404, 'family_quote_not_found');
+    const priorEvents = await addEventsForQuote(req.tenantDb.models, family.id, quoteId, transaction);
+    const prior = priorEvents.find((row) => ['MEMBER_ADD_PAYMENT_PENDING', 'MEMBER_ADDED'].includes(row.action));
+    if (prior) {
+      if (prior.priceImpactSnapshot?.idempotencyKey !== key) throw createError('This family member quote was already applied.', 409, 'stale_quote');
+      const snapshot = prior.priceImpactSnapshot || {};
+      const [subscription, payment, invoice] = await Promise.all([
+        req.tenantDb.models.MemberSubscription.findOne({ where: { id: snapshot.memberSubscriptionId }, order: [['id', 'ASC']], transaction }),
+        snapshot.paymentId ? req.tenantDb.models.Payment.findByPk(snapshot.paymentId, { transaction }) : null,
+        snapshot.invoiceId ? req.tenantDb.models.Invoice.findByPk(snapshot.invoiceId, { transaction }) : null,
+      ]);
+      return { replay: true, family, member: await req.tenantDb.models.FamilyMember.findByPk(prior.familyMemberId, { transaction }), subscription, payment, invoice, snapshot };
+    }
+    const snapshot = quote.pricingSnapshot || {};
+    if (quote.consumedAt || new Date(quote.expiresAt) <= new Date() || family.branchId !== quote.branchId) throw createError('This family member quote expired or changed.', 409, 'stale_quote');
+    const [plan, option, membershipPlan, branch, roster] = await Promise.all([
+      req.tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE }),
+      req.tenantDb.models.MembershipPricingOption.findOne({ where: { id: quote.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']], transaction }),
+      req.tenantDb.models.MembershipPlan.findOne({ where: { id: quote.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction }),
+      req.tenantDb.models.Branch.findOne({ where: { id: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction }),
+      req.tenantDb.models.FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE }),
+    ]);
+    const member = roster.find((row) => row.id === snapshot.familyMemberId && Number(row.slotNumber) === Number(snapshot.slotNumber));
+    const linked = roster.filter((row) => row.memberSubscriptionId && ['ACTIVE', 'FROZEN'].includes(row.state));
+    const memberId = member?.userId || member?.contactlessMemberId;
+    if (!plan || !option || !membershipPlan || !branch || !member || memberId !== snapshot.memberId
+      || !['ACCEPTED', 'DESK_CONSENTED'].includes(member.state) || member.memberSubscriptionId
+      || linked.length >= Number(plan.maxMembers || plan.capacity) || linked.length !== Number(snapshot.memberCount)
+      || snapshot.primarySubscriptionId !== roster.find((row) => Number(row.slotNumber) === 1)?.memberSubscriptionId
+      || snapshot.familyPlanId !== plan.id || !sameDate(snapshot.familyPlanUpdatedAt, plan.updatedAt)
+      || !sameDate(snapshot.pricingOptionUpdatedAt, option.updatedAt) || !sameDate(snapshot.membershipPlanUpdatedAt, membershipPlan.updatedAt)
+      || Number(quote.amount) !== Number(snapshot.amountDelta)) {
+      throw createError('Family member quote no longer matches the roster or pricing.', 409, 'stale_quote');
+    }
+    const primarySlot = roster.find((row) => Number(row.slotNumber) === 1);
+    const primary = primarySlot && await req.tenantDb.models.MemberSubscription.findOne({
+      where: { id: primarySlot.memberSubscriptionId, userId: family.primaryUserId, branchId: family.branchId, status: 'ACTIVE' },
+      order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+    });
+    if (!primary || !sameDate(primary.endDate, snapshot.period?.endDate)) throw createError('The primary family period changed after quote creation.', 409, 'stale_quote');
+    const { User } = require('../models/platform');
+    const account = await User.findByPk(memberId, { attributes: ['id', 'status', 'isVerified', 'contactless', 'loginDisabled', 'phone'] });
+    const deskConsented = member.state === 'DESK_CONSENTED';
+    if (!account || account.loginDisabled || account.contactless !== deskConsented || (deskConsented && account.phone)) throw createError('Family member identity changed after quote creation.', 409, 'stale_quote');
+    if (deskConsented) {
+      const consent = await req.tenantDb.models.FamilyMemberConsent.findOne({ where: { familySubscriptionId: family.id, familyMemberId: member.id, contactlessMemberId: memberId, scope: 'FAMILY_MEMBERSHIP', revokedAt: null }, order: [['confirmedAt', 'DESC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+      if (!consent || String(consent.confirmationNote || '').trim().length < 10) throw createError('Recorded desk consent is required.', 409, 'desk_consent_required');
+    } else if (account.status !== 'ACTIVE' || account.isVerified !== true) throw createError('The invited account is no longer active and verified.', 409, 'family_member_not_ready');
+    const audienceIds = new Set([...linked.map((row) => row.userId || row.contactlessMemberId).filter(Boolean), memberId]);
+    for (const audienceId of audienceIds) await require('./membership-audience.service').assertAudience(req.tenantDb.models, membershipPlan, audienceId, { transaction });
+    const overlap = await req.tenantDb.models.MemberSubscription.findOne({
+      where: { userId: memberId, branchId: family.branchId, status: { [Op.in]: ['PENDING', 'ACTIVE', 'FROZEN'] } },
+      order: [['createdAt', 'DESC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+    });
+    if (overlap) throw createError('This member already has an overlapping membership at this branch.', 409, 'member_subscription_exists');
+    const now = new Date();
+    const positive = toMinorUnits(quote.amount) > 0;
+    await req.tenantDb.models.MemberProfile.findOrCreate({ where: { userId: memberId }, defaults: { userId: memberId }, transaction });
+    const subscription = await req.tenantDb.models.MemberSubscription.create({
+      userId: memberId, branchId: family.branchId, membershipPlanId: membershipPlan.id, pricingOptionId: option.id, membershipType: 'FAMILY',
+      startDate: snapshot.period.startDate, endDate: snapshot.period.endDate, status: positive ? 'PENDING' : 'ACTIVE',
+      ...(positive ? {} : { activatedAt: now }), autoRenew: false, qrCode: null, subscribedAt: now,
+      remainingVisits: membershipPlan.visitLimit ?? null, sourceChannel: 'STAFF', createdBy: actorUserId,
+      createdByRole: 'HOST', newMemberRequest: false, gymGender: null,
+    }, { transaction });
+    let payment = null;
+    let invoice = null;
+    if (positive) {
+      const businessDate = await require('./ledger.service').stampBusinessDate({ models: req.tenantDb.models }, family.branchId, now, { transaction });
+      payment = await req.tenantDb.models.Payment.create({
+        userId: family.primaryUserId, paymentFor: 'MEMBERSHIP', referenceEntityId: primary.id, branchId: family.branchId,
+        method: PaymentMethod.BANK_TRANSFER, amount: quote.amount, currency: quote.currency, status: PaymentStatus.PENDING,
+        businessDate, periodStartDate: snapshot.period.startDate, periodEndDate: snapshot.period.endDate,
+        expiresAt: require('./payment.service').memberPaymentExpiresAt(now), createdBy: actorUserId, createdByRole: 'HOST',
+      }, { transaction });
+      const dueDate = new Date(now.getTime() + 7 * 86400000).toISOString().slice(0, 10);
+      const invoiceNo = await require('./invoice-sequence.service').getNextInvoiceNumber(req.tenantDb.models.Invoice.sequelize, family.branchId, transaction);
+      const discountMinor = (quote.lines || []).filter((line) => Number(line.amount) < 0).reduce((sum, line) => sum + Math.abs(toMinorUnits(line.amount)), 0);
+      invoice = await req.tenantDb.models.Invoice.create({
+        userId: family.primaryUserId, invoiceNo, invoiceType: 'MEMBERSHIP', referenceEntityId: primary.id,
+        branchId: family.branchId, subtotal: fromMinorUnits(toMinorUnits(quote.amount) + discountMinor),
+        discountAmount: fromMinorUnits(discountMinor), taxAmount: 0, totalAmount: quote.amount,
+        dueDate, status: InvoiceStatus.ISSUED, createdBy: actorUserId, createdByRole: 'HOST',
+      }, { transaction });
+      for (const line of quote.lines || []) await req.tenantDb.models.InvoiceLine.create({
+        invoiceId: invoice.id, type: line.type, description: line.description, quantity: line.quantity || 1,
+        unitAmount: line.unitAmount, amount: line.amount, currency: quote.currency, snapshot: line,
+      }, { transaction });
+      await req.tenantDb.models.MembershipPricingSnapshot.create({
+        subscriptionId: subscription.id, paymentId: payment.id, invoiceId: invoice.id, quoteId,
+        pricingOptionId: option.id, membershipType: 'FAMILY', durationUnit: option.durationUnit, durationValue: option.durationValue,
+        audience: membershipPlan.audience || 'EVERYONE', unitAmount: fromMinorUnits(toMinorUnits(quote.amount)),
+        effectiveMonthly: null, joiningFeeIncluded: (quote.lines || []).some((line) => line.type === 'JOINING_FEE'), lines: quote.lines || [], currency: quote.currency,
+      }, { transaction });
+    }
+    await member.update({ memberSubscriptionId: subscription.id, ...(positive ? {} : { state: 'ACTIVE', addedAt: now }), updatedBy: actorUserId }, { transaction });
+    const impact = {
+      operation: 'FAMILY_MEMBER_ADD', memberSubscriptionId: subscription.id, paymentId: payment?.id || null,
+      invoiceId: invoice?.id || null, idempotencyKey: key, amountDelta: Number(quote.amount), priorState: member.state,
+      slotNumber: member.slotNumber, period: snapshot.period, lines: quote.lines || [],
+    };
+    await req.tenantDb.models.FamilyRosterEvent.create({
+      familySubscriptionId: family.id, familyMemberId: member.id, actorUserId,
+      action: positive ? 'MEMBER_ADD_PAYMENT_PENDING' : 'MEMBER_ADDED', reason: null,
+      newMemberSubscriptionId: subscription.id, quoteId, priceImpactSnapshot: impact, occurredAt: now,
+    }, { transaction });
+    await quote.update({ consumedAt: now, idempotencyKey: key }, { transaction });
+    return { replay: false, family, member, subscription, payment, invoice, snapshot, positive };
+  });
+  if (!result.replay) await familyMemberIndex(req.tenantDb, result.family, result.subscription, result.positive ? 'PENDING' : 'ACTIVE');
+  const invoice = result.invoice ? {
+    ...result.invoice.get({ plain: true }),
+    lines: await req.tenantDb.models.InvoiceLine.findAll({ where: { invoiceId: result.invoice.id }, order: [['id', 'ASC']] }),
+  } : null;
+  return {
+    familyId: result.family.id, familyMemberId: result.member.id,
+    memberSubscription: { id: result.subscription.id, status: result.subscription.status, startDate: result.subscription.startDate, endDate: result.subscription.endDate },
+    payment: result.payment, invoice,
+    ...(result.payment?.method === PaymentMethod.BANK_TRANSFER ? { bankInstructions: require('../config/billing.config').getBankTransferInstructions(result.payment.currency) } : {}),
+    state: result.positive ? 'PENDING_PAYMENT' : 'ACTIVE',
+  };
+};
+
+const activateAddPayment = async (tenantDb, payment, transaction) => {
+  const pending = await pendingAddForPayment(tenantDb, payment.id, transaction);
+  if (!pending) return false;
+  const { family, member, subscription, event, snapshot } = pending;
+  const primary = await tenantDb.models.FamilyMember.findOne({ where: { familySubscriptionId: family.id, slotNumber: 1, memberSubscriptionId: payment.referenceEntityId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+  if (family.status !== 'ACTIVE' || !primary || family.branchId !== payment.branchId || Number(payment.amount) !== Number(snapshot.amountDelta)
+    || subscription.status !== 'PENDING' || member.memberSubscriptionId !== subscription.id || member.state !== snapshot.priorState) {
+    throw createError('Family member payment no longer matches its pending add.', 409, 'stale_payment');
+  }
+  const plan = await tenantDb.models.MembershipPlan.findOne({ where: { id: subscription.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction });
+  const familyPlan = await tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction });
+  const option = familyPlan && await tenantDb.models.MembershipPricingOption.findOne({ where: { id: familyPlan.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']], transaction });
+  if (!plan || !familyPlan || !option) throw createError('Family member plan is unavailable.', 409, 'stale_payment');
+  const roster = await tenantDb.models.FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+  const audienceIds = new Set(roster.filter((row) => row.id !== member.id && row.memberSubscriptionId && ['ACTIVE', 'FROZEN'].includes(row.state))
+    .map((row) => row.userId || row.contactlessMemberId).filter(Boolean));
+  audienceIds.add(member.userId || member.contactlessMemberId);
+  for (const userId of audienceIds) await require('./membership-audience.service').assertAudience(tenantDb.models, plan, userId, { transaction });
+  const now = new Date();
+  await subscription.update({ status: 'ACTIVE', activatedAt: now, newMemberRequest: false, startDate: snapshot.period.startDate, endDate: snapshot.period.endDate }, { transaction });
+  await member.update({ state: 'ACTIVE', addedAt: now, updatedBy: payment.verifiedBy || family.primaryUserId }, { transaction });
+  await event.update({ action: 'MEMBER_ADDED', priceImpactSnapshot: { ...snapshot, verifiedAt: now.toISOString() } }, { transaction });
+  transaction.afterCommit(async () => {
+    const { UserGymMembership } = require('../models/platform');
+    await UserGymMembership.update({ status: 'ACTIVE', startDate: snapshot.period.startDate, endDate: snapshot.period.endDate }, { where: { subscriptionId: subscription.id } }).catch((err) => {
+      console.warn('[Family] Failed to sync added member subscription index after verification:', err.message);
+    });
+  });
+  return true;
+};
+
+const releaseAddPayment = async (tenantDb, payment, action, transaction) => {
+  const pending = await pendingAddForPayment(tenantDb, payment.id, transaction);
+  if (!pending) return null;
+  const { event, family, member, subscription, invoice, snapshot } = pending;
+  if (subscription.status === 'PENDING') await subscription.update({ status: 'CANCELLED', cancelledAt: new Date(), qrCode: null }, { transaction });
+  await member.update({ state: snapshot.priorState, memberSubscriptionId: null, addedAt: null, updatedBy: payment.verifiedBy || family.primaryUserId }, { transaction });
+  await event.update({ action, priceImpactSnapshot: { ...snapshot, releasedAt: new Date().toISOString() } }, { transaction });
+  if (invoice?.status === InvoiceStatus.ISSUED) await invoice.update({ status: InvoiceStatus.CANCELLED }, { transaction });
+  transaction.afterCommit(async () => {
+    const { UserGymMembership } = require('../models/platform');
+    await UserGymMembership.update({ status: 'CANCELLED' }, { where: { subscriptionId: subscription.id } }).catch(() => {});
+  });
+  return { family, member, subscription, invoice };
 };
 
 const removalContext = async (req, familyId, familyMemberId) => {
@@ -207,4 +434,4 @@ const removeMember = async (req, familyId, familyMemberId, { reason, idempotency
   });
 };
 
-module.exports = { quoteAddMember, previewRemove, removeMember };
+module.exports = { quoteAddMember, applyAddMember, pendingAddForPayment, activateAddPayment, releaseAddPayment, previewRemove, removeMember };

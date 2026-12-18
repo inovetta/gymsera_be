@@ -1126,6 +1126,18 @@
         "relationship",
         "slotNumber"
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/families/:p/members/add",
+      "allowed": [
+        "idempotencyKey",
+        "quoteId"
+      ],
+      "clientKeys": [
+        "idempotencyKey",
+        "quoteId"
+      ]
     }
   ]
 }
