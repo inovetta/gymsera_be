@@ -173,4 +173,27 @@ const cancelRefundedGroup = async (tenantDb, primarySubscriptionId, { transactio
   return { family, members, subscriptionIds: subscriptions.map((subscription) => subscription.id) };
 };
 
-module.exports = { familyForSubscription, activateGroup, releasePendingGroup, cancelRefundedGroup };
+const refreshFamilyStateForSubscription = async (tenantDb, subscriptionId, transaction = null) => {
+  const match = await familyForSubscription(tenantDb.models, subscriptionId, transaction);
+  if (!match || match.family.status === 'PENDING' || match.family.status === 'CANCELLED') return match?.family || null;
+  const { FamilyMember, MemberSubscription } = tenantDb.models;
+  const members = await FamilyMember.findAll({
+    where: { familySubscriptionId: match.family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
+    order: [['slotNumber', 'ASC'], ['id', 'ASC']],
+    ...(transaction ? { transaction } : {}),
+  });
+  const ids = members.map((row) => row.memberSubscriptionId).filter(Boolean);
+  const subscriptions = ids.length ? await MemberSubscription.findAll({
+    where: { id: { [Op.in]: ids } }, order: [['id', 'ASC']], ...(transaction ? { transaction } : {}),
+  }) : [];
+  const statuses = subscriptions.map((row) => row.status);
+  let state = match.family.status;
+  if (statuses.length && statuses.every((status) => status === 'CANCELLED')) state = 'CANCELLED';
+  else if (statuses.length && statuses.every((status) => status === 'EXPIRED' || status === 'CANCELLED')) state = 'EXPIRED';
+  else if (statuses.length && statuses.every((status) => status === 'FROZEN' || status === 'CANCELLED')) state = 'FROZEN';
+  else if (statuses.includes('ACTIVE') || statuses.includes('PENDING')) state = 'ACTIVE';
+  if (state !== match.family.status) await match.family.update({ status: state }, transaction ? { transaction } : undefined);
+  return match.family;
+};
+
+module.exports = { familyForSubscription, activateGroup, releasePendingGroup, cancelRefundedGroup, refreshFamilyStateForSubscription };

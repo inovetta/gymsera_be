@@ -1033,6 +1033,12 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/host/families/:p/members/:p/freeze",
+      "allowed": ["freezeFrom", "freezeTo", "reason"],
+      "clientKeys": ["freezeFrom", "freezeTo", "reason"]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/host/family-plans",
       "allowed": [
         "allowUnderfilledActivation",

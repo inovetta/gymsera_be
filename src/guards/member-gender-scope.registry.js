@@ -24,6 +24,7 @@ const registry = [
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
   'host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update',
   'host.family.member.print-card',
+  'host.family.member.freeze',
   'host.family.member.add-quote', 'host.family.member.add', 'host.family.member.remove-preview', 'host.family.member.remove', 'host.family.member.replace-preview', 'host.family.member.replace',
   'host.family.roster.list', 'host.family.roster.detail',
   'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
@@ -88,6 +89,10 @@ registry.classification = Object.freeze({
   'host.family.member.print-card': {
     kind: 'scoped',
     reason: 'Print-card data is loaded for one family member at the stored branch and checked through the shared authoritative membership selector and NEW-427 branch gender scope.',
+  },
+  'host.family.member.freeze': {
+    kind: 'scoped', permissionKey: 'subscriptions.pause', scope: 'familyMember.branchId', tier: 'DIRECT',
+    reason: 'Freezes only the selected linked subscription at its stored family branch, after NEW-427 scope checks; the request tier remains on subscriptions.pause.',
   },
   'host.family.member.remove-preview': {
     kind: 'scoped',

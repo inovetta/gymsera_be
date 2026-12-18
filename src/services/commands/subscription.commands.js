@@ -100,13 +100,26 @@ register({
   summarize: (p) => `Freeze — ${p.memberName || 'member'} (${p.freezeFrom} to ${p.freezeTo})`,
   validate: async (ctx, payload) => {
     if (!payload.freezeFrom || !payload.freezeTo) throw createError('freezeFrom and freezeTo are required', 400);
+    const reason = String(payload.reason || '').trim();
+    if (reason.length < 10 || reason.length > 500) throw createError('reason must contain 10 to 500 characters', 422, 'validation_failed');
     const sub = await requireSubscriptionAtBranch(ctx, payload);
+    if (payload.familySubscriptionId || payload.familyMemberId) {
+      const member = payload.familyMemberId && await ctx.tenantDb.models.FamilyMember.findOne({ where: {
+        id: payload.familyMemberId,
+        familySubscriptionId: payload.familySubscriptionId,
+        memberSubscriptionId: sub.id,
+        branchId: sub.branchId,
+      }, order: [['id', 'ASC']] });
+      if (!member) throw createError('That family member subscription does not match', 409, 'family_member_not_found');
+    }
     await require('../membership-lifecycle.service').validateFreeze(ctx.tenantDb, sub, payload.freezeFrom,
       Math.max(1, require('../membership-lifecycle.service').daysBetween(payload.freezeFrom, payload.freezeTo)), payload.reason || 'Staff freeze');
   },
   execute: async (ctx, payload) => {
     const subscriptionService = require('../subscription.service');
-    return subscriptionService.staffFreeze(ctx.tenantDb, payload.subscriptionId, payload, ctx);
+    const result = await subscriptionService.staffFreeze(ctx.tenantDb, payload.subscriptionId, payload, ctx);
+    if (payload.familySubscriptionId) await require('../family-lifecycle.service').refreshFamilyStateForSubscription(ctx.tenantDb, payload.subscriptionId);
+    return result;
   },
 });
 

@@ -10,7 +10,7 @@ const setup = ({ filled = 2, minimum = 2 } = {}) => {
   const transaction = { LOCK: { UPDATE: 'UPDATE' } };
   const family = {
     id: 'family-1', familyPlanId: 'plan-family-1', branchId: 'branch-1', primaryUserId: 'user-1', status: 'PENDING',
-    update: jest.fn(async function update(values, options) { Object.assign(this, values); this.transaction = options.transaction; }),
+    update: jest.fn(async function update(values, options) { Object.assign(this, values); this.transaction = options?.transaction; }),
   };
   const members = Array.from({ length: filled }, (_, index) => ({
     id: `family-member-${index + 1}`, familySubscriptionId: family.id, branchId: family.branchId,
@@ -38,6 +38,38 @@ const setup = ({ filled = 2, minimum = 2 } = {}) => {
 };
 
 describe('NEW-434 family linked subscription lifecycle', () => {
+  test('family remains active while one linked member remains active', async () => {
+    const ctx = setup();
+    ctx.family.status = 'ACTIVE';
+    ctx.tenantDb.models.MemberSubscription.findAll = jest.fn(async () => [
+      { id: 'sub-1', status: 'FROZEN' }, { id: 'sub-2', status: 'ACTIVE' },
+    ]);
+    await familyLifecycle.refreshFamilyStateForSubscription(ctx.tenantDb, 'sub-1');
+    expect(ctx.family.status).toBe('ACTIVE');
+    expect(ctx.family.update).not.toHaveBeenCalled();
+  });
+
+  test('family becomes frozen only after every non-removed linked member is frozen', async () => {
+    const ctx = setup();
+    ctx.family.status = 'ACTIVE';
+    ctx.tenantDb.models.MemberSubscription.findAll = jest.fn(async () => [
+      { id: 'sub-1', status: 'FROZEN' }, { id: 'sub-2', status: 'FROZEN' },
+    ]);
+    await familyLifecycle.refreshFamilyStateForSubscription(ctx.tenantDb, 'sub-1');
+    expect(ctx.family.status).toBe('FROZEN');
+    expect(ctx.family.update).toHaveBeenCalledWith({ status: 'FROZEN' }, undefined);
+  });
+
+  test('family expires when every linked subscription is expired or cancelled', async () => {
+    const ctx = setup();
+    ctx.family.status = 'ACTIVE';
+    ctx.tenantDb.models.MemberSubscription.findAll = jest.fn(async () => [
+      { id: 'sub-1', status: 'EXPIRED' }, { id: 'sub-2', status: 'CANCELLED' },
+    ]);
+    await familyLifecycle.refreshFamilyStateForSubscription(ctx.tenantDb, 'sub-1');
+    expect(ctx.family.status).toBe('EXPIRED');
+  });
+
   test('activates primary and additional member subscriptions in the same transaction', async () => {
     const ctx = setup();
     const activateSubscription = jest.fn(async (_tenantDb, _id, tx) => expect(tx).toBe(ctx.transaction));

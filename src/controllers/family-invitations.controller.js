@@ -48,6 +48,19 @@ const familyRenewQuote = async (req, res, next) => {
 const renewFamily = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-renewal.service').createPendingPayment(req, req.params.familyId, req.body), 'Family renewal payment created'); } catch (err) { return next(err); }
 };
+const freezeFamilyMember = async (req, res, next) => {
+  try {
+    const reason = String(req.body.reason || '').trim();
+    if (reason.length < 10 || reason.length > 500) throw require('../utils/response.utils').createError('reason must contain 10 to 500 characters', 422, 'validation_failed');
+    const result = await require('../services/subscription.service').staffFreeze(
+      req.tenantDb, req.familyMember.memberSubscriptionId,
+      { ...req.body, familySubscriptionId: req.family.id, familyMemberId: req.familyMember.id },
+      { tenantDb: req.tenantDb, userId: req.user.id || req.user.sub, branchId: req.family.branchId, organizationId: req.tenantDb.organizationId },
+    );
+    await require('../services/family-lifecycle.service').refreshFamilyStateForSubscription(req.tenantDb, req.familyMember.memberSubscriptionId);
+    return sendSuccess(res, { familyId: req.family.id, familyMemberId: req.familyMember.id, subscription: result }, 'Family member frozen', 200);
+  } catch (err) { return next(err); }
+};
 const addDeskMember = async (req, res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
@@ -94,4 +107,4 @@ const applyFamilyMemberAdd = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-members.service').applyAddMember(req, req.params.familyId, req.body), 'Family member add applied', 200); } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, familyRenewQuote, renewFamily, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, familyRenewQuote, renewFamily, freezeFamilyMember, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };
