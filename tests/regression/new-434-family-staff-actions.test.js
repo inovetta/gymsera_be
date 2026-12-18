@@ -59,15 +59,18 @@ describe('NEW-434 family quote staff apply/request action', () => {
     expect(res.body.data).toEqual(expectedData);
   });
 
-  test('returns 202 for an active-family member-add request tier', async () => {
-    approvalService.perform.mockResolvedValue({ status: 'PENDING', request: { id: 'request-add-1' } });
+  test.each([
+    [{ familyMemberAddQuoteId: 'quote-add-1' }, 'request-add-1'],
+    [{ familyDraftId: 'family-draft-1', slotNumber: 2, relationship: 'CHILD', fullName: 'Desk Member', noContact: true, deskConsent: { confirmed: true, note: 'Confirmed at the desk.' } }, 'request-desk-1'],
+  ])('returns the minimal pending response for family member request payload %j', async (payload, requestId) => {
+    approvalService.perform.mockResolvedValue({ status: 'PENDING', request: { id: requestId, summary: 'private details' }, duplicate: true });
     const res = response();
     const req = {
-      params: { actionKey: 'members.create' }, body: { branchId: 'branch-1', payload: { familyMemberAddQuoteId: 'quote-add-1' } }, headers: {},
+      params: { actionKey: 'members.create' }, body: { branchId: 'branch-1', payload }, headers: {},
       user: { id: 'staff-1' }, tenantDb: {}, organizationId: 'org-1', branchId: 'branch-1', grants: { roleKeys: [] },
     };
     await actionsController.perform(req, res, (err) => { throw err; });
     expect(res.statusCode).toBe(202);
-    expect(res.body.data).toEqual({ status: 'PENDING', requestId: 'request-add-1' });
+    expect(res.body.data).toEqual({ status: 'PENDING', requestId });
   });
 });
