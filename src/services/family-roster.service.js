@@ -15,7 +15,7 @@ const readActions = (family, grants, member = null) => {
   const actions = {
     invite: action(pending && canManage, pending ? 'permission_denied' : 'family_not_pending'),
     add: action(pending && canCreate, pending ? 'permission_denied' : 'family_not_pending'),
-    remove: action(false, member?.slotNumber === 1 ? 'primary_member' : 'not_applicable'),
+    remove: action(active && canManage && subActive && member?.slotNumber !== 1, !active ? 'family_not_active' : (member?.slotNumber === 1 ? 'primary_member' : (!subActive ? 'member_not_active' : 'permission_denied'))),
     replace: action(false, member?.slotNumber === 1 ? 'primary_member' : 'not_applicable'),
     freeze: action(false, !active ? 'family_not_active' : (!subActive ? 'member_not_active' : 'not_applicable')),
     activate: action(pending && canCreate, pending ? 'permission_denied' : 'family_not_pending'),

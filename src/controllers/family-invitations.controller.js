@@ -65,5 +65,11 @@ const listHostFamilies = async (req, res, next) => {
 const getHostFamily = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-roster.service').detail(req, req.params.familyId)); } catch (err) { return next(err); }
 };
+const previewFamilyMemberRemoval = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-members.service').previewRemove(req, req.params.familyId, req.params.memberId)); } catch (err) { return next(err); }
+};
+const removeFamilyMember = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-members.service').removeMember(req, req.params.familyId, req.params.memberId, req.body)); } catch (err) { return next(err); }
+};
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily };
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember };

@@ -88,6 +88,8 @@ const routeDefinitions = {
   'me.family-invitation.accept': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/accept`, body: {}, detail: true }),
   'me.family-invitation.decline': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/decline`, body: {}, detail: true }),
   'host.family.member.print-card': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}/members/${m.familyMemberId}/print-card` }),
+  'host.family.member.remove-preview': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove-preview`, body: {}, detail: true }),
+  'host.family.member.remove': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove`, body: { reason: 'Scope crawl removal attempt.', idempotencyKey: `scope-${uuid()}` }, detail: true }),
   'host.family.roster.list': (b) => ({ method: 'get', path: `/host/families?branchId=${b.id}` }),
   'host.family.roster.detail': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}` }),
   'me.family.member.qr': (_b, m) => ({ method: 'get', path: `/me/families/${m.familyId}/members/${m.familyMemberId}/qr`, detail: true }),
@@ -226,15 +228,20 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       branchId: branch.id, familyPlanId: uuid(), primaryUserId: members.male.id, payerUserId: members.male.id,
       status: 'ACTIVE', priceSnapshot: {},
     });
+    const primaryFamilyMember = await h.tenant1.models.FamilyMember.create({
+      familySubscriptionId: family.id, branchId: branch.id, slotNumber: 1, userId: members.male.id,
+      memberSubscriptionId: members.male.sub.id, relationship: 'PRIMARY', state: 'ACTIVE',
+    });
     const familyMember = await h.tenant1.models.FamilyMember.create({
       familySubscriptionId: family.id, branchId: branch.id, slotNumber: 2, userId: members.female.id,
       memberSubscriptionId: members.female.sub.id, relationship: 'SIBLING', state: 'ACTIVE',
     });
     members.familyId = family.id;
+    members.familyPrimaryMemberId = primaryFamilyMember.id;
     members.familyMemberId = familyMember.id;
 
     const permissions = [
-      'members.view', 'members.create', 'members.create.direct', 'members.pii.view', 'family.view',
+      'members.view', 'members.create', 'members.create.direct', 'members.pii.view', 'family.view', 'family.manage',
       'members.gender.view', 'members.gender.manage', 'subscriptions.view', 'payments.view',
       'checkins.view', 'dashboard.revenue.view', 'devices.view', 'devices.push',
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
