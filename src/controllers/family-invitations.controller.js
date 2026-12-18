@@ -1,6 +1,6 @@
 const familyInvitations = require('../services/family-invitation.service');
 const familyPurchase = require('../services/family-purchase.service');
-const { sendSuccess } = require('../utils/response.utils');
+const { sendSuccess, parsePagination, buildPagination } = require('../utils/response.utils');
 
 const createDraft = async (req, res, next) => {
   try { return sendSuccess(res, await familyInvitations.createDraft(req, req.body), 'Family draft created', 201); } catch (err) { return next(err); }
@@ -12,7 +12,11 @@ const list = async (req, res, next) => {
   try { return sendSuccess(res, { invitations: await familyInvitations.listInvitations(req) }); } catch (err) { return next(err); }
 };
 const listFamilies = async (req, res, next) => {
-  try { return sendSuccess(res, { families: await familyInvitations.listFamilies(req) }); } catch (err) { return next(err); }
+  try {
+    const { page, limit, offset } = parsePagination(req.query, 20, 100);
+    const result = await familyInvitations.listFamilies(req, { page, limit, offset });
+    return sendSuccess(res, { families: result.families }, 'OK', 200, buildPagination(result.total, page, limit));
+  } catch (err) { return next(err); }
 };
 const getFamily = async (req, res, next) => {
   try { return sendSuccess(res, await familyInvitations.getFamily(req, req.params.familyId)); } catch (err) { return next(err); }

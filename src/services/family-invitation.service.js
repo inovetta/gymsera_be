@@ -336,28 +336,86 @@ async function familyMemberRows(tenantDb, family) {
   }));
 }
 
-async function listFamilies(req) {
+const familyPayerName = (fullName) => {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1].slice(0, 1)}.` : parts[0];
+};
+
+async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * limit } = {}) {
   const userId = idOf(req.user);
-  const families = await req.tenantDb.models.FamilySubscription.findAll({ where: { primaryUserId: userId }, order: [['createdAt', 'DESC'], ['id', 'ASC']] });
+  const { Op } = require('sequelize');
+  const { FamilyMember, FamilySubscription } = req.tenantDb.models;
+  const memberships = await FamilyMember.findAll({
+    where: { userId, state: { [Op.in]: ['ACCEPTED', 'DESK_CONSENTED', 'READY', 'ACTIVE', 'FROZEN', 'REMOVED'] } },
+    attributes: ['familySubscriptionId', 'state'], order: [['familySubscriptionId', 'ASC'], ['id', 'ASC']],
+  });
+  const activeFamilyIds = [...new Set(memberships.filter((row) => row.state !== 'REMOVED').map((row) => row.familySubscriptionId))];
+  const removedFamilyIds = [...new Set(memberships.filter((row) => row.state === 'REMOVED').map((row) => row.familySubscriptionId))];
+  const endedFamilies = removedFamilyIds.length ? await FamilySubscription.findAll({
+    where: { id: { [Op.in]: removedFamilyIds }, status: { [Op.in]: ['EXPIRED', 'CANCELLED'] } },
+    attributes: ['id'], order: [['id', 'ASC']],
+  }) : [];
+  const visibleMemberFamilyIds = [...new Set([...activeFamilyIds, ...endedFamilies.map((family) => family.id)])];
+  const visibleWhere = [{ primaryUserId: userId }];
+  if (visibleMemberFamilyIds.length) visibleWhere.push({ id: { [Op.in]: visibleMemberFamilyIds } });
+  const { count, rows: families } = await FamilySubscription.findAndCountAll({
+    where: { [Op.or]: visibleWhere },
+    order: [['createdAt', 'DESC'], ['id', 'ASC']], limit, offset, distinct: true,
+  });
   for (const family of families) if (family.status === 'PENDING') await expireFamilyInvitations(req.tenantDb, family);
-  return Promise.all(families.filter((family) => family.status === 'PENDING' && !family.paymentId).map(async (family) => {
-    const [familyPlan, branch, members] = await Promise.all([
-      req.tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId }, order: [['id', 'ASC']] }),
-      req.tenantDb.models.Branch.findOne({ where: { id: family.branchId }, order: [['id', 'ASC']] }),
-      req.tenantDb.models.FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']] }),
-    ]);
-    const option = familyPlan?.pricingOptionId
-      ? await req.tenantDb.models.MembershipPricingOption.findOne({ where: { id: familyPlan.pricingOptionId }, order: [['id', 'ASC']] })
-      : null;
-    const included = members.filter((member) => !['REMOVED', 'REPLACED', 'DECLINED', 'EXPIRED'].includes(member.state));
-    return {
-      familyId: family.id, state: family.status, isDraft: true, familyPlanId: family.familyPlanId,
-      branchId: family.branchId, businessId: branch?.businessId || null,
-      membershipPlanId: option?.membershipPlanId || null, pricingOptionId: familyPlan?.pricingOptionId || null,
-      memberCount: included.length, createdAt: family.createdAt,
-      allowedActions: { quote: { allowed: true, reasonCode: null }, cancel: { allowed: false, reasonCode: 'family_payment_not_created' }, renew: { allowed: false, reasonCode: 'family_not_active' } },
-    };
-  }));
+
+  const familyPlanIds = [...new Set(families.map((family) => family.familyPlanId).filter(Boolean))];
+  const branchIds = [...new Set(families.map((family) => family.branchId).filter(Boolean))];
+  const payerIds = [...new Set(families.map((family) => family.primaryUserId).filter(Boolean))];
+  const [plans, branches, payers] = await Promise.all([
+    familyPlanIds.length ? req.tenantDb.models.FamilyMembershipPlan.findAll({ where: { id: { [Op.in]: familyPlanIds } }, attributes: ['id', 'name', 'pricingOptionId'], order: [['id', 'ASC']] }) : [],
+    branchIds.length ? req.tenantDb.models.Branch.findAll({ where: { id: { [Op.in]: branchIds } }, attributes: ['id', 'branchName', 'businessId'], order: [['id', 'ASC']] }) : [],
+    payerIds.length ? require('../models/platform').User.findAll({ where: { id: { [Op.in]: payerIds } }, attributes: ['id', 'fullName'], order: [['id', 'ASC']] }) : [],
+  ]);
+  const pricingOptionIds = [...new Set(plans.map((plan) => plan.pricingOptionId).filter(Boolean))];
+  const [pricingOptions, roster] = await Promise.all([
+    pricingOptionIds.length ? req.tenantDb.models.MembershipPricingOption.findAll({ where: { id: { [Op.in]: pricingOptionIds } }, attributes: ['id', 'membershipPlanId'], order: [['id', 'ASC']] }) : [],
+    families.length ? FamilyMember.findAll({ where: { familySubscriptionId: { [Op.in]: families.map((family) => family.id) } }, attributes: ['familySubscriptionId', 'state'], order: [['familySubscriptionId', 'ASC'], ['slotNumber', 'ASC'], ['id', 'ASC']] }) : [],
+  ]);
+  const plansById = new Map(plans.map((plan) => [String(plan.id), plan]));
+  const branchesById = new Map(branches.map((branch) => [String(branch.id), branch]));
+  const payersById = new Map(payers.map((payer) => [String(payer.id), payer]));
+  const optionsById = new Map(pricingOptions.map((option) => [String(option.id), option]));
+  const memberCountByFamilyId = new Map();
+  for (const member of roster) {
+    if (['REMOVED', 'REPLACED', 'DECLINED', 'EXPIRED'].includes(member.state)) continue;
+    const key = String(member.familySubscriptionId);
+    memberCountByFamilyId.set(key, (memberCountByFamilyId.get(key) || 0) + 1);
+  }
+  return {
+    families: families.map((family) => {
+      const familyPlan = plansById.get(String(family.familyPlanId));
+      const branch = branchesById.get(String(family.branchId));
+      const pricingOption = familyPlan?.pricingOptionId ? optionsById.get(String(familyPlan.pricingOptionId)) : null;
+      const role = String(family.primaryUserId) === String(userId) ? 'PAYER' : 'MEMBER';
+      const isDraft = role === 'PAYER' && family.status === 'PENDING' && !family.paymentId;
+      const payerName = familyPayerName(payersById.get(String(family.primaryUserId))?.fullName);
+      const canQuote = isDraft;
+      const canCancel = isDraft;
+      const canRenew = role === 'PAYER' && family.status === 'ACTIVE';
+      return {
+        familyId: family.id, state: family.status, isDraft, familyPlanId: family.familyPlanId,
+        branchId: family.branchId, businessId: branch?.businessId || null,
+        membershipPlanId: pricingOption?.membershipPlanId || null, pricingOptionId: familyPlan?.pricingOptionId || null,
+        memberCount: memberCountByFamilyId.get(String(family.id)) || 0, createdAt: family.createdAt,
+        planName: familyPlan?.name || null, branchName: branch?.branchName || null, primaryName: payerName, role,
+        allowedActions: {
+          quote: { allowed: canQuote, reasonCode: canQuote ? null : (role !== 'PAYER' ? 'member_not_owned' : 'family_not_pending') },
+          cancel: { allowed: canCancel, reasonCode: canCancel ? null : (role !== 'PAYER' ? 'member_not_owned' : (family.paymentId ? 'payment_exists' : 'family_not_pending')) },
+          renew: { allowed: canRenew, reasonCode: canRenew ? null : (role !== 'PAYER' ? 'member_not_owned' : 'family_not_active') },
+        },
+      };
+    }),
+    total: count,
+    page,
+    limit,
+  };
 }
 
 async function getFamily(req, familyId) {
