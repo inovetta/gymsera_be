@@ -1021,6 +1021,12 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/host/families/:p/renew-quote",
+      "allowed": ["pricingOptionId"],
+      "clientKeys": ["pricingOptionId"]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/host/family-plans",
       "allowed": [
         "allowUnderfilledActivation",

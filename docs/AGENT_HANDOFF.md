@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-18 (NEW-434 replacement preview) |
+| Last updated | 2026-12-18 (NEW-434 family renewal quote) |
 | Updated by | Codex (functions.exec + GPT-6) |
 | Current prompt | NEW-434 Phase 4 family membership, server only; branch `feat/new-434-family` / `feature/new-434-family`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | NEW-434 implementation; migration 042 reserved |
-| Step within issue | `8728b49` replacement preview is pushed to both aliases. Replacement apply is complete locally: positive-payment rollback, overlap recheck, successful swap and refusal release pass in the DB-backed scenario; focused suites total 10 suites / 124 tests and changed-file ESLint passes. Next: push replacement apply, then implement family renewal. |
+| Step within issue | Replacement preview/apply are pushed to both aliases (`8728b49`, `07d2e36`). Added `POST /host/families/:familyId/renew-quote`, which validates all linked members and staff scope/audience, prices with the FAMILY option, and persists the roster and per-member period snapshot. Focused regressions: 2 suites / 5 tests; changed-file ESLint passes. Next: implement quote-consuming family renewal and atomic payment verification; do not change payment reference semantics. |
 
 **NEW-423, app (2026-12-04), DONE, pushed, no PR.** App `feat/new-423-app` (`b88ce1d`, `3e105fe`), docs `docs/new-423-app`. **Do not merge server `feat/new-423-ledger-followups` (`129aec7`) yet:** on it a paid membership cannot be cancelled (`409 payment_void_required`), cancelling with a reason removes verified money from the ledger, `/ledger/entries` sends contacts without `members.pii.view`, and `master` app builds show ledger Total Rs 0 and fail on `CANCELLED` payments. Details: `docs/changes/NEW-423-app.md`. **Next:** owner decides those four; server fix; then re-run the app scenarios and merge server before app.
 
@@ -1204,3 +1204,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 248 | 2026-12-18 | Codex (functions.exec + GPT-6) | NEW-434 family action response normalization | Contactless `familyDraftId` action requests now use the minimal 202 `{status:"PENDING",requestId}` shape used by family checkout and member-add requests. Five focused suites / 32 tests and changed-file ESLint pass. | commit/push, then resume replace member | no |
 | 249 | 2026-12-18 | Codex (functions.exec + GPT-6) | NEW-434 caller family QR affordance | Added caller-only roster-row ID and own-subscription QR eligibility to the family list contract and implementation, with payer/member/outsider and frozen/inactive coverage. | push step 1; keep step 2 isolated | no |
 | 250 | 2026-12-18 | Codex (functions.exec + GPT-6) | NEW-434 active-family contactless action ID | Documented `familyDraftId` as the `FamilySubscription.id` for PENDING and ACTIVE families; action validation enforces branch and state, and execution maps flat CMS contactless fields into the desk identity service shape. Four suites / 28 tests and changed-file ESLint pass, including active-family request validation and approval execution. | push step 2 | no |
+| 251 | 2026-12-18 | Codex (functions.exec + GPT-6) | NEW-434 family renewal quote | Added the staff renewal quote endpoint with branch permission and NEW-427 member scope checks, FAMILY pricing/discount calculation, per-member audience revalidation, member-specific renewal periods, and a saved roster/version snapshot. Focused regressions: 2 suites / 5 tests; changed-file ESLint clean. | in progress; commit/push quote slice, then implement atomic renewal payment | no |
