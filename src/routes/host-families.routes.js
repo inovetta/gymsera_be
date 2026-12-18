@@ -97,6 +97,23 @@ const familyMemberManageAccess = async (req, _res, next) => {
     return next();
   } catch (err) { return next(err); }
 };
+const familyDeskIdentityAccess = async (req, _res, next) => {
+  try {
+    const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
+    const member = family && await req.tenantDb.models.FamilyMember.findOne({ where: { id: req.params.memberId, familySubscriptionId: family.id, branchId: family.branchId }, order: [['id', 'ASC']] });
+    if (!family || !member) return next(createError('Family member not found.', 404, 'family_member_not_found'));
+    const owner = await branchAccess.hasAllBranches(req);
+    const grants = owner
+      ? access.ownerGrants()
+      : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    if (!grants.has('family.manage') || !grants.has('members.create.direct')) return next(createError('Family management and direct member creation permissions are required.', 403, 'permission_denied'));
+    req.family = family;
+    req.familyMember = member;
+    req.grants = grants;
+    req.branchId = family.branchId;
+    return next();
+  } catch (err) { return next(err); }
+};
 const familyMemberFreezeAccess = async (req, _res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
@@ -227,5 +244,6 @@ router.post('/families/:familyId/members/:memberId/replace', authenticate, tenan
     return controller.replaceFamilyMember(req, res, next);
   } catch (err) { return next(err); }
 });
+router.post('/families/:familyId/members/:memberId/complete-desk-identity', authenticate, tenantContext, validate.allowBody(['identity', 'deskConsent', 'fingerprintEnrollmentRequested']), familyDeskIdentityAccess, controller.completeFamilyDeskIdentity);
 router.get('/families/:familyId/members/:memberId/print-card', authenticate, tenantContext, familyMemberReadAccess, controller.printFamilyMemberCard);
 module.exports = router;

@@ -87,7 +87,12 @@ const routeDefinitions = {
   'me.family-invitations.list': () => ({ method: 'get', path: '/me/family-invitations' }),
   'me.family-invitation.accept': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/accept`, body: {}, detail: true }),
   'me.family-invitation.decline': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/decline`, body: {}, detail: true }),
+  'host.family.member.freeze': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/freeze`, body: { freezeFrom: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10), freezeTo: new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10), reason: 'Restricted scope crawl test.' }, detail: true }),
+  'host.family.cancel': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/cancel`, body: { reason: 'Restricted scope crawl test.' }, detail: true }),
+  'host.family.refund-quote': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}/refund-quote`, detail: true }),
+  'host.family.report': (b) => ({ method: 'get', path: `/host/reports/families?branchId=${b.id}&groupBy=status` }),
   'host.family.member.print-card': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}/members/${m.familyMemberId}/print-card` }),
+  'host.family.member.complete-desk-identity': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/complete-desk-identity`, body: { identity: { memberCode: 'M-009999' }, deskConsent: { method: 'IN_PERSON', scope: 'FAMILY_MEMBERSHIP', textVersion: 'crawl-v1' }, fingerprintEnrollmentRequested: false }, detail: true }),
   'host.family.member.add-quote': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/add-quote`, body: { identityType: 'EXISTING_USER', slotNumber: m.out.id === m.female.id ? 2 : 3, email: m.out.user.email, relationship: m.out.id === m.female.id ? 'SIBLING' : 'OTHER' }, detail: true }),
   'host.family.member.add': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/add`, body: { quoteId: uuid(), idempotencyKey: `scope-${uuid()}` }, detail: true }),
   'host.family.member.remove-preview': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove-preview`, body: {}, detail: true }),
@@ -241,8 +246,8 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       memberSubscriptionId: members.female.sub.id, relationship: 'SIBLING', state: 'ACTIVE',
     });
     await h.tenant1.models.FamilyMember.create({
-      familySubscriptionId: family.id, branchId: branch.id, slotNumber: 3, userId: members.male.id,
-      memberSubscriptionId: members.male.sub.id, relationship: 'OTHER', state: 'ACTIVE',
+      familySubscriptionId: family.id, branchId: branch.id, slotNumber: 3, userId: members.unset.id,
+      memberSubscriptionId: members.unset.sub.id, relationship: 'OTHER', state: 'ACTIVE',
     });
     members.familyId = family.id;
     members.familyPrimaryMemberId = primaryFamilyMember.id;
@@ -251,6 +256,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     const permissions = [
       'members.view', 'members.create', 'members.create.direct', 'members.pii.view', 'family.view', 'family.manage',
       'members.gender.view', 'members.gender.manage', 'subscriptions.view', 'payments.view',
+      'subscriptions.pause', 'subscriptions.pause.direct', 'subscriptions.cancel', 'payments.refund', 'family.reports.view',
       'checkins.view', 'dashboard.revenue.view', 'devices.view', 'devices.push',
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
       'subscriptions.freeze.request.review',

@@ -112,6 +112,12 @@ const getFamilyMemberQr = async (req, res, next) => {
 const printFamilyMemberCard = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-qr.service').getPrintCard(req, req.params.familyId, req.params.memberId)); } catch (err) { return next(err); }
 };
+const completeFamilyDeskIdentity = async (req, res, next) => {
+  try {
+    const result = await require('../services/family-desk-identity.service').completeDeskIdentity(req, req.params.familyId, req.params.memberId, req.body);
+    return sendSuccess(res, result, 'Family member desk identity completed', 200);
+  } catch (err) { return next(err); }
+};
 const listHostFamilies = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-roster.service').list(req, req.query)); } catch (err) { return next(err); }
 };
@@ -137,4 +143,4 @@ const applyFamilyMemberAdd = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-members.service').applyAddMember(req, req.params.familyId, req.body), 'Family member add applied', 200); } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, familyRenewQuote, renewFamily, freezeFamilyMember, cancelFamilyAsPayer, cancelFamilyAsStaff, familyRefundQuote, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, familyRenewQuote, renewFamily, freezeFamilyMember, cancelFamilyAsPayer, cancelFamilyAsStaff, familyRefundQuote, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, completeFamilyDeskIdentity, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };

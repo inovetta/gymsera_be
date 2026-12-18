@@ -24,6 +24,7 @@ const registry = [
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
   'host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update',
   'host.family.member.print-card',
+  'host.family.member.complete-desk-identity',
   'host.family.member.freeze',
   'host.family.cancel',
   'host.family.refund-quote',
@@ -92,6 +93,10 @@ registry.classification = Object.freeze({
   'host.family.member.print-card': {
     kind: 'scoped',
     reason: 'Print-card data is loaded for one family member at the stored branch and checked through the shared authoritative membership selector and NEW-427 branch gender scope.',
+  },
+  'host.family.member.complete-desk-identity': {
+    kind: 'scoped', permissionKey: 'members.create', scope: 'familyMember.branchId', tier: 'DIRECT',
+    reason: 'Resolves a contactless account by its tenant display memberCode, then validates its stored family branch, audience and NEW-427 scope before linking it; no raw account ID or biometric template is accepted.',
   },
   'host.family.member.freeze': {
     kind: 'scoped', permissionKey: 'subscriptions.pause', scope: 'familyMember.branchId', tier: 'DIRECT',
