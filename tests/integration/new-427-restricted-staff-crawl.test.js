@@ -88,6 +88,7 @@ const routeDefinitions = {
   'me.family-invitation.accept': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/accept`, body: {}, detail: true }),
   'me.family-invitation.decline': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/decline`, body: {}, detail: true }),
   'host.family.member.print-card': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}/members/${m.familyMemberId}/print-card` }),
+  'host.family.member.add-quote': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/add-quote`, body: { identityType: 'EXISTING_USER', slotNumber: m.out.id === m.female.id ? 2 : 3, email: m.out.user.email, relationship: m.out.id === m.female.id ? 'SIBLING' : 'OTHER' }, detail: true }),
   'host.family.member.remove-preview': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove-preview`, body: {}, detail: true }),
   'host.family.member.remove': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove`, body: { reason: 'Scope crawl removal attempt.', idempotencyKey: `scope-${uuid()}` }, detail: true }),
   'host.family.roster.list': (b) => ({ method: 'get', path: `/host/families?branchId=${b.id}` }),
@@ -235,6 +236,10 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
     const familyMember = await h.tenant1.models.FamilyMember.create({
       familySubscriptionId: family.id, branchId: branch.id, slotNumber: 2, userId: members.female.id,
       memberSubscriptionId: members.female.sub.id, relationship: 'SIBLING', state: 'ACTIVE',
+    });
+    await h.tenant1.models.FamilyMember.create({
+      familySubscriptionId: family.id, branchId: branch.id, slotNumber: 3, userId: members.male.id,
+      memberSubscriptionId: members.male.sub.id, relationship: 'OTHER', state: 'ACTIVE',
     });
     members.familyId = family.id;
     members.familyPrimaryMemberId = primaryFamilyMember.id;

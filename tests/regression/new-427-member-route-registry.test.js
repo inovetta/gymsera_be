@@ -57,7 +57,7 @@ describe('NEW-427 member route registry guard', () => {
       'host-family-plans.routes.js': [directRoutes('host-family-plans.routes.js'), 4],
       'family-invitations.routes.js': [directRoutes('family-invitations.routes.js'), 9],
       'family-checkout.routes.js': [directRoutes('family-checkout.routes.js'), 2],
-      'host-families.routes.js': [directRoutes('host-families.routes.js'), 8],
+      'host-families.routes.js': [directRoutes('host-families.routes.js'), 9],
       'auth.routes.js': [directRoutes('auth.routes.js'), 18],
     };
     for (const [source, [actual, classified]] of Object.entries(inventory)) {

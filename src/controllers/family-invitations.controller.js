@@ -71,5 +71,8 @@ const previewFamilyMemberRemoval = async (req, res, next) => {
 const removeFamilyMember = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-members.service').removeMember(req, req.params.familyId, req.params.memberId, req.body)); } catch (err) { return next(err); }
 };
+const quoteFamilyMemberAdd = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-members.service').quoteAddMember(req, req.params.familyId, req.body), 'Family member add quote created'); } catch (err) { return next(err); }
+};
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember };
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, quoteFamilyMemberAdd };

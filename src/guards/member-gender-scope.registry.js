@@ -24,7 +24,7 @@ const registry = [
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
   'host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update',
   'host.family.member.print-card',
-  'host.family.member.remove-preview', 'host.family.member.remove',
+  'host.family.member.add-quote', 'host.family.member.remove-preview', 'host.family.member.remove',
   'host.family.roster.list', 'host.family.roster.detail',
   'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
   'me.family.quote', 'me.family.checkout',
@@ -96,6 +96,10 @@ registry.classification = Object.freeze({
   'host.family.member.remove': {
     kind: 'scoped',
     reason: 'Member removal is limited to an authorized family manager at the stored branch and checks authoritative NEW-427 member scope before changing the member subscription.',
+  },
+  'host.family.member.add-quote': {
+    kind: 'scoped',
+    reason: 'A member add quote is limited to an authorized family manager and creation tier at the stored branch, verifies the accepted or desk-consented slot, and applies member audience and NEW-427 scope checks.',
   },
   'host.family.roster.list': {
     kind: 'scoped',
