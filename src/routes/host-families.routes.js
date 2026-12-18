@@ -58,6 +58,25 @@ const familyMemberReadAccess = async (req, _res, next) => {
     return next();
   } catch (err) { return next(err); }
 };
+const familyRosterListAccess = async (req, _res, next) => {
+  try {
+    const branchId = req.query.branchId || null;
+    const owner = await branchAccess.hasAllBranches(req);
+    let permitted = owner ? null : await branchAccess.branchIdsWithPermission(req, 'family.view');
+    if (branchId && permitted !== null && !permitted.includes(branchId)) return next(createError('Family view permission is required.', 403, 'permission_denied'));
+    if (!branchId && permitted !== null && !permitted.length) return next(createError('Family view permission is required.', 403, 'permission_denied'));
+    if (branchId) {
+      const grants = owner ? access.ownerGrants() : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, branchId);
+      if (!grants.has('family.view')) return next(createError('Family view permission is required.', 403, 'permission_denied'));
+      req.grants = grants;
+      req.branchId = branchId;
+    } else if (owner) req.grants = access.ownerGrants();
+    req.permittedBranchIds = permitted;
+    return next();
+  } catch (err) { return next(err); }
+};
+router.get('/families', authenticate, tenantContext, familyRosterListAccess, controller.listHostFamilies);
+router.get('/families/:familyId', authenticate, tenantContext, controller.getHostFamily);
 router.post('/families/staff/quote', authenticate, tenantContext, validate.allowBody(['familyId', 'familyPlanId', 'pricingOptionId', 'branchId', 'primaryMemberId', 'members', 'concession', 'waiveJoiningFee', 'waiverReason']), staffQuoteAccess, controller.staffQuote);
 router.post('/families/staff', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey', 'paymentCollected', 'collectionMethod']), staffCheckoutAccess, controller.staffCheckout);
 router.post('/families/:familyId/members/contactless', authenticate, tenantContext, validate.allowBody(['slotNumber', 'relationship', 'contactlessMember', 'deskConsent']), controller.addDeskMember);

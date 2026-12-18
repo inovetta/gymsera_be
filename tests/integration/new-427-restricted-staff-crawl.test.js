@@ -88,6 +88,8 @@ const routeDefinitions = {
   'me.family-invitation.accept': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/accept`, body: {}, detail: true }),
   'me.family-invitation.decline': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/decline`, body: {}, detail: true }),
   'host.family.member.print-card': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}/members/${m.familyMemberId}/print-card` }),
+  'host.family.roster.list': (b) => ({ method: 'get', path: `/host/families?branchId=${b.id}` }),
+  'host.family.roster.detail': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}` }),
   'me.family.member.qr': (_b, m) => ({ method: 'get', path: `/me/families/${m.familyId}/members/${m.familyMemberId}/qr`, detail: true }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([

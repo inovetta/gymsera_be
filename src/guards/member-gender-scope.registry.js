@@ -24,6 +24,7 @@ const registry = [
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
   'host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update',
   'host.family.member.print-card',
+  'host.family.roster.list', 'host.family.roster.detail',
   'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
   'me.family.quote', 'me.family.checkout',
   'me.family-invitations.list', 'me.family-invitation.accept', 'me.family-invitation.decline',
@@ -86,6 +87,14 @@ registry.classification = Object.freeze({
   'host.family.member.print-card': {
     kind: 'scoped',
     reason: 'Print-card data is loaded for one family member at the stored branch and checked through the shared authoritative membership selector and NEW-427 branch gender scope.',
+  },
+  'host.family.roster.list': {
+    kind: 'scoped',
+    reason: 'Family rows are visible only through an authorized branch; primary and member names/counts are built from members visible to the caller under NEW-427 scope.',
+  },
+  'host.family.roster.detail': {
+    kind: 'scoped',
+    reason: 'Family detail and every included member row are resolved at the stored branch and filtered through the authoritative NEW-427 member scope.',
   },
   'me.family.member.qr': {
     kind: 'not_applicable',
