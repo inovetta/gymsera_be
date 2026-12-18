@@ -18,6 +18,7 @@ jest.mock('../../src/services/email.service', () => ({
   sendFamilyInvitationUpdateEmail: jest.fn(async () => true),
 }));
 jest.mock('../../src/services/membership-audience.service', () => ({ assertAudience: jest.fn(async () => true) }));
+jest.mock('../../src/services/user.service', () => ({ createMember: jest.fn(async () => ({ id: 'contactless-member-1' })) }));
 
 const { User } = require('../../src/models/platform');
 const tx = { LOCK: { UPDATE: 1 } };
@@ -141,6 +142,29 @@ describe('NEW-434 invitation agreement', () => {
     expect(member.state).toBe('ACCEPTED');
   });
 
+  test('adds a contactless member to an active family only with desk consent', async () => {
+    const target = { id: 'family-member-2', update: jest.fn(async function (value) { Object.assign(this, value); }) };
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'ACTIVE', branchId: 'branch-1', familyPlanId: 'plan-1', paymentId: 'payment-1' })) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4, pricingOptionId: 'option-1' })) },
+      FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => target) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      FamilyMemberConsent: { create: jest.fn(async () => ({ id: 'consent-1' })) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+
+    await expect(familyInvitations.addDeskMember(request(models), 'family-1', {
+      branchId: 'branch-1', slotNumber: 2, relationship: 'CHILD',
+      contactlessMember: { fullName: 'No Contact', noContact: true },
+      deskConsent: { confirmed: true, note: 'Confirmed in person at desk' },
+    })).resolves.toMatchObject({ familyMemberId: target.id, memberId: 'contactless-member-1', slotNumber: 2, state: 'DESK_CONSENTED' });
+    expect(models.FamilyMemberConsent.create).toHaveBeenCalledWith(expect.objectContaining({ familySubscriptionId: 'family-1', familyMemberId: target.id, contactlessMemberId: 'contactless-member-1' }), { transaction: tx });
+    expect(target.state).toBe('DESK_CONSENTED');
+  });
+
   test('quote returns all non-ready slots without accepting client-supplied identities', async () => {
     const models = {
       FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', familyPlanId: 'plan-1', branchId: 'branch-1' })) },
@@ -158,7 +182,7 @@ describe('NEW-434 invitation agreement', () => {
   test('desk addition requires true consent and records staff, timestamp, note, and audit event', async () => {
     const target = { id: 'family-member-2', update: jest.fn(async function (v) { Object.assign(this, v); }) };
     const models = {
-      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', branchId: 'branch-1', familyPlanId: 'plan-1' })) },
+      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'PENDING', paymentId: null, branchId: 'branch-1', familyPlanId: 'plan-1' })) },
       FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4, pricingOptionId: 'option-1' })) },
       FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => target) },
       MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },

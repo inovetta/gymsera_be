@@ -253,8 +253,11 @@ async function addDeskMember(req, familyId, payload, actorId = idOf(req.user)) {
     || !Number.isInteger(slotNumber) || slotNumber < 2) {
     throw createError('Contactless member fields are invalid.', 422, 'contactless_identity_incomplete');
   }
-  const family = await FamilySubscription.findOne({ where: { id: familyId, branchId: payload.branchId, status: 'PENDING', paymentId: null }, order: [['id', 'ASC']] });
-  if (!family) throw createError('Family not found.', 404, 'family_not_found');
+  const family = await FamilySubscription.findOne({
+    where: { id: familyId, branchId: payload.branchId, status: { [Op.in]: ['PENDING', 'ACTIVE'] } },
+    order: [['id', 'ASC']],
+  });
+  if (!family || !canManageInvitations(family)) throw createError('Family not found.', 404, 'family_not_found');
   const plan = await FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
   if (!plan || slotNumber > Number(plan.maxMembers || plan.capacity)) throw createError('Family capacity is reached.', 409, 'family_capacity_reached');
   const slot = await FamilyMember.findOne({ where: { familySubscriptionId: family.id, slotNumber }, order: [['id', 'ASC']] });
