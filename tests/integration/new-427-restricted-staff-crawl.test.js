@@ -75,6 +75,20 @@ const routeDefinitions = {
   'host.subscriptions.renew': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/renew`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.change-plan': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/change-plan`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.upgrade': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/upgrade`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
+  'host.family-plans.list': (b) => ({ method: 'get', path: `/host/family-plans?branchId=${b.id}` }),
+  'host.family-plans.detail': () => ({ method: 'get', path: `/host/family-plans/${uuid()}`, detail: true }),
+  'host.family-plans.create': (b) => ({ method: 'post', path: '/host/family-plans', body: { branchId: b.id, name: 'Scope crawl family', pricingOptionId: uuid(), pricingMethod: 'FIXED_PACKAGE_BY_SIZE_AND_DURATION', pricingRules: [], capacity: 2, status: 'DRAFT' } }),
+  'host.family-plans.update': () => ({ method: 'patch', path: `/host/family-plans/${uuid()}`, body: { name: 'Scope crawl family' }, detail: true }),
+  'me.family.draft.create': (b) => ({ method: 'post', path: '/me/families', body: { familyPlanId: uuid(), branchId: b.id }, detail: true }),
+  'me.family.invitation.create': (_b, m) => ({ method: 'post', path: `/me/families/${uuid()}/invitations`, body: { slotNumber: 2, email: m.unset.user.email, relationship: 'SPOUSE' }, detail: true }),
+  'me.family.invitation.remove': () => ({ method: 'delete', path: `/me/families/${uuid()}/invitations/${uuid()}`, detail: true }),
+  'me.family.quote': () => ({ method: 'post', path: '/families/quote', body: { familyId: uuid(), pricingOptionId: uuid() }, detail: true }),
+  'me.family.checkout': () => ({ method: 'post', path: '/families', body: { familyId: uuid(), quoteId: uuid(), idempotencyKey: `crawl-${uuid()}` }, detail: true }),
+  'me.family-invitations.list': () => ({ method: 'get', path: '/me/family-invitations' }),
+  'me.family-invitation.accept': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/accept`, body: {}, detail: true }),
+  'me.family-invitation.decline': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/decline`, body: {}, detail: true }),
+  'host.family.member.print-card': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}/members/${m.familyMemberId}/print-card` }),
+  'me.family.member.qr': (_b, m) => ({ method: 'get', path: `/me/families/${m.familyId}/members/${m.familyMemberId}/qr`, detail: true }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'host.members.duplicate-check', 'attendance.list', 'attendance.today', 'attendance.range',
@@ -206,9 +220,19 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       });
       members[key].freezeRequestId = freezeRequest.id;
     }
+    const family = await h.tenant1.models.FamilySubscription.create({
+      branchId: branch.id, familyPlanId: uuid(), primaryUserId: members.male.id, payerUserId: members.male.id,
+      status: 'ACTIVE', priceSnapshot: {},
+    });
+    const familyMember = await h.tenant1.models.FamilyMember.create({
+      familySubscriptionId: family.id, branchId: branch.id, slotNumber: 2, userId: members.female.id,
+      memberSubscriptionId: members.female.sub.id, relationship: 'SIBLING', state: 'ACTIVE',
+    });
+    members.familyId = family.id;
+    members.familyMemberId = familyMember.id;
 
     const permissions = [
-      'members.view', 'members.create', 'members.create.direct', 'members.pii.view',
+      'members.view', 'members.create', 'members.create.direct', 'members.pii.view', 'family.view',
       'members.gender.view', 'members.gender.manage', 'subscriptions.view', 'payments.view',
       'checkins.view', 'dashboard.revenue.view', 'devices.view', 'devices.push',
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',

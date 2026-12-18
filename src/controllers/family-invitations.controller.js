@@ -53,4 +53,11 @@ const addDeskMember = async (req, res, next) => {
   } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, addDeskMember };
+const getFamilyMemberQr = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-qr.service').getMemberQr(req, req.params.familyId, req.params.memberId)); } catch (err) { return next(err); }
+};
+const printFamilyMemberCard = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-qr.service').getPrintCard(req, req.params.familyId, req.params.memberId)); } catch (err) { return next(err); }
+};
+
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, addDeskMember, getFamilyMemberQr, printFamilyMemberCard };

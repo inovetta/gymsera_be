@@ -23,9 +23,11 @@ const registry = [
   'subscriptions.freeze-request.withdraw',
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
   'host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update',
+  'host.family.member.print-card',
   'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
   'me.family.quote', 'me.family.checkout',
   'me.family-invitations.list', 'me.family-invitation.accept', 'me.family-invitation.decline',
+  'me.family.member.qr',
 ];
 
 registry.classification = Object.freeze({
@@ -81,6 +83,14 @@ registry.classification = Object.freeze({
     kind: 'not_applicable',
     reason: 'Family plan configuration contains no family-member rows or member identity; member audience and visibility are checked again on every family quote and roster operation.',
   }])),
+  'host.family.member.print-card': {
+    kind: 'scoped',
+    reason: 'Print-card data is loaded for one family member at the stored branch and checked through the shared authoritative membership selector and NEW-427 branch gender scope.',
+  },
+  'me.family.member.qr': {
+    kind: 'not_applicable',
+    reason: 'The authenticated member may fetch only their own subscription QR; the primary may fetch only a phone-less DESK_CONSENTED member QR after checking recorded consent and an active subscription.',
+  },
   ...Object.fromEntries([
     'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
     'me.family.quote', 'me.family.checkout',
