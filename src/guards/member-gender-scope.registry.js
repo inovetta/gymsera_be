@@ -27,6 +27,7 @@ const registry = [
   'host.family.member.freeze',
   'host.family.cancel',
   'host.family.refund-quote',
+  'host.family.report',
   'host.family.member.add-quote', 'host.family.member.add', 'host.family.member.remove-preview', 'host.family.member.remove', 'host.family.member.replace-preview', 'host.family.member.replace',
   'host.family.roster.list', 'host.family.roster.detail',
   'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove',
@@ -103,6 +104,10 @@ registry.classification = Object.freeze({
   'host.family.refund-quote': {
     kind: 'scoped', permissionKey: 'payments.refund', scope: 'family.branchId', tier: 'DIRECT',
     reason: 'The refund quote reads only the payer subscription at the stored family branch, checks every current member through NEW-427 scope, and delegates eligibility and limits to the ordinary subscription refund policy.',
+  },
+  'host.family.report': {
+    kind: 'scoped', permissionKey: 'family.reports.view', scope: 'family.branchId', tier: 'DIRECT',
+    reason: 'Aggregates only families and current members in branches granted family.reports.view; a family is excluded as a whole when any current member is outside the caller NEW-427 gender scope.',
   },
   'host.family.member.remove-preview': {
     kind: 'scoped',
