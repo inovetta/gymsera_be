@@ -74,6 +74,30 @@ describe('NEW-434 invitation agreement', () => {
     expect(models.FamilySubscription.sequelize).toBeUndefined();
   });
 
+  test('allows the payer to invite a verified account into an active family slot', async () => {
+    const member = { id: 'member-2' };
+    const invitation = { id: 'invite-2', expiresAt: new Date(Date.now() + 7 * 86400000) };
+    const family = { id: 'family-1', status: 'ACTIVE', branchId: 'branch-1', familyPlanId: 'plan-1', paymentId: 'payment-1', primaryUserId: 'payer-1', payerUserId: 'payer-1' };
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async () => family) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4 })), findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => member) },
+      FamilyInvitation: { create: jest.fn(async () => invitation) },
+      MemberSubscription: { findOne: jest.fn(async () => null) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+    User.findOne.mockResolvedValue({ id: 'invitee-1', email: 'verified@example.test' });
+    User.findByPk.mockResolvedValue({ fullName: 'Payer One' });
+
+    await expect(familyInvitations.invite(request(models), family.id, { slotNumber: 2, email: 'verified@example.test', relationship: 'SPOUSE' }))
+      .resolves.toMatchObject({ invitationId: 'invite-2', state: 'INVITED' });
+    expect(models.FamilyMember.create).toHaveBeenCalledWith(expect.objectContaining({ familySubscriptionId: family.id, userId: 'invitee-1', state: 'INVITED' }), { transaction: tx });
+  });
+
   test('accepts only a matching recipient and transitions the slot once', async () => {
     const invitation = { id: 'invite-1', familySubscriptionId: 'family-1', familyMemberId: 'member-2', status: 'INVITED', expiresAt: new Date(Date.now() + 60000), update: jest.fn(async function (v) { Object.assign(this, v); }) };
     const member = { id: 'member-2', state: 'INVITED', update: jest.fn(async function (v) { Object.assign(this, v); }) };
@@ -95,6 +119,26 @@ describe('NEW-434 invitation agreement', () => {
     expect(invitation.status).toBe('ACCEPTED');
     expect(member.state).toBe('ACCEPTED');
     expect(member.acceptedAt).toBeInstanceOf(Date);
+  });
+
+  test('allows an invitee to accept an active-family invitation', async () => {
+    const invitation = { id: 'invite-active', familySubscriptionId: 'family-1', familyMemberId: 'member-2', status: 'INVITED', expiresAt: new Date(Date.now() + 60000), update: jest.fn(async function (v) { Object.assign(this, v); }) };
+    const member = { id: 'member-2', state: 'INVITED', update: jest.fn(async function (v) { Object.assign(this, v); }) };
+    const family = { id: 'family-1', status: 'ACTIVE', paymentId: 'payment-1', primaryUserId: 'payer-1', familyPlanId: 'plan-1' };
+    const models = {
+      FamilyInvitation: { findOne: jest.fn(async () => invitation) },
+      FamilyMember: { findOne: jest.fn(async () => member) },
+      FamilySubscription: { findOne: jest.fn(async () => family) },
+      FamilyMembershipPlan: { findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+    User.findByPk.mockResolvedValue({ fullName: 'Payer One' });
+
+    await expect(familyInvitations.decide(request(models, { id: 'invitee-1', fullName: 'Invitee' }), 'invite-active', 'accept'))
+      .resolves.toEqual({ familyId: 'family-1', familyMemberId: 'member-2', state: 'ACCEPTED' });
+    expect(member.state).toBe('ACCEPTED');
   });
 
   test('quote returns all non-ready slots without accepting client-supplied identities', async () => {

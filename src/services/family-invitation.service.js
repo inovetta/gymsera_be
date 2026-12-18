@@ -7,6 +7,7 @@ const idOf = (user) => user.id || user.sub;
 const expireAt = (now) => new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 const READY_STATES = new Set(['ACCEPTED', 'DESK_CONSENTED']);
 const RELATIONSHIPS = new Set(['SPOUSE', 'CHILD', 'PARENT', 'SIBLING', 'OTHER']);
+const canManageInvitations = (family) => family.status === 'ACTIVE' || (family.status === 'PENDING' && !family.paymentId);
 
 async function notify({ userId, event, title, message, deepLink, familyId, memberId, invitationId, payerName, planName }) {
   await require('./notifications.service').createNotification({
@@ -78,7 +79,7 @@ async function invite(req, familyId, { slotNumber, email, relationship } = {}) {
     throw createError('Invitation fields are invalid.', 422, 'validation_failed');
   }
   const family = await FamilySubscription.findOne({ where: { id: familyId, primaryUserId: userId }, order: [['id', 'ASC']] });
-  if (!family || family.status !== 'PENDING' || family.paymentId) throw createError('Family not found.', 404, 'family_not_found');
+  if (!family || !canManageInvitations(family)) throw createError('Family not found.', 404, 'family_not_found');
   const plan = await FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
   if (!plan || Number(slotNumber) > Number(plan.maxMembers || plan.capacity)) throw createError('Family capacity is reached.', 409, 'family_capacity_reached');
   const { User } = require('../models/platform');
@@ -165,7 +166,7 @@ async function listInvitations(req) {
       continue;
     }
     const family = await FamilySubscription.findOne({ where: { id: row.familySubscriptionId }, order: [['id', 'ASC']] });
-    if (!family || family.status !== 'PENDING') continue;
+    if (!family || !canManageInvitations(family)) continue;
     const primary = await require('../models/platform').User.findByPk(family.primaryUserId, { attributes: ['fullName'] });
     const plan = await FamilyMembershipPlan.findByPk(family.familyPlanId, { attributes: ['name'] });
     const branch = await req.tenantDb.models.Branch.findByPk(family.branchId, { attributes: ['branchName'] });
@@ -185,7 +186,7 @@ async function decide(req, invitationId, decision) {
     if (await expireInvitation(req.tenantDb, invitation, member, new Date(), transaction)) return { expired: true, family: { id: invitation.familySubscriptionId }, member, invitation };
     if (invitation.status !== 'INVITED' || member.state !== 'INVITED') throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
     const family = await FamilySubscription.findOne({ where: { id: invitation.familySubscriptionId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
-    if (!family || family.status !== 'PENDING' || family.paymentId) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
+    if (!family || !canManageInvitations(family)) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
     const now = new Date();
     const state = decision === 'accept' ? 'ACCEPTED' : 'DECLINED';
     await invitation.update({ status: state }, { transaction });
@@ -221,7 +222,7 @@ async function remove(req, familyId, invitationId) {
   const userId = idOf(req.user);
   const result = await req.tenantDb.sequelize.transaction(async (transaction) => {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId, primaryUserId: userId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
-    if (!family || family.status !== 'PENDING' || family.paymentId) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
+    if (!family || !canManageInvitations(family)) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
     const invitation = await req.tenantDb.models.FamilyInvitation.findOne({ where: { id: invitationId, familySubscriptionId: family.id }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     const member = invitation && await req.tenantDb.models.FamilyMember.findOne({ where: { id: invitation.familyMemberId, familySubscriptionId: family.id }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     if (!invitation || !member || invitation.status !== 'INVITED' || member.state !== 'INVITED') throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
@@ -317,7 +318,7 @@ async function familyMemberRows(tenantDb, family) {
       tenantDb.models.FamilyInvitation.findOne({ where: { familyMemberId: row.id }, order: [['createdAt', 'DESC'], ['id', 'ASC']] }),
       row.userId ? User.findByPk(row.userId, { attributes: ['fullName', 'email'] }) : null,
     ]);
-    const canManage = family.status === 'PENDING' && family.primaryUserId === family.payerUserId && row.slotNumber > 1;
+    const canManage = canManageInvitations(family) && family.primaryUserId === family.payerUserId && row.slotNumber > 1;
     const inviteAllowed = canManage && ['DECLINED', 'EXPIRED', 'REMOVED', 'REPLACED', 'NEEDS_DESK_COMPLETION'].includes(row.state);
     const removeAllowed = canManage && row.state === 'INVITED';
     return {
@@ -325,8 +326,8 @@ async function familyMemberRows(tenantDb, family) {
       ...(invitation ? { invitationId: invitation.id } : {}), ...(account?.fullName ? { displayName: account.fullName } : {}),
       ...(account?.email ? { emailMasked: maskEmail(account.email) } : {}), ...(row.memberSubscriptionId ? { memberSubscriptionId: row.memberSubscriptionId } : {}),
       allowedActions: {
-        invite: { allowed: inviteAllowed, reasonCode: inviteAllowed ? null : (family.status !== 'PENDING' ? 'family_not_pending' : (row.slotNumber === 1 ? 'primary_member' : 'slot_unavailable')) },
-        remove: { allowed: removeAllowed, reasonCode: removeAllowed ? null : (family.status !== 'PENDING' ? 'family_not_pending' : (row.slotNumber === 1 ? 'primary_member' : 'not_invited')) },
+        invite: { allowed: inviteAllowed, reasonCode: inviteAllowed ? null : (!canManageInvitations(family) ? 'family_not_manageable' : (row.slotNumber === 1 ? 'primary_member' : 'slot_unavailable')) },
+        remove: { allowed: removeAllowed, reasonCode: removeAllowed ? null : (!canManageInvitations(family) ? 'family_not_manageable' : (row.slotNumber === 1 ? 'primary_member' : 'not_invited')) },
       },
     };
   }));
