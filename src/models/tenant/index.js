@@ -61,6 +61,17 @@ const registerTenantModels = (sequelize) => {
   const ReferralPartner = require('./ReferralPartner.model')(sequelize);
   const ReferralInvitation = require('./ReferralInvitation.model')(sequelize);
   const ReferralEvent = require('./ReferralEvent.model')(sequelize);
+  const FamilyMembershipPlan = require('./FamilyMembershipPlan.model')(sequelize);
+  const FamilySubscription = require('./FamilySubscription.model')(sequelize);
+  const FamilyMember = require('./FamilyMember.model')(sequelize);
+  const FamilyInvitation = require('./FamilyInvitation.model')(sequelize);
+  const FamilyMemberConsent = require('./FamilyMemberConsent.model')(sequelize);
+  const FamilyRosterEvent = require('./FamilyRosterEvent.model')(sequelize);
+  const ServicePriceQuote = require('./ServicePriceQuote.model')(sequelize);
+  const ServicePurchase = require('./ServicePurchase.model')(sequelize);
+  const AdditionalService = require('./AdditionalService.model')(sequelize);
+  const AdditionalServiceOption = require('./AdditionalServiceOption.model')(sequelize);
+  const ServicePurchaseEvent = require('./ServicePurchaseEvent.model')(sequelize);
 
   // ── My Committee (personal tracker, tenant migration 033) ────────────────────
   const Committee = require('./Committee.model')(sequelize);
@@ -69,6 +80,19 @@ const registerTenantModels = (sequelize) => {
   const PaymentProviderEvent = require('./PaymentProviderEvent.model')(sequelize);
 
   // ── Associations ─────────────────────────────────────────────────────────────
+
+  FamilyMembershipPlan.hasMany(FamilySubscription, { foreignKey: 'familyPlanId', as: 'familySubscriptions', constraints: false });
+  FamilySubscription.belongsTo(FamilyMembershipPlan, { foreignKey: 'familyPlanId', as: 'familyPlan', constraints: false });
+  FamilySubscription.hasMany(FamilyMember, { foreignKey: 'familySubscriptionId', as: 'members', constraints: false });
+  FamilyMember.belongsTo(FamilySubscription, { foreignKey: 'familySubscriptionId', as: 'family', constraints: false });
+  MemberSubscription.hasMany(FamilyMember, { foreignKey: 'memberSubscriptionId', as: 'familyMemberLinks', constraints: false });
+  FamilyMember.belongsTo(MemberSubscription, { foreignKey: 'memberSubscriptionId', as: 'subscription', constraints: false });
+  FamilySubscription.hasMany(FamilyInvitation, { foreignKey: 'familySubscriptionId', as: 'invitations', constraints: false });
+  FamilyInvitation.belongsTo(FamilySubscription, { foreignKey: 'familySubscriptionId', as: 'family', constraints: false });
+  FamilySubscription.hasMany(FamilyMemberConsent, { foreignKey: 'familySubscriptionId', as: 'memberConsents', constraints: false });
+  FamilyMemberConsent.belongsTo(FamilySubscription, { foreignKey: 'familySubscriptionId', as: 'family', constraints: false });
+  FamilySubscription.hasMany(FamilyRosterEvent, { foreignKey: 'familySubscriptionId', as: 'rosterEvents', constraints: false });
+  FamilyRosterEvent.belongsTo(FamilySubscription, { foreignKey: 'familySubscriptionId', as: 'family', constraints: false });
 
   // Branch ↔ Payout
   Branch.hasMany(Payout, { foreignKey: 'branchId', as: 'payouts' });
@@ -228,6 +252,17 @@ const registerTenantModels = (sequelize) => {
     ReferralPartner,
     ReferralInvitation,
     ReferralEvent,
+    FamilyMembershipPlan,
+    FamilySubscription,
+    FamilyMember,
+    FamilyInvitation,
+    FamilyMemberConsent,
+    FamilyRosterEvent,
+    ServicePriceQuote,
+    ServicePurchase,
+    AdditionalService,
+    AdditionalServiceOption,
+    ServicePurchaseEvent,
     Committee,
     CommitteeRound,
     CommitteePayment,

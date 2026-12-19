@@ -86,6 +86,12 @@ const legacyPaymentStatus = (status) => {
  */
 const _generateQrToken = () => `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}`;
 
+const assertIndividualCheckout = (membershipType) => {
+  if (membershipType === 'FAMILY') {
+    throw createError('Family pricing must use the family quote and checkout flow.', 409, 'family_checkout_required');
+  }
+};
+
 /**
  * Resolve tenant DB from a GymListing UUID.
  * Returns { models, organizationId, encryptedConnStr }.
@@ -229,6 +235,7 @@ const assertPlanBookableAt = (plan, branch) => {
  * screen shows the server's price (no platform fee, R-74; no promo code) instead of its own.
  */
 const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricingOptionId = null, membershipType = 'INDIVIDUAL', referralInvitationId = null, referralPartnerId = null, referralReason = null, tenantDb: suppliedTenantDb = null, concession = null, actorId = null, req = null, newMember = null, waiveJoiningFee = false, waiverReason = null }) => {
+  assertIndividualCheckout(membershipType);
   const resolved = suppliedTenantDb ? { tenantDb: suppliedTenantDb, models: suppliedTenantDb.models } : await _resolveTenant(businessId);
   const { models, tenantDb } = resolved;
 
@@ -373,6 +380,7 @@ const datesOnApproval = async (models, sub, transaction = null, requestedStartDa
 
 // ── POST /subscriptions ───────────────────────────────────────────────────────
 const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sourceChannel, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, referralInvitationId = null }) => {
+  assertIndividualCheckout(membershipType);
   const { models, organizationId, gymListing, tenantDb } = await _resolveTenant(businessId);
   const { MembershipPlan, MemberSubscription, MemberProfile, Payment, Invoice } = models;
 
@@ -2049,7 +2057,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
 };
 
 module.exports = {
-  assertNotAwaitingFirstPayment, quoteRenewal, quotePlanChange,
+  assertNotAwaitingFirstPayment, assertIndividualCheckout, quoteRenewal, quotePlanChange,
   subscribe, listMySubscriptions, freeze, unfreeze, cancel, previewCancel, renew, changePlan,
   listForStaff, getForStaff, previewSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,

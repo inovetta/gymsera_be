@@ -37,6 +37,52 @@ register({
   },
 
   validate: async (ctx, payload) => {
+    if (payload?.familyMemberReplaceQuoteId) {
+      const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberReplaceQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+      const familyId = quote?.pricingSnapshot?.familyId;
+      const family = familyId && await ctx.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId, branchId: ctx.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
+      const reason = String(payload.reason || '').trim();
+      if (!quote || quote.pricingSnapshot?.operation !== 'FAMILY_MEMBER_REPLACE' || !family) throw createError('Family replacement quote not found at this branch.', 404, 'family_quote_not_found');
+      if (reason.length < 10 || reason.length > 500) throw createError('A 10 to 500 character replacement reason is required.', 422, 'validation_failed');
+      if (!ctx.grants?.has('family.manage')) throw createError('Family management permission is required.', 403, 'permission_denied');
+      return;
+    }
+    if (payload?.familyMemberAddQuoteId) {
+      const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberAddQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+      const familyId = quote?.pricingSnapshot?.familyId;
+      const family = familyId && await ctx.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId, branchId: ctx.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
+      if (!quote || quote.pricingSnapshot?.operation !== 'FAMILY_MEMBER_ADD' || !family) throw createError('Family member quote not found at this branch.', 404, 'family_quote_not_found');
+      if (!ctx.grants?.has('family.manage')) throw createError('Family management permission is required.', 403, 'permission_denied');
+      return;
+    }
+    if (payload?.familyQuoteId) {
+      if (typeof payload.paymentCollected !== 'undefined' && typeof payload.paymentCollected !== 'boolean') throw createError('paymentCollected must be a boolean.', 422, 'validation_failed');
+      if (payload.collectionMethod && !['CASH', 'CARD', 'BANK_TRANSFER', 'ONLINE', 'POS'].includes(payload.collectionMethod)) throw createError('Invalid family collection method.', 422, 'validation_failed');
+      const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+      const familyId = quote?.pricingSnapshot?.familyId;
+      const family = familyId && await ctx.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId, branchId: ctx.branchId, status: 'PENDING', paymentId: null }, order: [['id', 'ASC']] });
+      if (!quote || !family) throw createError('Family quote not found at this branch.', 404, 'family_quote_not_found');
+      if (payload.paymentCollected === true && !ctx.grants?.has('payments.record')) throw createError('Payment recording permission is required.', 403, 'permission_denied');
+      return;
+    }
+    if (payload?.familyDraftId) {
+      const note = String(payload.deskConsent?.note || '').trim();
+      if (payload.noContact !== true || !payload.fullName || payload.email || payload.phone || payload.deskConsent?.confirmed !== true || note.length < 10 || note.length > 500) {
+        throw createError('A contactless family addition requires name and affirmative desk consent with a 10-character note.', 422, 'consent_required');
+      }
+      if (!ctx.branchId || (payload.branchId && payload.branchId !== ctx.branchId) || !Number.isInteger(Number(payload.slotNumber)) || Number(payload.slotNumber) < 2 || !payload.relationship) {
+        throw createError('Family member fields are invalid for this branch.', 400, 'validation_failed');
+      }
+      const family = await ctx.tenantDb.models.FamilySubscription.findOne({
+        where: {
+          id: payload.familyDraftId, branchId: ctx.branchId,
+          status: { [require('sequelize').Op.in]: ['PENDING', 'ACTIVE'] },
+        },
+        order: [['id', 'ASC']],
+      });
+      if (!family) throw createError('Family not found at this branch.', 404, 'family_not_found');
+      return;
+    }
     if (!payload || (!payload.email && !payload.phone && payload.noContact !== true)) {
       throw createError('A member needs at least an email address or a phone number', 400);
     }
@@ -79,6 +125,59 @@ register({
   },
 
   execute: async (ctx, payload) => {
+    if (payload.familyMemberReplaceQuoteId) {
+      const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberReplaceQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+      const familyId = quote?.pricingSnapshot?.familyId;
+      const actorId = ctx.approvalId ? ctx.requestedBy : ctx.userId;
+      const result = await require('../family-members.service').applyAddMember({
+        tenantDb: ctx.tenantDb, user: { id: actorId }, grants: ctx.grants,
+      }, familyId, {
+        quoteId: payload.familyMemberReplaceQuoteId,
+        reason: payload.reason,
+        idempotencyKey: ctx.approvalId || ctx.idempotencyKey || `family-replace-${payload.familyMemberReplaceQuoteId}-${actorId}`,
+      }, { approvedRequest: Boolean(ctx.approvalId) || ctx.grants?.has('members.create.direct') === true });
+      return { ...result, id: result.payment?.id || result.memberSubscription.id };
+    }
+    if (payload.familyMemberAddQuoteId) {
+      const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberAddQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
+      const familyId = quote?.pricingSnapshot?.familyId;
+      const actorId = ctx.approvalId ? ctx.requestedBy : ctx.userId;
+      const result = await require('../family-members.service').applyAddMember({
+        tenantDb: ctx.tenantDb, user: { id: actorId }, grants: ctx.grants,
+      }, familyId, {
+        quoteId: payload.familyMemberAddQuoteId,
+        idempotencyKey: ctx.approvalId || ctx.idempotencyKey || `family-add-${payload.familyMemberAddQuoteId}-${actorId}`,
+      }, { approvedRequest: Boolean(ctx.approvalId) || ctx.grants?.has('members.create.direct') === true });
+      return { ...result, id: result.payment?.id || result.memberSubscription.id };
+    }
+    if (payload.familyQuoteId) {
+      const actorId = ctx.approvalId ? ctx.userId : ctx.userId;
+      const result = await require('../family-staff.service').checkout({
+        tenantDb: ctx.tenantDb, user: { id: actorId }, grants: ctx.grants, branchId: ctx.branchId,
+      }, {
+        quoteId: payload.familyQuoteId,
+        idempotencyKey: ctx.approvalId || `family-${payload.familyQuoteId}-${actorId}`,
+        paymentCollected: payload.paymentCollected,
+        collectionMethod: payload.collectionMethod,
+      });
+      return { ...result, id: result.payment.id };
+    }
+    if (payload.familyDraftId) {
+      const actorId = ctx.approvalId ? ctx.requestedBy : ctx.userId;
+      return require('../family-invitation.service').addDeskMember({
+        tenantDb: ctx.tenantDb,
+        user: { id: actorId },
+      }, payload.familyDraftId, {
+        ...payload,
+        branchId: payload.branchId || ctx.branchId,
+        contactlessMember: {
+          fullName: payload.fullName,
+          dateOfBirth: payload.dateOfBirth,
+          gender: payload.gender,
+          noContact: payload.noContact,
+        },
+      }, actorId);
+    }
     const gymService = require('../gym.service');
     // enrollMember destructures branchId straight off this object — it is not
     // a separate argument the way ctx.branchId is here. The engine keeps

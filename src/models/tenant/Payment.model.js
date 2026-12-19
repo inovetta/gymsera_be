@@ -16,7 +16,7 @@ module.exports = (sequelize) => {
         allowNull: false,
       },
       paymentFor: {
-        type: DataTypes.ENUM('MEMBERSHIP', 'TRAINER', 'PRODUCT', 'OTHER'),
+        type: DataTypes.ENUM('MEMBERSHIP', 'TRAINER', 'PRODUCT', 'OTHER', 'SERVICE'),
         allowNull: false,
         defaultValue: 'MEMBERSHIP',
       },

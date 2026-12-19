@@ -45,7 +45,7 @@ describe('NEW-427 member route registry guard', () => {
   test('route-source inventories stay explicit so adding a handler requires registry review', () => {
     const inventory = {
       'attendance.routes.js': [directRoutes('attendance.routes.js'), 11],
-      'reports.routes.js': [directRoutes('reports.routes.js'), 9],
+      'reports.routes.js': [directRoutes('reports.routes.js'), 10],
       'approvals.routes.js': [directRoutes('approvals.routes.js'), 8],
       'notifications.routes.js': [directRoutes('notifications.routes.js'), 8],
       'host-device-push.routes.js': [directRoutes('host-device-push.routes.js'), 8],
@@ -54,7 +54,12 @@ describe('NEW-427 member route registry guard', () => {
       'referrals.routes.js': [directRoutes('referrals.routes.js'), 14],
       'host-devices view handlers': [helperRoutes('host-devices.routes.js'), 11],
       'users.routes.js': [directRoutes('users.routes.js'), 10],
-      'host.routes.js': [directRoutes('host.routes.js'), 73],
+      'host.routes.js': [directRoutes('host.routes.js'), 75],
+      'host-family-plans.routes.js': [directRoutes('host-family-plans.routes.js'), 4],
+      'family-invitations.routes.js': [directRoutes('family-invitations.routes.js'), 10],
+      'family-checkout.routes.js': [directRoutes('family-checkout.routes.js'), 2],
+      'host-families.routes.js': [directRoutes('host-families.routes.js'), 18],
+      'me.routes.js': [directRoutes('me.routes.js'), 42],
       'auth.routes.js': [directRoutes('auth.routes.js'), 18],
     };
     for (const [source, [actual, classified]] of Object.entries(inventory)) {

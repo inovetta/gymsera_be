@@ -15,7 +15,17 @@ describe('NEW-424 duplicate-check route is gender-scoped', () => {
 
   test('host route inventory requires review when a handler is added', () => {
     expect({ routeFile: 'host.routes.js', handlers: handlerCount('host.routes.js') })
-      .toEqual({ routeFile: 'host.routes.js', handlers: 73 });
+      .toEqual({ routeFile: 'host.routes.js', handlers: 75 });
+    expect(handlerCount('host-family-plans.routes.js')).toBe(4);
+    expect(handlerCount('family-invitations.routes.js')).toBe(10);
+    expect(handlerCount('family-checkout.routes.js')).toBe(2);
+    expect(handlerCount('host-families.routes.js')).toBe(18);
+  });
+
+  test('authenticated member service reads are explicitly owner-scoped routes', () => {
+    expect({ routeFile: 'me.routes.js', handlers: handlerCount('me.routes.js') }).toEqual({ routeFile: 'me.routes.js', handlers: 42 });
+    expect(registry).not.toContain('me.services.list');
+    expect(registry).not.toContain('me.services.detail');
   });
 
   test.each([

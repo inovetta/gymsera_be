@@ -219,7 +219,7 @@ const _tenantRelation = async (userId, organizationId, memo) => {
  * Never from client body input.
  * @returns {Promise<string|null>}
  */
-const resolveTenantId = async (req, memo = null, { memberRoute = false } = {}) => {
+const resolveTenantId = async (req, memo = null, { memberRoute = false, allowPublicBranch = false } = {}) => {
   const user = req.user;
   const userId = user?.id || user?.sub;
   const isPlatformAdmin = user?.role === 'PLATFORM_ADMIN';
@@ -249,6 +249,10 @@ const resolveTenantId = async (req, memo = null, { memberRoute = false } = {}) =
     const fromBranch = await membershipService.resolveTenantForBranch(branchId);
     if (fromBranch) {
       if (isPlatformAdmin) return fromBranch;
+      // Public branch-scoped catalogs remain selectable by authenticated callers
+      // who do not have a tenant relationship. Their handlers must expose only
+      // public data; authentication is enforced by the route itself.
+      if (allowPublicBranch) return fromBranch;
       const belongs = await userBelongsToTenant(userId, fromBranch, memo);
       if (belongs) return fromBranch;
     }
@@ -270,7 +274,7 @@ const resolveTenantId = async (req, memo = null, { memberRoute = false } = {}) =
  *   gym's team gets 403, not 400 `missing_tenant_context`. A platform admin keeps the 400: they may
  *   act in a tenant once one is chosen with X-Organization-Id, so "choose a gym" is the right answer.
  */
-const makeTenantContext = ({ memberRoute = false, noTenantIsForbidden = false } = {}) => async (req, res, next) => {
+const makeTenantContext = ({ memberRoute = false, noTenantIsForbidden = false, allowPublicBranch = false } = {}) => async (req, res, next) => {
   try {
     const memo = newRequestMemo(); // this request only; see newRequestMemo
     const user = req.user;
@@ -317,7 +321,7 @@ const makeTenantContext = ({ memberRoute = false, noTenantIsForbidden = false } 
       }
     }
 
-    const organizationId = await resolveTenantId(req, memo, { memberRoute });
+    const organizationId = await resolveTenantId(req, memo, { memberRoute, allowPublicBranch });
 
     if (!organizationId) {
       // BUG-14/15: a host whose own gym is not live yet gets a clear code the
@@ -386,6 +390,9 @@ module.exports.forMemberRoutes = makeTenantContext({ memberRoute: true });
 // Team-only routes where "no gym" is a refusal (403), not a missing selector (NEW-221). Used only by
 // the routes the ledger names (/host/payout-account, /host/payouts*); see makeTenantContext.
 module.exports.forTeamRoutes = makeTenantContext({ noTenantIsForbidden: true });
+// Public offer reads may resolve a tenant from a required branchId query only.
+// Anonymous X-Organization-Id selectors remain rejected above.
+module.exports.forPublicBranchRoutes = makeTenantContext({ allowPublicBranch: true });
 module.exports.resolveTenant = tenantContext;
 module.exports.resolveTenantId = resolveTenantId;
 module.exports.userBelongsToTenant = userBelongsToTenant;

@@ -12,6 +12,100 @@ const { decrypt } = require('../utils/crypto.utils');
 const { ensureAccessControlTables } = require('./rbac-migration');
 const { ensureLedgerTables } = require('./ledger-migration');
 
+const NEW_434_TABLES = Object.freeze([
+  'family_membership_plans', 'family_subscriptions', 'family_members',
+  'family_invitations', 'family_member_consents', 'family_roster_events',
+]);
+const withTenantMigrationLock = async (sequelize, action) => {
+  const lockName = 'CONCAT(\'ge042:\', LEFT(SHA2(DATABASE(), 256), 56))';
+  const transaction = await sequelize.transaction();
+  let acquired = false;
+  try {
+    const [row] = await sequelize.query('SELECT GET_LOCK(' + lockName + ', 10) AS acquired', { type: QueryTypes.SELECT, transaction });
+    acquired = Number(row?.acquired) === 1;
+    if (!acquired) throw new Error('042 could not acquire tenant migration lock');
+    const result = await action(transaction);
+    await sequelize.query('SELECT RELEASE_LOCK(' + lockName + ')', { transaction });
+    acquired = false;
+    await transaction.commit();
+    return result;
+  } catch (error) {
+    if (acquired) await sequelize.query('SELECT RELEASE_LOCK(' + lockName + ')', { transaction }).catch(() => {});
+    await transaction.rollback().catch(() => {});
+    throw error;
+  }
+};
+const FAMILY_MIGRATION_042_DDL = Object.freeze([
+  `CREATE TABLE IF NOT EXISTS family_membership_plans (
+    id CHAR(36) NOT NULL PRIMARY KEY, branch_id CHAR(36) NOT NULL, pricing_option_id CHAR(36) NOT NULL,
+    name VARCHAR(160) NOT NULL, capacity INT UNSIGNED NOT NULL, min_members INT UNSIGNED NOT NULL, max_members INT UNSIGNED NOT NULL,
+    pricing_method ENUM('PERCENT_BY_SIZE','FIXED_PACKAGE_BY_SIZE_AND_DURATION','PRIMARY_PLUS_PER_ADDITIONAL') NOT NULL,
+    pricing_rules JSON NOT NULL, allow_underfilled_activation TINYINT(1) NOT NULL DEFAULT 0,
+    status ENUM('DRAFT','ACTIVE','INACTIVE') NOT NULL DEFAULT 'DRAFT',
+    created_by CHAR(36) NULL, updated_by CHAR(36) NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+    KEY ix_family_plans_branch_status (branch_id,status), KEY ix_family_plans_pricing_option (pricing_option_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS family_subscriptions (
+    id CHAR(36) NOT NULL PRIMARY KEY, branch_id CHAR(36) NOT NULL, family_plan_id CHAR(36) NOT NULL,
+    primary_user_id CHAR(36) NOT NULL, payer_user_id CHAR(36) NOT NULL, start_date DATE NULL, end_date DATE NULL,
+    status ENUM('PENDING','ACTIVE','FROZEN','EXPIRED','CANCELLED') NOT NULL DEFAULT 'PENDING',
+    quote_id CHAR(36) NULL, payment_id CHAR(36) NULL, invoice_id CHAR(36) NULL, price_snapshot JSON NOT NULL,
+    created_by CHAR(36) NULL, updated_by CHAR(36) NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+    KEY ix_family_subscriptions_branch_status (branch_id,status),
+    KEY ix_family_subscriptions_primary_status (primary_user_id,status),
+    KEY ix_family_subscriptions_payer_status (payer_user_id,status), KEY ix_family_subscriptions_plan (family_plan_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS family_members (
+    id CHAR(36) NOT NULL PRIMARY KEY, family_subscription_id CHAR(36) NOT NULL, branch_id CHAR(36) NOT NULL,
+    slot_number INT UNSIGNED NOT NULL, user_id CHAR(36) NULL, contactless_member_id CHAR(36) NULL,
+    relationship VARCHAR(40) NOT NULL,
+      state ENUM('INVITED','ACCEPTED','DECLINED','EXPIRED','DESK_CONSENTED','NEEDS_DESK_COMPLETION','READY','ACTIVE','REMOVED','REPLACED') NOT NULL,
+    member_subscription_id CHAR(36) NULL, accepted_at DATETIME NULL, added_at DATETIME NULL, removed_at DATETIME NULL,
+    created_by CHAR(36) NULL, updated_by CHAR(36) NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+    active_identity_key VARCHAR(80) GENERATED ALWAYS AS (
+      CASE WHEN state IN ('INVITED','ACCEPTED','DESK_CONSENTED','NEEDS_DESK_COMPLETION','READY','ACTIVE')
+        AND COALESCE(user_id,contactless_member_id) IS NOT NULL
+        THEN CONCAT(branch_id,':',COALESCE(user_id,contactless_member_id)) ELSE NULL END
+    ) STORED,
+    UNIQUE KEY uq_family_members_slot (family_subscription_id,slot_number),
+    UNIQUE KEY uq_family_members_live_identity (active_identity_key),
+    KEY ix_family_members_subscription_state (family_subscription_id,state),
+    KEY ix_family_members_branch_state (branch_id,state),
+    KEY ix_family_members_user_state (user_id,state), KEY ix_family_members_subscription (member_subscription_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS family_invitations (
+    id CHAR(36) NOT NULL PRIMARY KEY, family_subscription_id CHAR(36) NOT NULL, family_member_id CHAR(36) NOT NULL,
+    token_hash CHAR(64) NULL, contact_hash CHAR(64) NULL, contact_type ENUM('MOBILE','EMAIL') NOT NULL,
+    recipient_user_id CHAR(36) NOT NULL,
+    status ENUM('INVITED','ACCEPTED','DECLINED','EXPIRED','REMOVED') NOT NULL DEFAULT 'INVITED',
+    expires_at DATETIME NOT NULL, accepted_at DATETIME NULL, accepted_by_user_id CHAR(36) NULL,
+    revoked_at DATETIME NULL, invited_by_user_id CHAR(36) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+    UNIQUE KEY uq_family_invitation_token_hash (token_hash),
+    KEY ix_family_invitations_family_expiry (family_subscription_id,expires_at),
+    KEY ix_family_invitations_member_status (family_member_id,status)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS family_member_consents (
+    id CHAR(36) NOT NULL PRIMARY KEY, family_subscription_id CHAR(36) NOT NULL, family_member_id CHAR(36) NOT NULL,
+    subject_user_id CHAR(36) NULL, contactless_member_id CHAR(36) NULL, confirmed_by_user_id CHAR(36) NOT NULL,
+    method VARCHAR(40) NOT NULL, scope VARCHAR(64) NOT NULL, consent_text_version_hash CHAR(64) NOT NULL,
+    confirmation_note VARCHAR(500) NOT NULL, evidence_reference VARCHAR(191) NULL, confirmed_at DATETIME NOT NULL, revoked_at DATETIME NULL,
+    created_by_user_id CHAR(36) NOT NULL, created_at DATETIME NOT NULL,
+    KEY ix_family_consents_subject_time (subject_user_id,confirmed_at),
+    KEY ix_family_consents_contactless_time (contactless_member_id,confirmed_at),
+    KEY ix_family_consents_family_time (family_subscription_id,confirmed_at),
+    KEY ix_family_consents_actor_time (created_by_user_id,confirmed_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS family_roster_events (
+    id CHAR(36) NOT NULL PRIMARY KEY, family_subscription_id CHAR(36) NOT NULL, family_member_id CHAR(36) NULL,
+    actor_user_id CHAR(36) NOT NULL, action VARCHAR(40) NOT NULL, reason VARCHAR(500) NULL,
+    old_member_subscription_id CHAR(36) NULL, new_member_subscription_id CHAR(36) NULL, quote_id CHAR(36) NULL,
+    price_impact_snapshot JSON NULL, consent_id CHAR(36) NULL, occurred_at DATETIME NOT NULL, created_at DATETIME NOT NULL,
+    KEY ix_family_roster_events_family_time (family_subscription_id,occurred_at),
+    KEY ix_family_roster_events_member_time (family_member_id,occurred_at),
+    KEY ix_family_roster_events_actor_time (actor_user_id,occurred_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+]);
+
 const MIGRATIONS = [
   {
     version: 1,
@@ -2019,6 +2113,168 @@ const MIGRATIONS = [
     },
   },
   {
+    version: 41,
+    name: '041_additional_services',
+    // NEW-433: rollback before SERVICE data exists may restore the exact previous enum definitions.
+    // Once any SERVICE payment/invoice exists, retain SERVICE permanently; never rewrite financial history.
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const ensureEnumValue = async (table, column, requiredValue) => {
+        const rows = await sequelize.query(
+          'SELECT COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+          { replacements: [table, column], type: QueryTypes.SELECT }
+        );
+        if (!rows.length) return; // Older schema variant without this table/column: report via migration runner's schema probe.
+        const current = String(rows[0].COLUMN_TYPE || '');
+        if (!/^enum\(/i.test(current)) throw new Error(`041 expected ${table}.${column} ENUM, found ${current || 'unknown'}`);
+        if (current.includes(`'${requiredValue}'`)) return;
+        const values = [...current.matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((match) => match[1].replaceAll('\\\'', '\''));
+        if (!values.length) throw new Error(`041 could not parse ${table}.${column} enum definition`);
+        const escaped = [...values, requiredValue].map((value) => `'${value.replaceAll('\'', '\\\'')}'`).join(',');
+        const nullable = rows[0].IS_NULLABLE === 'YES' ? 'NULL' : 'NOT NULL';
+        const defaultSql = rows[0].COLUMN_DEFAULT === null ? '' : ` DEFAULT '${String(rows[0].COLUMN_DEFAULT).replaceAll('\'', '\\\'')}'`;
+        const commentSql = rows[0].COLUMN_COMMENT ? ` COMMENT '${String(rows[0].COLUMN_COMMENT).replaceAll('\'', '\\\'')}'` : '';
+        await sequelize.query(`ALTER TABLE \`${table}\` MODIFY COLUMN \`${column}\` ENUM(${escaped}) ${nullable}${defaultSql}${commentSql}`);
+      };
+      await ensureEnumValue('payments', 'payment_for', 'SERVICE');
+      await ensureEnumValue('invoices', 'invoice_type', 'SERVICE');
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS additional_services (
+        id CHAR(36) NOT NULL PRIMARY KEY, branch_id CHAR(36) NOT NULL, name VARCHAR(160) NOT NULL,
+        description TEXT NULL, service_type VARCHAR(32) NOT NULL, visibility VARCHAR(24) NOT NULL DEFAULT 'PUBLIC',
+        status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE', created_by CHAR(36) NULL, updated_by CHAR(36) NULL,
+        created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+        KEY ix_additional_services_branch_status_type (branch_id,status,service_type)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS additional_service_options (
+        id CHAR(36) NOT NULL PRIMARY KEY, service_id CHAR(36) NOT NULL, trainer_id CHAR(36) NULL,
+        label VARCHAR(160) NOT NULL, duration_type VARCHAR(24) NULL, duration_value INT NULL,
+        price DECIMAL(12,2) NOT NULL, currency CHAR(3) NOT NULL, session_count INT NULL,
+        effective_from DATE NULL, effective_to DATE NULL, status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
+        identity_key CHAR(64) NULL, created_by CHAR(36) NULL, updated_by CHAR(36) NULL,
+        created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+        UNIQUE KEY uq_service_option_identity (identity_key), KEY ix_service_options_status (service_id,status),
+        KEY ix_service_options_trainer_status (trainer_id,status), KEY ix_service_options_effective (service_id,effective_from,effective_to)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS service_price_quotes (
+        quote_id CHAR(36) NOT NULL PRIMARY KEY, user_id CHAR(36) NOT NULL, branch_id CHAR(36) NOT NULL,
+        service_id CHAR(36) NOT NULL, option_id CHAR(36) NOT NULL, quantity INT NOT NULL DEFAULT 1,
+        amount DECIMAL(12,2) NOT NULL, currency CHAR(3) NOT NULL, \`lines\` JSON NOT NULL,
+        pricing_snapshot JSON NOT NULL, expires_at DATETIME NOT NULL, consumed_at DATETIME NULL,
+        idempotency_key VARCHAR(128) NULL, created_at DATETIME NOT NULL,
+        UNIQUE KEY uq_service_quote_idempotency (idempotency_key),
+        KEY ix_service_quotes_user_expiry (user_id,expires_at), KEY ix_service_quotes_branch_created (branch_id,created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS service_purchases (
+        id CHAR(36) NOT NULL PRIMARY KEY, user_id CHAR(36) NOT NULL, branch_id CHAR(36) NOT NULL,
+        service_id CHAR(36) NOT NULL, option_id CHAR(36) NOT NULL, trainer_id CHAR(36) NULL, quote_id CHAR(36) NOT NULL,
+        amount DECIMAL(12,2) NOT NULL, currency CHAR(3) NOT NULL,
+        status VARCHAR(24) NOT NULL DEFAULT 'PENDING', period_start DATE NULL, period_end DATE NULL,
+        remaining_sessions INT NULL, snapshot JSON NOT NULL, payment_id CHAR(36) NULL, invoice_id CHAR(36) NULL,
+        created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+        KEY ix_service_purchases_user_status (user_id,status), KEY ix_service_purchases_branch_status (branch_id,status),
+        KEY ix_service_purchases_quote (quote_id), KEY ix_service_purchases_payment (payment_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS service_purchase_events (
+        id CHAR(36) NOT NULL PRIMARY KEY, purchase_id CHAR(36) NOT NULL, event_type VARCHAR(32) NOT NULL,
+        quantity INT NOT NULL DEFAULT 0, reason VARCHAR(500) NULL, actor_user_id CHAR(36) NULL,
+        before_balance INT NULL, after_balance INT NULL, idempotency_key VARCHAR(128) NULL,
+        created_at DATETIME NOT NULL, UNIQUE KEY uq_service_event_idempotency (idempotency_key),
+        KEY ix_service_events_purchase_time (purchase_id,created_at), KEY ix_service_events_actor_time (actor_user_id,created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      return null;
+    },
+  },
+  {
+    version: 42,
+    name: '042_family_membership',
+    trackWithLock: true,
+    // ROLLBACK only before use: refuse if any NEW-434 table has rows, then drop the six new
+    // tables and remove schema_migrations.version 42. Never delete a populated family ledger.
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return { dryRun: true, wouldCreate: NEW_434_TABLES };
+      const createTables = async (transaction = null) => {
+        for (const ddl of FAMILY_MIGRATION_042_DDL) await sequelize.query(ddl, { transaction });
+        await sequelize.query(
+          'ALTER TABLE family_members MODIFY state ENUM(\'INVITED\',\'ACCEPTED\',\'DECLINED\',\'EXPIRED\',\'DESK_CONSENTED\',\'NEEDS_DESK_COMPLETION\',\'READY\',\'ACTIVE\',\'REMOVED\',\'REPLACED\') NOT NULL',
+          { transaction }
+        );
+        await sequelize.query(
+          'ALTER TABLE family_invitations MODIFY status ENUM(\'INVITED\',\'ACCEPTED\',\'DECLINED\',\'EXPIRED\',\'REMOVED\',\'PENDING\',\'REVOKED\') NOT NULL DEFAULT \'INVITED\'',
+          { transaction }
+        );
+        await sequelize.query('ALTER TABLE family_invitations MODIFY token_hash CHAR(64) NULL', { transaction });
+        const invitationColumns = await sequelize.getQueryInterface().describeTable('family_invitations', { transaction }).catch(() => ({}));
+        if (!invitationColumns.recipient_user_id) {
+          await sequelize.query('ALTER TABLE family_invitations ADD COLUMN recipient_user_id CHAR(36) NULL AFTER contact_type', { transaction });
+        }
+        const consentColumns = await sequelize.getQueryInterface().describeTable('family_member_consents', { transaction }).catch(() => ({}));
+        if (!consentColumns.confirmation_note) {
+          await sequelize.query('ALTER TABLE family_member_consents ADD COLUMN confirmation_note VARCHAR(500) NOT NULL DEFAULT \'\' AFTER consent_text_version_hash', { transaction });
+        }
+        const memberColumns = await sequelize.getQueryInterface().describeTable('family_members', { transaction }).catch(() => ({}));
+        if (Object.keys(memberColumns).length) {
+          if (!memberColumns.active_identity_key) {
+            await sequelize.query(
+              'ALTER TABLE family_members ADD COLUMN active_identity_key VARCHAR(80) GENERATED ALWAYS AS (CASE WHEN state IN (\'INVITED\',\'ACCEPTED\',\'DESK_CONSENTED\',\'NEEDS_DESK_COMPLETION\',\'READY\',\'ACTIVE\') AND COALESCE(user_id,contactless_member_id) IS NOT NULL THEN CONCAT(branch_id,\':\',COALESCE(user_id,contactless_member_id)) ELSE NULL END) STORED',
+              { transaction }
+            );
+          } else {
+            const [column] = await sequelize.query(
+              'SELECT EXTRA, GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?',
+              { replacements: ['family_members', 'active_identity_key'], type: QueryTypes.SELECT, transaction }
+            );
+            if (!String(column?.EXTRA || '').includes('STORED GENERATED')) {
+              throw new Error('042 schema conflict: family_members.active_identity_key is not generated');
+            }
+            const expression = String(column?.GENERATION_EXPRESSION || '');
+            if (!expression.includes('ACCEPTED') || !expression.includes('DESK_CONSENTED')) {
+              const [index] = await sequelize.query(
+                'SELECT COUNT(*) AS n FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?',
+                { replacements: ['family_members', 'uq_family_members_live_identity'], type: QueryTypes.SELECT, transaction }
+              );
+              if (Number(index?.n || 0)) await sequelize.query('ALTER TABLE family_members DROP INDEX uq_family_members_live_identity', { transaction });
+              await sequelize.query('ALTER TABLE family_members DROP COLUMN active_identity_key', { transaction });
+              await sequelize.query(
+                'ALTER TABLE family_members ADD COLUMN active_identity_key VARCHAR(80) GENERATED ALWAYS AS (CASE WHEN state IN (\'INVITED\',\'ACCEPTED\',\'DESK_CONSENTED\',\'NEEDS_DESK_COMPLETION\',\'READY\',\'ACTIVE\') AND COALESCE(user_id,contactless_member_id) IS NOT NULL THEN CONCAT(branch_id,\':\',COALESCE(user_id,contactless_member_id)) ELSE NULL END) STORED',
+                { transaction }
+              );
+            }
+          }
+          const [index] = await sequelize.query(
+            'SELECT COUNT(*) AS n FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?',
+            { replacements: ['family_members', 'uq_family_members_live_identity'], type: QueryTypes.SELECT, transaction }
+          );
+          if (!Number(index?.n || 0)) {
+            await sequelize.query('ALTER TABLE family_members ADD UNIQUE KEY uq_family_members_live_identity (active_identity_key)', { transaction });
+          }
+        }
+        return { created: NEW_434_TABLES };
+      };
+      return context?.migrationLockAcquired ? createTables(context.migrationTransaction) : withTenantMigrationLock(sequelize, createTables);
+    },
+    rollback: async (sequelize) => withTenantMigrationLock(sequelize, async (transaction) => {
+      for (const table of NEW_434_TABLES) {
+        const [exists] = await sequelize.query(
+          'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',
+          { replacements: [table], type: QueryTypes.SELECT, transaction }
+        );
+        if (!Number(exists?.n || 0)) continue;
+        const sql = 'SELECT COUNT(*) AS row_count FROM ' + String.fromCharCode(96) + table + String.fromCharCode(96);
+        const [row] = await sequelize.query(sql, { type: QueryTypes.SELECT, transaction });
+        if (Number(row?.row_count || 0) > 0) throw new Error('042 rollback refused: ' + table + ' contains family data');
+      }
+      for (const table of [...NEW_434_TABLES].reverse()) {
+        await sequelize.query('DROP TABLE IF EXISTS ' + String.fromCharCode(96) + table + String.fromCharCode(96), { transaction });
+      }
+      const [tracking] = await sequelize.query(
+        'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',
+        { replacements: ['schema_migrations'], type: QueryTypes.SELECT, transaction }
+      );
+      if (Number(tracking?.n || 0)) await sequelize.query('DELETE FROM schema_migrations WHERE version=42', { transaction });
+      return { rolledBack: true };
+    }),
+  },
+  {
     version: 43,
     name: '043_referral_partners',
     // Additive only. Rollback drops these tables only while empty; once events exist,
@@ -2088,7 +2344,7 @@ const MIGRATIONS = [
       for (const table of tableNames) if (existing.includes(table)) await sequelize.query(`DROP TABLE \`${table}\``);
       return { dropped: existing, retained: false };
     },
-  }
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -2224,17 +2480,41 @@ async function runTenantMigrations(sequelize, context = {}) {
     if (appliedSet.has(mig.version)) continue;
 
     console.log(`[TenantMigration] Tenant ${context.organizationId || 'local'}: running ${mig.name} (v${mig.version})...`);
-    const migResult = await mig.up(sequelize, context);
+    let migResult;
+    let recordedUnderLock = false;
+    if (mig.trackWithLock) {
+      const outcome = await withTenantMigrationLock(sequelize, async (transaction) => {
+        const [recorded] = await sequelize.query(
+          'SELECT COUNT(*) AS n FROM schema_migrations WHERE version=?',
+          { replacements: [mig.version], type: QueryTypes.SELECT, transaction }
+        );
+        if (Number(recorded?.n || 0)) return { alreadyApplied: true };
+        const result = await mig.up(sequelize, { ...context, migrationLockAcquired: true, migrationTransaction: transaction });
+        if (result?.skipped) return { migResult: result };
+        await sequelize.query(
+          'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, NOW())',
+          { replacements: [mig.version, mig.name], transaction }
+        );
+        return { migResult: result, recorded: true };
+      });
+      if (outcome.alreadyApplied) continue;
+      migResult = outcome.migResult;
+      recordedUnderLock = Boolean(outcome.recorded);
+    } else {
+      migResult = await mig.up(sequelize, context);
+    }
 
     if (migResult?.skipped) {
       console.warn(`[TenantMigration] Tenant ${context.organizationId || 'local'}: skipped ${mig.name} (v${mig.version}); not recording as applied.`);
       continue;
     }
 
-    await sequelize.query(
-      'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, NOW())',
-      { replacements: [mig.version, mig.name] }
-    );
+    if (!recordedUnderLock) {
+      await sequelize.query(
+        'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, NOW())',
+        { replacements: [mig.version, mig.name] }
+      );
+    }
     applied.push(mig.name);
   }
 

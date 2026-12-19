@@ -40,6 +40,15 @@ const _processTenant = async (organizationId, tenantDb) => {
   const { MemberSubscription, Branch } = tenantDb.models;
   const { computeBusinessDate } = require('../services/ledger.service');
 
+  try {
+    const serviceExpiry = await require('./service-expiry.job').runServiceExpiry(tenantDb);
+    if (serviceExpiry.expired || serviceExpiry.warned) {
+      console.log(`[Cron] Tenant ${organizationId}: ${serviceExpiry.expired} service purchase(s) expired, ${serviceExpiry.warned} warning(s) sent`);
+    }
+  } catch (err) {
+    console.error(`[Cron] Tenant ${organizationId}: service expiry failed:`, err.message);
+  }
+
   // ── 0. Member pending payments past their deadline → EXPIRED (PAY-08) ──────
   const paymentService = require('../services/payment.service');
   if (paymentService.isMemberPaymentExpiryEnabled()) {
@@ -92,6 +101,9 @@ const _processTenant = async (organizationId, tenantDb) => {
         { status: SubscriptionStatus.EXPIRED },
         { where: { subscriptionId: { [Op.in]: subIds } } }
       );
+      for (const sub of overdueSubs) {
+        await require('../services/family-lifecycle.service').refreshFamilyStateForSubscription(tenantDb, sub.id);
+      }
       console.log(`[Cron] Tenant ${organizationId} (${tz}): expired ${subIds.length} subscription(s)`);
     }
 
@@ -106,6 +118,11 @@ const _processTenant = async (organizationId, tenantDb) => {
       await UserGymMembership.update({ status: SubscriptionStatus.FROZEN, endDate: sub.endDate }, { where: { subscriptionId: sub.id } });
       const freeze = await tenantDb.models.MembershipFreeze.findOne({ where: { subscriptionId: sub.id, status: 'APPROVED' }, order: [['createdAt', 'DESC']] });
       await require('../services/membership-lifecycle.service').addStatus(tenantDb, sub.id, 'freeze_started', 'Membership freeze started', 'Your approved membership freeze has started.', `/traveler/subscriptions/${sub.id}`, 'freeze_started', { freezeRequestId: freeze?.id || null });
+      await require('../services/family-lifecycle.service').refreshFamilyStateForSubscription(tenantDb, sub.id);
+      const familyLink = await require('../services/family-lifecycle.service').familyForSubscription(tenantDb.models, sub.id);
+      if (familyLink) await require('../services/family-notifications.service').notifyFamilyEvent(tenantDb, familyLink.family.id, 'family_member_frozen', {
+        familyMemberId: familyLink.member.id, memberSubscriptionId: sub.id,
+      });
     }
 
     // ── 2. Unfreeze / transition elapsed FROZEN subscriptions (FLOW-06) ────────
@@ -132,6 +149,7 @@ const _processTenant = async (organizationId, tenantDb) => {
         { where: { subscriptionId: sub.id } }
       );
       await require('../services/membership-lifecycle.service').addStatus(tenantDb, sub.id, 'freeze_ended', 'Membership freeze ended', 'Your membership freeze has ended and access is available again.', `/traveler/subscriptions/${sub.id}`, 'freeze_ended', { freezeRequestId: freeze?.id || null });
+      await require('../services/family-lifecycle.service').refreshFamilyStateForSubscription(tenantDb, sub.id);
       console.log(`[Cron] Tenant ${organizationId} (${tz}): unfroze subscription ${sub.id} -> ${nextStatus}`);
     }
 

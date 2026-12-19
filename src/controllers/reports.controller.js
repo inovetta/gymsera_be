@@ -216,4 +216,23 @@ const membershipRevenueByPricing = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-module.exports = { hostDashboard, monthlyBreakdown, monthlyExportPdf, monthlyPrintLayout, platformSummary, yearlyRevenue, weeklyAttendance, branchReport, membershipRevenueByPricing };
+const familyReport = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-report.service').report(req, req.query)); }
+  catch (err) { return next(err); }
+};
+
+const serviceRevenueReport = async (req, res, next) => {
+  try {
+    const scope = await resolveBranchScope(req, req.query.branchId, 'services.reports.view', 'service reports');
+    if (!scope.branchId) {
+      const err = new Error('Select a branch to view service revenue.');
+      err.statusCode = 422;
+      err.code = 'branch_required';
+      throw err;
+    }
+    const data = await reportsService.serviceRevenueReport(req.tenantDb, { branchId: scope.branchId, from: req.query.from, to: req.query.to, groupBy: req.query.groupBy || 'service' });
+    return sendSuccess(res, data);
+  } catch (err) { next(err); }
+};
+
+module.exports = { hostDashboard, monthlyBreakdown, monthlyExportPdf, monthlyPrintLayout, platformSummary, yearlyRevenue, weeklyAttendance, branchReport, membershipRevenueByPricing, familyReport, serviceRevenueReport };

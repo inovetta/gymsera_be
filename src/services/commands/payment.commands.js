@@ -26,7 +26,7 @@ const remainingRefundableMinorOf = async (LedgerAdjustment, payment, transaction
  * same payment run one after the other and the second sees the first's REVERSAL.
  */
 const refundPaymentInTransaction = async (ctx, payload, tx) => {
-  const { Payment, LedgerAdjustment, MemberSubscription } = ctx.tenantDb.models;
+  const { Payment, LedgerAdjustment, MemberSubscription, ServicePurchase } = ctx.tenantDb.models;
   // Row-level lock to prevent concurrent double-refunds
   const payment = await Payment.findByPk(payload.paymentId, {
     transaction: tx,
@@ -102,19 +102,36 @@ const refundPaymentInTransaction = async (ctx, payload, tx) => {
 
   // 3. Adjust membership if full refund
   if (isFullRefund && payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId && MemberSubscription) {
-    await MemberSubscription.update(
-      { status: 'CANCELLED' },
-      { where: { id: payment.referenceEntityId }, transaction: tx }
-    );
+    const familyLifecycle = require('../family-lifecycle.service');
+    const familyLink = await familyLifecycle.familyForSubscription(ctx.tenantDb.models, payment.referenceEntityId, tx);
+    const group = familyLink && Number(familyLink.member.slotNumber) === 1
+      ? await familyLifecycle.cancelRefundedGroup(ctx.tenantDb, payment.referenceEntityId, {
+        transaction: tx, actorUserId: ctx.requestedBy || ctx.userId, reason: payload.reason,
+      })
+      : null;
+    const cancelledIds = group?.subscriptionIds || [payment.referenceEntityId];
+    if (!group) {
+      await MemberSubscription.update(
+        { status: 'CANCELLED' },
+        { where: { id: payment.referenceEntityId }, transaction: tx }
+      );
+    }
 
     tx.afterCommit(async () => {
       await UserGymMembership.update(
         { status: 'CANCELLED' },
-        { where: { subscriptionId: payment.referenceEntityId } }
+        { where: { subscriptionId: { [require('sequelize').Op.in]: cancelledIds } } }
       ).catch((err) => {
         console.warn('[Refund] Failed to sync UserGymMembership cancellation:', err.message);
       });
     });
+  }
+
+  if (isFullRefund && payment.paymentFor === 'SERVICE' && payment.referenceEntityId && ServicePurchase) {
+    await ServicePurchase.update(
+      { status: 'CANCELLED' },
+      { where: { id: payment.referenceEntityId, paymentId: payment.id, status: 'ACTIVE' }, transaction: tx }
+    );
   }
 
   return {
