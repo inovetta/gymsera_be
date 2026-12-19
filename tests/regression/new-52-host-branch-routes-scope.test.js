@@ -23,6 +23,7 @@ const { teamMember } = require('../harness/two-branch-team');
 const { GymListing } = require('../../src/models/platform');
 const { signToken } = require('../../src/utils/jwt.utils');
 const membershipService = require('../../src/services/membership.service');
+const { gymDateFromToday } = require('../helpers/gym-today');
 
 let app;
 let dbHarness;
@@ -142,7 +143,7 @@ const ROUTES = [
     name: 'POST members', key: 'members.create', ok: 201,
     call: (t, l) => authed(request(app).post(`${base(l)}/members`), t).send({
       email: `enrolled-${l}-${++seq}@new52.test`, fullName: 'Enrolled', planId: plans[l].id,
-      startDate: new Date().toISOString().slice(0, 10), paymentMethod: 'cash',
+      startDate: gymDateFromToday(0, branches[l].timezone), paymentMethod: 'cash',
     }),
     wrote: async (l) => dbHarness.tenant1.models.MemberSubscription.count({ where: { branchId: branches[l].id } }),
   },

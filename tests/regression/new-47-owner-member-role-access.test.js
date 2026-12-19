@@ -16,6 +16,7 @@ const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { buildTwoBranchTeam } = require('../harness/two-branch-team');
 const { signToken } = require('../../src/utils/jwt.utils');
 const { hasAllBranches, branchIdsWithAnyGrant } = require('../../src/utils/branchAccess.utils');
+const { gymDateFromToday } = require('../helpers/gym-today');
 
 let app;
 let team;
@@ -267,7 +268,7 @@ describe('NEW-47: tenant owner with account role MEMBER access', () => {
         planId: subPlan.id,
         email: 'walkin-owner@new47.test',
         fullName: 'Walk In Owner',
-        startDate: new Date().toISOString().split('T')[0],
+        startDate: gymDateFromToday(0, team.branchA.timezone),
       });
       if (res.status !== 201) throw new Error(`enrol failed: ${JSON.stringify(res.body)}`);
       expect(res.body.data.subscription).toBeTruthy();
@@ -279,7 +280,7 @@ describe('NEW-47: tenant owner with account role MEMBER access', () => {
         planId: subPlan.id,
         email: 'walkin-desk@new47.test',
         fullName: 'Walk In Desk',
-        startDate: new Date().toISOString().split('T')[0],
+        startDate: gymDateFromToday(0, team.branchA.timezone),
       });
       expect(res.status).toBe(202);
       expect(res.body.data.status).toBe('PENDING');

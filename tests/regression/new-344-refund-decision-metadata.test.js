@@ -10,6 +10,7 @@ const { setupTestDatabases, teardownTestDatabases, setupPersonas, factories } = 
 const { personaManager } = require('../harness/personas');
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { daysFromToday } = require('../harness/dates');
+const { gymDateFromToday } = require('../helpers/gym-today');
 const { signToken } = require('../../src/utils/jwt.utils');
 const { Notification, UserGymMembership, GymListing } = require('../../src/models/platform');
 const socketGateway = require('../../src/socket');
@@ -57,7 +58,7 @@ const makeRequest = async () => {
   });
   await db1.models.Payment.create({
     userId: member.id, branchId: ctx.branch1.id, paymentFor: 'MEMBERSHIP', referenceEntityId: sub.id,
-    amount: '3000.00', currency: 'PKR', method: 'CASH', status: 'COMPLETED', paidAt: new Date(), businessDate: daysFromToday(0),
+    amount: '3000.00', currency: 'PKR', method: 'CASH', status: 'COMPLETED', paidAt: new Date(), businessDate: gymDateFromToday(0, ctx.branch1.timezone),
   });
   const res = await request(app).post(`/api/v1/subscriptions/${sub.id}/refund-request`).set('Authorization', `Bearer ${token}`).send({});
   expect(res.status).toBe(201);

@@ -7,6 +7,7 @@ const { setupTestDatabases, teardownTestDatabases, setupPersonas } = require('..
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const gymService = require('../../src/services/gym.service');
 const revenueService = require('../../src/services/revenue.service');
+const { gymDateFromToday } = require('../helpers/gym-today');
 
 let app;
 let dbHarness;
@@ -151,7 +152,7 @@ describe('NEW-411: committee data never leaks into revenue, dashboard, reports, 
       roundAmount: 77777,
       participants: 3,
       frequency: 'monthly',
-      startDate: new Date().toISOString().slice(0, 10),
+      startDate: gymDateFromToday(0, branch.timezone),
       payoutTurn: 2,
       expectedPayoutAmount: 233331,
     });

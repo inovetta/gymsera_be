@@ -56,6 +56,7 @@ const ALLOWED_PUBLIC_READ_ROUTES = [
   { method: 'GET', pattern: /^\/api\/v1\/meta\/app-config$/, reason: 'Public minimum app version and store links, read before sign-in (NEW-81)' },
   { method: 'GET', pattern: /^\/api\/v1\/discovery\//, reason: 'Public consumer gym search, discovery, and reviews' },
   { method: 'GET', pattern: /^\/api\/v1\/membership-plans/, reason: 'Public gym branch membership plans catalog' },
+  { method: 'GET', pattern: /^\/api\/v1\/services$/, reason: 'Public service catalogue: only active public offers and safe public pricing fields for an active branch' },
   { method: 'GET', pattern: /^\/iclock\//, reason: 'ZKTeco ADMS protocol: device polling validated by serial number' },
   { method: 'POST', pattern: /^\/iclock\//, reason: 'ZKTeco ADMS protocol: device attendance data push validated by serial number' },
   { method: '_ALL', pattern: /^\/iclock/, reason: 'ZKTeco ADMS protocol wildcards' },

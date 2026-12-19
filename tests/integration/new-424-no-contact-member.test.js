@@ -17,6 +17,7 @@ const { teamMember } = require('../harness/two-branch-team');
 const teamService = require('../../src/services/team.service');
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { daysFromToday } = require('../harness/dates');
+const { gymDateFromToday } = require('../helpers/gym-today');
 
 describe('NEW-424 no-contact member integration', () => {
   let h;
@@ -374,10 +375,10 @@ describe('NEW-424 no-contact member integration', () => {
     const profile = await h.tenant1.models.MemberProfile.create({ userId: member.id, dateOfBirth: '1991-02-03' });
     const payment = await h.tenant1.models.Payment.create({
       userId: member.id, branchId: branch.id, referenceEntityId: subscription.id,
-      paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'COMPLETED', businessDate: daysFromToday(0),
+      paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'COMPLETED', businessDate: gymDateFromToday(0, branch.timezone),
     });
     const [ledgerDay] = await h.tenant1.models.LedgerDay.findOrCreate({
-      where: { branchId: branch.id, businessDate: daysFromToday(0) }, defaults: { status: 'OPEN' },
+      where: { branchId: branch.id, businessDate: gymDateFromToday(0, branch.timezone) }, defaults: { status: 'OPEN' },
     });
     const adjustment = await h.tenant1.models.LedgerAdjustment.create({
       ledgerDayId: ledgerDay.id, type: 'DISCREPANCY_NOTE', relatedPaymentId: payment.id,
@@ -405,7 +406,7 @@ describe('NEW-424 no-contact member integration', () => {
     const pin = Number(beforeIdentity[0][0].pin);
     expect(member.memberCode).toBe(`M-${String(pin).padStart(6, '0')}`);
     const ledgerService = require('../../src/services/ledger.service');
-    const ledgerBefore = await ledgerService.getDayLedger(h.tenant1, branch.id, daysFromToday(0));
+    const ledgerBefore = await ledgerService.getDayLedger(h.tenant1, branch.id, gymDateFromToday(0, branch.timezone));
 
     const sendMail = jest.spyOn(emailService, 'sendMail').mockResolvedValue(undefined);
     await contactless.issue({
@@ -427,7 +428,7 @@ describe('NEW-424 no-contact member integration', () => {
     expect(await h.tenant1.models.AttendanceLog.findByPk(attendance.id)).toMatchObject({ userId: external.id });
     expect(await h.tenant1.models.LedgerAdjustment.findByPk(adjustment.id)).toMatchObject({ relatedPaymentId: payment.id, ledgerDayId: ledgerDay.id });
     expect(await UserGymMembership.findByPk(gymMembership.id)).toMatchObject({ userId: external.id, subscriptionId: subscription.id, organizationId: personas.owner.organizationId });
-    const ledgerAfter = await ledgerService.getDayLedger(h.tenant1, branch.id, daysFromToday(0));
+    const ledgerAfter = await ledgerService.getDayLedger(h.tenant1, branch.id, gymDateFromToday(0, branch.timezone));
     expect(ledgerAfter.totals).toEqual(ledgerBefore.totals);
     const [bio] = await h.tenant1.sequelize.query('SELECT member_id, template_enc FROM member_biometrics WHERE member_id = ?', { replacements: [external.id] });
     expect(bio[0].member_id).toBe(external.id);

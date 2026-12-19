@@ -249,9 +249,9 @@ const resolveTenantId = async (req, memo = null, { memberRoute = false, allowPub
     const fromBranch = await membershipService.resolveTenantForBranch(branchId);
     if (fromBranch) {
       if (isPlatformAdmin) return fromBranch;
-      // Public branch-scoped catalogs remain selectable by authenticated callers
-      // who do not have a tenant relationship. Their handlers must expose only
-      // public data; authentication is enforced by the route itself.
+      // Public branch-scoped catalogs remain selectable by guests and authenticated
+      // callers who do not have a tenant relationship. Their handlers expose only
+      // public data, with optional authentication available for personalization.
       if (allowPublicBranch) return fromBranch;
       const belongs = await userBelongsToTenant(userId, fromBranch, memo);
       if (belongs) return fromBranch;
