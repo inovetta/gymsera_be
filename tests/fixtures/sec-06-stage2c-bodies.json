@@ -984,44 +984,310 @@
     {
       "method": "POST",
       "path": "/api/v1/host/subscriptions/quote",
-      "allowed": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId", "quoteId", "reason", "startDate", "waiveJoiningFee"],
-      "clientKeys": ["branchId", "concession", "memberId", "membershipType", "newMember", "planId", "pricingOptionId", "quoteId", "reason", "startDate", "waiveJoiningFee"]
+      "allowed": [
+        "branchId",
+        "concession",
+        "memberId",
+        "membershipType",
+        "newMember",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate",
+        "waiveJoiningFee"
+      ],
+      "clientKeys": [
+        "branchId",
+        "concession",
+        "memberId",
+        "membershipType",
+        "newMember",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate",
+        "waiveJoiningFee"
+      ]
     },
     {
       "method": "POST",
       "path": "/api/v1/host/subscriptions/:p/renew-quote",
-      "allowed": ["membershipType", "planId", "pricingOptionId"],
-      "clientKeys": ["membershipType", "planId", "pricingOptionId"]
+      "allowed": [
+        "membershipType",
+        "planId",
+        "pricingOptionId"
+      ],
+      "clientKeys": [
+        "membershipType",
+        "planId",
+        "pricingOptionId"
+      ]
     },
     {
       "method": "POST",
       "path": "/api/v1/host/subscriptions/:p/change-plan-quote",
-      "allowed": ["membershipType", "planId", "pricingOptionId"],
-      "clientKeys": ["membershipType", "planId", "pricingOptionId"]
+      "allowed": [
+        "membershipType",
+        "planId",
+        "pricingOptionId"
+      ],
+      "clientKeys": [
+        "membershipType",
+        "planId",
+        "pricingOptionId"
+      ]
     },
     {
       "method": "POST",
       "path": "/api/v1/host/subscriptions/:p/upgrade-quote",
-      "allowed": ["membershipType", "planId", "pricingOptionId"],
-      "clientKeys": ["membershipType", "planId", "pricingOptionId"]
+      "allowed": [
+        "membershipType",
+        "planId",
+        "pricingOptionId"
+      ],
+      "clientKeys": [
+        "membershipType",
+        "planId",
+        "pricingOptionId"
+      ]
     },
     {
       "method": "POST",
       "path": "/api/v1/host/subscriptions/:p/renew",
-      "allowed": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"],
-      "clientKeys": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"]
+      "allowed": [
+        "membershipType",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate"
+      ],
+      "clientKeys": [
+        "membershipType",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate"
+      ]
     },
     {
       "method": "POST",
       "path": "/api/v1/host/subscriptions/:p/change-plan",
-      "allowed": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"],
-      "clientKeys": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"]
+      "allowed": [
+        "membershipType",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate"
+      ],
+      "clientKeys": [
+        "membershipType",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate"
+      ]
     },
     {
       "method": "POST",
       "path": "/api/v1/host/subscriptions/:p/upgrade",
-      "allowed": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"],
-      "clientKeys": ["membershipType", "planId", "pricingOptionId", "quoteId", "reason", "startDate"]
+      "allowed": [
+        "membershipType",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate"
+      ],
+      "clientKeys": [
+        "membershipType",
+        "planId",
+        "pricingOptionId",
+        "quoteId",
+        "reason",
+        "startDate"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/families/:p/renew-quote",
+      "allowed": ["pricingOptionId"],
+      "clientKeys": ["pricingOptionId"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/families/:p/renew",
+      "allowed": ["idempotencyKey", "quoteId"],
+      "clientKeys": ["idempotencyKey", "quoteId"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/families/:p/members/:p/freeze",
+      "allowed": ["freezeFrom", "freezeTo", "reason"],
+      "clientKeys": ["freezeFrom", "freezeTo", "reason"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/families/:p/cancel",
+      "allowed": ["reason"],
+      "clientKeys": ["reason"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/families/:p/cancel",
+      "allowed": ["reason"],
+      "clientKeys": ["reason"]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/family-plans",
+      "allowed": [
+        "allowUnderfilledActivation",
+        "branchId",
+        "capacity",
+        "maxMembers",
+        "minMembers",
+        "name",
+        "pricingMethod",
+        "pricingOptionId",
+        "pricingRules",
+        "status"
+      ],
+      "clientKeys": [
+        "allowUnderfilledActivation",
+        "branchId",
+        "capacity",
+        "maxMembers",
+        "minMembers",
+        "name",
+        "pricingMethod",
+        "pricingOptionId",
+        "pricingRules",
+        "status"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/host/family-plans/:p",
+      "allowed": [
+        "allowUnderfilledActivation",
+        "capacity",
+        "maxMembers",
+        "minMembers",
+        "name",
+        "pricingMethod",
+        "pricingOptionId",
+        "pricingRules",
+        "status"
+      ],
+      "clientKeys": [
+        "allowUnderfilledActivation",
+        "capacity",
+        "maxMembers",
+        "minMembers",
+        "name",
+        "pricingMethod",
+        "pricingOptionId",
+        "pricingRules",
+        "status"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/families/quote",
+      "allowed": [
+        "concession",
+        "familyId",
+        "pricingOptionId"
+      ],
+      "clientKeys": [
+        "concession",
+        "familyId",
+        "pricingOptionId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/families",
+      "allowed": [
+        "familyId",
+        "idempotencyKey",
+        "quoteId"
+      ],
+      "clientKeys": [
+        "familyId",
+        "idempotencyKey",
+        "quoteId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/me/families/:p/invitations/:p",
+      "allowed": [],
+      "clientKeys": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/families/:p/members/add-quote",
+      "allowed": [
+        "contactlessMember",
+        "deskConsent",
+        "email",
+        "identityType",
+        "relationship",
+        "slotNumber"
+      ],
+      "clientKeys": [
+        "contactlessMember",
+        "deskConsent",
+        "email",
+        "identityType",
+        "relationship",
+        "slotNumber"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/families/:p/members/add",
+      "allowed": [
+        "idempotencyKey",
+        "quoteId"
+      ],
+      "clientKeys": [
+        "idempotencyKey",
+        "quoteId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/families/:p/members/:p/replace-preview",
+      "allowed": [
+        "relationship",
+        "replacement"
+      ],
+      "clientKeys": [
+        "relationship",
+        "replacement"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/host/families/:p/members/:p/replace",
+      "allowed": [
+        "idempotencyKey",
+        "quoteId",
+        "reason"
+      ],
+      "clientKeys": [
+        "idempotencyKey",
+        "quoteId",
+        "reason"
+      ]
     }
   ]
 }

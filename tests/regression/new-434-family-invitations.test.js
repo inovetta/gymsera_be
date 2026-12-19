@@ -1,0 +1,239 @@
+const familyInvitations = require('../../src/services/family-invitation.service');
+const familyPurchase = require('../../src/services/family-purchase.service');
+
+jest.mock('../../src/models/platform', () => ({
+  User: {
+    findOne: jest.fn(),
+    findByPk: jest.fn(),
+    sequelize: {
+      where: jest.fn(() => ({})),
+      fn: jest.fn(() => ({})),
+      col: jest.fn(() => ({})),
+    },
+  },
+}));
+jest.mock('../../src/services/notifications.service', () => ({ createNotification: jest.fn(async () => ({})) }));
+jest.mock('../../src/services/email.service', () => ({
+  sendFamilyInvitationEmail: jest.fn(async () => true),
+  sendFamilyInvitationUpdateEmail: jest.fn(async () => true),
+}));
+jest.mock('../../src/services/membership-audience.service', () => ({ assertAudience: jest.fn(async () => true) }));
+jest.mock('../../src/services/user.service', () => ({ createMember: jest.fn(async () => ({ id: 'contactless-member-1' })) }));
+
+const { User } = require('../../src/models/platform');
+const tx = { LOCK: { UPDATE: 1 } };
+const mockTransaction = (sequelize) => { sequelize.transaction.mockImplementation((callback) => callback(tx)); };
+const request = (models, user = { id: 'payer-1', fullName: 'Payer One' }) => ({
+  tenantDb: { models, sequelize: models.sequelize, organizationId: 'org-1' },
+  user,
+});
+
+beforeEach(() => jest.clearAllMocks());
+
+describe('NEW-434 invitation agreement', () => {
+  test('rejects relationship values outside the family relationship enum with 422', async () => {
+    await expect(familyInvitations.invite(request({}), 'family-1', {
+      slotNumber: 2, email: 'member@example.test', relationship: 'ROOMMATE',
+    })).rejects.toMatchObject({ statusCode: 422, code: 'validation_failed' });
+    await expect(familyInvitations.addDeskMember(request({}), 'family-1', {
+      slotNumber: 2, relationship: 'ROOMMATE', contactlessMember: { fullName: 'No Contact', noContact: true },
+      deskConsent: { confirmed: true, note: 'Member consented at front desk' },
+    })).rejects.toMatchObject({ statusCode: 422, code: 'validation_failed' });
+  });
+
+  test('creates an unpaid draft with the payer in an accepted primary slot', async () => {
+    const primary = { id: 'member-primary' };
+    const family = { id: 'family-1', status: 'PENDING' };
+    const models = {
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', pricingOptionId: 'option-1' })) },
+      FamilySubscription: { create: jest.fn(async () => family) },
+      FamilyMember: { create: jest.fn(async () => primary) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      Branch: { findOne: jest.fn(async () => ({ id: 'branch-1' })) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+
+    await expect(familyInvitations.createDraft(request(models), { familyPlanId: 'plan-1', branchId: 'branch-1' }))
+      .resolves.toEqual({ familyId: 'family-1', state: 'PENDING', primaryMember: { familyMemberId: 'member-primary', slotNumber: 1, state: 'ACCEPTED' } });
+    expect(models.FamilySubscription.create).toHaveBeenCalledWith(expect.objectContaining({ primaryUserId: 'payer-1', status: 'PENDING' }), { transaction: tx });
+  });
+
+  test('blocks an invite when an existing membership overlaps', async () => {
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'PENDING', branchId: 'branch-1', familyPlanId: 'plan-1', paymentId: null })) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4 })) },
+      MemberSubscription: { findOne: jest.fn(async () => ({ id: 'existing-subscription' })) },
+      sequelize: { transaction: jest.fn() },
+    };
+    User.findOne.mockResolvedValue({ id: 'invitee-1', email: 'verified@example.test' });
+
+    await expect(familyInvitations.invite(request(models), 'family-1', { slotNumber: 2, email: 'VERIFIED@example.test', relationship: 'SPOUSE' }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'member_subscription_exists' });
+    expect(models.FamilySubscription.sequelize).toBeUndefined();
+  });
+
+  test('allows the payer to invite a verified account into an active family slot', async () => {
+    const member = { id: 'member-2' };
+    const invitation = { id: 'invite-2', expiresAt: new Date(Date.now() + 7 * 86400000) };
+    const family = { id: 'family-1', status: 'ACTIVE', branchId: 'branch-1', familyPlanId: 'plan-1', paymentId: 'payment-1', primaryUserId: 'payer-1', payerUserId: 'payer-1' };
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async () => family) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4 })), findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => member) },
+      FamilyInvitation: { create: jest.fn(async () => invitation) },
+      MemberSubscription: { findOne: jest.fn(async () => null) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+    User.findOne.mockResolvedValue({ id: 'invitee-1', email: 'verified@example.test' });
+    User.findByPk.mockResolvedValue({ fullName: 'Payer One' });
+
+    await expect(familyInvitations.invite(request(models), family.id, { slotNumber: 2, email: 'verified@example.test', relationship: 'SPOUSE' }))
+      .resolves.toMatchObject({ invitationId: 'invite-2', state: 'INVITED' });
+    expect(models.FamilyMember.create).toHaveBeenCalledWith(expect.objectContaining({ familySubscriptionId: family.id, userId: 'invitee-1', state: 'INVITED' }), { transaction: tx });
+  });
+
+  test('accepts only a matching recipient and transitions the slot once', async () => {
+    const invitation = { id: 'invite-1', familySubscriptionId: 'family-1', familyMemberId: 'member-2', status: 'INVITED', expiresAt: new Date(Date.now() + 60000), update: jest.fn(async function (v) { Object.assign(this, v); }) };
+    const member = { id: 'member-2', state: 'INVITED', update: jest.fn(async function (v) { Object.assign(this, v); }) };
+    const family = { id: 'family-1', status: 'PENDING', paymentId: null, primaryUserId: 'payer-1', familyPlanId: 'plan-1' };
+    const models = {
+      FamilyInvitation: { findOne: jest.fn(async () => invitation) },
+      FamilyMember: { findOne: jest.fn(async () => member) },
+      FamilySubscription: { findOne: jest.fn(async () => family) },
+      FamilyMembershipPlan: { findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+    User.findByPk.mockResolvedValue({ fullName: 'Payer One' });
+
+    await expect(familyInvitations.decide(request(models, { id: 'invitee-1', fullName: 'Invitee' }), 'invite-1', 'accept'))
+      .resolves.toEqual({ familyId: 'family-1', familyMemberId: 'member-2', state: 'ACCEPTED' });
+    expect(models.FamilyInvitation.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'invite-1', recipientUserId: 'invitee-1' } }));
+    expect(invitation.status).toBe('ACCEPTED');
+    expect(member.state).toBe('ACCEPTED');
+    expect(member.acceptedAt).toBeInstanceOf(Date);
+  });
+
+  test('allows an invitee to accept an active-family invitation', async () => {
+    const invitation = { id: 'invite-active', familySubscriptionId: 'family-1', familyMemberId: 'member-2', status: 'INVITED', expiresAt: new Date(Date.now() + 60000), update: jest.fn(async function (v) { Object.assign(this, v); }) };
+    const member = { id: 'member-2', state: 'INVITED', update: jest.fn(async function (v) { Object.assign(this, v); }) };
+    const family = { id: 'family-1', status: 'ACTIVE', paymentId: 'payment-1', primaryUserId: 'payer-1', familyPlanId: 'plan-1' };
+    const models = {
+      FamilyInvitation: { findOne: jest.fn(async () => invitation) },
+      FamilyMember: { findOne: jest.fn(async () => member) },
+      FamilySubscription: { findOne: jest.fn(async () => family) },
+      FamilyMembershipPlan: { findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+    User.findByPk.mockResolvedValue({ fullName: 'Payer One' });
+
+    await expect(familyInvitations.decide(request(models, { id: 'invitee-1', fullName: 'Invitee' }), 'invite-active', 'accept'))
+      .resolves.toEqual({ familyId: 'family-1', familyMemberId: 'member-2', state: 'ACCEPTED' });
+    expect(member.state).toBe('ACCEPTED');
+  });
+
+  test('adds a contactless member to an active family only with desk consent', async () => {
+    const target = { id: 'family-member-2', update: jest.fn(async function (value) { Object.assign(this, value); }) };
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'ACTIVE', branchId: 'branch-1', familyPlanId: 'plan-1', paymentId: 'payment-1' })) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4, pricingOptionId: 'option-1' })) },
+      FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => target) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      FamilyMemberConsent: { create: jest.fn(async () => ({ id: 'consent-1' })) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+
+    await expect(familyInvitations.addDeskMember(request(models), 'family-1', {
+      branchId: 'branch-1', slotNumber: 2, relationship: 'CHILD',
+      contactlessMember: { fullName: 'No Contact', noContact: true },
+      deskConsent: { confirmed: true, note: 'Confirmed in person at desk' },
+    })).resolves.toMatchObject({ familyMemberId: target.id, memberId: 'contactless-member-1', slotNumber: 2, state: 'DESK_CONSENTED' });
+    expect(models.FamilyMemberConsent.create).toHaveBeenCalledWith(expect.objectContaining({ familySubscriptionId: 'family-1', familyMemberId: target.id, contactlessMemberId: 'contactless-member-1' }), { transaction: tx });
+    expect(target.state).toBe('DESK_CONSENTED');
+  });
+
+  test('repeating the same desk-consent request for an occupied slot returns 409 without another identity', async () => {
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'ACTIVE', branchId: 'branch-1', familyPlanId: 'plan-1', paymentId: 'payment-1' })) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4, pricingOptionId: 'option-1' })) },
+      FamilyMember: { findOne: jest.fn(async () => ({ id: 'family-member-2', state: 'DESK_CONSENTED', contactlessMemberId: 'contactless-member-1' })) },
+    };
+    const createMember = require('../../src/services/user.service').createMember;
+    const repeatedRequest = {
+      branchId: 'branch-1', slotNumber: 2, relationship: 'CHILD',
+      contactlessMember: { fullName: 'No Contact', noContact: true },
+      deskConsent: { confirmed: true, note: 'Confirmed in person at desk' },
+    };
+
+    await expect(familyInvitations.addDeskMember(request(models), 'family-1', repeatedRequest))
+      .rejects.toMatchObject({ statusCode: 409, code: 'family_slot_occupied' });
+    expect(createMember).not.toHaveBeenCalled();
+  });
+
+  test('quote returns all non-ready slots without accepting client-supplied identities', async () => {
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', familyPlanId: 'plan-1', branchId: 'branch-1' })) },
+      FamilyMember: { findAll: jest.fn(async () => [
+        { id: 'primary', slotNumber: 1, userId: 'payer-1', state: 'ACCEPTED' },
+        { id: 'invitee', slotNumber: 3, userId: 'invitee-1', state: 'INVITED' },
+        { id: 'declined', slotNumber: 4, userId: 'invitee-2', state: 'DECLINED' },
+      ]) },
+    };
+
+    await expect(familyPurchase.quote(request(models), { familyId: 'family-1', initialMembers: [{ userId: 'attacker' }] }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'family_members_not_ready', data: { slots: [{ slotNumber: 3, state: 'INVITED' }, { slotNumber: 4, state: 'DECLINED' }] } });
+  });
+
+  test('desk addition requires true consent and records staff, timestamp, note, and audit event', async () => {
+    const target = { id: 'family-member-2', update: jest.fn(async function (v) { Object.assign(this, v); }) };
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'PENDING', paymentId: null, branchId: 'branch-1', familyPlanId: 'plan-1' })) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4, pricingOptionId: 'option-1' })) },
+      FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => target) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      FamilyMemberConsent: { create: jest.fn(async () => ({ id: 'consent-1' })) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+    const createMember = jest.spyOn(require('../../src/services/user.service'), 'createMember').mockResolvedValue({ id: 'contactless-user', devicePin: 123456 });
+    const req = request(models, { id: 'staff-1' });
+    const payload = {
+      branchId: 'branch-1', slotNumber: 2, relationship: 'CHILD',
+      contactlessMember: { fullName: 'Desk Member', noContact: true },
+      deskConsent: { confirmed: true, note: 'Guardian agreed in person.' },
+    };
+    await expect(familyInvitations.addDeskMember(req, 'family-1', payload)).resolves.toEqual({
+      familyMemberId: 'family-member-2', memberId: 'contactless-user', slotNumber: 2, state: 'DESK_CONSENTED',
+    });
+    expect(createMember).toHaveBeenCalledWith(expect.objectContaining({ fullName: 'Desk Member', noContact: true }), req.tenantDb);
+    expect(models.FamilyMemberConsent.create).toHaveBeenCalledWith(expect.objectContaining({
+      contactlessMemberId: 'contactless-user', confirmedByUserId: 'staff-1', confirmationNote: payload.deskConsent.note,
+    }), { transaction: tx });
+    expect(models.FamilyRosterEvent.create).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: 'staff-1', action: 'DESK_CONSENTED', consentId: 'consent-1' }), { transaction: tx });
+    createMember.mockRestore();
+  });
+
+  test('desk addition rejects short or unconfirmed consent before creating an account', async () => {
+    const models = { FamilySubscription: { findOne: jest.fn() }, sequelize: { transaction: jest.fn() } };
+    const createMember = jest.spyOn(require('../../src/services/user.service'), 'createMember');
+    await expect(familyInvitations.addDeskMember(request(models), 'family-1', { deskConsent: { confirmed: false, note: 'Too short' } }))
+      .rejects.toMatchObject({ statusCode: 422, code: 'consent_required' });
+    expect(createMember).not.toHaveBeenCalled();
+    createMember.mockRestore();
+  });
+});

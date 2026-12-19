@@ -33,10 +33,21 @@ register({
   validate: async (ctx, payload) => {
     const sub = await requireSubscription(ctx, payload);
     assertAtBranch(ctx.branchId, sub.branchId, 'That subscription');
+    if (payload.familySubscriptionId) {
+      if (!payload.quoteId) throw createError('A family renewal quote is required', 400, 'quote_required');
+      await require('../family-renewal.service').validateActionRequest(ctx, payload, sub);
+      return;
+    }
     // NEW-369: refused when asked, not only when it would run.
     require('../subscription.service').assertNotAwaitingFirstPayment(sub);
   },
-  execute: async (_ctx, payload) => {
+  execute: async (ctx, payload) => {
+    if (payload.familySubscriptionId) {
+      const idempotencyKey = `family-renewal-${payload.quoteId}`;
+      return require('../family-renewal.service').createPendingPayment(
+        { tenantDb: ctx.tenantDb }, payload.familySubscriptionId, { quoteId: payload.quoteId, idempotencyKey }
+      );
+    }
     const subscriptionService = require('../subscription.service');
     // planId/startDate are optional — omitted, renew() extends the current plan
     // from the current end date, which is what a plain "Renew" action means.
@@ -89,13 +100,36 @@ register({
   summarize: (p) => `Freeze — ${p.memberName || 'member'} (${p.freezeFrom} to ${p.freezeTo})`,
   validate: async (ctx, payload) => {
     if (!payload.freezeFrom || !payload.freezeTo) throw createError('freezeFrom and freezeTo are required', 400);
+    const hasFamilyContext = Boolean(payload.familySubscriptionId || payload.familyMemberId);
+    if (hasFamilyContext) {
+      const reason = String(payload.reason || '').trim();
+      if (reason.length < 10 || reason.length > 500) throw createError('reason must contain 10 to 500 characters', 422, 'validation_failed');
+    }
     const sub = await requireSubscriptionAtBranch(ctx, payload);
+    if (payload.familySubscriptionId || payload.familyMemberId) {
+      const member = payload.familyMemberId && await ctx.tenantDb.models.FamilyMember.findOne({ where: {
+        id: payload.familyMemberId,
+        familySubscriptionId: payload.familySubscriptionId,
+        memberSubscriptionId: sub.id,
+        branchId: sub.branchId,
+      }, order: [['id', 'ASC']] });
+      if (!member) throw createError('That family member subscription does not match', 409, 'family_member_not_found');
+    }
     await require('../membership-lifecycle.service').validateFreeze(ctx.tenantDb, sub, payload.freezeFrom,
       Math.max(1, require('../membership-lifecycle.service').daysBetween(payload.freezeFrom, payload.freezeTo)), payload.reason || 'Staff freeze');
   },
   execute: async (ctx, payload) => {
     const subscriptionService = require('../subscription.service');
-    return subscriptionService.staffFreeze(ctx.tenantDb, payload.subscriptionId, payload, ctx);
+    const result = await subscriptionService.staffFreeze(ctx.tenantDb, payload.subscriptionId, payload, ctx);
+    if (payload.familySubscriptionId) {
+      await require('../family-lifecycle.service').refreshFamilyStateForSubscription(ctx.tenantDb, payload.subscriptionId);
+      if (result.status === 'FROZEN') {
+        await require('../family-notifications.service').notifyFamilyEvent(ctx.tenantDb, payload.familySubscriptionId, 'family_member_frozen', {
+          familyMemberId: payload.familyMemberId, memberSubscriptionId: payload.subscriptionId,
+        });
+      }
+    }
+    return result;
   },
 });
 
@@ -104,9 +138,20 @@ register({
   summarize: (p) => `Cancel subscription — ${p.memberName || 'member'}`,
   validate: async (ctx, payload) => {
     const sub = await requireSubscriptionAtBranch(ctx, payload);
+    if (payload.familySubscriptionId) {
+      const reason = String(payload.reason || '').trim();
+      if (reason.length < 10 || reason.length > 500) throw createError('reason must contain 10 to 500 characters', 422, 'validation_failed');
+      await require('../family-cancel.service').validateAction(ctx, payload, sub);
+      return;
+    }
     require('../subscription.service').assertCancellable(sub);
   },
   execute: async (ctx, payload) => {
+    if (payload.familySubscriptionId) {
+      return require('../family-cancel.service').cancel(ctx.tenantDb, payload.familySubscriptionId, {
+        actorUserId: ctx.userId, reason: payload.reason, genderScope: ctx.grants?.genderScope,
+      });
+    }
     const subscriptionService = require('../subscription.service');
     return subscriptionService.staffCancel(ctx.tenantDb, payload.subscriptionId, {
       voidReason: payload.voidReason,

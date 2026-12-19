@@ -75,6 +75,33 @@ const routeDefinitions = {
   'host.subscriptions.renew': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/renew`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.change-plan': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/change-plan`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.upgrade': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/upgrade`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
+  'host.family-plans.list': (b) => ({ method: 'get', path: `/host/family-plans?branchId=${b.id}` }),
+  'host.family-plans.detail': () => ({ method: 'get', path: `/host/family-plans/${uuid()}`, detail: true }),
+  'host.family-plans.create': (b) => ({ method: 'post', path: '/host/family-plans', body: { branchId: b.id, name: 'Scope crawl family', pricingOptionId: uuid(), pricingMethod: 'FIXED_PACKAGE_BY_SIZE_AND_DURATION', pricingRules: [], capacity: 2, status: 'DRAFT' } }),
+  'host.family-plans.update': () => ({ method: 'patch', path: `/host/family-plans/${uuid()}`, body: { name: 'Scope crawl family' }, detail: true }),
+  'me.family.draft.create': (b) => ({ method: 'post', path: '/me/families', body: { familyPlanId: uuid(), branchId: b.id }, detail: true }),
+  'me.family.invitation.create': (_b, m) => ({ method: 'post', path: `/me/families/${uuid()}/invitations`, body: { slotNumber: 2, email: m.unset.user.email, relationship: 'SPOUSE' }, detail: true }),
+  'me.family.invitation.remove': () => ({ method: 'delete', path: `/me/families/${uuid()}/invitations/${uuid()}`, detail: true }),
+  'me.family.quote': () => ({ method: 'post', path: '/families/quote', body: { familyId: uuid(), pricingOptionId: uuid() }, detail: true }),
+  'me.family.checkout': () => ({ method: 'post', path: '/families', body: { familyId: uuid(), quoteId: uuid(), idempotencyKey: `crawl-${uuid()}` }, detail: true }),
+  'me.family-invitations.list': () => ({ method: 'get', path: '/me/family-invitations' }),
+  'me.family-invitation.accept': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/accept`, body: {}, detail: true }),
+  'me.family-invitation.decline': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/decline`, body: {}, detail: true }),
+  'host.family.member.freeze': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/freeze`, body: { freezeFrom: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10), freezeTo: new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10), reason: 'Restricted scope crawl test.' }, detail: true }),
+  'host.family.cancel': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/cancel`, body: { reason: 'Restricted scope crawl test.' }, detail: true }),
+  'host.family.refund-quote': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}/refund-quote`, detail: true }),
+  'host.family.report': (b) => ({ method: 'get', path: `/host/reports/families?branchId=${b.id}&groupBy=status` }),
+  'host.family.member.print-card': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}/members/${m.familyMemberId}/print-card` }),
+  'host.family.member.complete-desk-identity': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/complete-desk-identity`, body: { identity: { memberCode: 'M-009999' }, deskConsent: { method: 'IN_PERSON', scope: 'FAMILY_MEMBERSHIP', textVersion: 'crawl-v1' }, fingerprintEnrollmentRequested: false }, detail: true }),
+  'host.family.member.add-quote': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/add-quote`, body: { identityType: 'EXISTING_USER', slotNumber: m.out.id === m.female.id ? 2 : 3, email: m.out.user.email, relationship: m.out.id === m.female.id ? 'SIBLING' : 'OTHER' }, detail: true }),
+  'host.family.member.add': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/add`, body: { quoteId: uuid(), idempotencyKey: `scope-${uuid()}` }, detail: true }),
+  'host.family.member.remove-preview': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove-preview`, body: {}, detail: true }),
+  'host.family.member.remove': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove`, body: { reason: 'Scope crawl removal attempt.', idempotencyKey: `scope-${uuid()}` }, detail: true }),
+  'host.family.member.replace-preview': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/replace-preview`, body: { replacement: { identityType: 'EXISTING_USER', email: m.unset.user.email }, relationship: 'SIBLING' }, detail: true }),
+  'host.family.member.replace': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/replace`, body: { quoteId: uuid(), reason: 'Scope crawl replacement attempt.', idempotencyKey: `scope-${uuid()}` }, detail: true }),
+  'host.family.roster.list': (b) => ({ method: 'get', path: `/host/families?branchId=${b.id}` }),
+  'host.family.roster.detail': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}` }),
+  'me.family.member.qr': (_b, m) => ({ method: 'get', path: `/me/families/${m.familyId}/members/${m.familyMemberId}/qr`, detail: true }),
   'host.services.sessions.use': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/sessions/use`, body: { quantity: 1 }, detail: true }),
   'host.services.sessions.restore': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/sessions/restore`, body: { quantity: 1 }, detail: true }),
   'host.services.purchases.list': (b) => ({ method: 'get', path: `/host/services/purchases?branchId=${b.id}&limit=100` }),
@@ -216,10 +243,30 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       });
       members[key].freezeRequestId = freezeRequest.id;
     }
+    const family = await h.tenant1.models.FamilySubscription.create({
+      branchId: branch.id, familyPlanId: uuid(), primaryUserId: members.male.id, payerUserId: members.male.id,
+      status: 'ACTIVE', priceSnapshot: {},
+    });
+    const primaryFamilyMember = await h.tenant1.models.FamilyMember.create({
+      familySubscriptionId: family.id, branchId: branch.id, slotNumber: 1, userId: members.male.id,
+      memberSubscriptionId: members.male.sub.id, relationship: 'PRIMARY', state: 'ACTIVE',
+    });
+    const familyMember = await h.tenant1.models.FamilyMember.create({
+      familySubscriptionId: family.id, branchId: branch.id, slotNumber: 2, userId: members.female.id,
+      memberSubscriptionId: members.female.sub.id, relationship: 'SIBLING', state: 'ACTIVE',
+    });
+    await h.tenant1.models.FamilyMember.create({
+      familySubscriptionId: family.id, branchId: branch.id, slotNumber: 3, userId: members.unset.id,
+      memberSubscriptionId: members.unset.sub.id, relationship: 'OTHER', state: 'ACTIVE',
+    });
+    members.familyId = family.id;
+    members.familyPrimaryMemberId = primaryFamilyMember.id;
+    members.familyMemberId = familyMember.id;
 
     const permissions = [
-      'members.view', 'members.create', 'members.create.direct', 'members.pii.view',
+      'members.view', 'members.create', 'members.create.direct', 'members.pii.view', 'family.view', 'family.manage',
       'members.gender.view', 'members.gender.manage', 'subscriptions.view', 'payments.view',
+      'subscriptions.pause', 'subscriptions.pause.direct', 'subscriptions.cancel', 'payments.refund', 'family.reports.view',
       'checkins.view', 'dashboard.revenue.view', 'devices.view', 'devices.push',
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
       'subscriptions.freeze.request.review',
@@ -304,7 +351,9 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
   test('service purchase queue and detail return branch-scoped purchase, payment, invoice, and session fields', async () => {
     const queue = await call(personas.owner.token, routeDefinitions['host.services.purchases.list'](branch));
     expect(queue.status).toBe(200);
-    expect(queue.body.data.purchases.map((row) => row.userId)).toEqual(expect.arrayContaining(Object.values(members).map((row) => row.id)));
+    expect(queue.body.data.purchases.map((row) => row.userId)).toEqual(
+      expect.arrayContaining(['male', 'female', 'unset'].map((key) => members[key].id)),
+    );
     expect(queue.body.data.purchases[0]).toMatchObject({
       memberId: expect.any(String), memberName: expect.any(String), quoteId: expect.any(String),
       payment: null, invoice: null,

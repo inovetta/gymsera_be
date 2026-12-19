@@ -52,10 +52,16 @@ const perform = async (req, res, next) => {
       { idempotencyKey: req.body.idempotencyKey || req.headers['idempotency-key'] }
     );
 
+    const actionPayload = req.body.payload || req.body;
+    const isFamilyCheckout = actionKey === 'members.create' && Boolean(
+      actionPayload.familyQuoteId || actionPayload.familyMemberAddQuoteId || actionPayload.familyDraftId
+    );
     if (outcome.status === 'EXECUTED') {
+      if (isFamilyCheckout) return sendSuccess(res, { status: 'EXECUTED', requestId: null, result: outcome.result }, 'Done', 200);
       return sendSuccess(res, { status: 'EXECUTED', result: outcome.result }, 'Done', 200);
     }
 
+    if (isFamilyCheckout) return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id }, 'Sent for approval.', 202);
     return sendSuccess(
       res,
       {

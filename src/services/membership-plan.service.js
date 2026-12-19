@@ -174,6 +174,20 @@ const withPricingSummary = async (tenantDb, plans) => {
       else { value.discountType = null; value.discountValue = null; }
       return { ...value, durationLabel: pricing.durationLabel(value), effectiveMonthly: value.durationUnit === 'MONTH' ? pricing.effectiveMonthlyMinor(require('../utils/money.utils').toMinorUnits(value.price), value) / 100 : null };
     });
+    if (tenantDb.models.FamilyMembershipPlan) {
+      const familyPlans = await tenantDb.models.FamilyMembershipPlan.findAll({ where: { pricingOptionId: { [Op.in]: serialized.filter((o) => o.membershipType === 'FAMILY').map((o) => o.id) }, status: 'ACTIVE' }, order: [['id', 'ASC']] }).catch(() => []);
+      for (const option of serialized.filter((o) => o.membershipType === 'FAMILY')) {
+        const family = familyPlans.find((row) => row.pricingOptionId === option.id);
+        if (!family) continue;
+        const rules = Array.isArray(family.pricingRules) ? family.pricingRules : [];
+        const summary = rules.map((rule) => {
+          if (family.pricingMethod === 'PERCENT_BY_SIZE') return `${Number(rule.percent)}% off for ${rule.minMembers}–${rule.maxMembers} members`;
+          if (family.pricingMethod === 'FIXED_PACKAGE_BY_SIZE_AND_DURATION') return `${option.currency || plan.currency || 'PKR'} ${Number(rule.amount).toLocaleString('en')} for ${rule.memberCount} members / ${rule.durationValue} ${String(rule.durationUnit).toLowerCase()}${rule.durationValue === 1 ? '' : 's'}`;
+          return `${option.currency || plan.currency || 'PKR'} ${Number(rule.primaryAmount).toLocaleString('en')} for the first member + ${option.currency || plan.currency || 'PKR'} ${Number(rule.perAdditionalAmount).toLocaleString('en')} per additional member / ${String(rule.durationUnit).toLowerCase()}`;
+        });
+        option.familyPlan = { id: family.id, name: family.name, capacity: family.capacity, minMembers: family.minMembers, maxMembers: family.maxMembers, allowUnderfilledActivation: family.allowUnderfilledActivation, pricingMethod: family.pricingMethod, pricingRules: family.pricingRules, summary };
+      }
+    }
     const savingsFor = (option, monthly) => {
       if (!monthly || option.durationUnit !== 'MONTH' || option.durationValue <= 1) return null;
       const regularMinor = require('../utils/money.utils').toMinorUnits(monthly.price) * option.durationValue;

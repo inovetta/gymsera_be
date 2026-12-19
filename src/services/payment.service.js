@@ -169,6 +169,49 @@ const expireStalePendingPayments = async (tenantDb, { now = new Date(), batchSiz
     if (due.length === 0) break;
 
     for (const payment of due) {
+      const familyLifecycle = payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP' ? require('./family-lifecycle.service') : null;
+      const familyLink = familyLifecycle && await familyLifecycle.familyForSubscription(tenantDb.models, payment.referenceEntityId);
+      const familyMemberLifecycle = familyLink?.family.status === 'ACTIVE' ? require('./family-members.service') : null;
+      const pendingFamilyMemberAdd = familyMemberLifecycle ? await familyMemberLifecycle.pendingAddForPayment(tenantDb, payment.id) : null;
+      if (pendingFamilyMemberAdd) {
+        const released = await tenantDb.sequelize.transaction(async (transaction) => {
+          const locked = await Payment.findOne({ where: { id: payment.id, status: PaymentStatus.PENDING }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+          if (!locked) return null;
+          const [changed] = await Payment.update({ status: PaymentStatus.EXPIRED }, { where: { id: payment.id, status: PaymentStatus.PENDING }, transaction });
+          if (changed !== 1) return null;
+          const result = await familyMemberLifecycle.releaseAddPayment(tenantDb, locked, 'MEMBER_ADD_PAYMENT_EXPIRED', transaction);
+          if (!result) throw createError('Pending family member add was not found during expiry.', 409, 'family_member_add_missing');
+          return result;
+        });
+        if (released) {
+          result.expired += 1;
+          result.membershipsCancelled += 1;
+          continue;
+        }
+      }
+      if (familyLink && Number(familyLink.member.slotNumber) === 1 && familyLink.family.status === 'PENDING' && !payment.pendingChangeJson) {
+        const released = await tenantDb.sequelize.transaction(async (transaction) => {
+          const locked = await Payment.findOne({ where: { id: payment.id, status: PaymentStatus.PENDING }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+          if (!locked) return null;
+          const group = await familyLifecycle.releasePendingGroup(tenantDb, payment.referenceEntityId, {
+            transaction, actorUserId: locked.createdBy || familyLink.family.primaryUserId,
+            reason: 'Primary family payment expired before verification.', action: 'FAMILY_PAYMENT_EXPIRED',
+          });
+          if (!group) return null;
+          const [changed] = await Payment.update({ status: PaymentStatus.EXPIRED }, { where: { id: payment.id, status: PaymentStatus.PENDING }, transaction });
+          if (changed !== 1) throw createError('Family payment changed while expiry was processed.', 409, 'stale_payment');
+          await Invoice.update({ status: InvoiceStatus.CANCELLED }, { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED }, transaction });
+          return group;
+        });
+        if (released) {
+          result.expired += 1;
+          result.membershipsCancelled += released.subscriptionIds.length;
+          await UserGymMembership.update({ status: 'CANCELLED' }, { where: { subscriptionId: { [Op.in]: released.subscriptionIds } } }).catch((err) => {
+            console.warn('[payments] Failed to sync UserGymMembership after family payment expiry:', err.message);
+          });
+          continue;
+        }
+      }
       const [changed] = await Payment.update(
         { status: PaymentStatus.EXPIRED },
         { where: { id: payment.id, status: PaymentStatus.PENDING } }
@@ -945,6 +988,13 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   let membershipPrice = null;
   let membershipSubscription = null;
   let membershipPlan = null;
+  let familyLifecycle = null;
+  let familyLink = null;
+  let familyMemberAddLifecycle = null;
+  let familyMemberAdd = null;
+  let familyRenewalLifecycle = null;
+  let familyRenewal = null;
+  let familyActivationCommitted = false;
   if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
     membershipSubscription = await MemberSubscription.findByPk(payment.referenceEntityId);
     const wasCollected = Boolean(
@@ -972,6 +1022,23 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         membershipSubscription.branchId,
         { waiveJoiningFee: waiveJoiningFee === true || waiveJoiningFee === 'true' }
       );
+    }
+    familyLifecycle = require('./family-lifecycle.service');
+    familyLink = await familyLifecycle.familyForSubscription(tenantDb.models, payment.referenceEntityId);
+    familyMemberAddLifecycle = require('./family-members.service');
+    familyMemberAdd = familyLink?.family.status === 'ACTIVE'
+      ? await familyMemberAddLifecycle.pendingAddForPayment(tenantDb, payment.id)
+      : null;
+    familyRenewalLifecycle = require('./family-renewal.service');
+    familyRenewal = familyLink ? await familyRenewalLifecycle.findPendingRenewal(tenantDb, payment) : null;
+    if (familyLink && require('./subscription.service').parsePendingChange(payment) && !familyRenewal) {
+      throw createError('Family lifecycle payments must use the family quote and renewal flow.', 409, 'family_quote_required');
+    }
+    if (familyLink && familyLink.family.status !== 'PENDING' && !familyMemberAdd && !familyRenewal) {
+      throw createError('Family lifecycle payments must use the family quote and renewal flow.', 409, 'family_quote_required');
+    }
+    if (familyLink && (waiveJoiningFee === true || waiveJoiningFee === 'true')) {
+      throw createError('A family joining-fee waiver must be included in its quote before payment.', 409, 'family_quote_required');
     }
   }
   // Validate the override before completing the payment or invoice. Activation
@@ -1045,7 +1112,29 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   let serviceInvoiceHandled = false;
-  if (payment.paymentFor === 'SERVICE') {
+  const shouldActivateFamily = familyLink && membershipSubscription && familyLink.family.status === 'PENDING';
+  if (shouldActivateFamily || familyMemberAdd || familyRenewal) {
+    await tenantDb.sequelize.transaction(async (transaction) => {
+      await payment.update(updatePayload, { transaction, fromPaymentServiceTransition: true });
+      const invoiceWhere = familyMemberAdd
+        ? { id: familyMemberAdd.snapshot.invoiceId, status: InvoiceStatus.ISSUED }
+        : { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED };
+      const [invoicesUpdated] = await Invoice.update(
+        { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount, ...(waivedJoiningMinor > 0 ? { discountAmount: fromMinorUnits(waivedJoiningMinor) } : {}) },
+        { where: invoiceWhere, transaction }
+      );
+      if (invoicesUpdated === 0) throw createError('The family payment invoice was not found for verification.', 409, 'family_invoice_missing');
+      if (familyMemberAdd) {
+        const activated = await familyMemberAddLifecycle.activateAddPayment(tenantDb, payment, transaction);
+        if (!activated) throw createError('Pending family member add was not found.', 409, 'family_member_add_missing');
+      } else if (familyRenewal) {
+        await familyRenewalLifecycle.applyVerifiedPayment(tenantDb, payment, transaction);
+      } else {
+        await familyLifecycle.activateGroup(tenantDb, payment.referenceEntityId, { transaction, activateSubscription: _activateSubscription, requestedStartDate, startDateReason: auditContext.reason });
+      }
+    });
+    familyActivationCommitted = true;
+  } else if (payment.paymentFor === 'SERVICE') {
     const transitionedPayment = await tenantDb.sequelize.transaction(async (transaction) => {
       const lockedPayment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
       if (!lockedPayment || ![PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(lockedPayment.status)) {
@@ -1054,29 +1143,18 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
       const purchase = lockedPayment.referenceEntityId && tenantDb.models.ServicePurchase
         ? await tenantDb.models.ServicePurchase.findByPk(lockedPayment.referenceEntityId, { transaction, lock: transaction.LOCK.UPDATE })
         : null;
-      if (!purchase || purchase.paymentId !== lockedPayment.id) {
-        throw createError('Service purchase not found', 404, 'service_purchase_not_found');
-      }
-      if (purchase.status !== 'PENDING') {
-        throw createError('Service purchase is no longer awaiting payment verification.', 409, 'service_purchase_not_pending');
-      }
-
+      if (!purchase || purchase.paymentId !== lockedPayment.id) throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+      if (purchase.status !== 'PENDING') throw createError('Service purchase is no longer awaiting payment verification.', 409, 'service_purchase_not_pending');
       await lockedPayment.update(updatePayload, { transaction, fromPaymentServiceTransition: true });
       const [invoicesUpdated] = await Invoice.update(
         { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount },
         { where: { referenceEntityId: purchase.id, invoiceType: 'SERVICE', status: InvoiceStatus.ISSUED }, transaction }
       );
-      if (invoicesUpdated === 0) {
-        throw createError('The service invoice was not found for this payment.', 409, 'service_invoice_not_found');
-      }
+      if (invoicesUpdated === 0) throw createError('The service invoice was not found for this payment.', 409, 'service_invoice_not_found');
       await purchase.update({ status: 'ACTIVE' }, { transaction });
-        if (tenantDb.models.ServicePurchaseEvent) {
-          await tenantDb.models.ServicePurchaseEvent.create({
-            purchaseId: purchase.id, eventType: 'PURCHASE_ACTIVATED', quantity: 0,
-            reason: 'Payment verified', actorUserId: verifiedByUserId, beforeBalance: purchase.remainingSessions,
-            afterBalance: purchase.remainingSessions,
-          }, { transaction });
-        }
+      if (tenantDb.models.ServicePurchaseEvent) {
+        await tenantDb.models.ServicePurchaseEvent.create({ purchaseId: purchase.id, eventType: 'PURCHASE_ACTIVATED', quantity: 0, reason: 'Payment verified', actorUserId: verifiedByUserId, beforeBalance: purchase.remainingSessions, afterBalance: purchase.remainingSessions }, { transaction });
+      }
       verifiedServicePurchase = purchase;
       return lockedPayment;
     });
@@ -1094,17 +1172,10 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   if (payment.referenceEntityId) {
-    const [invoicesUpdated] = serviceInvoiceHandled
-      ? [1]
-      : await Invoice.update(
-        {
-          status: InvoiceStatus.PAID,
-          paidAt: new Date(),
-          totalAmount: finalAmount,
-          ...(waivedJoiningMinor > 0 ? { discountAmount: fromMinorUnits(waivedJoiningMinor) } : {}),
-        },
-        { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED } }
-      );
+    const [invoicesUpdated] = (familyActivationCommitted || serviceInvoiceHandled) ? [1] : await Invoice.update(
+      { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount, ...(waivedJoiningMinor > 0 ? { discountAmount: fromMinorUnits(waivedJoiningMinor) } : {}) },
+      { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED } }
+    );
 
     // A verified payment with no matching ISSUED invoice to mark PAID used to
     // just stop here — the update matched zero rows and nothing was logged,
@@ -1145,8 +1216,23 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
           || (membershipSubscription.endDate && String(membershipSubscription.endDate).slice(0, 10) < String(require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone || 'Asia/Karachi'))));
       // A renewal marker is applied exactly once below. Activation first would
       // alter the dates and make the renewal extend the new period again.
-      if (shouldActivate && change?.type !== 'RENEW') {
-        await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate, auditContext.reason);
+      if (shouldActivate && change?.type !== 'RENEW' && !familyActivationCommitted) {
+        const familyLifecycle = require('./family-lifecycle.service');
+        const familyLink = await familyLifecycle.familyForSubscription(tenantDb.models, payment.referenceEntityId);
+        if (familyLink) {
+          await tenantDb.sequelize.transaction(async (transaction) => familyLifecycle.activateGroup(
+            tenantDb,
+            payment.referenceEntityId,
+            {
+              transaction,
+              activateSubscription: _activateSubscription,
+              requestedStartDate,
+              startDateReason: auditContext.reason,
+            }
+          ));
+        } else {
+          await _activateSubscription(tenantDb, payment.referenceEntityId, null, requestedStartDate, auditContext.reason);
+        }
         await _applyGymGender(tenantDb, payment.referenceEntityId, auditContext.gymGender, verifiedByUserId, auditContext.actorRole, auditContext.req);
       } else if (auditContext.gymGender !== undefined) {
         await _applyGymGender(tenantDb, payment.referenceEntityId, auditContext.gymGender, verifiedByUserId, auditContext.actorRole, auditContext.req);
@@ -1201,7 +1287,24 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     );
   }
 
-  if (membershipPrice) {
+  if (familyMemberAdd) {
+      const lines = familyMemberAdd.snapshot.lines || [];
+      payment.setDataValue('price', lines.filter((line) => line.type === 'MEMBERSHIP').reduce((sum, line) => sum + Number(line.amount || 0), 0));
+      payment.setDataValue('joiningFee', lines.filter((line) => line.type === 'JOINING_FEE').reduce((sum, line) => sum + Number(line.amount || 0), 0));
+      payment.setDataValue('securityFee', lines.filter((line) => line.type === 'SECURITY_DEPOSIT').reduce((sum, line) => sum + Number(line.amount || 0), 0));
+      payment.setDataValue('total', require('../utils/money.utils').toMajorUnitsNumber(finalAmountMinor));
+      payment.setDataValue('isNewMember', false);
+      payment.setDataValue('joiningFeeWaived', false);
+  } else if (familyLink) {
+      const familyPricing = familyLink.family.priceSnapshot?.pricing || {};
+      const familyMembers = familyLink.family.priceSnapshot?.memberPrices || [];
+      payment.setDataValue('price', familyPricing.subtotal ?? null);
+      payment.setDataValue('joiningFee', familyMembers.reduce((sum, member) => sum + Number(member.joiningMinor || 0), 0) / 100);
+      payment.setDataValue('securityFee', familyMembers.reduce((sum, member) => sum + Number(member.securityMinor || 0), 0) / 100);
+      payment.setDataValue('total', require('../utils/money.utils').toMajorUnitsNumber(finalAmountMinor));
+      payment.setDataValue('isNewMember', familyMembers.every((member) => member.isNewMember));
+      payment.setDataValue('joiningFeeWaived', false);
+  } else if (membershipPrice) {
       payment.setDataValue('price', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.subtotalMinor));
       payment.setDataValue('joiningFee', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.joiningMinor));
       payment.setDataValue('securityFee', require('../utils/money.utils').toMajorUnitsNumber(membershipPrice.securityMinor));
@@ -1532,41 +1635,32 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     const effectiveRejectedReason = legacyRejectReason
       ? 'No reason given (legacy app)'
       : String(rejectedReason).trim();
-    const rejectPayload = {
+    const rejectionValues = {
       status: PaymentStatus.FAILED,
       verifiedAt: new Date(),
       verifiedBy: actorUserId,
       rejectedReason: effectiveRejectedReason,
       notes: notes || payment.notes,
     };
+    let releasedFamily = null;
+    let releasedFamilyMemberAdd = null;
+    const familyLifecycle = payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP' ? require('./family-lifecycle.service') : null;
+    const familyLink = familyLifecycle && await familyLifecycle.familyForSubscription(tenantDb.models, payment.referenceEntityId);
+    const familyMemberLifecycle = familyLink?.family.status === 'ACTIVE' ? require('./family-members.service') : null;
+    const pendingFamilyMemberAdd = familyMemberLifecycle ? await familyMemberLifecycle.pendingAddForPayment(tenantDb, payment.id) : null;
     if (payment.paymentFor === 'SERVICE') {
       const transitionedPayment = await tenantDb.sequelize.transaction(async (transaction) => {
         const lockedPayment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
-        if (!lockedPayment || !rejectableStatuses.includes(lockedPayment.status)) {
-          throw createError('Payment is no longer awaiting a decision.', 409, 'payment_not_verifiable');
-        }
+        if (!lockedPayment || !rejectableStatuses.includes(lockedPayment.status)) throw createError('Payment is no longer awaiting a decision.', 409, 'payment_not_verifiable');
         const purchase = lockedPayment.referenceEntityId && tenantDb.models.ServicePurchase
-          ? await tenantDb.models.ServicePurchase.findByPk(lockedPayment.referenceEntityId, { transaction, lock: transaction.LOCK.UPDATE })
-          : null;
-        if (!purchase || purchase.paymentId !== lockedPayment.id) {
-          throw createError('Service purchase not found', 404, 'service_purchase_not_found');
-        }
-        if (purchase.status !== 'PENDING') {
-          throw createError('Service purchase is no longer awaiting payment verification.', 409, 'service_purchase_not_pending');
-        }
-
-        await lockedPayment.update(rejectPayload, { transaction });
-        await Invoice.update(
-          { status: InvoiceStatus.CANCELLED },
-          { where: { referenceEntityId: purchase.id, invoiceType: 'SERVICE', status: InvoiceStatus.ISSUED }, transaction }
-        );
+          ? await tenantDb.models.ServicePurchase.findByPk(lockedPayment.referenceEntityId, { transaction, lock: transaction.LOCK.UPDATE }) : null;
+        if (!purchase || purchase.paymentId !== lockedPayment.id) throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+        if (purchase.status !== 'PENDING') throw createError('Service purchase is no longer awaiting payment verification.', 409, 'service_purchase_not_pending');
+        await lockedPayment.update(rejectionValues, { transaction });
+        await Invoice.update({ status: InvoiceStatus.CANCELLED }, { where: { referenceEntityId: purchase.id, invoiceType: 'SERVICE', status: InvoiceStatus.ISSUED }, transaction });
         await purchase.update({ status: 'FAILED' }, { transaction });
         if (tenantDb.models.ServicePurchaseEvent) {
-          await tenantDb.models.ServicePurchaseEvent.create({
-            purchaseId: purchase.id, eventType: 'PAYMENT_REFUSED', quantity: 0,
-            reason: effectiveRejectedReason, actorUserId, beforeBalance: purchase.remainingSessions,
-            afterBalance: purchase.remainingSessions,
-          }, { transaction });
+          await tenantDb.models.ServicePurchaseEvent.create({ purchaseId: purchase.id, eventType: 'PAYMENT_REFUSED', quantity: 0, reason: effectiveRejectedReason, actorUserId, beforeBalance: purchase.remainingSessions, afterBalance: purchase.remainingSessions }, { transaction });
         }
         rejectedServicePurchase = purchase;
         return lockedPayment;
@@ -1575,9 +1669,19 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       if (typeof payment.set === 'function') payment.set(values);
       else Object.assign(payment, values);
       serviceInvoiceHandled = true;
-    } else {
-      await payment.update(rejectPayload);
-    }
+    } else if (pendingFamilyMemberAdd) {
+      await tenantDb.sequelize.transaction(async (transaction) => {
+        await payment.update(rejectionValues, { transaction });
+        releasedFamilyMemberAdd = await familyMemberLifecycle.releaseAddPayment(tenantDb, payment, 'MEMBER_ADD_PAYMENT_REJECTED', transaction);
+        if (!releasedFamilyMemberAdd) throw createError('Pending family member add was not found during rejection.', 409, 'family_member_add_missing');
+      });
+    } else if (familyLink && Number(familyLink.member.slotNumber) === 1 && familyLink.family.status === 'PENDING') {
+      await tenantDb.sequelize.transaction(async (transaction) => {
+        await payment.update(rejectionValues, { transaction });
+        if (Invoice) await Invoice.update({ status: InvoiceStatus.CANCELLED }, { where: { referenceEntityId: payment.referenceEntityId, status: 'ISSUED' }, transaction });
+        releasedFamily = await familyLifecycle.releasePendingGroup(tenantDb, payment.referenceEntityId, { transaction, actorUserId, reason: effectiveRejectedReason, action: 'FAMILY_PAYMENT_REJECTED' });
+      });
+    } else await payment.update(rejectionValues);
     await require('./audit.service').record(
       { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: payment.branchId },
       {
@@ -1587,7 +1691,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
         after: { rejectedReason: effectiveRejectedReason, legacyReason: legacyRejectReason },
       }
     );
-    if (payment.referenceEntityId && Invoice && !serviceInvoiceHandled) {
+    if (!releasedFamily && !releasedFamilyMemberAdd && payment.referenceEntityId && Invoice && !serviceInvoiceHandled) {
       await Invoice.update(
         { status: InvoiceStatus.CANCELLED },
         { where: { referenceEntityId: payment.referenceEntityId, status: 'ISSUED' } }
