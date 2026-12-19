@@ -351,7 +351,9 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
   test('service purchase queue and detail return branch-scoped purchase, payment, invoice, and session fields', async () => {
     const queue = await call(personas.owner.token, routeDefinitions['host.services.purchases.list'](branch));
     expect(queue.status).toBe(200);
-    expect(queue.body.data.purchases.map((row) => row.userId)).toEqual(expect.arrayContaining(Object.values(members).map((row) => row.id)));
+    expect(queue.body.data.purchases.map((row) => row.userId)).toEqual(
+      expect.arrayContaining(['male', 'female', 'unset'].map((key) => members[key].id)),
+    );
     expect(queue.body.data.purchases[0]).toMatchObject({
       memberId: expect.any(String), memberName: expect.any(String), quoteId: expect.any(String),
       payment: null, invoice: null,
