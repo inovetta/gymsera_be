@@ -26,7 +26,7 @@ const remainingRefundableMinorOf = async (LedgerAdjustment, payment, transaction
  * same payment run one after the other and the second sees the first's REVERSAL.
  */
 const refundPaymentInTransaction = async (ctx, payload, tx) => {
-  const { Payment, LedgerAdjustment, MemberSubscription } = ctx.tenantDb.models;
+  const { Payment, LedgerAdjustment, MemberSubscription, ServicePurchase } = ctx.tenantDb.models;
   // Row-level lock to prevent concurrent double-refunds
   const payment = await Payment.findByPk(payload.paymentId, {
     transaction: tx,
@@ -122,6 +122,13 @@ const refundPaymentInTransaction = async (ctx, payload, tx) => {
         console.warn('[Refund] Failed to sync UserGymMembership cancellation:', err.message);
       });
     });
+  }
+
+  if (isFullRefund && payment.paymentFor === 'SERVICE' && payment.referenceEntityId && ServicePurchase) {
+    await ServicePurchase.update(
+      { status: 'CANCELLED' },
+      { where: { id: payment.referenceEntityId, paymentId: payment.id, status: 'ACTIVE' }, transaction: tx }
+    );
   }
 
   return {

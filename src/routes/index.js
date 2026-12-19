@@ -188,12 +188,14 @@ router.use('/host/devices', require('./host-devices.routes')); // ZKTeco access 
 router.use('/host/committees', require('./host-committees.routes')); // Personal savings committee tracker (before /host)
 router.use('/host', require('./host-family-plans.routes')); // NEW-434 family plan configuration (before /host)
 router.use('/host', require('./host-families.routes')); // NEW-434 reception-only desk consent roster additions
+router.use('/host/reports', require('./host-reports.routes')); // NEW-433 services revenue report
 router.use('/host', require('./host-device-push.routes')); // ZKTeco manual push, member / branch device views (before /host)
 router.use('/host',      require('./host.routes'));
 
 // ── Sprint 5 — Membership Plans & Subscriptions ───────────────────────────────
 router.use('/membership-plans', require('./membership-plans.routes'));
 router.use('/subscriptions',    require('./subscriptions.routes'));
+router.use('/services',         require('./services.routes'));
 router.use('/member',           require('./member.routes'));
 router.use('/me',               require('./me.routes'));
 router.use('/me',               require('./family-invitations.routes')); // NEW-434 family draft and invitation agreement

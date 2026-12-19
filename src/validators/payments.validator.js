@@ -4,7 +4,7 @@ const { PaymentStatus } = require('../constants/payment-status');
 const PAYMENT_STATUSES = Object.values(PaymentStatus);
 
 const PAYMENT_METHODS = ['CASH', 'BANK_TRANSFER', 'CARD', 'WALLET', 'ONLINE', 'POS', 'TEST'];
-const PAYMENT_FOR     = ['MEMBERSHIP', 'TRAINER', 'PRODUCT', 'OTHER'];
+const PAYMENT_FOR     = ['MEMBERSHIP', 'TRAINER', 'PRODUCT', 'OTHER', 'SERVICE'];
 
 // ── POST /payments ─────────────────────────────────────────────────────────────
 const recordPayment = [
@@ -21,6 +21,10 @@ const recordPayment = [
   body('referenceEntityId')
     .optional({ nullable: true })
     .isUUID(4).withMessage('referenceEntityId must be a valid UUID'),
+  body('quoteId')
+    .if((value, { req }) => req.body?.paymentFor === 'SERVICE')
+    .notEmpty().withMessage('quoteId is required for a service payment')
+    .bail().isUUID(4).withMessage('quoteId must be a valid UUID'),
   body('method')
     .notEmpty().withMessage('method is required')
     .isIn(PAYMENT_METHODS).withMessage(`method must be one of: ${PAYMENT_METHODS.join(', ')}`),

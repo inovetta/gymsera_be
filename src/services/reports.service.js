@@ -155,6 +155,103 @@ const membershipRevenueByPricing = async (tenantDb, { branchId = null, branchIds
   return { rows: [...groups.values()].map(({ amountMinor, ...row }) => ({ ...row, amount: Number(fromMinorUnits(amountMinor)) })) };
 };
 
+const serviceRevenueReport = async (tenantDb, { branchId, from, to, groupBy = 'service' } = {}) => {
+  const { createError } = require('../utils/response.utils');
+  const isDateOnly = (value) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
+  if (!branchId || !isDateOnly(from) || !isDateOnly(to) || from > to) {
+    throw createError('branchId, from and to are required as ISO dates, and from must not be after to.', 400, 'validation_failed');
+  }
+  if (!['service', 'option'].includes(groupBy)) throw createError('groupBy must be service or option.', 400, 'validation_failed');
+  const { Branch, Payment, ServicePurchase, LedgerAdjustment, LedgerDay } = tenantDb.models;
+  const branch = await Branch.findByPk(branchId, { attributes: ['id', 'currency'] });
+  if (!branch) throw createError('Branch not found', 404, 'not_found');
+  const paymentWhere = {
+    paymentFor: 'SERVICE', branchId,
+    businessDate: { [Op.between]: [from, to] },
+    status: { [Op.in]: [PaymentStatus.COMPLETED, PaymentStatus.REFUNDED, PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED] },
+  };
+  const payments = await Payment.findAll({ where: paymentWhere, attributes: ['id', 'referenceEntityId', 'branchId', 'amount', 'currency', 'status', 'businessDate'], raw: true });
+  const reportPayments = payments.filter((payment) => [PaymentStatus.COMPLETED, PaymentStatus.REFUNDED].includes(payment.status));
+  const unverifiedPayments = payments.filter((payment) => [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(payment.status));
+  const refundRows = await LedgerAdjustment.findAll({
+    where: { type: 'REVERSAL' },
+    include: [{ model: LedgerDay, as: 'ledgerDay', where: { branchId, businessDate: { [Op.between]: [from, to] } }, required: true, attributes: [] }],
+    attributes: ['amount', 'relatedPaymentId'],
+  });
+  const refundIds = [...new Set(refundRows.map((row) => row.relatedPaymentId).filter(Boolean))];
+  const refundedPayments = refundIds.length ? await Payment.findAll({
+    where: { id: { [Op.in]: refundIds }, paymentFor: 'SERVICE', branchId },
+    attributes: ['id', 'referenceEntityId'], raw: true,
+  }) : [];
+  const allPurchaseIds = [...new Set([
+    ...reportPayments.map((payment) => payment.referenceEntityId),
+    ...refundedPayments.map((payment) => payment.referenceEntityId),
+  ].filter(Boolean))];
+  const purchases = allPurchaseIds.length ? await ServicePurchase.findAll({
+    where: { id: { [Op.in]: allPurchaseIds }, branchId },
+    attributes: ['id', 'serviceId', 'optionId', 'branchId', 'snapshot'], raw: true,
+  }) : [];
+  const paymentPurchase = new Map([...reportPayments, ...refundedPayments].map((payment) => [payment.id, payment.referenceEntityId]));
+  const purchaseById = new Map(purchases.map((purchase) => [purchase.id, purchase]));
+  const groups = new Map();
+  const unclassified = { amountMinor: 0, paymentCount: 0 };
+  const totalPurchaseIds = new Set();
+  let totalMinor = 0;
+  let paymentCount = 0;
+
+  const add = (payment, minor, isPayment) => {
+    totalMinor += minor;
+    if (isPayment) paymentCount += 1;
+    const purchaseId = paymentPurchase.get(payment.id) || payment.referenceEntityId;
+    const purchase = purchaseById.get(purchaseId);
+    if (!purchase || purchase.branchId !== branchId) {
+      unclassified.amountMinor += minor;
+      if (isPayment) unclassified.paymentCount += 1;
+      return;
+    }
+    const snapshot = typeof purchase.snapshot === 'string' ? JSON.parse(purchase.snapshot || '{}') : (purchase.snapshot || {});
+    const service = snapshot.service || {};
+    const option = snapshot.option || {};
+    const keyValue = groupBy === 'option' ? `${purchase.serviceId}:${purchase.optionId}` : purchase.serviceId;
+    const group = groups.get(keyValue) || {
+      serviceId: purchase.serviceId, serviceName: service.name || snapshot.serviceName || 'Service',
+      optionId: groupBy === 'option' ? purchase.optionId : null,
+      optionName: groupBy === 'option' ? (option.label || snapshot.optionName || null) : null,
+      amountMinor: 0, paymentCount: 0, purchaseIds: new Set(),
+    };
+    group.amountMinor += minor;
+    if (isPayment) {
+      group.paymentCount += 1;
+      group.purchaseIds.add(purchaseId);
+      totalPurchaseIds.add(purchaseId);
+    }
+    groups.set(keyValue, group);
+  };
+
+  for (const payment of reportPayments) add(payment, toMinorUnits(payment.amount), true);
+  for (const refund of refundRows) {
+    const payment = refundedPayments.find((row) => row.id === refund.relatedPaymentId);
+    if (!payment) continue;
+    add(payment, -Math.abs(toMinorUnits(refund.amount || 0)), false);
+  }
+  const rows = [...groups.values()].map((group) => ({
+    serviceId: group.serviceId, serviceName: group.serviceName, optionId: group.optionId, optionName: group.optionName,
+    revenue: toMajorUnitsNumber(group.amountMinor), paymentCount: group.paymentCount, purchaseCount: group.purchaseIds.size,
+  })).sort((a, b) => b.revenue - a.revenue || a.serviceName.localeCompare(b.serviceName));
+  const unverifiedMinor = unverifiedPayments.reduce((sum, payment) => sum + toMinorUnits(payment.amount), 0);
+  return {
+    from, to, branchId, currency: branch.currency || 'PKR', groupBy,
+    totals: { revenue: toMajorUnitsNumber(totalMinor), paymentCount, purchaseCount: totalPurchaseIds.size },
+    rows,
+    unclassified: { revenue: toMajorUnitsNumber(unclassified.amountMinor), paymentCount: unclassified.paymentCount },
+    unverified: { paymentCount: unverifiedPayments.length, amount: toMajorUnitsNumber(unverifiedMinor) },
+  };
+};
+
 // ── Platform admin summary ─────────────────────────────────────────────────────
 /**
  * Returns platform-wide aggregates for the admin reports view.
@@ -566,4 +663,5 @@ module.exports = {
   weeklyAttendance,
   branchReport,
   membershipRevenueByPricing,
+  serviceRevenueReport,
 };

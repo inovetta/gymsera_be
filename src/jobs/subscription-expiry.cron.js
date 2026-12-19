@@ -40,6 +40,15 @@ const _processTenant = async (organizationId, tenantDb) => {
   const { MemberSubscription, Branch } = tenantDb.models;
   const { computeBusinessDate } = require('../services/ledger.service');
 
+  try {
+    const serviceExpiry = await require('./service-expiry.job').runServiceExpiry(tenantDb);
+    if (serviceExpiry.expired || serviceExpiry.warned) {
+      console.log(`[Cron] Tenant ${organizationId}: ${serviceExpiry.expired} service purchase(s) expired, ${serviceExpiry.warned} warning(s) sent`);
+    }
+  } catch (err) {
+    console.error(`[Cron] Tenant ${organizationId}: service expiry failed:`, err.message);
+  }
+
   // ── 0. Member pending payments past their deadline → EXPIRED (PAY-08) ──────
   const paymentService = require('../services/payment.service');
   if (paymentService.isMemberPaymentExpiryEnabled()) {

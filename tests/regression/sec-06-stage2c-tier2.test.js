@@ -38,7 +38,7 @@ describe('declared fields per route (fixture)', () => {
   });
 
   test('every tier-2 route that takes a body is covered (the multipart uploads were left to stage 3, which now declares them)', () => {
-    const T2 = /^\/api\/v1\/(host|me|tenants|subscriptions|gyms|member|membership-plans)\//;
+    const T2 = /^\/api\/v1\/(host|me|tenants|subscriptions|gyms|member|membership-plans|services)\//;
     const missing = routes
       .filter((x) => T2.test(x.key.split(' ')[1]) && /^(POST|PUT|PATCH|DELETE) /.test(x.key) && x.stage === null)
       .map((x) => x.key)

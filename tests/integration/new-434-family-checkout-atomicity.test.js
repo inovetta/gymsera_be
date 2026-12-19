@@ -321,7 +321,7 @@ describe('NEW-434 family checkout and payment verification atomicity', () => {
       replacement: { identityType: 'EXISTING_USER', email: secondReplacement.email }, relationship: 'CHILD',
     });
     const secondCheckout = await familyMembers.applyAddMember(req, family.id, {
-      quoteId: secondQuote.quoteId, reason: 'Replace the current member by agreement.', idempotencyKey: 'family-replace-reject-2',
+      quoteId: secondQuote.quoteId, reason: 'Replace the current member by agreement.', idempotencyKey: 'replacement-key-test-2',
     });
     await paymentService.verifyOrRejectPayment(ctx.tenant1Db, secondCheckout.payment.id, personas.owner.user.id, 'GYM_HOST', {
       action: 'reject', rejectedReason: 'Replacement payment proof was declined by staff.',

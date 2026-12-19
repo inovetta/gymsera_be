@@ -28,7 +28,7 @@ describe('NEW-434 family renewal action request', () => {
     expect(familyRenewal.validateActionRequest).toHaveBeenCalledWith(ctx, payload, subscription);
     await expect(command.execute(ctx, payload)).resolves.toMatchObject({ familyId: 'family-1', payment: { id: 'payment-1' } });
     expect(familyRenewal.createPendingPayment).toHaveBeenCalledWith({ tenantDb: ctx.tenantDb }, 'family-1', {
-      quoteId: 'quote-1', idempotencyKey: 'family-renewal-quote-1',
+      quoteId: 'quote-1', idempotencyKey: `family-renewal-${payload.quoteId}`,
     });
     expect(subscriptionService.renew).not.toHaveBeenCalled();
   });
