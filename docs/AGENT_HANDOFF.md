@@ -17,18 +17,18 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-19 (NEW-435 merge and verification) |
+| Last updated | 2026-12-19 (NEW-435 merge pushed) |
 | Updated by | Codex (GPT-6) |
 | Current prompt | NEW-435 Phase 5 referral partners on `feat/new-435-referral` / `feature/new-435-referral`, merged with current `origin/main`. |
-| Prompt status | `IN PROGRESS` |
-| Issue in progress | Verify and push the merge to both feature aliases. |
-| Step within issue | Migrations 041, 042, 043 are ordered and the tenant target is 43. Fresh local MySQL 5.7: migration plus NEW-433/434/435 batch passed 52 suites / 205 tests; conflicted-file batch passed 132 suites / 981 tests. `npm run lint:src` passed with 0 errors (227 warnings). Finish the CI-range gitleaks scan, commit the merge, and push both aliases. No PR, deployment, main modification, or shared database migration. |
+| Prompt status | `DONE` |
+| Issue in progress | None |
+| Step within issue | Merge commit `40ce0e4d` is pushed to both aliases. Fresh local MySQL 5.7: migration plus NEW-433/434/435 batch 52 suites / 205 tests; conflicted-file batch 132 suites / 981 tests. `npm run lint:src` passed with 0 errors (227 warnings); CI gitleaks over `origin/main..HEAD` found no leaks. The owned port-3391 MySQL container was removed; other containers were left running/untouched. No PR, deployment, main modification, or shared database migration. |
 
 ## 2. Done in the current prompt (checklist)
 
 **NEW-433 Phase 3 services:** merged to main in PR #280; migration 041 remains the service migration and the services implementation/guard tests are now part of main.
 
-**NEW-434 Phase 4 family membership:** migration 042 and family implementation are retained with NEW-433 services and NEW-435 referrals. The 041/042/043 baseline and feature/conflicted-file tests pass locally; lint passes. Gitleaks and both alias pushes remain.
+**NEW-434 Phase 4 family membership:** migration 042 and family implementation are retained with NEW-433 services and NEW-435 referrals. The 041/042/043 baseline and feature/conflicted-file tests pass locally; lint and gitleaks pass. Merge `40ce0e4d` is pushed to both aliases.
 
 **NEW-429 Phase 1:** [contract](changes/NEW-429.md); commits `2c47c4b`, `67cc454`, `72c07a8`; migration 038; pushed to both aliases. Full CI run `49571387917` passed lint and all three shards. Duplicate alias-triggered run `49571370311` has shard 1 pending. No merge/deploy.
 
@@ -292,7 +292,7 @@ next agent won't know it.
 
 ### NEW-435 merge of Phase 3 and Phase 4 (2026-12-19)
 
-Merged current `origin/main` into `feat/new-435-referral`, keeping migrations 041 (services), 042 (family), and 043 (referrals) in order. Tenant migration target and baseline end at 43 with probes for all three. Combined route/model/permission/member-scope registries and payment/subscription/report paths retain all features. Regression suites: migration plus NEW-433/434/435 set 52 suites / 205 tests; suites importing conflicted modules 132 / 981. Lint: `npm run lint:src`, 0 errors and 227 warnings. A fresh private MySQL 5.7 container used port 3391 with Redis disabled; remove only `codex-new435-merge-mysql57` after the gitleaks scan. Do not touch other Docker containers. Final gitleaks scan, merge commit, and pushes to both aliases remain.
+Merged current `origin/main` into `feat/new-435-referral`, keeping migrations 041 (services), 042 (family), and 043 (referrals) in order. Tenant migration target and baseline end at 43 with probes for all three. Combined route/model/permission/member-scope registries and payment/subscription/report paths retain all features. Regression suites: migration plus NEW-433/434/435 set 52 suites / 205 tests; suites importing conflicted modules 132 / 981. Lint: `npm run lint:src`, 0 errors and 227 warnings. A fresh private MySQL 5.7 container used port 3391 with Redis disabled; remove only `codex-new435-merge-mysql57` after the gitleaks scan. Do not touch other Docker containers. CI gitleaks passed with no findings. Merge commit `40ce0e4d` is pushed to both aliases; this prompt is complete.
 
 
 ### NEW-435 Agent A2 code/guard and full-suite follow-up (2026-12-17)
@@ -916,4 +916,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 258 | 2026-12-18 | Codex (functions.exec + GPT-6) | NEW-434 complete desk identity | Added scoped staff completion for an existing NEW-424 contactless identity by memberCode, with hashed family consent, audience/overlap checks, transactional slot link and explicit separation from biometric consent/enrollment. Route inventory updated and invalid duplicate identity in the crawl fixture corrected. Focused tests pass 5 suites / 34 tests; DB-backed NEW-427 restricted crawl 2/2; SEC-06 stage 2c 87/87; ESLint 0 errors. Private MySQL on port 3381 removed. | commit/push complete-desk-identity | no |
 | 259 | 2026-12-18 | Codex (functions.exec + GPT-6) | NEW-434 final contract and docs closure | Marked every NEW-434 route, response field and family-plan action metadata Implemented; updated the route matrix and permanent feature records with the latest commit IDs. No contract route remains Planned. Focused implementation tests, route/security guards and lint are recorded in the current position above. | task complete; owner checks hosted CI | yes |
 
-| 260 | 2026-12-19 | Codex (functions.exec + GPT-6) | NEW-435 merge NEW-433/434 | Merged main with service/family/referral behavior preserved; local MySQL 5.7 migration/feature batch 52/205 and conflicted-module batch 132/981 pass; lint 0 errors. Gitleaks and both branch pushes pending. | active; final verification | no |
+| 260 | 2026-12-19 | Codex (functions.exec + GPT-6) | NEW-435 merge NEW-433/434 | Merged `origin/main` at `c5d4ab8f`; `40ce0e4d` pushed to `feat/new-435-referral` and `feature/new-435-referral`. Local MySQL 5.7 migration/feature batch 52/205 and conflicted-module batch 132/981 pass; lint 0 errors / 227 warnings; CI gitleaks no leaks. Owned container removed. | task complete | yes |
