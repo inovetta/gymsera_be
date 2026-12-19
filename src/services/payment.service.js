@@ -1111,6 +1111,9 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     }
   }
 
+  if (payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId) {
+    await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'CHECK', actorId: verifiedByUserId });
+  }
   let serviceInvoiceHandled = false;
   const shouldActivateFamily = familyLink && membershipSubscription && familyLink.family.status === 'PENDING';
   if (shouldActivateFamily || familyMemberAdd || familyRenewal) {
@@ -1164,6 +1167,9 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     serviceInvoiceHandled = true;
   } else {
     await payment.update(updatePayload, { fromPaymentServiceTransition: true });
+  }
+  if (payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId) {
+    await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'CONFIRM', actorId: verifiedByUserId });
   }
 
   const finalBusinessDate = payment.businessDate || updatePayload.businessDate;
@@ -1682,6 +1688,9 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
         releasedFamily = await familyLifecycle.releasePendingGroup(tenantDb, payment.referenceEntityId, { transaction, actorUserId, reason: effectiveRejectedReason, action: 'FAMILY_PAYMENT_REJECTED' });
       });
     } else await payment.update(rejectionValues);
+    if (payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId) {
+      await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'RELEASE', actorId: actorUserId });
+    }
     await require('./audit.service').record(
       { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: payment.branchId },
       {

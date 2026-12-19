@@ -22,6 +22,7 @@ const registry = [
   'subscriptions.freeze-requests.list', 'subscriptions.freeze-requests.decide',
   'subscriptions.freeze-request.withdraw',
   'host.subscriptions.renew', 'host.subscriptions.change-plan', 'host.subscriptions.upgrade',
+  'referrals.partner.list', 'referrals.partner.detail', 'referrals.invitation.cancel', 'referrals.report', 'referrals.me',
   'host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update',
   'host.family.member.print-card', 'host.family.member.complete-desk-identity', 'host.family.member.freeze', 'host.family.cancel', 'host.family.refund-quote', 'host.family.report',
   'host.family.member.add-quote', 'host.family.member.add', 'host.family.member.remove-preview', 'host.family.member.remove', 'host.family.member.replace-preview', 'host.family.member.replace',
@@ -78,6 +79,26 @@ registry.classification = Object.freeze({
   'host.subscriptions.upgrade': {
     kind: 'scoped', permissionKey: 'subscriptions.plan.change', scope: 'subscription.branchId', tier: 'DIRECT',
     reason: 'Targets one subscription in its stored branch; direct application requires subscriptions.plan.change.direct and the shared gender-scope selector returns 404 for an out-of-scope member.',
+  },
+  'referrals.partner.list': {
+    kind: 'scoped',
+    reason: 'Referral partner rows identify members; listing is filtered by branch permission and NEW-427 authoritative membership gender scope.',
+  },
+  'referrals.partner.detail': {
+    kind: 'scoped',
+    reason: 'Partner detail is returned only after branch and NEW-427 authoritative membership gender scope checks; out-of-scope targets return 404 not_found.',
+  },
+  'referrals.invitation.cancel': {
+    kind: 'scoped',
+    reason: 'Invitation cancellation resolves its stored branch and partner, checks branch permission and NEW-427 member scope, and returns 404 for an out-of-scope target.',
+  },
+  'referrals.report': {
+    kind: 'scoped',
+    reason: 'Referral report partner rows are filtered to the caller’s branch permission and NEW-427 authoritative membership gender scope.',
+  },
+  'referrals.me': {
+    kind: 'not_applicable',
+    reason: 'Returns only the authenticated partner’s own referral status and aggregate counts; it accepts no member or partner identifier from the caller.',
   },
   ...Object.fromEntries(['host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update'].map((key) => [key, {
     kind: 'not_applicable',

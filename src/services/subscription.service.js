@@ -150,11 +150,11 @@ const _resolveTenant = async (businessId) => {
   });
   if (!tenant) throw createError('Gym tenant is not available', 503);
 
-  const { models } = await TenantDbManager.getConnection(
+  const tenantDb = await TenantDbManager.getConnection(
     tenant.id,
     tenant.connectionStringEncrypted
   );
-  return { models, organizationId: tenant.id, gymListing: listing };
+  return { models: tenantDb.models, tenantDb, organizationId: tenant.id, gymListing: listing };
 };
 
 /**
@@ -234,7 +234,7 @@ const assertPlanBookableAt = (plan, branch) => {
  * BUG-34 / NEW-150: what POST /subscriptions will charge this traveller, so the order
  * screen shows the server's price (no platform fee, R-74; no promo code) instead of its own.
  */
-const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricingOptionId = null, membershipType = 'INDIVIDUAL', tenantDb: suppliedTenantDb = null, concession = null, actorId = null, req = null, newMember = null, waiveJoiningFee = false, waiverReason = null }) => {
+const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricingOptionId = null, membershipType = 'INDIVIDUAL', referralInvitationId = null, referralPartnerId = null, referralReason = null, tenantDb: suppliedTenantDb = null, concession = null, actorId = null, req = null, newMember = null, waiveJoiningFee = false, waiverReason = null }) => {
   assertIndividualCheckout(membershipType);
   const resolved = suppliedTenantDb ? { tenantDb: suppliedTenantDb, models: suppliedTenantDb.models } : await _resolveTenant(businessId);
   const { models, tenantDb } = resolved;
@@ -265,6 +265,22 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
       if (!['PERCENT', 'FIXED_AMOUNT'].includes(concession.type) || !Number.isFinite(Number(concession.value)) || Number(concession.value) < 0 || (concession.type === 'PERCENT' && Number(concession.value) > 100)) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
       discountCandidates.push({ eligibilityKind: 'MANUAL_CONCESSION', kind: concession.type === 'PERCENT' ? 'PERCENT' : 'FIXED', value: concession.value, reason: String(concession.reason).trim() });
     }
+    let referralBinding = null;
+    let referralUnavailable = false;
+    if (referralInvitationId) {
+      try {
+        referralBinding = await require('./referral.service').candidateForQuote(tenantDb, userId, referralInvitationId, { businessId: branch.businessId, branchId: branch.id, pricingOptionId: option.id, membershipType });
+        discountCandidates.push(referralBinding.candidate);
+      } catch (err) {
+        if (!String(err.code || '').startsWith('referral_')) throw err;
+        referralUnavailable = true;
+      }
+    }
+    if (referralPartnerId) {
+      if (referralInvitationId) throw createError('Invitation and desk partner cannot be combined.', 400, 'validation_failed');
+      referralBinding = await require('./referral.service').createDeskQuoteUse(tenantDb, actorId, referralPartnerId, referralReason, { businessId: branch.businessId, branchId: branch.id, pricingOptionId: option.id, membershipType, memberId: userId });
+      discountCandidates.push(referralBinding.candidate);
+    }
     const quote = require('./membership-pricing.service').calculateQuote({
       option: { ...option.get({ plain: true }), currency: branch.currency || 'PKR' }, joiningFeeIncluded: priced.joiningMinor > 0,
       joiningFeeMinor: priced.joiningMinor, securityDepositMinor: priced.securityMinor,
@@ -278,10 +294,31 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
     const quoteId = require('crypto').randomUUID();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     const intendedMemberHash = newMember ? require('crypto').createHash('sha256').update([newMember.email || '', newMember.phone || '', String(newMember.fullName || '').trim().toLowerCase()].map((v) => String(v).trim().toLowerCase()).join('|')).digest('hex') : null;
-    await models.MembershipPriceQuote.create({ quoteId, userId: userId || actorId, memberId: userId || null, branchId: branch.id, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType, currency: branch.currency || 'PKR', amount: quote.total, lines: quote.lines, pricingSnapshot: { ...quote, audience: plan.audience || 'EVERYONE', option: option.get({ plain: true }), period, joiningFeeWaived: priced.joiningFeeWaived, waiverReason: priced.joiningFeeWaived ? String(waiverReason || '').trim() : null, waivedJoiningMinor: priced.waivedJoiningMinor || 0, staffCreated: Boolean(suppliedTenantDb), intendedMemberId: userId || null, intendedMemberHash }, expiresAt });
+    const referralDiscountLine = quote.lines.find((line) => line.type === 'DISCOUNT' && line.metadata?.eligibilityKind === 'REFERRAL');
+    if (referralBinding && !referralDiscountLine) {
+      if (referralBinding.source === 'DESK') {
+        await tenantDb.sequelize.transaction(async (transaction) => {
+          const invitation = await models.ReferralInvitation.findByPk(referralBinding.invitation.id, { transaction, lock: transaction.LOCK.UPDATE });
+          if (invitation?.status === 'PENDING') {
+            invitation.status = 'CANCELLED'; invitation.releasedAt = new Date(); await invitation.save({ transaction });
+            await require('./referral.service').event(models, { businessId: invitation.businessId, branchId: invitation.branchId, partnerId: invitation.partnerId, invitationId: invitation.id, eventType: 'INVITATION_CANCELLED', actorId, reason: 'The referral discount was not selected.' }, transaction);
+          }
+        });
+      }
+      referralBinding = null;
+      referralUnavailable = true;
+    }
+    const referralDiscountMinor = referralDiscountLine ? Math.abs(toMinorUnits(referralDiscountLine.amount)) : 0;
+    const referralSnapshot = referralBinding ? { partnerId: referralBinding.partner.id, invitationId: referralBinding.invitation.id, rule: referralBinding.invitation.pricingRuleSnapshot || require('./referral.service').effectiveDiscount(referralBinding.partner, referralBinding.programme), discountMinor: referralDiscountMinor, source: referralBinding.source || 'INVITATION', ...(referralBinding.reason ? { reason: referralBinding.reason, actorId } : {}) } : null;
+    if (referralBinding?.source === 'DESK') {
+      referralBinding.invitation.reason = referralBinding.reason;
+      await referralBinding.invitation.update({ reason: referralBinding.reason });
+      await require('./audit.service').record({ tenantDb, userId: actorId, branchId: branch.id, req }, { action: 'referrals.attach', targetType: 'referral_invitation', targetId: referralBinding.invitation.id, after: { partnerId: referralBinding.partner.id, quoteId, reason: referralBinding.reason } });
+    }
+    await models.MembershipPriceQuote.create({ quoteId, userId: userId || actorId, memberId: userId || null, branchId: branch.id, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType, currency: branch.currency || 'PKR', amount: quote.total, lines: quote.lines, pricingSnapshot: { ...quote, audience: plan.audience || 'EVERYONE', option: option.get({ plain: true }), period, joiningFeeWaived: priced.joiningFeeWaived, waiverReason: priced.joiningFeeWaived ? String(waiverReason || '').trim() : null, waivedJoiningMinor: priced.waivedJoiningMinor || 0, staffCreated: Boolean(suppliedTenantDb), intendedMemberId: userId || null, intendedMemberHash, referral: referralSnapshot }, expiresAt });
     if (concession) await require('./audit.service').record({ tenantDb, userId: actorId, branchId: branch.id, req }, { action: 'subscriptions.discount.concession.quote', targetType: 'membership_price_quote', targetId: quoteId, after: { memberId: userId || null, planId: plan.id, pricingOptionId: option.id, membershipType, type: concession.type, value: concession.value, amount: quote.selectedDiscount?.amountMinor ?? null, reason: String(concession.reason).trim() } });
     if (priced.joiningFeeWaived) await require('./audit.service').record({ tenantDb, userId: actorId, branchId: branch.id, req }, { action: 'payments.waive_joining_fee.quote', targetType: 'membership_price_quote', targetId: quoteId, after: { memberId: userId || null, planId: plan.id, pricingOptionId: option.id, waivedAmount: toMajorUnitsNumber(priced.waivedJoiningMinor), reason: String(waiverReason || '').trim() } });
-    return { ...quote, quoteId, expiresAt, pricingOptionId: option.id, membershipType, joiningFeeWaived: priced.joiningFeeWaived, planId: plan.id, branchId: branch.id, period };
+    return { ...quote, quoteId, expiresAt, pricingOptionId: option.id, membershipType, joiningFeeWaived: priced.joiningFeeWaived, planId: plan.id, branchId: branch.id, period, ...(referralBinding ? { referral: { eligible: true, ...(referralBinding.source === 'DESK' ? { partnerId: referralBinding.partner.id, source: 'DESK' } : { invitationId: referralBinding.invitation.id }), partnerDisplayName: referralBinding.partnerDisplayName } } : (referralInvitationId || referralPartnerId) && referralUnavailable ? { referral: { eligible: false, messageCode: 'referral_unavailable' } } : {}) };
   }
   const { subtotalMinor, joiningMinor, securityMinor, totalAmountMinor } = await priceFirstPayment(models, plan, userId, branch.id);
   return {
@@ -342,9 +379,9 @@ const datesOnApproval = async (models, sub, transaction = null, requestedStartDa
 };
 
 // ── POST /subscriptions ───────────────────────────────────────────────────────
-const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sourceChannel, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null }) => {
+const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sourceChannel, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, referralInvitationId = null }) => {
   assertIndividualCheckout(membershipType);
-  const { models, organizationId, gymListing } = await _resolveTenant(businessId);
+  const { models, organizationId, gymListing, tenantDb } = await _resolveTenant(businessId);
   const { MembershipPlan, MemberSubscription, MemberProfile, Payment, Invoice } = models;
 
   const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
@@ -370,6 +407,8 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
     selectedOption = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
     boundQuote = await models.MembershipPriceQuote.findOne({ where: { quoteId, userId, branchId: branch.id, membershipPlanId: plan.id, pricingOptionId, membershipType, consumedAt: null } });
     if (!selectedOption || !boundQuote || new Date(boundQuote.expiresAt) <= new Date()) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    const referral = boundQuote.pricingSnapshot?.referral;
+    if ((referralInvitationId && referral?.invitationId !== referralInvitationId) || (referralInvitationId && !referral)) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
   }
 
   // R-83: a locked branch is not live, so the traveller gets the same answer as for any hidden gym.
@@ -395,9 +434,48 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
 
   await MemberProfile.findOrCreate({ where: { userId }, defaults: { userId } });
 
-  if (boundQuote) {
+  const quoteReferral = boundQuote?.pricingSnapshot?.referral;
+  if (boundQuote && !quoteReferral) {
     const [claimed] = await models.MembershipPriceQuote.update({ consumedAt: new Date() }, { where: { quoteId: boundQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } } });
     if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+  }
+
+  let reservedReferral = null;
+  if (quoteReferral?.invitationId) {
+    try {
+      reservedReferral = await tenantDb.sequelize.transaction(async (transaction) => {
+      const [claimed] = await models.MembershipPriceQuote.update({ consumedAt: new Date() }, { where: { quoteId: boundQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } }, transaction });
+      if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+      const partner = await models.ReferralPartner.findByPk(quoteReferral.partnerId, { transaction, lock: transaction.LOCK.UPDATE });
+      const invitation = await models.ReferralInvitation.findByPk(quoteReferral.invitationId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!partner || !invitation || invitation.status !== 'PENDING' || invitation.businessId !== branch.businessId
+        || invitation.partnerId !== partner.id || new Date(invitation.expiresAt) <= new Date()) {
+        throw createError('This referral invitation is unavailable.', 409, 'stale_quote');
+      }
+      const referredUser = await User.findByPk(userId, { attributes: ['id', 'email', 'isVerified', 'status'] });
+      const referredHash = referredUser?.email ? require('./referral.service').contactHash(require('./referral.service').normalizeContact({ email: referredUser.email }).value) : null;
+      if (!referredUser?.isVerified || referredUser.status !== 'ACTIVE' || invitation.invitedContactType !== 'EMAIL' || invitation.invitedContactHash !== referredHash || partner.userId === userId) {
+        throw createError('This referral invitation is unavailable.', 409, 'stale_quote');
+      }
+      const branches = await models.Branch.findAll({ where: { businessId: branch.businessId }, attributes: ['id'], transaction });
+      const membershipHistory = await MemberSubscription.findOne({ where: { userId, branchId: { [Op.in]: branches.map((row) => row.id) } }, attributes: ['id'], transaction });
+      const confirmedReferral = await models.ReferralInvitation.findOne({ where: { invitedUserId: userId, businessId: branch.businessId, status: 'CONFIRMED' }, attributes: ['id'], transaction });
+      const activeReferral = await models.ReferralInvitation.findOne({ where: { invitedUserId: userId, businessId: branch.businessId, status: 'RESERVED' }, attributes: ['id'], transaction });
+      if (membershipHistory || confirmedReferral || activeReferral) throw createError('This referral invitation is unavailable.', 409, 'stale_quote');
+      const referralService = require('./referral.service');
+      await referralService.assertProgrammeAllowsPartner(models, partner, branch.id, transaction);
+      const slots = await referralService.countPartnerSlots(models, partner, { timezone: branch.timezone, transaction });
+      if ((slots.totalLimit != null && slots.totalUsed > slots.totalLimit) || (slots.yearlyLimit != null && slots.yearlyUsed > slots.yearlyLimit)) throw createError('This referral partner has reached the referral limit.', 409, 'referral_limit_reached');
+      invitation.status = 'RESERVED'; invitation.invitedUserId = userId; invitation.reservedAt = new Date(); invitation.slotDate = require('./ledger.service').computeBusinessDate(new Date(), branch.timezone); invitation.expiresAt = boundQuote.expiresAt;
+      await invitation.save({ transaction });
+      await referralService.event(models, { businessId: invitation.businessId, branchId: invitation.branchId, partnerId: partner.id, invitationId: invitation.id, eventType: 'INVITATION_RESERVED', actorId: userId, metadata: { subscriptionId: null } }, transaction);
+        return invitation;
+      });
+    } catch (err) {
+      if (err.name === 'SequelizeUniqueConstraintError') throw createError('This referral invitation is unavailable.', 409, 'referral_invitation_unavailable');
+      throw err;
+    }
+    await require('./referral.service').notifyPartnerJoined(models, reservedReferral.partnerId, reservedReferral.id);
   }
 
   // Subscription starts PENDING — becomes ACTIVE only after payment is verified
@@ -456,6 +534,9 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
     periodEndDate: endDate,
     expiresAt: require('./payment.service').memberPaymentExpiresAt(),
   });
+  if (reservedReferral) {
+    await reservedReferral.update({ subscriptionId: subscription.id, paymentId: payment.id, expiresAt: payment.expiresAt || boundQuote.expiresAt });
+  }
 
   const dueDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
   const invoiceNo = await getNextInvoiceNumber(models.Invoice.sequelize, branchIdToUse);

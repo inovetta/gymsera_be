@@ -57,6 +57,10 @@ const registerTenantModels = (sequelize) => {
   const MembershipPriceQuote = require('./MembershipPriceQuote.model')(sequelize);
   const MembershipPricingSnapshot = require('./MembershipPricingSnapshot.model')(sequelize);
   const InvoiceLine = require('./InvoiceLine.model')(sequelize);
+  const ReferralProgramme = require('./ReferralProgramme.model')(sequelize);
+  const ReferralPartner = require('./ReferralPartner.model')(sequelize);
+  const ReferralInvitation = require('./ReferralInvitation.model')(sequelize);
+  const ReferralEvent = require('./ReferralEvent.model')(sequelize);
   const FamilyMembershipPlan = require('./FamilyMembershipPlan.model')(sequelize);
   const FamilySubscription = require('./FamilySubscription.model')(sequelize);
   const FamilyMember = require('./FamilyMember.model')(sequelize);
@@ -244,6 +248,10 @@ const registerTenantModels = (sequelize) => {
     MembershipPriceQuote,
     MembershipPricingSnapshot,
     InvoiceLine,
+    ReferralProgramme,
+    ReferralPartner,
+    ReferralInvitation,
+    ReferralEvent,
     FamilyMembershipPlan,
     FamilySubscription,
     FamilyMember,

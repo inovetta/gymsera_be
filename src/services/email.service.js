@@ -87,6 +87,25 @@ const sendPasswordResetEmail = async (to, fullName, code) => {
   });
 };
 
+const sendReferralInvitationEmail = async (to, invitationId) => {
+  if (!smtpConfig.auth.user) return false;
+  const webUrl = (process.env.APP_URL || process.env.FRONTEND_URL || 'https://gymsera.com').replace(/\/+$/, '');
+  const url = `${webUrl}/referrals/${encodeURIComponent(invitationId)}`;
+  try {
+    await mailTransport.send({
+      from: smtpConfig.from,
+      to,
+      subject: 'A gym member invited you to GymsEra',
+      text: `A gym member sent you a referral invitation. Open this link after verifying your email: ${url}`,
+      html: `<p>A gym member sent you a referral invitation.</p><p><a href="${url}">View referral invitation</a></p><p>Verify this email address before using the referral.</p>`,
+    });
+    return true;
+  } catch (err) {
+    console.warn('[Email] Referral invitation was not sent:', err.message);
+    return false;
+  }
+};
+
 const sendTenantApprovedEmail = async (to, fullName, gymName) => {
   await sendMail({
     to,
@@ -590,6 +609,7 @@ module.exports = {
   sendTeamWelcomeEmail,
   sendOtpEmail,
   sendPasswordResetEmail,
+  sendReferralInvitationEmail,
   sendTenantApprovedEmail,
   sendTenantRejectedEmail,
   sendSubscriptionActivatedEmail,

@@ -75,6 +75,11 @@ const routeDefinitions = {
   'host.subscriptions.renew': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/renew`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.change-plan': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/change-plan`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.upgrade': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/upgrade`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
+  'referrals.partner.list': (b) => ({ method: 'get', path: `/host/referrals/partners?branchId=${b.id}` }),
+  'referrals.partner.detail': (_b, m) => ({ method: 'get', path: `/host/referrals/partners/${m.out.referralPartner.id}`, detail: true }),
+  'referrals.invitation.cancel': (_b, m) => ({ method: 'post', path: `/host/referrals/invitations/${m.out.referralInvitationId}/cancel`, body: { reason: 'Scope crawl cancellation' }, detail: true }),
+  'referrals.report': (b) => ({ method: 'get', path: `/host/referrals/report?branchId=${b.id}` }),
+  'referrals.me': () => ({ method: 'get', path: '/me/referrals' }),
   'host.family-plans.list': (b) => ({ method: 'get', path: `/host/family-plans?branchId=${b.id}` }),
   'host.family-plans.detail': () => ({ method: 'get', path: `/host/family-plans/${uuid()}`, detail: true }),
   'host.family-plans.create': (b) => ({ method: 'post', path: '/host/family-plans', body: { branchId: b.id, name: 'Scope crawl family', pricingOptionId: uuid(), pricingMethod: 'FIXED_PACKAGE_BY_SIZE_AND_DURATION', pricingRules: [], capacity: 2, status: 'DRAFT' } }),
@@ -243,6 +248,19 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       });
       members[key].freezeRequestId = freezeRequest.id;
     }
+    for (const key of ['male', 'female']) {
+      const referralPartner = await h.tenant1.models.ReferralPartner.create({
+        id: uuid(), businessId: listing.id, branchId: branch.id, userId: members[key].user.id,
+        status: 'ACTIVE', createdBy: personas.owner.user.id,
+      });
+      members[key].referralPartner = referralPartner;
+      const referralInvitation = await h.tenant1.models.ReferralInvitation.create({
+        id: uuid(), businessId: listing.id, branchId: branch.id, partnerId: referralPartner.id,
+        invitedContactType: 'EMAIL', invitedContactHash: `${key === 'male' ? 'd' : 'c'}`.repeat(64), source: 'INVITATION', status: 'PENDING',
+        createdAt: new Date(), expiresAt: new Date(Date.now() + 86400000), slotDate: today(), createdBy: personas.owner.user.id,
+      });
+      members[key].referralInvitationId = referralInvitation.id;
+    }
     const family = await h.tenant1.models.FamilySubscription.create({
       branchId: branch.id, familyPlanId: uuid(), primaryUserId: members.male.id, payerUserId: members.male.id,
       status: 'ACTIVE', priceSnapshot: {},
@@ -271,6 +289,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
       'subscriptions.freeze.request.review',
       'subscriptions.plan.change', 'subscriptions.plan.change.direct',
+      'referrals.view', 'referrals.manage',
       'services.sessions.manage.direct',
       'services.view',
     ];
@@ -333,6 +352,16 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       }
     }
     expect(requests).toHaveLength(memberRouteRegistry.length * 2);
+  });
+
+  test('returns an empty referral view for an authenticated non-partner', async () => {
+    const response = await call(staff.male.token, routeDefinitions['referrals.me'](branch, {}));
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual({
+      partner: null,
+      counts: { totalLimit: null, yearlyLimit: null, totalUsed: 0, yearlyUsed: 0, totalRemaining: null, yearlyRemaining: null },
+      invitations: [],
+    });
   });
 
   test('direct out-of-scope detail and action routes return 404', async () => {

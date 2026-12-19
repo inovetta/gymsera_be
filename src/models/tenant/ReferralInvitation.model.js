@@ -1,0 +1,22 @@
+const { DataTypes } = require('sequelize');
+module.exports = (sequelize) => sequelize.define('ReferralInvitation', {
+  id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4 },
+  businessId: { field: 'business_id', type: DataTypes.UUID, allowNull: false },
+  branchId: { field: 'branch_id', type: DataTypes.UUID, allowNull: true },
+  partnerId: { field: 'partner_id', type: DataTypes.UUID, allowNull: false },
+  invitedContactType: { field: 'invited_contact_type', type: DataTypes.ENUM('EMAIL', 'PHONE'), allowNull: true },
+  invitedContactHash: { field: 'invited_contact_hash', type: DataTypes.STRING(64), allowNull: true },
+  invitedUserId: { field: 'invited_user_id', type: DataTypes.UUID, allowNull: true },
+  source: { type: DataTypes.ENUM('INVITATION', 'DESK'), allowNull: false, defaultValue: 'INVITATION' },
+  status: { type: DataTypes.ENUM('PENDING', 'RESERVED', 'CONFIRMED', 'EXPIRED', 'CANCELLED', 'RELEASED'), allowNull: false },
+  expiresAt: { field: 'expires_at', type: DataTypes.DATE, allowNull: false },
+  reservedAt: { field: 'reserved_at', type: DataTypes.DATE, allowNull: true },
+  confirmedAt: { field: 'confirmed_at', type: DataTypes.DATE, allowNull: true },
+  releasedAt: { field: 'released_at', type: DataTypes.DATE, allowNull: true },
+  slotDate: { field: 'slot_date', type: DataTypes.DATEONLY, allowNull: false },
+  subscriptionId: { field: 'subscription_id', type: DataTypes.UUID, allowNull: true },
+  paymentId: { field: 'payment_id', type: DataTypes.UUID, allowNull: true },
+  pricingRuleSnapshot: { field: 'pricing_rule_snapshot', type: DataTypes.JSON, allowNull: true },
+  createdBy: { field: 'created_by', type: DataTypes.UUID, allowNull: true },
+  reason: { type: DataTypes.TEXT, allowNull: true },
+}, { tableName: 'referral_invitations', underscored: true, timestamps: true, updatedAt: false });

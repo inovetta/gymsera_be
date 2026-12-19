@@ -25,25 +25,27 @@ const calculateQuote = ({ option, joiningFeeMinor = 0, securityDepositMinor = 0,
   const priceMinor = toMinorUnits(option.price);
   if (priceMinor < 0) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
   const subtotalMinor = priceMinor;
-  const candidates = discountCandidates.map((candidate) => {
-    if (!['OPTION_DURATION', 'MANUAL_CONCESSION'].includes(candidate.eligibilityKind)) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
+  const candidates = discountCandidates.map((candidate, index) => {
+    if (!['OPTION_DURATION', 'MANUAL_CONCESSION', 'REFERRAL'].includes(candidate.eligibilityKind)) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
     if (candidate.eligibilityKind === 'MANUAL_CONCESSION' && (!String(candidate.reason || '').trim() || String(candidate.reason).trim().length > 500)) {
       throw createError('A reason is required for a manual concession.', 422, 'manual_concession_reason_required');
     }
     if (!['PERCENT', 'FIXED'].includes(candidate.kind)) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
     const amountMinor = candidate.kind === 'PERCENT' ? pctDiscountMinor(subtotalMinor, candidate.value) : toMinorUnits(candidate.value);
     if (amountMinor < 0 || (candidate.kind === 'PERCENT' && Number(candidate.value) > 100) || (candidate.kind === 'FIXED' && amountMinor >= subtotalMinor)) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
-    return { ...candidate, amountMinor: Math.min(subtotalMinor, amountMinor) };
-  }).filter((candidate) => candidate.amountMinor > 0).sort((a, b) => b.amountMinor - a.amountMinor);
+    const candidateMax = candidate.maxDiscountMinor == null ? null : Math.max(0, Number(candidate.maxDiscountMinor));
+    return { ...candidate, amountMinor: Math.min(subtotalMinor, candidateMax == null ? amountMinor : candidateMax, amountMinor), _precedence: index };
+  }).filter((candidate) => candidate.amountMinor > 0).sort((a, b) => b.amountMinor - a.amountMinor || a._precedence - b._precedence);
   let discountMinor = candidates[0]?.amountMinor || 0;
   if (maxDiscountMinor !== null) discountMinor = Math.min(discountMinor, Math.max(0, Number(maxDiscountMinor)));
   discountMinor = Math.min(subtotalMinor, discountMinor);
   const lines = [{ type: 'MEMBERSHIP', description: option.label || durationLabel(option), quantity: 1, unitAmount: toMajorUnitsNumber(priceMinor), amount: toMajorUnitsNumber(priceMinor) }];
   if (joiningFeeIncluded && joiningFeeMinor > 0) lines.push({ type: 'JOINING_FEE', description: 'Joining fee', quantity: 1, unitAmount: toMajorUnitsNumber(joiningFeeMinor), amount: toMajorUnitsNumber(joiningFeeMinor) });
   if (securityDepositMinor > 0) lines.push({ type: 'SECURITY_DEPOSIT', description: 'Security deposit', quantity: 1, unitAmount: toMajorUnitsNumber(securityDepositMinor), amount: toMajorUnitsNumber(securityDepositMinor) });
-  if (discountMinor > 0) lines.push({ type: 'DISCOUNT', description: 'Discount', quantity: 1, unitAmount: toMajorUnitsNumber(-discountMinor), amount: toMajorUnitsNumber(-discountMinor), metadata: { kind: candidates[0].kind, eligibilityKind: candidates[0].eligibilityKind } });
+  if (discountMinor > 0) lines.push({ type: 'DISCOUNT', description: candidates[0].description || 'Discount', quantity: 1, unitAmount: toMajorUnitsNumber(-discountMinor), amount: toMajorUnitsNumber(-discountMinor), metadata: { kind: candidates[0].kind, eligibilityKind: candidates[0].eligibilityKind, ...(candidates[0].metadata || {}) } });
   if (taxLine) lines.push(taxLine);
   const totalMinor = priceMinor + (joiningFeeIncluded ? Number(joiningFeeMinor) : 0) + Number(securityDepositMinor) - discountMinor + (taxLine ? toMinorUnits(taxLine.amount) : 0);
+  if (candidates[0]) delete candidates[0]._precedence;
   return { currency: option.currency, durationLabel: durationLabel(option), effectiveMonthly: effectiveMonthlyMinor(priceMinor, option) === null ? null : toMajorUnitsNumber(effectiveMonthlyMinor(priceMinor, option)), joiningFeeIncluded, lines, subtotal: toMajorUnitsNumber(subtotalMinor), discountTotal: toMajorUnitsNumber(discountMinor), taxLine, total: toMajorUnitsNumber(totalMinor), totalMinor, selectedDiscount: candidates[0] || null };
 };
 module.exports = { normalizeLegacyDuration, durationLabel, effectiveMonthlyMinor, calculateQuote };
