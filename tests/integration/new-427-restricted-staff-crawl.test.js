@@ -1,4 +1,5 @@
 const request = require('supertest');
+const { gymDateFromToday } = require('../helpers/gym-today');
 const { v4: uuid } = require('uuid');
 const {
   setupTestDatabases, teardownTestDatabases, setupPersonas, factories,
@@ -92,7 +93,7 @@ const routeDefinitions = {
   'me.family-invitations.list': () => ({ method: 'get', path: '/me/family-invitations' }),
   'me.family-invitation.accept': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/accept`, body: {}, detail: true }),
   'me.family-invitation.decline': () => ({ method: 'post', path: `/me/family-invitations/${uuid()}/decline`, body: {}, detail: true }),
-  'host.family.member.freeze': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/freeze`, body: { freezeFrom: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10), freezeTo: new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10), reason: 'Restricted scope crawl test.' }, detail: true }),
+  'host.family.member.freeze': (b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/freeze`, body: { freezeFrom: gymDateFromToday(3, b.timezone), freezeTo: gymDateFromToday(4, b.timezone), reason: 'Restricted scope crawl test.' }, detail: true }),
   'host.family.cancel': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/cancel`, body: { reason: 'Restricted scope crawl test.' }, detail: true }),
   'host.family.refund-quote': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}/refund-quote`, detail: true }),
   'host.family.report': (b) => ({ method: 'get', path: `/host/reports/families?branchId=${b.id}&groupBy=status` }),

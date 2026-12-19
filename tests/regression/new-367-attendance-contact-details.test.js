@@ -7,6 +7,7 @@ const { setupTestDatabases, teardownTestDatabases, setupPersonas } = require('..
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { buildTwoBranchTeam, teamMember } = require('../harness/two-branch-team');
 const { createUser } = require('../harness/factories');
+const { gymDateFromToday } = require('../helpers/gym-today');
 
 let app;
 let h;
@@ -24,7 +25,7 @@ const rows = async (token, url) => {
 };
 
 const urls = () => {
-  const day = new Date().toISOString().slice(0, 10);
+  const day = gymDateFromToday(0, team.branchA.timezone);
   return ['/attendance', '/attendance/today', `/attendance/range?from=${day}&to=${day}`, `/attendance/customer/${member.id}`];
 };
 

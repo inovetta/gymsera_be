@@ -20,7 +20,7 @@ const { QueryTypes } = require('sequelize');
 const { setupTestDatabases, teardownTestDatabases, setupPersonas, factories } = require('../harness');
 const { personaManager } = require('../harness/personas');
 const { startTestServer, stopTestServer } = require('../harness/test-server');
-const { daysFromToday } = require('../harness/dates');
+const { gymDateFromToday } = require('../helpers/gym-today');
 const { UserGymMembership, GymListing } = require('../../src/models/platform');
 const registry = require('../../src/services/devices/device-registry.service');
 const triggers = require('../../src/services/devices/device-triggers');
@@ -47,8 +47,8 @@ const makeSub = async ({ status = 'ACTIVE', planRow = plan, branch = ctx.branch1
     membershipPlanId: planRow.id,
     branchId: branch.id,
     status,
-    startDate: daysFromToday(-1),
-    endDate: daysFromToday(29),
+    startDate: gymDateFromToday(-1, branch.timezone),
+    endDate: gymDateFromToday(29, branch.timezone),
   });
   const listing = await GymListing.findOne({ where: { organizationId } });
   await UserGymMembership.create({
@@ -64,7 +64,7 @@ const staff = (persona, path, body = {}, organizationId = T1()) =>
     .set('X-Organization-Id', organizationId)
     .send(body);
 
-const freezeBody = () => ({ freezeFrom: daysFromToday(1), freezeTo: daysFromToday(8) });
+const freezeBody = () => ({ freezeFrom: gymDateFromToday(1), freezeTo: gymDateFromToday(8) });
 const reload = (sub) => sub.reload();
 const indexOf = (sub) => UserGymMembership.findOne({ where: { subscriptionId: sub.id } });
 
@@ -215,11 +215,11 @@ describe('NEW-250: staff Freeze', () => {
     expect(res.body.data.status).toBe('EXECUTED');
     const row = await reload(sub);
     expect(row.status).toBe('ACTIVE');
-    expect(String(row.freezeFrom).slice(0, 10)).toBe(daysFromToday(1));
-    expect(String(row.endDate).slice(0, 10)).toBe(daysFromToday(29 + 7));
+    expect(String(row.freezeFrom).slice(0, 10)).toBe(gymDateFromToday(1));
+    expect(String(row.endDate).slice(0, 10)).toBe(gymDateFromToday(29 + 7));
     const idx = await indexOf(sub);
     expect(idx.status).toBe('ACTIVE');
-    expect(String(idx.endDate).slice(0, 10)).toBe(daysFromToday(29 + 7));
+    expect(String(idx.endDate).slice(0, 10)).toBe(gymDateFromToday(29 + 7));
   });
 
   test('wrong id 404; other tenant 404', async () => {
@@ -240,7 +240,7 @@ describe('NEW-250: staff Freeze', () => {
     const { sub } = await makeSub();
     expect((await staff(personas.owner, `${sub.id}/freeze`, freezeBody())).status).toBe(200);
     expect((await staff(personas.owner, `${sub.id}/freeze`, freezeBody())).status).toBe(409);
-    expect(String((await reload(sub)).endDate).slice(0, 10)).toBe(daysFromToday(36));
+    expect(String((await reload(sub)).endDate).slice(0, 10)).toBe(gymDateFromToday(36));
 
     const { sub: raced } = await makeSub();
     const [a, b] = await Promise.all([
@@ -248,14 +248,14 @@ describe('NEW-250: staff Freeze', () => {
       staff(personas.owner, `${raced.id}/freeze`, freezeBody()),
     ]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
-    expect(String((await reload(raced)).endDate).slice(0, 10)).toBe(daysFromToday(36));
+    expect(String((await reload(raced)).endDate).slice(0, 10)).toBe(gymDateFromToday(36));
   });
 
   test('the plan rules hold: no freeze on a plan that does not allow it, none over the limit', async () => {
     const { sub } = await makeSub({ planRow: noFreezePlan });
     expect((await staff(personas.owner, `${sub.id}/freeze`, freezeBody())).status).toBe(422);
     const { sub: long } = await makeSub();
-    const res = await staff(personas.owner, `${long.id}/freeze`, { freezeFrom: daysFromToday(1), freezeTo: daysFromToday(30) });
+    const res = await staff(personas.owner, `${long.id}/freeze`, { freezeFrom: gymDateFromToday(1), freezeTo: gymDateFromToday(30) });
     expect(res.status).toBe(422);
     expect((await reload(long)).status).toBe('ACTIVE');
   });
@@ -263,7 +263,7 @@ describe('NEW-250: staff Freeze', () => {
   test('missing or reversed dates: 422 before anything runs', async () => {
     const { sub } = await makeSub();
     expect((await staff(personas.owner, `${sub.id}/freeze`, {})).status).toBe(422);
-    expect((await staff(personas.owner, `${sub.id}/freeze`, { freezeFrom: daysFromToday(5), freezeTo: daysFromToday(2) })).status).toBe(422);
+    expect((await staff(personas.owner, `${sub.id}/freeze`, { freezeFrom: gymDateFromToday(5), freezeTo: gymDateFromToday(2) })).status).toBe(422);
   });
 
   test('front desk lacks the freeze permission and is refused', async () => {
@@ -327,7 +327,7 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
     const { sub } = await makeSub({ user: personas.member.user });
     const response = await request(app).post(`/api/v1/subscriptions/${sub.id}/freeze`)
       .set('Authorization', `Bearer ${personas.member.token}`)
-      .send({ startDate: daysFromToday(1), days: 15, reason: 'Travel' });
+      .send({ startDate: gymDateFromToday(1), days: 15, reason: 'Travel' });
     expect(response.status).toBe(422);
     expect(response.body.code).toBe('freeze_allowance_exceeded');
     expect(response.body.error.details.remainingDays).toBe(14);
@@ -336,7 +336,7 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
   test('staff detail includes freeze history and list rows expose freeze review action', async () => {
     const { sub } = await makeSub({ user: personas.member.user });
     const started = await staff(personas.owner, `${sub.id}/freeze`, {
-      startDate: daysFromToday(0), days: 3, reason: 'Staff approved freeze',
+      startDate: gymDateFromToday(0), days: 3, reason: 'Staff approved freeze',
     });
     expect(started.status).toBe(200);
 
@@ -348,7 +348,7 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
       allowedActions: { freezeReview: { allowed: true } },
     });
     expect(detail.body.data.freezes[0]).toMatchObject({
-      status: 'APPROVED', source: 'STAFF', startDate: daysFromToday(0), endDate: daysFromToday(2),
+      status: 'APPROVED', source: 'STAFF', startDate: gymDateFromToday(0), endDate: gymDateFromToday(2),
       requestedDays: 3, approvedDays: 3, actualDays: null, reason: 'Staff approved freeze', isActive: true,
     });
     expect(detail.body.data.freezes[0]).toHaveProperty('id');
@@ -364,7 +364,7 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
   test('staff reviews a pending freeze with audit and an exact end-date extension', async () => {
     const { sub } = await makeSub({ user: personas.member.user });
     const frozen = await request(app).post(`/api/v1/subscriptions/${sub.id}/freeze`)
-      .set('Authorization', `Bearer ${personas.member.token}`).send({ startDate: daysFromToday(1), days: 4, reason: 'Travel' });
+      .set('Authorization', `Bearer ${personas.member.token}`).send({ startDate: gymDateFromToday(1), days: 4, reason: 'Travel' });
     expect(frozen.status).toBe(202);
     const freezeId = frozen.body.data.request.id;
     const queue = await request(app).get('/api/v1/subscriptions/staff/freeze-requests')
@@ -375,8 +375,8 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
     expect(queued).toMatchObject({
       memberName: personas.member.user.fullName,
       branchName: ctx.branch1.branchName,
-      startDate: daysFromToday(1),
-      freezeEndDate: daysFromToday(4),
+      startDate: gymDateFromToday(1),
+      freezeEndDate: gymDateFromToday(4),
       membershipStartDate: sub.startDate,
       membershipEndDate: sub.endDate,
     });
@@ -387,7 +387,7 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
       .send({ decision: 'APPROVE' });
     expect(decision.status).toBe(200);
     expect(decision.body.data.request.status).toBe('APPROVED');
-    expect(String((await reload(sub)).endDate).slice(0, 10)).toBe(daysFromToday(33));
+    expect(String((await reload(sub)).endDate).slice(0, 10)).toBe(gymDateFromToday(33));
     const audit = await db1.models.AuditLog.findOne({ where: { action: 'membership.freeze.approve', targetId: freezeId } });
     expect(audit).toBeTruthy();
   });
@@ -395,7 +395,7 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
   test('member can withdraw only their own pending freeze request', async () => {
     const { sub } = await makeSub({ user: personas.member.user });
     const created = await request(app).post(`/api/v1/subscriptions/${sub.id}/freeze`)
-      .set('Authorization', `Bearer ${personas.member.token}`).send({ startDate: daysFromToday(1), days: 2, reason: 'Travel' });
+      .set('Authorization', `Bearer ${personas.member.token}`).send({ startDate: gymDateFromToday(1), days: 2, reason: 'Travel' });
     expect(created.status).toBe(202);
     const route = `/api/v1/subscriptions/${sub.id}/freeze/withdraw`;
     const withdrawn = await request(app).post(route).set('Authorization', `Bearer ${personas.member.token}`).send({});
@@ -426,10 +426,10 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
     expect(detail.body.data.subscription).toMatchObject({
       canBuyAgain: true, freeze: { allowed: true, allowanceDays: 14 }, reminder: { daysBefore: 3 },
     });
-    await sub.update({ endDate: daysFromToday(39) });
+    await sub.update({ endDate: gymDateFromToday(39) });
     await first.reload();
     expect(first.remindAt.getTime()).not.toBe(firstAt);
-    expect(String(first.endDate).slice(0, 10)).toBe(daysFromToday(39));
+    expect(String(first.endDate).slice(0, 10)).toBe(gymDateFromToday(39));
   });
 
   test('reminder is rejected unless ACTIVE or FROZEN and not yet expired', async () => {
@@ -441,23 +441,23 @@ describe('NEW-429: traveller freeze request and cancellation rules', () => {
   });
 
   test('due reminders require an ACTIVE or FROZEN membership with the same future end date', () => {
-    const endDate = daysFromToday(5);
-    const dayBeforeEnd = daysFromToday(4);
+    const endDate = gymDateFromToday(5);
+    const dayBeforeEnd = gymDateFromToday(4);
     const reminder = { endDate };
     expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate }, reminder, dayBeforeEnd)).toBe(true);
     expect(membershipLifecycle.reminderEligible({ status: 'FROZEN', endDate }, reminder, dayBeforeEnd)).toBe(true);
     expect(membershipLifecycle.reminderEligible({ status: 'EXPIRED', endDate }, reminder, dayBeforeEnd)).toBe(false);
     expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate }, reminder, endDate)).toBe(false);
-    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate: daysFromToday(6) }, reminder, dayBeforeEnd)).toBe(false);
+    expect(membershipLifecycle.reminderEligible({ status: 'ACTIVE', endDate: gymDateFromToday(6) }, reminder, dayBeforeEnd)).toBe(false);
   });
 
   test('check-in is blocked during the branch-local approved freeze date range and allowed after it', async () => {
     const { sub, member } = await makeSub({ user: personas.member.user });
-    await sub.update({ freezeFrom: daysFromToday(-1), freezeTo: daysFromToday(0) });
+    await sub.update({ freezeFrom: gymDateFromToday(-1), freezeTo: gymDateFromToday(0) });
     await expect(attendanceService.manual(db1, personas.manager.user.id, {
       userId: member.id, branchId: ctx.branch1.id, subscriptionId: sub.id,
     })).rejects.toMatchObject({ code: 'membership_frozen' });
-    await sub.update({ freezeFrom: daysFromToday(-2), freezeTo: daysFromToday(-1) });
+    await sub.update({ freezeFrom: gymDateFromToday(-2), freezeTo: gymDateFromToday(-1) });
     const log = await attendanceService.manual(db1, personas.manager.user.id, {
       userId: member.id, branchId: ctx.branch1.id, subscriptionId: sub.id,
     });

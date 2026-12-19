@@ -10,6 +10,7 @@ const { setupTestDatabases, teardownTestDatabases, setupPersonas, factories } = 
 const { personaManager } = require('../harness/personas');
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { daysFromToday } = require('../harness/dates');
+const { gymDateFromToday } = require('../helpers/gym-today');
 const { Notification, UserGymMembership, GymListing } = require('../../src/models/platform');
 const notificationsService = require('../../src/services/notifications.service');
 
@@ -73,7 +74,7 @@ test('refundRequestable is true when the branch refunds and there is a refundabl
     const { member, sub } = await makeSub();
     await db1.models.Payment.create({
       userId: member.id, branchId: ctx.branch1.id, paymentFor: 'MEMBERSHIP', referenceEntityId: sub.id,
-      amount: '3000.00', currency: 'PKR', method: 'CASH', status: 'COMPLETED', paidAt: new Date(), businessDate: daysFromToday(0),
+      amount: '3000.00', currency: 'PKR', method: 'CASH', status: 'COMPLETED', paidAt: new Date(), businessDate: gymDateFromToday(0, ctx.branch1.timezone),
     });
     expect((await memberCancel(member, sub)).status).toBe(403);
     expect(await rows()).toHaveLength(0);

@@ -9,7 +9,8 @@ jest.mock('../../src/services/family-purchase.service', () => ({
   splitMinorUnits: jest.fn((total, count) => { const share = Math.floor(total / count); return Array.from({ length: count }, (_, index) => share + (index < total - share * count ? 1 : 0)); }),
 }));
 jest.mock('../../src/services/membership-pricing.service', () => ({ calculateQuote: jest.fn(() => ({ total: 100, lines: [{ type: 'MEMBERSHIP', description: 'Family rate', quantity: 1, unitAmount: 100, amount: 100 }] })) }));
-const mockDateOffset = (days) => { const date = new Date(); date.setDate(date.getDate() + days); return date.toISOString().slice(0, 10); };
+const { gymDateFromToday } = require('../helpers/gym-today');
+const mockDateOffset = (days) => gymDateFromToday(days, 'Asia/Karachi');
 
 const fs = require('fs');
 const renewal = require('../../src/services/family-renewal.service');

@@ -3,6 +3,8 @@ const {
   setupTestDatabases, teardownTestDatabases, setupPersonas, asPersona, factories,
 } = require('../harness');
 const { User, Notification, UserGymMembership } = require('../../src/models/platform');
+const { gymDateFromToday } = require('../helpers/gym-today');
+const { addPlanDuration } = require('../../src/utils/business-date.utils');
 
 describe('NEW-423 rejected pre-approval money HTTP contract', () => {
   let h; let branch; let plan; let personas; let member; let subscription;
@@ -124,10 +126,8 @@ describe('NEW-423 rejected pre-approval money HTTP contract', () => {
 
   test('host Renew on an expired member applies at once; the later payment attaches without moving dates', async () => {
     await subscription.update({ status: 'EXPIRED', startDate: '2025-11-01', endDate: '2026-11-01', activatedAt: new Date('2025-11-01') });
-    const expectedStart = new Date().toISOString().slice(0, 10);
-    const expectedEndDate = new Date(`${expectedStart}T00:00:00.000Z`);
-    expectedEndDate.setUTCMonth(expectedEndDate.getUTCMonth() + 1);
-    const expectedEnd = expectedEndDate.toISOString().slice(0, 10);
+    const expectedStart = gymDateFromToday(0, branch.timezone);
+    const expectedEnd = addPlanDuration(expectedStart, plan.durationType, plan.durationValue);
     const renewal = await asPersona('owner').post('/actions/subscriptions.create').send({
       branchId: branch.id,
       payload: { branchId: branch.id, subscriptionId: subscription.id, memberUserId: member.id },

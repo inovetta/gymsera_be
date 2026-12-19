@@ -7,6 +7,7 @@ const { setupTestDatabases, teardownTestDatabases, setupPersonas } = require('..
 const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { buildTwoBranchTeam } = require('../harness/two-branch-team');
 const { createUser } = require('../harness/factories');
+const { gymDateFromToday } = require('../helpers/gym-today');
 
 let app;
 let dbHarness;
@@ -45,7 +46,7 @@ test.each([
   ['/attendance', () => `/attendance?branchId=${team.branchA.id}`],
   ['/attendance/today', () => `/attendance/today?branchId=${team.branchA.id}`],
   ['/attendance/range', () => {
-    const day = new Date().toISOString().slice(0, 10);
+    const day = gymDateFromToday(0, team.branchA.timezone);
     return `/attendance/range?branchId=${team.branchA.id}&from=${day}&to=${day}`;
   }],
   ['/attendance/customer/:userId', () => `/attendance/customer/${member.id}?branchId=${team.branchA.id}`],
