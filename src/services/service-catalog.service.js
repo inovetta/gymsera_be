@@ -324,15 +324,20 @@ const serializeQuote = (saved, trainerName = null) => {
 
 const listPublic = async (models, { branchId, serviceType = null, page = 1, limit = 20 }) => {
   if (!branchId) throw createError('Select a branch for services.', 422, 'branch_required');
+  const branch = await models.Branch.findOne({
+    where: { id: branchId, status: 'ACTIVE' },
+    attributes: ['id'],
+  });
+  const isPublicBranch = branch && await require('./discovery.service').isLiveForTravellers(branchId);
+  if (!isPublicBranch) throw createError('Branch not found or not available.', 404, 'branch_not_available');
   const { count, rows } = await models.AdditionalService.findAndCountAll({
     where: { branchId, status: 'ACTIVE', visibility: 'PUBLIC', ...(serviceType ? { serviceType } : {}) },
     order: [['createdAt', 'DESC']], limit, offset: (page - 1) * limit,
   });
   const options = await optionsFor(models, rows.map((row) => row.id), { status: 'ACTIVE' });
-  const trainerNames = await trainerNamesFor(models, [...options.values()].flat().map((option) => option.trainerId));
   return {
     services: rows.map((row) => {
-      const serialized = serviceOutput(row, options.get(row.id) || [], trainerNames);
+      const serialized = serviceOutput(row, options.get(row.id) || []);
       return {
         id: serialized.id,
         name: serialized.name,
@@ -340,11 +345,19 @@ const listPublic = async (models, { branchId, serviceType = null, page = 1, limi
         serviceType: serialized.serviceType,
         branchId: serialized.branchId,
         pricingOptions: serialized.pricingOptions.map((option) => {
-          const visible = { ...option };
-          delete visible.status;
-          delete visible.effectiveFrom;
-          delete visible.effectiveTo;
-          return visible;
+          // Public resource IDs are needed to request a quote. Staff, trainer, purchase,
+          // and member identifiers or operational fields are intentionally omitted.
+          return {
+            id: option.id,
+            label: option.label,
+            durationType: option.durationType,
+            durationValue: option.durationValue,
+            durationLabel: option.durationLabel,
+            effectiveMonthly: option.effectiveMonthly,
+            price: option.price,
+            currency: option.currency,
+            sessionCount: option.sessionCount,
+          };
         }),
       };
     }),
