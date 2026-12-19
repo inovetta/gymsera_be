@@ -75,10 +75,16 @@ const routeDefinitions = {
   'host.subscriptions.renew': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/renew`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.change-plan': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/change-plan`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
   'host.subscriptions.upgrade': (b, m) => ({ method: 'post', path: `/host/subscriptions/${m.out.sub.id}/upgrade`, body: { planId: m.plan.id, pricingOptionId: uuid(), membershipType: 'INDIVIDUAL', quoteId: uuid() }, detail: true }),
+  'host.services.sessions.use': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/sessions/use`, body: { quantity: 1 }, detail: true }),
+  'host.services.sessions.restore': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/sessions/restore`, body: { quantity: 1 }, detail: true }),
+  'host.services.purchases.list': (b) => ({ method: 'get', path: `/host/services/purchases?branchId=${b.id}&limit=100` }),
+  'host.services.purchases.detail': (_b, m) => ({ method: 'get', path: `/host/services/purchases/${m.out.servicePurchase.id}`, detail: true }),
+  'host.services.purchases.cancel': (_b, m) => ({ method: 'post', path: `/host/services/purchases/${m.out.servicePurchase.id}/cancel`, body: { reason: 'Scope guard test' }, detail: true }),
 };
 const routeRowsThatMustIncludeNotSetMember = new Set([
   'gyms.members.list', 'host.members.list', 'host.members.duplicate-check', 'attendance.list', 'attendance.today', 'attendance.range',
   'devices.members.list', 'devices.access-events', 'devices.branch.access-events',
+  'host.services.purchases.list',
 ]);
 
 const walk = (value, fn, _path = '$') => {
@@ -200,6 +206,10 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
         payload: { memberUserId: user.id }, status: 'PENDING',
       });
       members[key] = { id: user.id, user, sub, gender, attendance, capturePhotoId: photo.id, approvalRequest };
+      members[key].servicePurchase = await h.tenant1.models.ServicePurchase.create({
+        id: uuid(), userId: user.id, branchId: branch.id, serviceId: uuid(), optionId: uuid(), quoteId: uuid(),
+        amount: 20, currency: 'PKR', status: 'ACTIVE', remainingSessions: 3, snapshot: { service: { name: 'Scope Crawl' } },
+      });
       const freezeRequest = await h.tenant1.models.MembershipFreeze.create({
         subscriptionId: sub.id, branchId: branch.id, source: 'MEMBER', requestedBy: user.id, requestedAt: new Date(),
         startDate: today(), requestedDays: 1, reason: 'Scope crawl fixture', status: 'PENDING',
@@ -214,6 +224,8 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       'approvals.view', 'approvals.decide', 'ledger.view', 'biometrics.enroll', 'biometrics.delete',
       'subscriptions.freeze.request.review',
       'subscriptions.plan.change', 'subscriptions.plan.change.direct',
+      'services.sessions.manage.direct',
+      'services.view',
     ];
     const makeStaff = async (scope) => {
       const result = await teamMember({
@@ -287,5 +299,58 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
       expect({ status: contactClaim.status, code: contactClaim.body?.error?.code || contactClaim.body?.code })
         .toEqual({ status: 404, code: 'not_found' });
     }
+  });
+
+  test('service purchase queue and detail return branch-scoped purchase, payment, invoice, and session fields', async () => {
+    const queue = await call(personas.owner.token, routeDefinitions['host.services.purchases.list'](branch));
+    expect(queue.status).toBe(200);
+    expect(queue.body.data.purchases.map((row) => row.userId)).toEqual(expect.arrayContaining(Object.values(members).map((row) => row.id)));
+    expect(queue.body.data.purchases[0]).toMatchObject({
+      memberId: expect.any(String), memberName: expect.any(String), quoteId: expect.any(String),
+      payment: null, invoice: null,
+    });
+
+    const detail = await call(personas.owner.token, routeDefinitions['host.services.purchases.detail'](branch, { out: members.male }));
+    expect(detail.status).toBe(200);
+    expect(detail.body.data).toMatchObject({
+      purchase: {
+        id: members.male.servicePurchase.id, userId: members.male.id, memberId: members.male.id,
+        memberName: 'Crawl male', quoteId: members.male.servicePurchase.quoteId,
+        serviceName: 'Scope Crawl', trainerId: null,
+        allowedActions: {
+          view: { allowed: true, reasonCode: null },
+          recordPayment: { allowed: true, reasonCode: null },
+          useSession: { allowed: true, reasonCode: null },
+          restoreSession: { allowed: false, reasonCode: 'restore_exceeds_used_sessions' },
+          cancel: { allowed: true, reasonCode: null },
+        },
+      },
+      payment: null,
+      invoice: null,
+      sessionEvents: [],
+    });
+
+    for (const actionDecision of Object.values(detail.body.data.purchase.allowedActions)) {
+      expect(typeof actionDecision.allowed).toBe('boolean');
+      expect(actionDecision.reasonCode === null || typeof actionDecision.reasonCode === 'string').toBe(true);
+    }
+
+    const staffDetail = await call(staff.male.token, routeDefinitions['host.services.purchases.detail'](branch, { out: members.male }));
+    expect(staffDetail.status).toBe(200);
+    expect(staffDetail.body.data.purchase.allowedActions).toMatchObject({
+      recordPayment: { allowed: true, reasonCode: null },
+      cancel: { allowed: false, reasonCode: 'permission_denied' },
+    });
+  });
+
+  test('branch owner can cancel a visible purchase and receives an audited lifecycle event', async () => {
+    const target = members.male.servicePurchase;
+    const response = await call(personas.owner.token, {
+      method: 'post', path: `/host/services/purchases/${target.id}/cancel`, body: { reason: 'Member requested cancellation' },
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({ purchase: { id: target.id, status: 'CANCELLED' }, reason: 'Member requested cancellation' });
+    const event = await h.tenant1.models.ServicePurchaseEvent.findOne({ where: { purchaseId: target.id, eventType: 'PURCHASE_CANCELLED' } });
+    expect(event).toMatchObject({ actorUserId: personas.owner.user.id, reason: 'Member requested cancellation', beforeBalance: 3, afterBalance: 0 });
   });
 });

@@ -125,6 +125,7 @@ test('G11 source deep links all use the contract paths', () => {
     '/membership-plans/host/<id>/pricing-options/<id>',
     '/membership-plans/host/<id>',
     '/host/committees/<id>',
+    '/me/services/<id>', '/host/services/purchases/<id>', '/host/services/<id>',
     '/staff/dashboard', '/admin/organizations/<id>', '/admin/plan-payments', '/notifications',
   ]);
   expect(found.length).toBeGreaterThan(0);

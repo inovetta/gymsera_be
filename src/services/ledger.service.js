@@ -187,7 +187,7 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
 
   let rows = await Payment.findAll({
     where,
-    attributes: ['id', 'userId', 'amount', 'method', 'status', 'businessDate', 'staffCollectedBy', 'collectedBy', 'createdBy', 'createdByRole', 'paidAt', 'collectedAt', 'verifiedAt', 'verifiedBy', 'source', 'provider', 'providerReference', 'providerStatus', 'referenceEntityId', 'shift'],
+    attributes: ['id', 'userId', 'paymentFor', 'referenceEntityId', 'amount', 'method', 'status', 'businessDate', 'staffCollectedBy', 'collectedBy', 'createdBy', 'createdByRole', 'paidAt', 'collectedAt', 'verifiedAt', 'verifiedBy', 'source', 'provider', 'providerReference', 'providerStatus', 'shift'],
     order: [['createdAt', 'DESC']],
   });
   if (genderScope !== 'BOTH') {
@@ -275,7 +275,7 @@ const _paymentTotals = async (tenantDb, branchId, fromDate, toDate, { includePii
   }
 
   const subscriptions = tenantDb.models.MemberSubscription?.findAll ? await tenantDb.models.MemberSubscription.findAll({
-    where: { id: [...new Set(rows.map((p) => p.referenceEntityId).filter(Boolean))] },
+    where: { id: [...new Set(rows.filter((p) => p.paymentFor === 'MEMBERSHIP').map((p) => p.referenceEntityId).filter(Boolean))] },
     attributes: ['id', 'status'],
     raw: true,
   }) : [];
@@ -467,7 +467,7 @@ const getLedgerEntries = async (tenantDb, branchId, fromDate, toDate, { page = 1
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const entries = await enrichAuditDetails(tenantDb, rows);
   const subscriptions = tenantDb.models.MemberSubscription?.findAll ? await tenantDb.models.MemberSubscription.findAll({
-    where: { id: [...new Set(rows.map((p) => p.referenceEntityId).filter(Boolean))] },
+    where: { id: [...new Set(rows.filter((p) => p.paymentFor === 'MEMBERSHIP').map((p) => p.referenceEntityId).filter(Boolean))] },
     attributes: ['id', 'status'],
     raw: true,
   }) : [];

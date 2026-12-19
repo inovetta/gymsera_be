@@ -487,6 +487,18 @@ const CATALOGUE = [
       },
     ],
   },
+  {
+    module: 'services',
+    label: 'Additional services',
+    permissions: [
+      { key: 'services.view', label: 'View services and purchases', tiers: ['F', 'F', 'F', 'F', 'V', 'V', 'x'] },
+      { key: 'services.manage', label: 'Manage service catalog and options', tiers: ['D', 'D', 'D', 'x', 'x', 'x', 'x'] },
+      { key: 'services.cancel', label: 'Cancel service purchases', tiers: ['D', 'D', 'D', 'x', 'x', 'x', 'x'] },
+      { key: 'services.sessions.manage', label: 'Use and restore service sessions', tiers: ['D', 'D', 'D', 'D', 'x', 'x', 'x'] },
+      { key: 'services.sell', label: 'Sell services at reception', tiers: ['D', 'D', 'D', 'D', 'x', 'x', 'x'] },
+      { key: 'services.reports.view', label: 'View service reports', tiers: ['F', 'F', 'F', 'x', 'x', 'x', 'x'] },
+    ],
+  },
 ];
 
 // ── Derived indexes ──────────────────────────────────────────────────────────

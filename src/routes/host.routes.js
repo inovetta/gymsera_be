@@ -18,9 +18,15 @@ const gymsValidators = require('../validators/gyms.validator');
 const validate = require('../middleware/validate');
 const upload = require('../middleware/upload');
 const subscriptionsValidators = require('../validators/subscriptions.validator');
+const serviceSessionController = require('../controllers/service-session.controller');
 const STAGING_IMAGES_PER_REQUEST = 5; // NEW-317, = MAX_BRANCH_PHOTOS
 
 const router = Router();
+router.use('/services', require('./host-services.routes'));
+
+// NEW-433: session balances and their immutable use/restore audit trail are per purchase.
+router.post('/services/purchases/:purchaseId/sessions/use', authenticate, tenantContext, validate.allowBody(['quantity', 'memberId', 'reason']), serviceSessionController.use);
+router.post('/services/purchases/:purchaseId/sessions/restore', authenticate, tenantContext, validate.allowBody(['quantity', 'reason']), serviceSessionController.restore);
 
 // NEW-432: staff lifecycle quotes resolve the subscription's real branch before
 // checking the matching command permission; body/query branch IDs cannot widen scope.

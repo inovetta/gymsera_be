@@ -57,6 +57,11 @@ const registerTenantModels = (sequelize) => {
   const MembershipPriceQuote = require('./MembershipPriceQuote.model')(sequelize);
   const MembershipPricingSnapshot = require('./MembershipPricingSnapshot.model')(sequelize);
   const InvoiceLine = require('./InvoiceLine.model')(sequelize);
+  const ServicePriceQuote = require('./ServicePriceQuote.model')(sequelize);
+  const ServicePurchase = require('./ServicePurchase.model')(sequelize);
+  const AdditionalService = require('./AdditionalService.model')(sequelize);
+  const AdditionalServiceOption = require('./AdditionalServiceOption.model')(sequelize);
+  const ServicePurchaseEvent = require('./ServicePurchaseEvent.model')(sequelize);
 
   // ── My Committee (personal tracker, tenant migration 033) ────────────────────
   const Committee = require('./Committee.model')(sequelize);
@@ -220,6 +225,11 @@ const registerTenantModels = (sequelize) => {
     MembershipPriceQuote,
     MembershipPricingSnapshot,
     InvoiceLine,
+    ServicePriceQuote,
+    ServicePurchase,
+    AdditionalService,
+    AdditionalServiceOption,
+    ServicePurchaseEvent,
     Committee,
     CommitteeRound,
     CommitteePayment,

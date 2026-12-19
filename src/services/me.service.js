@@ -6,6 +6,7 @@ const TenantDbManager = require('../database/TenantDbManager');
 const { createError } = require('../utils/response.utils');
 const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
 const { PaymentStatus } = require('../constants/payment-status');
+const serviceCatalog = require('./service-catalog.service');
 
 const _resolveBySubscriptionId = async (subscriptionId, userId) => {
   let index = await UserGymMembership.findOne({ where: { subscriptionId, userId } });
@@ -39,14 +40,110 @@ const _getAllTenantDbs = async (userId) => {
       try {
         const tenant = await Tenant.findOne({ where: { id: organizationId, status: 'ACTIVE' }, attributes: ['id', 'connectionStringEncrypted'] });
         if (!tenant) return null;
-        const { models } = await TenantDbManager.getConnection(tenant.id, tenant.connectionStringEncrypted);
-        return { organizationId, models };
+        const tenantDb = await TenantDbManager.getConnection(tenant.id, tenant.connectionStringEncrypted);
+        return { organizationId, models: tenantDb.models, tenantDb };
       } catch {
         return null;
       }
     })
   );
   return results.filter(Boolean);
+};
+
+const _serviceSnapshot = (purchase) => {
+  if (!purchase?.snapshot) return {};
+  if (typeof purchase.snapshot !== 'string') return purchase.snapshot;
+  try {
+    return JSON.parse(purchase.snapshot);
+  } catch {
+    return {};
+  }
+};
+
+const _attachServicePaymentHistory = async (models, payments, userId) => {
+  const servicePayments = payments.filter((payment) => payment.paymentFor === 'SERVICE' && payment.referenceEntityId);
+  const purchaseIds = [...new Set(servicePayments.map((payment) => payment.referenceEntityId))];
+  if (!purchaseIds.length || !models.ServicePurchase?.findAll) return payments;
+
+  const purchases = await models.ServicePurchase.findAll({
+    where: { id: purchaseIds, userId },
+    attributes: ['id', 'userId', 'branchId', 'serviceId', 'optionId', 'amount', 'currency', 'status', 'periodStart', 'periodEnd', 'remainingSessions', 'paymentId', 'invoiceId', 'snapshot', 'createdAt', 'updatedAt'],
+    raw: true,
+  });
+  const purchaseById = new Map(purchases.map((purchase) => [purchase.id, purchase]));
+  const ownedPurchases = servicePayments
+    .map((payment) => purchaseById.get(payment.referenceEntityId))
+    .filter((purchase) => purchase && servicePayments.some((payment) => payment.referenceEntityId === purchase.id && payment.id === purchase.paymentId));
+  const invoiceIds = [...new Set(ownedPurchases.map((purchase) => purchase.invoiceId).filter(Boolean))];
+  if (!invoiceIds.length || !models.Invoice?.findAll) {
+    return payments.map((payment) => {
+      if (payment.paymentFor !== 'SERVICE') return payment;
+      const purchase = purchaseById.get(payment.referenceEntityId);
+      if (!purchase || purchase.paymentId !== payment.id) return payment;
+      const snapshot = _serviceSnapshot(purchase);
+      return {
+        ...(typeof payment.toJSON === 'function' ? payment.toJSON() : payment),
+        servicePurchase: {
+          id: purchase.id, branchId: purchase.branchId, serviceId: purchase.serviceId, optionId: purchase.optionId,
+          amount: purchase.amount, currency: purchase.currency, status: purchase.status,
+          periodStart: purchase.periodStart, periodEnd: purchase.periodEnd, remainingSessions: purchase.remainingSessions,
+          serviceName: snapshot.serviceName || snapshot.service?.name || null,
+          optionName: snapshot.optionName || snapshot.option?.name || null,
+        },
+        invoice: null,
+      };
+    });
+  }
+
+  const invoices = await models.Invoice.findAll({
+    where: { id: invoiceIds, userId, invoiceType: 'SERVICE' },
+    attributes: ['id', 'userId', 'referenceEntityId', 'invoiceNo', 'invoiceType', 'status', 'subtotal', 'discountAmount', 'taxAmount', 'totalAmount', 'dueDate', 'paidAt', 'createdAt'],
+    raw: true,
+  });
+  const purchaseByInvoice = new Map(ownedPurchases.map((purchase) => [purchase.invoiceId, purchase]));
+  const validInvoices = invoices.filter((invoice) => purchaseByInvoice.get(invoice.id)?.id === invoice.referenceEntityId);
+  const lines = validInvoices.length && models.InvoiceLine?.findAll
+    ? await models.InvoiceLine.findAll({
+      where: { invoiceId: validInvoices.map((invoice) => invoice.id) },
+      attributes: ['id', 'invoiceId', 'type', 'description', 'quantity', 'unitAmount', 'amount', 'currency'],
+      order: [['createdAt', 'ASC']],
+      raw: true,
+    })
+    : [];
+  const linesByInvoice = new Map();
+  for (const line of lines) {
+    const list = linesByInvoice.get(line.invoiceId) || [];
+    list.push({
+      id: line.id, type: line.type, description: line.description, quantity: line.quantity,
+      unitAmount: line.unitAmount, amount: line.amount, currency: line.currency,
+    });
+    linesByInvoice.set(line.invoiceId, list);
+  }
+  const invoiceById = new Map(validInvoices.map((invoice) => [invoice.id, invoice]));
+
+  return payments.map((payment) => {
+    if (payment.paymentFor !== 'SERVICE') return payment;
+    const purchase = purchaseById.get(payment.referenceEntityId);
+    if (!purchase || purchase.paymentId !== payment.id) return payment;
+    const snapshot = _serviceSnapshot(purchase);
+    const invoice = invoiceById.get(purchase.invoiceId);
+    return {
+      ...(typeof payment.toJSON === 'function' ? payment.toJSON() : payment),
+      servicePurchase: {
+        id: purchase.id, branchId: purchase.branchId, serviceId: purchase.serviceId, optionId: purchase.optionId,
+        amount: purchase.amount, currency: purchase.currency, status: purchase.status,
+        periodStart: purchase.periodStart, periodEnd: purchase.periodEnd, remainingSessions: purchase.remainingSessions,
+        serviceName: snapshot.serviceName || snapshot.service?.name || null,
+        optionName: snapshot.optionName || snapshot.option?.name || null,
+      },
+      invoice: invoice ? {
+        id: invoice.id, invoiceNo: invoice.invoiceNo, invoiceType: invoice.invoiceType, status: invoice.status,
+        subtotal: invoice.subtotal, discountAmount: invoice.discountAmount, taxAmount: invoice.taxAmount,
+        totalAmount: invoice.totalAmount, dueDate: invoice.dueDate, paidAt: invoice.paidAt,
+        currency: purchase.currency, lines: linesByInvoice.get(invoice.id) || [],
+      } : null,
+    };
+  });
 };
 
 const BCRYPT_ROUNDS = 12;
@@ -246,7 +343,7 @@ const getMyAccountStatement = async (userId, { page, limit, offset, from, to }) 
       ]);
       // Account statements are a financial surface, not a member-gender surface.
       subscriptions.forEach((subscription) => subscription.setDataValue('gymGender', undefined));
-      return { subscriptions, payments };
+      return { subscriptions, payments: await _attachServicePaymentHistory(models, payments, userId) };
     })
   );
 
@@ -268,16 +365,156 @@ const getMyPaymentRequests = async (userId, { page, limit, offset }) => {
   const tenantDbs = await _getAllTenantDbs(userId);
   if (tenantDbs.length === 0) return { payments: [], total: 0 };
 
-  const perTenant = await Promise.all(
-    tenantDbs.map(({ models }) =>
-      models.Payment.findAll({ where: { userId }, order: [['createdAt', 'DESC']] })
-    )
-  );
+  const perTenant = await Promise.all(tenantDbs.map(async ({ models }) => {
+    const payments = await models.Payment.findAll({ where: { userId }, order: [['createdAt', 'DESC']] });
+    return _attachServicePaymentHistory(models, payments, userId);
+  }));
 
   const all = perTenant.flat().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const payments = all.slice(offset, offset + limit);
 
   return { payments, total: all.length };
+};
+
+const servicePurchaseNames = (purchase) => {
+  const snapshot = _serviceSnapshot(purchase);
+  return {
+    serviceName: snapshot.service?.name || snapshot.serviceName || 'Service',
+    optionName: snapshot.option?.label || snapshot.optionName || null,
+  };
+};
+
+const serializeMyServicePurchase = async (models, purchase, { detail = false } = {}) => {
+  const row = purchase.get ? purchase.get({ plain: true }) : purchase;
+  const purchaseOutput = await serviceCatalog.purchaseOutputWithTrainer(models, row);
+  const status = String(row.status || '').toUpperCase();
+  const result = {
+    ...purchaseOutput,
+    ...servicePurchaseNames(row),
+    allowedActions: {
+      view: { allowed: true, reasonCode: null },
+      renew: {
+        allowed: status === 'ACTIVE',
+        reasonCode: status === 'ACTIVE' ? null : 'service_purchase_not_renewable',
+      },
+    },
+  };
+  if (!detail) return result;
+
+  const [payment, invoice] = await Promise.all([
+    row.paymentId ? models.Payment.findOne({ where: { id: row.paymentId, userId: row.userId, paymentFor: 'SERVICE', referenceEntityId: row.id } }) : null,
+    row.invoiceId ? models.Invoice.findOne({ where: { id: row.invoiceId, userId: row.userId, invoiceType: 'SERVICE', referenceEntityId: row.id } }) : null,
+  ]);
+  const paymentRow = payment?.get ? payment.get({ plain: true }) : payment;
+  const invoiceRow = invoice?.get ? invoice.get({ plain: true }) : invoice;
+  const lines = invoiceRow ? await models.InvoiceLine.findAll({ where: { invoiceId: invoiceRow.id }, order: [['createdAt', 'ASC'], ['id', 'ASC']] }) : [];
+  return {
+    ...result,
+    payment: paymentRow ? {
+      id: paymentRow.id, status: paymentRow.status, amount: paymentRow.amount,
+      currency: paymentRow.currency, businessDate: paymentRow.businessDate,
+    } : null,
+    invoice: invoiceRow ? {
+      id: invoiceRow.id, invoiceNo: invoiceRow.invoiceNo, invoiceType: invoiceRow.invoiceType,
+      status: invoiceRow.status, subtotal: invoiceRow.subtotal, discountAmount: invoiceRow.discountAmount,
+      taxAmount: invoiceRow.taxAmount, totalAmount: invoiceRow.totalAmount, currency: invoiceRow.currency,
+      lines: lines.map((line) => {
+        const item = line.get ? line.get({ plain: true }) : line;
+        return { id: item.id, type: item.type, description: item.description, quantity: item.quantity, unitAmount: item.unitAmount, amount: item.amount, currency: item.currency };
+      }),
+    } : null,
+  };
+};
+
+const getMyServicePurchases = async (userId, { status = null, page = 1, limit = 20 }) => {
+  const tenantDbs = await _getAllTenantDbs(userId);
+  const allowedStatuses = ['PENDING', 'ACTIVE', 'FAILED', 'CANCELLED', 'EXPIRED'];
+  if (status && !allowedStatuses.includes(status)) throw createError('status is invalid', 400, 'validation_failed');
+  const perTenant = await Promise.all(tenantDbs.map(async ({ models }) => {
+    if (!models.ServicePurchase?.findAll) return { models, rows: [] };
+    const rows = await models.ServicePurchase.findAll({
+      where: { userId, ...(status ? { status } : {}) },
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
+    });
+    return { models, rows };
+  }));
+  const all = perTenant.flatMap(({ models, rows }) => rows.map((purchase) => ({ models, purchase })))
+    .sort((a, b) => new Date(b.purchase.createdAt) - new Date(a.purchase.createdAt));
+  const selected = all.slice((page - 1) * limit, page * limit);
+  const outputs = await Promise.all(selected.map(({ models, purchase }) => serializeMyServicePurchase(models, purchase)));
+  return { purchases: outputs, pagination: { page, limit, total: all.length } };
+};
+
+const getMyServicePurchase = async (userId, purchaseId) => {
+  const tenantDbs = await _getAllTenantDbs(userId);
+  for (const { models } of tenantDbs) {
+    if (!models.ServicePurchase?.findOne) continue;
+    const purchase = await models.ServicePurchase.findOne({ where: { id: purchaseId, userId } });
+    if (purchase) return { purchase: await serializeMyServicePurchase(models, purchase, { detail: true }) };
+  }
+  throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+};
+
+const createMyServiceRenewalQuote = async (userId, purchaseId, optionId) => {
+  const tenantDbs = await _getAllTenantDbs(userId);
+  for (const { models } of tenantDbs) {
+    if (!models.ServicePurchase?.findOne) continue;
+    const purchase = await models.ServicePurchase.findOne({ where: { id: purchaseId, userId } });
+    if (!purchase) continue;
+    if (purchase.status !== 'ACTIVE') throw createError('Only an active service purchase can be renewed.', 409, 'service_purchase_not_renewable');
+    const quote = await serviceCatalog.quote(models, {
+      userId, serviceId: purchase.serviceId, optionId, branchId: purchase.branchId, quantity: 1, allowPrivate: true,
+    });
+    const quoteRow = await models.ServicePriceQuote.findOne({ where: { quoteId: quote.quoteId, userId } });
+    if (!quoteRow) throw createError('Could not create the renewal quote.', 500, 'service_quote_unavailable');
+    const snapshot = typeof quoteRow.pricingSnapshot === 'string' ? JSON.parse(quoteRow.pricingSnapshot) : quoteRow.pricingSnapshot;
+    await quoteRow.update({ pricingSnapshot: { ...snapshot, renewalOfPurchaseId: purchase.id } });
+    return { ...quote, purchaseId: purchase.id };
+  }
+  throw createError('Service purchase not found', 404, 'service_purchase_not_found');
+};
+
+const renewMyServicePurchase = async (userId, purchaseId, { quoteId, idempotencyKey }) => {
+  const tenantDbs = await _getAllTenantDbs(userId);
+  for (const tenant of tenantDbs) {
+    const { models } = tenant;
+    if (!models.ServicePurchase?.findOne) continue;
+    const original = await models.ServicePurchase.findOne({ where: { id: purchaseId, userId } });
+    if (!original) continue;
+    if (original.status !== 'ACTIVE') throw createError('Only an active service purchase can be renewed.', 409, 'service_purchase_not_renewable');
+    const quote = await models.ServicePriceQuote.findOne({ where: { quoteId, userId, serviceId: original.serviceId } });
+    if (!quote) throw createError('Renewal quote not found or does not belong to you.', 404, 'stale_quote');
+    const snapshot = typeof quote.pricingSnapshot === 'string' ? JSON.parse(quote.pricingSnapshot) : quote.pricingSnapshot;
+    if (snapshot?.renewalOfPurchaseId !== original.id || quote.branchId !== original.branchId) {
+      throw createError('Renewal quote no longer matches this service purchase.', 409, 'stale_quote');
+    }
+    const result = await serviceCatalog.createPurchase(tenant.tenantDb, {
+      serviceId: original.serviceId, quoteId, userId, actorUserId: userId,
+      idempotencyKey, expectedRenewalPurchaseId: original.id,
+    });
+    if (result.purchase?.status === 'PENDING') {
+      await require('./service-notification.service')
+        .notifyPendingPurchase(tenant.tenantDb, result.purchase)
+        .catch((err) => console.warn('[ServicePurchase] renewal pending notification failed:', err.message));
+    }
+    const payment = result.payment?.get ? result.payment.get({ plain: true }) : result.payment;
+    const invoice = result.invoice?.get ? result.invoice.get({ plain: true }) : result.invoice;
+    return {
+      quoteId: result.quoteId,
+      purchase: result.purchase,
+      payment: payment ? {
+        id: payment.id, status: payment.status, amount: payment.amount,
+        currency: payment.currency, businessDate: payment.businessDate,
+      } : null,
+      invoice: invoice ? {
+        id: invoice.id, invoiceNo: invoice.invoiceNo, invoiceType: invoice.invoiceType,
+        status: invoice.status, subtotal: invoice.subtotal, discountAmount: invoice.discountAmount,
+        taxAmount: invoice.taxAmount, totalAmount: invoice.totalAmount, currency: invoice.currency,
+      } : null,
+      paymentRequired: result.paymentRequired,
+    };
+  }
+  throw createError('Service purchase not found', 404, 'service_purchase_not_found');
 };
 
 /**
@@ -517,6 +754,10 @@ module.exports = {
   updateProfileImage,
   getMyAccountStatement,
   getMyPaymentRequests,
+  getMyServicePurchases,
+  getMyServicePurchase,
+  createMyServiceRenewalQuote,
+  renewMyServicePurchase,
   submitPaymentRequest,
   uploadPaymentProof,
   getMyAttendance,

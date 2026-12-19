@@ -132,6 +132,7 @@ const ADDS = {
   },
   39: { tables: ['membership_pricing_options', 'membership_pricing_discount_rules', 'membership_price_quotes', 'membership_pricing_snapshots', 'invoice_lines'], columns: { member_subscriptions: ['pricing_option_id', 'membership_type', 'pending_pricing_option_id'] } },
   40: { columns: { membership_plans: ['audience'], membership_pricing_snapshots: ['audience'] } },
+  41: { tables: ['additional_services', 'additional_service_options', 'service_price_quotes', 'service_purchases', 'service_purchase_events'] },
 };
 
 // R-120: a table renamed by a later migration, looked up under its old name on a database before that
@@ -439,6 +440,18 @@ const PROBES = {
   38: async (s) => allAdded(s, ADDS[38]),
   39: async (s) => allAdded(s, ADDS[39]),
   40: async (s) => allAdded(s, ADDS[40]),
+  41: async (s) => {
+    const added = await allAdded(s, ADDS[41]);
+    if (added.state === 'conflict') return added;
+    const paymentFor = columnOfType(s, 'payments', 'payment_for', (c) => type(c) === 'enum' && String(c.COLUMN_TYPE).includes('\'SERVICE\''), { tableOptional: true });
+    if (paymentFor.state === 'conflict') return paymentFor;
+    const invoiceType = columnOfType(s, 'invoices', 'invoice_type', (c) => type(c) === 'enum' && String(c.COLUMN_TYPE).includes('\'SERVICE\''), { tableOptional: true });
+    if (invoiceType.state === 'conflict') return invoiceType;
+    if ([added, paymentFor, invoiceType].some((result) => result.state === 'missing')) {
+      return missing('service quote/purchase tables or SERVICE payment/invoice enum values are missing');
+    }
+    return present();
+  },
 };
 
 /** Tables and columns the tenant models read (Sequelize field names, no VIRTUAL attributes). */
