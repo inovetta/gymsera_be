@@ -138,6 +138,34 @@ test('a draft save keeps what it does not send, and the submit rules still apply
   expect((await Tenant.findByPk(organizationId)).kycStatus).toBe('NOT_SUBMITTED');
 });
 
+test('wizard draft save and resume preserve valid audiences and default legacy plans to EVERYONE', async () => {
+  for (const audience of ['EVERYONE', 'WOMEN', 'MEN']) {
+    const { organizationId, phone, tablet } = await newHost();
+    const saved = await phone().patch(`/organizations/${organizationId}/first-business`).send({
+      firstBranch: { packages: [{ name: `Plan ${audience}`, price: 3000, audience }] },
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.onboarding.plans[0].audience).toBe(audience);
+    expect((await state(tablet)).plans[0].audience).toBe(audience);
+  }
+
+  const legacy = await newHost();
+  const oldStyleSave = await legacy.phone().patch(`/organizations/${legacy.organizationId}/first-business`).send({
+    firstBranch: { packages: [{ name: 'Legacy Plan', price: 3000 }] },
+  });
+  expect(oldStyleSave.status).toBe(200);
+  expect(oldStyleSave.body.data.onboarding.plans[0].audience).toBe('EVERYONE');
+  expect((await state(legacy.tablet)).plans[0].audience).toBe('EVERYONE');
+});
+
+test('wizard draft rejects an invalid plan audience with the standard validation response', async () => {
+  const { organizationId, phone } = await newHost();
+  const invalid = await phone().patch(`/organizations/${organizationId}/first-business`).send({
+    firstBranch: { packages: [{ name: 'Invalid Plan', price: 3000, audience: 'ANYONE' }] },
+  });
+  expect(invalid.status).toBe(422);
+});
+
 test('only the owner saves or reads it; no organization is 404 organization_not_found', async () => {
   const a = await newHost();
   const b = await newHost();
