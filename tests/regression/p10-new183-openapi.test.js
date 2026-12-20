@@ -35,8 +35,11 @@ describe('NEW-183: OpenAPI entries for the host plan and the store sync routes',
     expect(post.responses['409'].description).toMatch(/subscription_owned_by_other_account/);
   });
 
-  test('/billing/ios/sync lists 401 for a payload Apple did not sign (NEW-177)', () => {
-    expect(op('/billing/ios/sync', 'post').responses['401']).toBeDefined();
+  test('/billing/ios/sync keeps 401 for auth and lists safe Apple failure responses', () => {
+    const responses = op('/billing/ios/sync', 'post').responses;
+    expect(responses['401']).toBeDefined();
+    expect(responses['502']).toBeDefined();
+    expect(responses['503']).toBeDefined();
   });
 
   test('every documented host and billing operation has a 200-range answer', () => {
