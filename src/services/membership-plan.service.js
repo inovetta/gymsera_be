@@ -407,10 +407,10 @@ const listForHost = async (tenantDb, branchId, organizationId, branchIds, audien
 // platform-DB transaction when creating a plan as part of a larger unit of
 // work that already holds a lock on this gym's GymListing (see
 // _syncMinPrice's doc comment for exactly why this matters).
-const createPlan = async (tenantDb, data, { transaction } = {}) => {
+const createPlan = async (tenantDb, data, { transaction, gym: suppliedGym = null } = {}) => {
   await _ensureSchema(tenantDb);
   const { MembershipPlan, Branch } = tenantDb.models;
-  const gym = await _getGym(tenantDb.models);
+  const gym = suppliedGym || await _getGym(tenantDb.models);
   const audience = data.audience || 'EVERYONE';
   if (!['EVERYONE', 'WOMEN', 'MEN'].includes(audience)) throw createError('Plan audience must be EVERYONE, WOMEN, or MEN.', 422, 'validation_failed');
   require('./membership-audience.service').assertGymAudienceCompatible(gym.genderType, audience);

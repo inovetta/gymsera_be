@@ -59,6 +59,11 @@ const packageView = (p) => (p ? { id: p.id, name: p.name, price: p.price, billin
 const buildState = async (tenant) => {
   const draft = parseJson(tenant.firstBranchDraft) || {};
   const { imagesJson, packages, pendingArea: _ignored, submittedBy: _by, submittedAt: _at, ...branchKeys } = draft;
+  // Older drafts predate plan audience. Default them for the client, but keep resume available
+  // if the business gender later changes; save and final provisioning enforce compatibility.
+  const plans = Array.isArray(packages)
+    ? packages.map((plan) => ({ ...plan, audience: plan?.audience === undefined ? 'EVERYONE' : plan.audience }))
+    : [];
   const areaRequests = require('./area-requests.service');
   const [orgPendingArea, branchPendingArea, subscription] = await Promise.all([
     areaRequests.pendingAreaFor('organization', tenant.id, tenant.id),
@@ -93,7 +98,7 @@ const buildState = async (tenant) => {
     },
     branch: { ...branchKeys, currency: branchKeys.currency || tenant.firstBranchCurrency || null, pendingArea: branchPendingArea },
     photos,
-    plans: Array.isArray(packages) ? packages : [],
+    plans,
     plan: {
       selectedPackageId: tenant.selectedPackageId || null,
       selectedPackage: packageView(tenant.selectedPackage),

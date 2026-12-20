@@ -315,6 +315,10 @@ const _createBranchRecord = async (tenantDb, gym, targetListingId, data, { trans
     throw createError('Show at least one plan to travellers before you submit.', 422, 'visible_plan_required');
   }
 
+  // Validate every wizard plan against the already-created Gym profile before creating the branch.
+  // Otherwise an incompatible audience could leave a branch behind with only some plans created.
+  require('./membership-audience.service').assertPlanAudiencesCompatible(gym.genderType, packages);
+
   // GLB-01 / GLB-02: timezone and currency per branch. A new branch inherits its organization's first branch,
   // so a host who set USD / America/New_York once is not asked again for every branch.
   const sibling = await Branch.findOne({
@@ -368,6 +372,7 @@ const _createBranchRecord = async (tenantDb, gym, targetListingId, data, { trans
         branchId: branch.id,
         name: pkg.name,
         price: pkg.price,
+        audience: pkg.audience || 'EVERYONE',
         durationType: pkg.durationType || 'MONTHLY',
         durationValue: pkg.durationValue || 1,
         description: pkg.description || null,
@@ -379,7 +384,7 @@ const _createBranchRecord = async (tenantDb, gym, targetListingId, data, { trans
         freezeLimitDays: _atLeast(pkg.freezeLimitDays, 0),
         isTrial: pkg.isTrial === true || pkg.isTrial === 'true',
         isPublic: pkg.isPublic !== false,
-      }, { transaction });
+      }, { transaction, gym });
       createdPlansCount++;
     } catch (pkgErr) {
       console.warn('[Branch Creation] Package creation error:', pkgErr.message);

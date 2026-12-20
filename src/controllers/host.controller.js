@@ -517,6 +517,8 @@ const createListing = async (req, res, next) => {
       if (!packages.some((pkg) => pkg && pkg.name && pkg.price != null && pkg.isPublic !== false)) {
         throw createError('Show at least one plan to travellers before you submit.', 422, 'visible_plan_required');
       }
+      // The wizard has the business gender in this request; reject incompatible plans before persisting its draft.
+      require('../services/membership-audience.service').assertPlanAudiencesCompatible(genderType || 'MIXED', packages);
       const targetCityId = cityId || tenant.cityId;
       if (!targetCityId) throw createError('cityId is required', 422, 'city_required');
 
@@ -637,6 +639,7 @@ const updateHeldFirstBranch = async (req, res, next) => {
     if (req.body.areaId != null) delete merged.areaRequestId;
     if (req.body.areaRequestId != null) delete merged.areaId;
     require('../validators/first-branch.validator').assertFirstBranch(merged);
+    require('../services/membership-audience.service').assertPlanAudiencesCompatible(listing.genderType || 'MIXED', merged.packages);
     const hoursBody = {};
     for (const key of ['hours', 'openingTime', 'closingTime']) {
       if (Object.prototype.hasOwnProperty.call(req.body, key)) hoursBody[key] = req.body[key];
