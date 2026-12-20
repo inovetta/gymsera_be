@@ -16,6 +16,17 @@ const assertGymAudienceCompatible = (gymGenderType, audience) => {
   }
 };
 
+const assertPlanAudiencesCompatible = (gymGenderType, plans) => {
+  for (const plan of Array.isArray(plans) ? plans : []) {
+    const audience = plan?.audience === undefined ? 'EVERYONE' : plan.audience;
+    if (!['EVERYONE', 'WOMEN', 'MEN'].includes(audience)) {
+      throw createError('Plan audience must be EVERYONE, WOMEN, or MEN.', 422, 'validation_failed');
+    }
+    assertGymAudienceCompatible(gymGenderType, audience);
+  }
+  return true;
+};
+
 const assertAudience = async (models, plan, memberId, { staffManaged = false, gymGender = null, allowSamePlanRenewal = false, currentPlanId = null } = {}) => {
   if (!plan || plan.audience === 'EVERYONE' || (allowSamePlanRenewal && String(plan.id) === String(currentPlanId))) return true;
   let genderValue = null;
@@ -35,4 +46,4 @@ const assertAudience = async (models, plan, memberId, { staffManaged = false, gy
   return true;
 };
 
-module.exports = { normalizeGender, allowedAudiences, assertGymAudienceCompatible, assertAudience };
+module.exports = { normalizeGender, allowedAudiences, assertGymAudienceCompatible, assertPlanAudiencesCompatible, assertAudience };

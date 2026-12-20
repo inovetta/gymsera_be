@@ -105,6 +105,11 @@ const submitGymProfile = async (organizationId, userId, profileData, { draft = f
     ...firstBranchDraft,
   } : tenant.firstBranchDraft;
 
+  // Check the merged onboarding draft against the selected business gender before saving any draft fields.
+  // Omitted audience remains EVERYONE, matching the existing host plan creation default.
+  const effectiveGenderType = genderType !== undefined ? genderType : (tenant.genderType || 'MIXED');
+  require('./membership-audience.service').assertPlanAudiencesCompatible(effectiveGenderType, mergedMainBranchData?.packages);
+
   // R-113 H4 / H5: the draft first branch's week (`firstBranchDraft.hours`, Become a Host), checked and
   // stored with its summary pair; an older build's pair follows the same old-client rules as a branch.
   if (firstBranchDraft && typeof firstBranchDraft === 'object' && mergedMainBranchData && typeof mergedMainBranchData === 'object') {

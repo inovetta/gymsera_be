@@ -577,6 +577,9 @@ const stepCreateBranch = async (ctx) => {
   if (branch?.id) {
     const rawPlans = Array.isArray(b.packages) ? b.packages : []; // FirstBranch names only (S3)
 
+    // Preserve enforcement for legacy held drafts and resumed provisioning, before changing any plan rows.
+    require('./membership-audience.service').assertPlanAudiencesCompatible(gym.genderType, rawPlans);
+
     let lowestPrice = null;
 
     for (const p of rawPlans) {
@@ -612,6 +615,7 @@ const stepCreateBranch = async (ctx) => {
             description: p.description || existingPlan.description,
             durationType,
             durationValue,
+            audience: p.audience || 'EVERYONE',
             price: pPrice,
             joiningFee,
             securityFee,
@@ -631,6 +635,7 @@ const stepCreateBranch = async (ctx) => {
             description: p.description || null,
             durationType,
             durationValue,
+            audience: p.audience || 'EVERYONE',
             price: pPrice,
             joiningFee,
             securityFee,

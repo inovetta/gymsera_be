@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-19 (NEW-436 guest service catalogue in progress) |
+| Last updated | 2026-12-20 (NEW-437 wizard plan audience in progress) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | NEW-436 guest service catalogue on `feat/new-436-guest-services`, based on `origin/main` `1a2f5e54`. |
+| Current prompt | NEW-437 first-branch wizard plan audience on `feat/new-437-wizard-plan-audience`, based on `origin/main` `dbb62a67`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-436: guest access to public service catalogue |
-| Step within issue | Guest `GET /services` uses optional auth and returns only active, listed services for a live active branch. Public projection omits trainer identity, purchase counts and internal status/visibility/date fields. Focused checks pass (3 suites / 13 tests); all full Jest shards pass (529 suites / 5,255 tests; 1,251s, 902s, 1,292s); CI lint `npm run lint:src` has 0 errors / 227 warnings; Gitleaks 8.30.1 over `origin/main..HEAD` reports 0 findings. Implementation `cee616c9` is pushed. Next: push this handoff checkpoint, remove only the owned MySQL container, then await hosted CI. No migration or production action. |
+| Issue in progress | NEW-437: first-branch package audience and gym-gender compatibility |
+| Step within issue | Optional package audience is validated and carried through draft/resume, first-branch creation and provisioning; incompatible gender is rejected before writes. Focused suites pass (3 suites / 9 tests); lint has 0 errors / 227 warnings. Full shards 1 and 2 pass (177 suites / 1,543 tests; 177 / 1,503); shard 3 has 175 suites / 2,212 tests pass and one failure in `tests/integration/zkteco-p4-push-load.test.js`. Next: gitleaks over `origin/main..HEAD`, commit and push, then remove the owned MySQL container. |
 
 ## 2. Done in the current prompt (checklist)
 
@@ -928,3 +928,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 
 | 260 | 2026-12-19 | Codex (functions.exec + GPT-6) | NEW-435 merge NEW-433/434 | Merged `origin/main` at `c5d4ab8f`; `40ce0e4d` pushed to `feat/new-435-referral` and `feature/new-435-referral`. Local MySQL 5.7 migration/feature batch 52/205 and conflicted-module batch 132/981 pass; lint 0 errors / 227 warnings; CI gitleaks no leaks. Owned container removed. | task complete | yes |
 | 261 | 2026-12-19 | Codex (functions.exec + GPT-6) | NEW-436 guest service catalogue | Optional authentication for public service list, active/live branch gating, safe public projection, and public/private route coverage; focused 3 suites / 13 tests pass; all three full suite shards pass (529 suites / 5,255 tests); CI lint 0 errors / 227 warnings; Gitleaks 8.30.1 branch-range scan 0 findings. Implementation `cee616c9` pushed; final handoff checkpoint and container cleanup remain, hosted CI pending. | in progress | no |
+| 262 | 2026-12-20 | Codex (functions.exec + GPT-6) | NEW-437 wizard plan audience | Optional `firstBranch.packages[].audience` with legacy EVERYONE default, draft/resume persistence, gym-gender validation, and audience persistence in branch/provisioning writes. Focused 3 suites / 9 tests pass; shard 1 passes 177/1,543, shard 2 177/1,503, shard 3 175 suites/2,212 tests pass with one `zkteco-p4-push-load` failure; lint 0 errors / 227 warnings. Gitleaks, commit, push and private container cleanup pending. | in progress | no |

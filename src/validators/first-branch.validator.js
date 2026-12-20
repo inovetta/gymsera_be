@@ -62,6 +62,13 @@ const validateFirstBranch = (value, { partial = false, draft = false } = {}) => 
       fail('At least one valid membership plan is required');
     }
   }
+  if (Array.isArray(value.packages)) {
+    value.packages.forEach((pkg, index) => {
+      if (pkg && pkg.audience !== undefined && !['EVERYONE', 'WOMEN', 'MEN'].includes(pkg.audience)) {
+        fail(`packages[${index}].audience must be EVERYONE, WOMEN, or MEN`);
+      }
+    });
+  }
   for (const key of ['facilitiesJson', 'facilities']) {
     if (present(key) && (!Array.isArray(value[key]) || value[key].length > 50 || !value[key].every((name) => text(name) && name.trim().length <= 100))) fail(`${key} must be a list of amenity names`);
   }
