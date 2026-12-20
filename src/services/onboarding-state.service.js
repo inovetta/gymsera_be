@@ -59,9 +59,8 @@ const packageView = (p) => (p ? { id: p.id, name: p.name, price: p.price, billin
 const buildState = async (tenant) => {
   const draft = parseJson(tenant.firstBranchDraft) || {};
   const { imagesJson, packages, pendingArea: _ignored, submittedBy: _by, submittedAt: _at, ...branchKeys } = draft;
-  // Older drafts predate plan audience. Apply the same validation/default as provisioning, then
-  // return the normalized value so a resumed wizard can display the actual plan audience.
-  require('./membership-audience.service').assertPlanAudiencesCompatible(tenant.genderType || 'MIXED', packages);
+  // Older drafts predate plan audience. Default them for the client, but keep resume available
+  // if the business gender later changes; save and final provisioning enforce compatibility.
   const plans = Array.isArray(packages)
     ? packages.map((plan) => ({ ...plan, audience: plan?.audience === undefined ? 'EVERYONE' : plan.audience }))
     : [];

@@ -97,6 +97,22 @@ test('draft save and resume preserve package audience; invalid values return 422
   expect((await Tenant.findByPk(host.id)).firstBranchDraft.packages[0].audience).toBe('WOMEN');
 });
 
+test('resume returns a saved audience even when it no longer matches the updated business gender', async () => {
+  const host = await registerWizardHost();
+  const saved = await host.request().patch(`/organizations/${host.id}/first-business`).send({
+    firstBusinessName: 'Changed Gender Gym', genderType: 'MIXED',
+    firstBranch: { packages: [{ name: 'Men Plan', price: 25, audience: 'MEN' }] },
+  });
+  expect(saved.status).toBe(200);
+
+  await Tenant.update({ genderType: 'FEMALE_ONLY' }, { where: { id: host.id } });
+  const resumed = await host.request().get('/organizations/me/onboarding');
+  expect(resumed.status).toBe(200);
+  expect(resumed.body.data.onboarding.plans).toEqual([
+    expect.objectContaining({ name: 'Men Plan', audience: 'MEN' }),
+  ]);
+});
+
 test('incompatible audience is refused before the new business or its Gym row is created', async () => {
   const beforeListings = await GymListing.count({ where: { organizationId } });
   const db = personaManager.context.tenant1Db;
