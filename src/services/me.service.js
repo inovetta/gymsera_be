@@ -2,6 +2,7 @@ const bcrypt = require('bcrypt');
 const { Op } = require('sequelize');
 
 const { User, UserGymMembership, Tenant, SavedGym, GymListing, City, Area } = require('../models/platform');
+const { setAccountGender } = require('./user-gender.service');
 const TenantDbManager = require('../database/TenantDbManager');
 const { createError } = require('../utils/response.utils');
 const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
@@ -150,7 +151,7 @@ const BCRYPT_ROUNDS = 12;
 
 const getMyProfile = async (userId, tenantDb = null) => {
   const user = await User.findByPk(userId, {
-    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'isVerified', 'status', 'profileImageUrl', 'googleId', 'appleId', 'createdAt', 'lastLoginAt', 'contactless', 'loginDisabled'],
+    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'isVerified', 'status', 'profileImageUrl', 'googleId', 'appleId', 'createdAt', 'lastLoginAt', 'contactless', 'loginDisabled', 'gender', 'claimedAt'],
   });
   if (!user) throw createError('User not found', 404);
 
@@ -202,16 +203,16 @@ const getMyProfile = async (userId, tenantDb = null) => {
     provider: user.googleId ? 'GOOGLE' : (user.appleId ? 'APPLE' : 'LOCAL'),
     lastLoginAt: user.lastLoginAt || null,
     memberSince: user.createdAt,
-    profile: profile
+    profile: profile || user.gender
       ? {
-          dateOfBirth: profile.dateOfBirth || null,
-          gender: profile.gender || null,
-          heightCm: profile.heightCm || null,
-          weightKg: profile.weightKg || null,
-          fitnessGoal: profile.fitnessGoal || null,
-          medicalNotes: profile.medicalNotes || null,
-          emergencyContactName: profile.emergencyContactName || null,
-          emergencyContactPhone: profile.emergencyContactPhone || null,
+          dateOfBirth: profile?.dateOfBirth || null,
+          gender: user.gender || null,
+          heightCm: profile?.heightCm || null,
+          weightKg: profile?.weightKg || null,
+          fitnessGoal: profile?.fitnessGoal || null,
+          medicalNotes: profile?.medicalNotes || null,
+          emergencyContactName: profile?.emergencyContactName || null,
+          emergencyContactPhone: profile?.emergencyContactPhone || null,
         }
       : null,
   };
@@ -229,6 +230,7 @@ const updateMyProfile = async (userId, updates, tenantDb = null) => {
   const platformUpdates = {};
   if (fullName !== undefined) platformUpdates.fullName = fullName;
   if (phone !== undefined) platformUpdates.phone = phone;
+  if (gender !== undefined) await setAccountGender(userId, gender, { source: 'PROFILE' });
   if (Object.keys(platformUpdates).length) await user.update(platformUpdates);
 
   let resolvedTenantDb = tenantDb;
@@ -254,7 +256,6 @@ const updateMyProfile = async (userId, updates, tenantDb = null) => {
 
   if (resolvedTenantDb) {
     const profileFields = {};
-    if (gender !== undefined) profileFields.gender = gender;
     if (dateOfBirth !== undefined) profileFields.dateOfBirth = dateOfBirth;
     if (heightCm !== undefined) profileFields.heightCm = heightCm;
     if (weightKg !== undefined) profileFields.weightKg = weightKg;

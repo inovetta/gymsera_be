@@ -7,6 +7,8 @@ const reportsService = require('../../src/services/reports.service');
 const planController = require('../../src/controllers/membership-plans.controller');
 const accessService = require('../../src/services/access.service');
 const membershipService = require('../../src/services/membership.service');
+const { User } = require('../../src/models/platform');
+const userGenderService = require('../../src/services/user-gender.service');
 
 describe('NEW-432 plan audience', () => {
   const plan = (audienceValue) => ({ id: 'p1', audience: audienceValue });
@@ -16,12 +18,17 @@ describe('NEW-432 plan audience', () => {
   });
 
   test.each([
-    ['FEMALE', 'WOMEN'], ['WOMAN', 'WOMEN'], ['MALE', 'MEN'], ['MAN', 'MEN'], ['other', null], [null, null],
+    ['FEMALE', 'WOMEN'], ['WOMAN', 'WOMEN'], ['MALE', 'MEN'], ['MAN', 'MEN'], ['other', 'OTHER'], [null, null],
   ])('normalizes gender %s to %s', (input, expected) => {
     expect(audience.normalizeGender(input)).toBe(expected);
   });
 
   test('travellers can quote only matching or EVERYONE plans and missing gender gets the explicit profile error', async () => {
+    jest.spyOn(User, 'findByPk')
+      .mockResolvedValueOnce({ gender: 'FEMALE', contactless: false })
+      .mockResolvedValueOnce({ gender: 'MALE', contactless: false })
+      .mockResolvedValueOnce({ gender: null, contactless: false })
+      .mockResolvedValueOnce({ gender: null, contactless: false });
     await expect(audience.assertAudience(modelsFor('FEMALE'), plan('WOMEN'), 'u1')).resolves.toBe(true);
     await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'u1')).rejects.toMatchObject({ code: 'plan_audience_mismatch', statusCode: 409 });
     await expect(audience.assertAudience(modelsFor(null), plan('MEN'), 'u1')).rejects.toMatchObject({ code: 'profile_gender_required', statusCode: 409 });
@@ -29,8 +36,9 @@ describe('NEW-432 plan audience', () => {
   });
 
   test('staff enrolment uses NEW-426 gymGender and same-plan renewal survives an audience edit', async () => {
-    await expect(audience.assertAudience(modelsFor('MALE', 'FEMALE'), plan('WOMEN'), 'u1', { staffManaged: true })).resolves.toBe(true);
-    await expect(audience.assertAudience(modelsFor('FEMALE', 'MALE'), plan('WOMEN'), 'u1', { staffManaged: true })).rejects.toMatchObject({ code: 'plan_audience_mismatch' });
+    jest.spyOn(userGenderService, 'effectiveGenderForAudience').mockImplementation(async (models, userId, { gymGender } = {}) => gymGender || (await models.MemberProfile.findOne({ where: { userId } }))?.gender || null);
+    await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'u1', { staffManaged: true, gymGender: 'FEMALE' })).resolves.toBe(true);
+    await expect(audience.assertAudience(modelsFor('FEMALE'), plan('WOMEN'), 'u1', { staffManaged: true, gymGender: 'MALE' })).rejects.toMatchObject({ code: 'plan_audience_mismatch' });
     await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'u1', { staffManaged: true, gymGender: 'FEMALE' })).resolves.toBe(true);
     await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'u1', { allowSamePlanRenewal: true, currentPlanId: 'p1' })).resolves.toBe(true);
     await expect(audience.assertAudience(modelsFor('MALE'), plan('MEN'), 'u1')).resolves.toBe(true);
@@ -80,6 +88,7 @@ describe('NEW-432 plan audience', () => {
   });
 
   test('mixed-family validation fails when any member does not match', async () => {
+    jest.spyOn(User, 'findByPk').mockImplementation(async (id) => ({ gender: id === 'adult-1' ? 'FEMALE' : 'MALE', contactless: false }));
     const results = await Promise.allSettled([
       audience.assertAudience(modelsFor('FEMALE'), plan('WOMEN'), 'adult-1'),
       audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'adult-2'),
@@ -95,7 +104,7 @@ describe('NEW-432 plan audience', () => {
     expect(source('services/subscription.service.js')).toMatch(/assertAudience\(models, plan, userId/);
     expect(source('services/attendance.service.js')).not.toMatch(/plan\.audience|membershipPlan\.audience/);
     expect(source('services/gym.service.js')).toMatch(/assertAudience\(tenantDb\.models, plan, user\.id, \{ staffManaged: true, gymGender: normalizedGymGender \}\)/);
-    expect(source('services/membership-audience.service.js')).toMatch(/MemberSubscription\.findOne/);
+    expect(source('services/user-gender.service.js')).toMatch(/MemberSubscription\.findOne/);
     expect(source('services/membership-plan.service.js')).toMatch(/activeSubscriptionCount/);
     expect(source('database/tenant-schema-baseline.js')).toMatch(/40: async \(s\) => allAdded\(s, ADDS\[40\]\)/);
   });

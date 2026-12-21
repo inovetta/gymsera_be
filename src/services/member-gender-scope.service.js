@@ -28,7 +28,17 @@ const assertInScope = async (tenantDb, { memberId, branchId, genderScope }) => {
   return true;
 };
 
-const filterSubscriptions = (rows, genderScope) => rows.filter((row) => allows(genderScope, row.gymGender));
+const filterSubscriptions = (rows, genderScope) => rows.filter((row) => allows(genderScope, row.effectiveGymGender ?? row.gymGender));
+
+const withEffectiveGymGender = async (tenantDb, rows) => {
+  const missing = [...new Set((rows || []).filter((row) => !row.gymGender).map((row) => row.userId).filter(Boolean))];
+  if (!missing.length || !tenantDb.models.MemberProfile) return (rows || []).map((row) => ({ ...row, effectiveGymGender: row.gymGender || null }));
+  const profiles = await tenantDb.models.MemberProfile.findAll({
+    where: { userId: { [Op.in]: missing } }, attributes: ['userId', 'gender'], raw: true,
+  });
+  const genderByUser = new Map(profiles.map((profile) => [profile.userId, profile.gender || null]));
+  return (rows || []).map((row) => ({ ...row, effectiveGymGender: row.gymGender || genderByUser.get(row.userId) || null }));
+};
 
 /** Select one authoritative activated subscription per member before applying gender scope. */
 const selectAuthoritativeSubscriptions = (rows, {
@@ -51,7 +61,7 @@ const selectAuthoritativeSubscriptions = (rows, {
   }
   return [...selected.values()].filter((row) => allows(
     genderScopes ? genderScopes[row.branchId] : genderScope,
-    row.gymGender,
+    row.effectiveGymGender ?? row.gymGender,
   ));
 };
 
@@ -65,10 +75,11 @@ const findAuthoritativeSubscriptions = async (tenantDb, {
 } = {}) => {
   const { MemberSubscription } = tenantDb.models;
   const { activatedWhere } = require('./membership-eligibility.service');
-  const rows = await MemberSubscription.findAll({
+  let rows = await MemberSubscription.findAll({
     where: activatedWhere(where), attributes, raw: true,
     order: [['endDate', 'DESC'], ['activatedAt', 'DESC'], ['updatedAt', 'DESC']],
   });
+  rows = await withEffectiveGymGender(tenantDb, rows);
   let ownerCompare = compare;
   if (!ownerCompare && rows.length) {
     const { computeBusinessDate } = require('./ledger.service');
@@ -151,4 +162,4 @@ const callerCapabilities = (grants) => ({
   genderScope: normalizeScope(grants?.genderScope),
 });
 
-module.exports = { SCOPES, normalizeScope, allows, assertInScope, filterSubscriptions, selectAuthoritativeSubscriptions, findAuthoritativeSubscriptions, visibleMemberIdsForBranch, resolveBranchGenderScopes, whereForBranchGenderScopes, assertMemberInBranchGenderScopes, whereForScope, callerCapabilities };
+module.exports = { SCOPES, normalizeScope, allows, assertInScope, filterSubscriptions, withEffectiveGymGender, selectAuthoritativeSubscriptions, findAuthoritativeSubscriptions, visibleMemberIdsForBranch, resolveBranchGenderScopes, whereForBranchGenderScopes, assertMemberInBranchGenderScopes, whereForScope, callerCapabilities };

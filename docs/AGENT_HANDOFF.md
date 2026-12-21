@@ -17,14 +17,20 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-20 (NEW-437 wizard plan audience complete) |
+| Last updated | 2026-12-22 (account-level gender Release 1) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | NEW-437 first-branch wizard plan audience on `feat/new-437-wizard-plan-audience`, based on `origin/main` `dbb62a67`. |
-| Prompt status | `DONE` |
-| Issue in progress | None |
-| Step within issue | Optional package audience is validated and carried through draft/resume, first-branch creation and provisioning; incompatible gender is rejected before writes. Focused suites pass (3 suites / 9 tests); lint has 0 errors / 227 warnings; gitleaks 8.30.1 over `origin/main..HEAD` has 0 findings. Full shards 1 and 2 pass (177 suites / 1,543 tests; 177 / 1,503); shard 3 has 175 suites / 2,212 tests pass and one failure in `tests/integration/zkteco-p4-push-load.test.js`, unrelated to changed files. Implementation commit `c08135c5`; push to `feat/new-437-wizard-plan-audience`, remove owned MySQL, then owner checks hosted CI. No migration, client, production, or device-code change. |
+| Current prompt | Account-level gender Release 1 on `feat/account-gender-core`, isolated worktree `/private/tmp/gymsera-account-gender`, based on `origin/main` `0b8e9454`. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | Account gender canonical storage, audit, outbox sync and branch fallback. |
+| Step within issue | Implemented platform migration v40, account profile read/write, outbox processing with previous tenant gender audit, membership snapshots, audience and staff branch fallback, export/deletion, maintenance scripts and docs. Focused local MySQL batch passed 6 suites / 76 tests; changed-file ESLint has 0 errors / 36 warnings; `git diff --check` clean. Repository-wide lint remains red in untouched files. Full local serial Jest run crashed in Node/V8 without a final summary; it is inconclusive. Next: commit/push core, then make the separate unknown-gender discovery visibility commit and push feature branch. |
 
 ## 2. Done in the current prompt (checklist)
+
+**Account-level gender Release 1 (active):**
+- [x] Created v40 platform schema, User audit/outbox models, account profile integration, per-user audience resolution, empty-only membership snapshots, independent tenant sync with `previous_tenant_gender`, account export/deletion, dry-run backfill, drift check and scheduled worker.
+- [x] Preserved unlinked/unclaimed staff-created members; sync scope is `UserGymMembership` only, and tenant `MemberSubscription.gymGender` is never written. Claiming an existing contactless profile preserves its branch values; audience checks then use the linked account gender.
+- [x] Added focused regression and migration coverage; 6 suites / 76 tests pass. Full serial Jest run crashed in Node/V8 and gave no final summary (inconclusive). Repository-wide lint reports 322 errors in the checkout; lint over touched files has 0 errors (36 existing warnings).
+- [ ] Finish full-suite comparison, address failures caused by this branch, update §13, commit and push `feat/account-gender-core`; then make and push the separate unknown-gender discovery visibility commit.
 
 **NEW-436 guest service catalogue:**
 - [x] Verified existing service catalogue required authentication and that no `GET /services/:id` route or mobile detail-route dependency exists.
@@ -634,6 +640,7 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 238 | 2026-12-17 | Codex (functions.exec + GPT-6) | NEW-433 staff cancellation | Implemented cancellation route, service lifecycle, audit/notifications, route and body guards. Local cancellation/route/crawl/SEC-06/SEC-16/response-shape set passed 9 suites / 141 tests; pushed `0b5cb35` to both aliases. Backend CI #801 50086516409 failed shards 1/3 and 3/3; logs unavailable in this session. | in progress | no |
 | 239 | 2026-12-17 | Codex (functions.exec + GPT-6) | NEW-433 pending and option notifications | Local commit `6079d5b` adds idempotent pending-purchase notices and host-owner option-change notices. Focused tests: 5 suites / 21 passed; complete requested selection 75 suites / 572 tests passed; CI hold. | in progress | no |
 | 240 | 2026-12-17 | Codex (functions.exec + GPT-6) | NEW-433 payment/cancellation invariant | Local commit `32d6a12` prevents cancellation from stranding PENDING/STAFF_COLLECTED SERVICE payments. Focused cancellation/crawl/route: 3 suites / 12 tests; complete requested selection 75 suites / 572 passed; CI hold. | in progress | no |
+| 241 | 2026-12-22 | Codex (functions.exec + GPT-6) | Account-level gender Release 1 | Added platform migration v40, canonical account gender and audit, membership-scoped tenant outbox, branch fallback, audience enforcement, account data rights, dry-run backfill/drift/worker scripts and runbook. Focused integration/regression: 3 suites / 44 tests pass; full test suite running on isolated MySQL 5.7 at port 3383. | in progress | no |
 | 241 | 2026-12-17 | Codex (functions.exec + GPT-6) | NEW-433 CI #801 triage | #801 has lint/shard 2 green, shards 1 and 3 red; exposed annotations only give exit 1 and run logs require admin. Clean `origin/main` at `2e176b2` passes the shared required focus selection, 56 suites / 500 tests; branch passes 75 / 572. | obtain failing suite names and compare baseline before any further push | no |
 | 215 | 2026-12-14 | Codex (exec + GPT-6) | NEW-424 contract follow-up | Added the test-first transfer, scoped duplicate-check and claim-state contract; implementation awaits CI | context still active | no |
 | 161 | 2026-12-09 | Codex (exec + GPT-5) | NEW-424 | Contract pushed first (`6cb401a`); implementation and failing-first tests locally pass 11/11 on isolated MySQL 5.7; awaiting final commit and CI | in progress | no |

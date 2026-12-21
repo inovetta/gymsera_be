@@ -38,6 +38,8 @@ const {
   GymReview,
   TenantInvitation,
   PlatformAuditLog,
+  UserGenderChange,
+  UserGenderSync,
 } = require('../models/platform');
 const { TenantStatus } = require('../constants/subscription-status');
 const TenantDbManager = require('../database/TenantDbManager');
@@ -224,6 +226,8 @@ const _finalizeUser = async (user, now) => {
     await Conversation.update({ lastMessageText: '[deleted]' }, { where: { userId: user.id } });
   }
   await _scrubInvitations({ ownerEmail: user.email });
+  await UserGenderChange.destroy({ where: { userId: user.id } });
+  await UserGenderSync.destroy({ where: { userId: user.id } });
   await _deleteFiles([user.profileImageUrl]);
 
   // Apple wants the Sign in with Apple token revoked (guideline 5.1.1(v)). With no key configured this
@@ -235,6 +239,7 @@ const _finalizeUser = async (user, now) => {
     fullName: DELETED_NAME,
     email: deletedEmail(user.id),
     phone: null,
+    gender: null,
     passwordHash: null,
     googleId: null,
     appleId: null,

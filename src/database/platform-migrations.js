@@ -1687,6 +1687,46 @@ const PLATFORM_MIGRATIONS = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     },
   },
+  {
+    version: 40,
+    name: 'p040_user_gender_and_change_log',
+    description: 'Account gender, immutable change history, and tenant-copy sync outbox.',
+    // ROLLBACK: this migration is additive. Once account values or sync history exist,
+    // revert application code and leave this schema in place. Before any data is written,
+    // an operator may drop user_gender_sync and user_gender_changes, drop users.gender,
+    // then delete schema_migrations version 40.
+    up: async (sequelize, context = {}) => {
+      if (context?.dryRun === true) return;
+      const r = require('./rename-helpers');
+      if (!(await r.tableExists(sequelize, 'users'))) return;
+      if (!(await r.columnInfo(sequelize, 'users', 'gender'))) {
+        await sequelize.query('ALTER TABLE `users` ADD COLUMN `gender` ENUM(\'MALE\',\'FEMALE\',\'OTHER\') NULL, ALGORITHM=INPLACE, LOCK=NONE');
+      }
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS user_gender_changes (
+        id CHAR(36) BINARY NOT NULL PRIMARY KEY,
+        user_id CHAR(36) BINARY NOT NULL,
+        old_gender ENUM('MALE','FEMALE','OTHER') NULL,
+        new_gender ENUM('MALE','FEMALE','OTHER') NULL,
+        source ENUM('PROFILE','PURCHASE','BACKFILL','ADMIN') NOT NULL,
+        changed_at DATETIME NOT NULL,
+        INDEX user_gender_changes_user_time (user_id, changed_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS user_gender_sync (
+        id CHAR(36) BINARY NOT NULL PRIMARY KEY,
+        user_id CHAR(36) BINARY NOT NULL,
+        organization_id CHAR(36) BINARY NOT NULL,
+        target_gender ENUM('MALE','FEMALE','OTHER') NULL,
+        previous_tenant_gender ENUM('MALE','FEMALE','OTHER') NULL,
+        status ENUM('PENDING','DONE','FAILED') NOT NULL DEFAULT 'PENDING',
+        attempts INT NOT NULL DEFAULT 0,
+        last_error ENUM('TENANT_UNAVAILABLE','TENANT_SYNC_FAILED') NULL,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL,
+        UNIQUE KEY user_gender_sync_user_tenant_uq (user_id, organization_id),
+        INDEX user_gender_sync_status_time (status, updated_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    },
+  },
 ];
 
 const PLATFORM_TARGET_VERSION = PLATFORM_MIGRATIONS[PLATFORM_MIGRATIONS.length - 1].version;

@@ -367,12 +367,13 @@ describe('NEW-424 no-contact member integration', () => {
   test('signed-in real-email claim moves this gym history, ledger, biometrics and PIN while disabling the contactless account', async () => {
     const member = await userService.createMember({ fullName: 'Move Claim Member', noContact: true }, h.tenant1);
     const external = await factories.createUser({ email: `move-target-${uuid()}@new424.test`, password: 'Target-123!' });
+    await external.update({ gender: 'MALE' });
     const subscription = await h.tenant1.models.MemberSubscription.create({
       id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
       startDate: daysFromToday(-5), endDate: daysFromToday(30), status: 'ACTIVE',
       activatedAt: new Date(), sourceChannel: 'WALK_IN', newMemberRequest: false, gymGender: 'FEMALE',
     });
-    const profile = await h.tenant1.models.MemberProfile.create({ userId: member.id, dateOfBirth: '1991-02-03' });
+    const profile = await h.tenant1.models.MemberProfile.create({ userId: member.id, dateOfBirth: '1991-02-03', gender: 'FEMALE' });
     const payment = await h.tenant1.models.Payment.create({
       userId: member.id, branchId: branch.id, referenceEntityId: subscription.id,
       paymentFor: 'MEMBERSHIP', method: 'CASH', amount: 100, status: 'COMPLETED', businessDate: gymDateFromToday(0, branch.timezone),
@@ -423,7 +424,9 @@ describe('NEW-424 no-contact member integration', () => {
     expect(response.status).toBe(200);
     expect(response.body.data).toMatchObject({ linkedUserId: external.id, memberUserId: member.id, confirmed: true });
     expect(await h.tenant1.models.MemberSubscription.findByPk(subscription.id)).toMatchObject({ userId: external.id, gymGender: 'FEMALE', membershipPlanId: plan.id });
-    expect(await h.tenant1.models.MemberProfile.findByPk(profile.id)).toMatchObject({ userId: external.id, dateOfBirth: '1991-02-03' });
+    expect(await h.tenant1.models.MemberProfile.findByPk(profile.id)).toMatchObject({ userId: external.id, dateOfBirth: '1991-02-03', gender: 'FEMALE' });
+    expect(external.gender).toBe('MALE');
+    await expect(require('../../src/services/membership-audience.service').assertAudience(h.tenant1.models, { audience: 'MEN' }, external.id)).resolves.toBe(true);
     expect(await h.tenant1.models.Payment.findByPk(payment.id)).toMatchObject({ userId: external.id });
     expect(await h.tenant1.models.AttendanceLog.findByPk(attendance.id)).toMatchObject({ userId: external.id });
     expect(await h.tenant1.models.LedgerAdjustment.findByPk(adjustment.id)).toMatchObject({ relatedPaymentId: payment.id, ledgerDayId: ledgerDay.id });

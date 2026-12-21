@@ -382,7 +382,7 @@ const datesOnApproval = async (models, sub, transaction = null, requestedStartDa
 const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sourceChannel, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, referralInvitationId = null }) => {
   assertIndividualCheckout(membershipType);
   const { models, organizationId, gymListing, tenantDb } = await _resolveTenant(businessId);
-  const { MembershipPlan, MemberSubscription, MemberProfile, Payment, Invoice } = models;
+  const { MembershipPlan, MemberSubscription, Payment, Invoice } = models;
 
   const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
   if (!plan) throw createError('Membership plan not found or inactive', 404);
@@ -432,8 +432,6 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
     : _calcEndDate(startDate, plan.durationType, plan.durationValue);
   const qrCode = null;
 
-  await MemberProfile.findOrCreate({ where: { userId }, defaults: { userId } });
-
   const quoteReferral = boundQuote?.pricingSnapshot?.referral;
   if (boundQuote && !quoteReferral) {
     const [claimed] = await models.MembershipPriceQuote.update({ consumedAt: new Date() }, { where: { quoteId: boundQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } } });
@@ -479,7 +477,9 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
   }
 
   // Subscription starts PENDING — becomes ACTIVE only after payment is verified
-  const subscription = await MemberSubscription.create({
+  const subscription = await tenantDb.sequelize.transaction(async (transaction) => {
+    await require('./user-gender.service').snapshotTenantGender(tenantDb, userId, transaction);
+    return MemberSubscription.create({
     userId,
     branchId: branchIdToUse,
     membershipPlanId: planId,
@@ -495,7 +495,8 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
     sourceChannel: sourceChannel ?? 'ONLINE',
     createdBy: userId,
     createdByRole: 'MEMBER',
-    newMemberRequest: !(await require('./membership-eligibility.service').hasActivatedSubscription({ models }, userId, branchIdToUse)),
+      newMemberRequest: !(await require('./membership-eligibility.service').hasActivatedSubscription({ models }, userId, branchIdToUse)),
+    }, { transaction });
   });
 
   // Write cross-tenant index (PENDING until payment verified)
@@ -1284,6 +1285,8 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     const authoritative = candidateUserIds.length ? await scopeService.findAuthoritativeSubscriptions(tenantDb, {
       where: { userId: { [Op.in]: candidateUserIds }, branchId: where.branchId },
     }) : [];
+    const rawGenderRows = await scopeService.withEffectiveGymGender(tenantDb, rawRows.map((row) => row.get({ plain: true })));
+    const effectiveGenderById = new Map(rawGenderRows.map((row) => [row.id, row.effectiveGymGender ?? row.gymGender]));
     const authoritativeByMember = new Map(authoritative.map((row) => [`${row.branchId}:${row.userId}`, row]));
     rows = rawRows.filter((row) => {
       const scope = genderScopes[row.branchId] || 'BOTH';
@@ -1292,8 +1295,8 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
       if (!audienceVisible) return false;
       const current = authoritativeByMember.get(`${row.branchId}:${row.userId}`);
       return current
-        ? scopeService.allows(genderScopes[row.branchId], current.gymGender)
-        : scopeService.allows(genderScopes[row.branchId], row.gymGender);
+        ? scopeService.allows(genderScopes[row.branchId], current.effectiveGymGender ?? current.gymGender)
+        : scopeService.allows(genderScopes[row.branchId], effectiveGenderById.get(row.id));
     });
     count = rows.length;
     rows = rows.slice(offset, offset + limit);

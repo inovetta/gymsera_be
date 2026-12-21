@@ -1226,8 +1226,8 @@ const getBranchMembers = async (req, res, next) => {
       attributes: ['id', 'userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'updatedAt', 'gymGender'],
     });
     if (status) subs = subs.filter((sub) => sub.status === status);
-    if (gymGender === 'unset') subs = subs.filter((sub) => sub.gymGender == null);
-    else if (gymGender !== undefined) subs = subs.filter((sub) => String(sub.gymGender).toLowerCase() === String(gymGender).toLowerCase());
+    if (gymGender === 'unset') subs = subs.filter((sub) => (sub.effectiveGymGender ?? sub.gymGender) == null);
+    else if (gymGender !== undefined) subs = subs.filter((sub) => String(sub.effectiveGymGender ?? sub.gymGender).toLowerCase() === String(gymGender).toLowerCase());
     if (q && matchingUserIds.length) subs = subs.filter((sub) => matchingUserIds.includes(sub.userId));
     const count = subs.length;
     const pageSubs = subs.slice(offset, offset + Number(limit));
@@ -1264,7 +1264,7 @@ const getBranchMembers = async (req, res, next) => {
           endDate: sub.endDate,
           subscriptionStatus: sub.status,
           membershipStatus: membershipDisplayStatus(sub, membershipToday),
-          gymGender: sub.gymGender || null,
+          gymGender: sub.effectiveGymGender ?? sub.gymGender ?? null,
         });
       }
     }
@@ -1581,7 +1581,7 @@ const lookupBranchMember = async (req, res, next) => {
           profileImageUrl: user.profileImageUrl || null,
           status: subscription.status,
           membershipStatus: membershipDisplayStatus(subscription, today),
-          gymGender: (await hasBranchAccess(req, branchId, 'members.gender.view')) ? (subscription.gymGender || null) : undefined,
+          gymGender: (await hasBranchAccess(req, branchId, 'members.gender.view')) ? (subscription.gymGender || (await req.tenantDb.models.MemberProfile.findOne({ where: { userId: subscription.userId }, attributes: ['gender'] }))?.gender || null) : undefined,
           allowedActions: {
             canViewGender: await hasBranchAccess(req, branchId, 'members.gender.view'),
             canEditGender: await hasBranchAccess(req, branchId, 'members.gender.manage'),
@@ -1638,15 +1638,16 @@ const getBranchMemberDuplicateCheck = async (req, res, next) => {
     });
     const activatedPairs = new Set(active.map((row) => `${row.branchId}:${row.userId}`));
     const visibleIds = new Set(active
-      .filter((row) => scopeService.allows(grants.genderScope, row.gymGender))
+      .filter((row) => scopeService.allows(grants.genderScope, row.effectiveGymGender ?? row.gymGender))
       .map((row) => row.userId));
     const pending = await MemberSubscription.findAll({
       where: { branchId, newMemberRequest: true },
       attributes: ['userId', 'branchId', 'gymGender'], raw: true,
     });
-    for (const row of pending) {
+    const pendingEffective = await scopeService.withEffectiveGymGender(req.tenantDb, pending);
+    for (const row of pendingEffective) {
       if (activatedPairs.has(`${row.branchId}:${row.userId}`)) continue;
-      if (scopeService.allows(grants.genderScope, row.gymGender)) visibleIds.add(row.userId);
+      if (scopeService.allows(grants.genderScope, row.effectiveGymGender ?? row.gymGender)) visibleIds.add(row.userId);
     }
 
     const visibleUserIds = [...visibleIds];

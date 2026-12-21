@@ -2,7 +2,7 @@ const { DataTypes } = require('sequelize');
 const { UserRole } = require('../../constants/roles');
 
 module.exports = (sequelize) => {
-  return sequelize.define(
+  const UserModel = sequelize.define(
     'User',
     {
       id: {
@@ -38,6 +38,10 @@ module.exports = (sequelize) => {
         type: DataTypes.DATE,
         allowNull: true,
         field: 'claimed_at',
+      },
+      gender: {
+        type: DataTypes.ENUM('MALE', 'FEMALE', 'OTHER'),
+        allowNull: true,
       },
       // Null for social-only accounts
       passwordHash: {
@@ -138,4 +142,12 @@ module.exports = (sequelize) => {
       },
     }
   );
+  // Account gender is sensitive personal data. Routes that may return it must
+  // build an explicit self-profile/export shape; generic User serialization omits it.
+  UserModel.prototype.toJSON = function toJSONWithoutGender() {
+    const values = this.get({ plain: true });
+    delete values.gender;
+    return values;
+  };
+  return UserModel;
 };

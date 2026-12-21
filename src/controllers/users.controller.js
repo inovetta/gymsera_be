@@ -105,19 +105,20 @@ const search = async (req, res, next) => {
         where: { branchId: Object.keys(scopeByBranch) },
         genderScope: 'BOTH',
       });
-      const visible = authoritative.filter((row) => genderScope.allows(scopeByBranch[row.branchId], row.gymGender));
+      const visible = authoritative.filter((row) => genderScope.allows(scopeByBranch[row.branchId], row.effectiveGymGender ?? row.gymGender));
       const visiblePairs = new Set(visible.map((row) => `${row.branchId}:${row.userId}`));
       const activatedPairs = new Set(authoritative.map((row) => `${row.branchId}:${row.userId}`));
       const pending = MemberSubscription ? await MemberSubscription.findAll({
         where: { branchId: Object.keys(scopeByBranch), newMemberRequest: true },
         attributes: ['userId', 'branchId', 'gymGender'], raw: true,
       }) : [];
-      for (const row of pending) {
+      const pendingEffective = await genderScope.withEffectiveGymGender(req.tenantDb, pending);
+      for (const row of pendingEffective) {
         const key = `${row.branchId}:${row.userId}`;
         if (visiblePairs.has(key)) continue;
         // A pending-only request uses its submitted gender. Renewal request rows
         // cannot replace the authoritative gender of an activated membership.
-        if (!activatedPairs.has(key) && genderScope.allows(scopeByBranch[row.branchId], row.gymGender)) {
+        if (!activatedPairs.has(key) && genderScope.allows(scopeByBranch[row.branchId], row.effectiveGymGender ?? row.gymGender)) {
           visible.push(row);
           visiblePairs.add(key);
         }

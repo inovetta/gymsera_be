@@ -585,8 +585,8 @@ const getGym = async (id, userId = null) => {
       }
       let profileGenderMissing = false;
       if (userId) {
-        const profile = await tenantDb.models.MemberProfile.findOne({ where: { userId }, attributes: ['gender'] });
-        const gender = require('./membership-audience.service').normalizeGender(profile?.gender);
+        const genderValue = await require('./user-gender.service').effectiveGenderForAudience(tenantDb.models, userId);
+        const gender = require('./membership-audience.service').normalizeGender(genderValue);
         profileGenderMissing = !gender;
         const visibleAudiences = require('./membership-audience.service').allowedAudiences(gender);
         membershipPlans = membershipPlans.filter((plan) => visibleAudiences.includes(plan.audience || 'EVERYONE'));

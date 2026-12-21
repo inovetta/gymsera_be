@@ -82,7 +82,7 @@ router.post('/', validate.strict(validators.subscribe), controller.subscribe);
  *       404:
  *         description: Plan or branch not found
  *       409:
- *         description: gym_not_bookable (the gym is not live for travellers)
+ *         description: gym_not_bookable, profile_gender_required (message and code retained for old clients), or plan_audience_mismatch
  */
 // NEW-432: quote-bound upgrade endpoints on the subscription route namespace.
 router.get('/:id/upgrade-quote', tenantContext.forMemberRoutes, controller.upgradeQuote);

@@ -1,0 +1,195 @@
+const mockUser = { sequelize: { transaction: async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } }) }, findByPk: jest.fn(), findAll: jest.fn() };
+const mockUserGymMembership = { findAll: jest.fn(), findOne: jest.fn() };
+const mockTenant = { findByPk: jest.fn(), findOne: jest.fn(), findAll: jest.fn() };
+const mockUserGenderChange = { create: jest.fn() };
+const mockUserGenderSync = { upsert: jest.fn(), findAll: jest.fn() };
+const mockTenantDbManager = { getConnection: jest.fn() };
+
+jest.mock('../../src/models/platform', () => ({
+  User: mockUser,
+  UserGymMembership: mockUserGymMembership,
+  Tenant: mockTenant,
+  UserGenderChange: mockUserGenderChange,
+  UserGenderSync: mockUserGenderSync,
+}));
+jest.mock('../../src/database/TenantDbManager', () => mockTenantDbManager);
+
+const { setAccountGender, snapshotTenantGender, processUserGenderSync } = require('../../src/services/user-gender.service');
+const audience = require('../../src/services/membership-audience.service');
+const meService = require('../../src/services/me.service');
+const maintenance = require('../../src/services/user-gender-maintenance.service');
+
+describe('account-level gender core', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUserGymMembership.findAll.mockResolvedValue([]);
+    mockUserGymMembership.findOne.mockResolvedValue(null);
+    mockUserGenderSync.findAll.mockResolvedValue([]);
+    mockUser.findAll.mockResolvedValue([]);
+    mockTenant.findAll.mockResolvedValue([]);
+  });
+
+  test('profile gender change writes account, log and one outbox row per linked tenant in the platform transaction', async () => {
+    const update = jest.fn().mockResolvedValue(undefined);
+    mockUser.findByPk.mockResolvedValue({ gender: 'FEMALE', update });
+    mockUserGymMembership.findAll.mockResolvedValue([{ organizationId: 'tenant-a' }, { organizationId: 'tenant-b' }]);
+    await expect(setAccountGender('traveller-1', 'MALE', { source: 'PROFILE' })).resolves.toBe(true);
+    expect(update).toHaveBeenCalledWith({ gender: 'MALE' }, expect.objectContaining({ transaction: expect.any(Object) }));
+    expect(mockUserGenderChange.create).toHaveBeenCalledWith(expect.objectContaining({ userId: 'traveller-1', oldGender: 'FEMALE', newGender: 'MALE', source: 'PROFILE' }), expect.any(Object));
+    expect(mockUserGenderSync.upsert).toHaveBeenCalledTimes(2);
+    expect(mockUserGenderSync.upsert).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'tenant-a', targetGender: 'MALE', status: 'PENDING' }), expect.any(Object));
+  });
+
+  test('a no-op profile write creates no change log or outbox rows', async () => {
+    mockUser.findByPk.mockResolvedValue({ gender: 'MALE', update: jest.fn() });
+    await expect(setAccountGender('traveller-1', 'MALE')).resolves.toBe(false);
+    expect(mockUserGenderChange.create).not.toHaveBeenCalled();
+    expect(mockUserGenderSync.upsert).not.toHaveBeenCalled();
+  });
+
+  test('GET and PATCH /me/profile preserve profile.gender while returning account gender with no tenant profile', async () => {
+    const update = jest.fn().mockResolvedValue(undefined);
+    mockUser.findByPk.mockResolvedValue({ id: 'traveller-1', gender: 'MALE', fullName: 'A Traveller', email: 'person@example.test', phone: null, role: 'MEMBER', isVerified: true, status: 'ACTIVE', contactless: false, loginDisabled: false, googleId: null, appleId: null, profileImageUrl: null, createdAt: new Date('2026-01-01T00:00:00Z'), lastLoginAt: null, update });
+    mockUserGymMembership.findOne.mockResolvedValue(null);
+    const before = await meService.getMyProfile('traveller-1');
+    expect(before.profile).toEqual({ dateOfBirth: null, gender: 'MALE', heightCm: null, weightKg: null, fitnessGoal: null, medicalNotes: null, emergencyContactName: null, emergencyContactPhone: null });
+    await meService.updateMyProfile('traveller-1', { gender: 'FEMALE' });
+    expect(mockUserGenderChange.create).toHaveBeenCalledWith(expect.objectContaining({ oldGender: 'MALE', newGender: 'FEMALE', source: 'PROFILE' }), expect.any(Object));
+  });
+
+  test('generic User JSON serialization omits account gender', () => {
+    const { Sequelize } = require('sequelize');
+    const createUserModel = require('../../src/models/platform/User.model');
+    const sequelize = new Sequelize('mysql://user:pass@localhost/test', { logging: false });
+    const UserModel = createUserModel(sequelize);
+    const row = UserModel.build({ id: 'u1', fullName: 'Test User', gender: 'FEMALE' });
+    expect(row.gender).toBe('FEMALE');
+    expect(row.toJSON()).not.toHaveProperty('gender');
+  });
+
+  test('outbox sync replaces only linked tenant profile gender and records its previous value', async () => {
+    const profileUpdate = jest.fn().mockResolvedValue(undefined);
+    const rowUpdate = jest.fn().mockResolvedValue(undefined);
+    const subscriptionUpdate = jest.fn();
+    const staffSubscription = { gymGender: 'FEMALE', update: subscriptionUpdate };
+    const profile = { gender: 'FEMALE', update: profileUpdate };
+    const outbox = { id: 'sync-1', userId: 'traveller-1', organizationId: 'tenant-a', previousTenantGender: null, attempts: 0, update: rowUpdate };
+    mockUserGenderSync.findAll.mockResolvedValue([outbox]);
+    mockUser.findByPk.mockResolvedValue({ gender: 'MALE', contactless: false, claimedAt: null });
+    mockUserGymMembership.findOne.mockResolvedValue({ id: 'link-1' });
+    mockTenant.findByPk.mockResolvedValue({ id: 'tenant-a', status: 'ACTIVE', connectionStringEncrypted: 'encrypted-placeholder' });
+    mockTenantDbManager.getConnection.mockResolvedValue({
+      sequelize: { transaction: async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } }) },
+      models: { MemberProfile: { findOne: jest.fn().mockResolvedValue(profile) }, MemberSubscription: { findOne: jest.fn().mockResolvedValue(staffSubscription) } },
+    });
+    const result = await processUserGenderSync();
+    expect(result).toEqual({ attempted: 1, done: 1, pending: 0 });
+    expect(profileUpdate).toHaveBeenCalledWith({ gender: 'MALE' }, expect.any(Object));
+    expect(rowUpdate).toHaveBeenCalledWith(expect.objectContaining({ previousTenantGender: 'FEMALE', status: 'DONE' }));
+    expect(staffSubscription.gymGender).toBe('FEMALE');
+    expect(subscriptionUpdate).not.toHaveBeenCalled();
+  });
+
+  test('an unlinked or unclaimed staff-created member is not touched', async () => {
+    const rowUpdate = jest.fn().mockResolvedValue(undefined);
+    const row = { userId: 'walk-in-1', organizationId: 'tenant-a', attempts: 0, update: rowUpdate };
+    mockUserGenderSync.findAll.mockResolvedValue([row]);
+    mockUser.findByPk.mockResolvedValue({ gender: 'MALE', contactless: true, claimedAt: null });
+    mockUserGymMembership.findOne.mockResolvedValue({ id: 'link-1' });
+    await processUserGenderSync();
+    expect(mockTenantDbManager.getConnection).not.toHaveBeenCalled();
+    expect(rowUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'DONE' }));
+  });
+
+  test('a tenant without a UserGymMembership is never opened or updated by sync', async () => {
+    const rowUpdate = jest.fn().mockResolvedValue(undefined);
+    mockUserGenderSync.findAll.mockResolvedValue([{ userId: 'u1', organizationId: 'tenant-a', attempts: 0, update: rowUpdate }]);
+    mockUser.findByPk.mockResolvedValue({ id: 'u1', gender: 'FEMALE', contactless: false, claimedAt: null });
+    mockUserGymMembership.findOne.mockResolvedValue(null);
+    await processUserGenderSync();
+    expect(mockTenantDbManager.getConnection).not.toHaveBeenCalled();
+    expect(rowUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'DONE' }));
+  });
+
+  test('failed tenant remains pending and does not block a different successful tenant', async () => {
+    const brokenUpdate = jest.fn().mockResolvedValue(undefined);
+    const goodUpdate = jest.fn().mockResolvedValue(undefined);
+    const broken = { userId: 'u1', organizationId: 'tenant-down', attempts: 0, update: brokenUpdate };
+    const good = { userId: 'u2', organizationId: 'tenant-ok', attempts: 0, update: goodUpdate };
+    mockUserGenderSync.findAll.mockResolvedValue([broken, good]);
+    mockUser.findByPk.mockImplementation(async (id) => ({ id, gender: 'MALE', contactless: false, claimedAt: null }));
+    mockUserGymMembership.findOne.mockResolvedValue({ id: 'membership' });
+    mockTenant.findByPk.mockImplementation(async (id) => id === 'tenant-down' ? null : ({ id, status: 'ACTIVE', connectionStringEncrypted: 'encrypted-placeholder' }));
+    mockTenantDbManager.getConnection.mockResolvedValue({
+      sequelize: { transaction: async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } }) },
+      models: { MemberProfile: { findOne: jest.fn().mockResolvedValue({ gender: 'MALE' }) } },
+    });
+    const result = await processUserGenderSync();
+    expect(result).toEqual({ attempted: 2, done: 1, pending: 1 });
+    expect(brokenUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'PENDING', lastError: 'TENANT_UNAVAILABLE' }));
+    expect(goodUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'DONE' }));
+  });
+
+  test('membership snapshot fills only an empty profile and never changes the staff gymGender field', async () => {
+    const profileUpdate = jest.fn().mockResolvedValue(undefined);
+    const subscriptionUpdate = jest.fn();
+    const staffSubscription = { gymGender: 'MALE', update: subscriptionUpdate };
+    mockUser.findByPk.mockResolvedValue({ gender: 'FEMALE', contactless: false, claimedAt: null });
+    const tenantDb = { models: { MemberProfile: { findOne: jest.fn().mockResolvedValue({ gender: null, update: profileUpdate }) }, MemberSubscription: { findOne: jest.fn().mockResolvedValue(staffSubscription) } } };
+    await expect(snapshotTenantGender(tenantDb, 'u1', { LOCK: { UPDATE: 'UPDATE' } })).resolves.toBe(true);
+    expect(profileUpdate).toHaveBeenCalledWith({ gender: 'FEMALE' }, expect.any(Object));
+    expect(profileUpdate.mock.calls[0][0]).not.toHaveProperty('gymGender');
+    expect(staffSubscription.gymGender).toBe('MALE');
+    expect(subscriptionUpdate).not.toHaveBeenCalled();
+    tenantDb.models.MemberProfile.findOne.mockResolvedValue({ gender: 'MALE', update: profileUpdate });
+    await expect(snapshotTenantGender(tenantDb, 'u1')).resolves.toBe(false);
+    expect(profileUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  test('audience enforcement uses each linked account gender; OTHER is present but mismatches restricted plans', async () => {
+    const profileFind = jest.fn().mockResolvedValue({ gender: 'MALE' });
+    const tenantModels = { MemberProfile: { findOne: profileFind } };
+    mockUser.findByPk.mockImplementation(async (id) => ({ id, gender: id === 'u1' ? 'MALE' : 'FEMALE', contactless: false, claimedAt: null }));
+    await expect(audience.assertAudience(tenantModels, { id: 'p1', audience: 'MEN' }, 'u1')).resolves.toBe(true);
+    await expect(audience.assertAudience(tenantModels, { id: 'p2', audience: 'MEN' }, 'u2')).rejects.toMatchObject({ code: 'plan_audience_mismatch', statusCode: 409 });
+    mockUser.findByPk.mockResolvedValue({ id: 'u3', gender: 'OTHER', contactless: false, claimedAt: null });
+    await expect(audience.assertAudience(tenantModels, { id: 'p3', audience: 'WOMEN' }, 'u3')).rejects.toMatchObject({ code: 'plan_audience_mismatch', statusCode: 409 });
+    expect(profileFind).not.toHaveBeenCalled();
+  });
+
+  test('missing account gender keeps the existing 409 code and message; unclaimed members use their tenant gender', async () => {
+    mockUser.findByPk.mockResolvedValue({ id: 'u1', gender: null, contactless: false, claimedAt: null });
+    await expect(audience.assertAudience({ MemberProfile: { findOne: jest.fn() } }, { audience: 'MEN' }, 'u1')).rejects.toMatchObject({ code: 'profile_gender_required', statusCode: 409, message: 'Complete the member profile gender before purchasing this plan.' });
+    mockUser.findByPk.mockResolvedValue({ id: 'u2', gender: null, contactless: true, claimedAt: null });
+    const tenantModels = { MemberProfile: { findOne: jest.fn().mockResolvedValue({ gender: 'MALE' }) } };
+    await expect(audience.assertAudience(tenantModels, { audience: 'MEN' }, 'u2')).resolves.toBe(true);
+  });
+
+  test('backfill sets unanimous values, leaves conflicts and no-data empty, and never replaces existing gender', async () => {
+    mockUser.findAll.mockResolvedValue([
+      { id: 'agree', gender: null, contactless: false, status: 'ACTIVE' },
+      { id: 'conflict', gender: null, contactless: false, status: 'ACTIVE' },
+      { id: 'empty', gender: null, contactless: false, status: 'ACTIVE' },
+      { id: 'existing', gender: 'OTHER', contactless: false, status: 'ACTIVE' },
+      { id: 'walk-in', gender: null, contactless: true, claimedAt: null, status: 'ACTIVE' },
+    ]);
+    mockTenant.findAll.mockResolvedValue([{ id: 'a', connectionStringEncrypted: 'encrypted-a' }, { id: 'b', connectionStringEncrypted: 'encrypted-b' }]);
+    mockTenantDbManager.getConnection.mockImplementation(async (id) => ({ models: { MemberProfile: { findAll: jest.fn().mockResolvedValue(id === 'a'
+      ? [{ userId: 'agree', gender: 'MALE' }, { userId: 'conflict', gender: 'MALE' }]
+      : [{ userId: 'agree', gender: 'MALE' }, { userId: 'conflict', gender: 'FEMALE' }]) } } }));
+    await expect(maintenance.runGenderBackfill()).resolves.toEqual({ usersScanned: 4, set: 1, conflict: 1, noData: 1, alreadySet: 1 });
+    const update = jest.fn().mockResolvedValue(undefined);
+    mockUser.findByPk.mockResolvedValue({ gender: null, update });
+    await expect(maintenance.runGenderBackfill({ apply: true })).resolves.toEqual({ usersScanned: 4, set: 1, conflict: 1, noData: 1, alreadySet: 1 });
+    expect(update).toHaveBeenCalledWith({ gender: 'MALE' }, expect.any(Object));
+    expect(mockUserGenderChange.create).toHaveBeenCalledWith(expect.objectContaining({ userId: 'agree', oldGender: null, newGender: 'MALE', source: 'BACKFILL' }), expect.any(Object));
+  });
+
+  test('backfill fails closed on an unreadable provisioned tenant before writing', async () => {
+    mockUser.findAll.mockResolvedValue([{ id: 'u1', gender: null, contactless: false, status: 'ACTIVE' }]);
+    mockTenant.findAll.mockResolvedValue([{ id: 'down', connectionStringEncrypted: 'encrypted-placeholder' }]);
+    mockTenantDbManager.getConnection.mockRejectedValue(new Error('unavailable'));
+    await expect(maintenance.runGenderBackfill({ apply: true })).rejects.toThrow('No changes were applied');
+    expect(mockUserGenderChange.create).not.toHaveBeenCalled();
+  });
+});
