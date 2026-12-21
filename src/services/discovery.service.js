@@ -588,7 +588,11 @@ const getGym = async (id, userId = null) => {
         const genderValue = await require('./user-gender.service').effectiveGenderForAudience(tenantDb.models, userId);
         const gender = require('./membership-audience.service').normalizeGender(genderValue);
         profileGenderMissing = !gender;
-        const visibleAudiences = require('./membership-audience.service').allowedAudiences(gender);
+        // Visibility is not purchase eligibility: let unknown-gender members inspect restricted plans,
+        // while the quote/purchase audience check still returns profile_gender_required.
+        const visibleAudiences = gender
+          ? require('./membership-audience.service').allowedAudiences(gender)
+          : ['EVERYONE', 'MEN', 'WOMEN'];
         membershipPlans = membershipPlans.filter((plan) => visibleAudiences.includes(plan.audience || 'EVERYONE'));
       }
       // BUG-09: each plan says which currency it is sold in.

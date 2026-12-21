@@ -14,7 +14,7 @@ For staff-visible branch operations, use the tenant value in this order: staff-e
 
 `OTHER` is present. It is eligible for `EVERYONE`, and does not match a `MEN` or `WOMEN` plan. Missing account gender keeps the existing 409 code and message. Release 1 does not add purchase-time gender entry.
 
-Discovery resolves the signed-in account gender for filtering and returns only `profileGenderMissing`, never the value. At this release it continues to hide gender-restricted plans when gender is missing. Existing memberships are not invalidated by a profile change; renewal and new purchases re-check current account gender.
+Discovery resolves the signed-in account gender and returns only `profileGenderMissing`, never the value. When gender is missing, it shows `EVERYONE`, `MEN`, and `WOMEN` plans with that flag; this is visibility only. Quote and purchase enforcement still returns the existing `profile_gender_required` error for restricted plans. Existing memberships are not invalidated by a profile change; renewal and new purchases re-check current account gender.
 
 Generic `User` JSON serialization omits gender. The self-profile shape and authorized account export explicitly include it. Account export includes gender change history; account deletion clears `User.gender` and removes its change-log/outbox rows. Public APIs do not return gender.
 

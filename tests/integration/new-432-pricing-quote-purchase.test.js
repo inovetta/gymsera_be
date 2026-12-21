@@ -194,3 +194,25 @@ test('purchase requires an owned unexpired quote and snapshots exact server line
   expect(cleared.get('displayName')).toBe('Monthly');
   expect(await context.tenant2Db.models.MembershipPricingDiscountRule.count({ where: { pricingOptionId: option.id, status: 'ACTIVE' } })).toBe(0);
 });
+
+test('unknown account gender sees restricted plans in discovery but purchase eligibility still rejects it', async () => {
+  const { createUser } = require('../harness/factories');
+  const { signToken } = require('../../src/utils/jwt.utils');
+  const unknown = await createUser({ role: 'MEMBER', email: `new432-unknown-${Date.now()}@gymsera.test`, fullName: 'Unknown Gender Member' });
+  const men = await context.tenant2Db.models.MembershipPlan.create({
+    businessId: context.listing2.id, branchId: context.branch2.id, name: 'Men only', price: '2400.00',
+    durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE', isPublic: true, audience: 'MEN',
+  });
+  const women = await context.tenant2Db.models.MembershipPlan.create({
+    businessId: context.listing2.id, branchId: context.branch2.id, name: 'Women only', price: '2400.00',
+    durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE', isPublic: true, audience: 'WOMEN',
+  });
+  const token = signToken({ sub: unknown.id, id: unknown.id, email: unknown.email, role: 'MEMBER', isVerified: true });
+  const response = await asPersona('anonymous', { Authorization: `Bearer ${token}` }).get(`/discovery/businesses/${context.listing2.id}`);
+  expect(response.status).toBe(200);
+  expect(response.body.data.profileGenderMissing).toBe(true);
+  expect(response.body.data.membershipPlans.map((item) => item.id)).toEqual(expect.arrayContaining([men.id, women.id]));
+  await expect(require('../../src/services/membership-audience.service').assertAudience(
+    context.tenant2Db.models, men, unknown.id,
+  )).rejects.toMatchObject({ statusCode: 409, code: 'profile_gender_required' });
+});
