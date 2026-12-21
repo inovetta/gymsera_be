@@ -220,6 +220,29 @@ const _environmentOrder = (hint) => {
 const _isNotFound = (err) =>
   err?.response?.status === 404 && APPLE_NOT_FOUND_CODES.includes(Number(err.response.data?.errorCode));
 
+const _hasExplicitAppleEnvironment = () => !!_appleEnvironment(process.env.APPLE_IAP_ENVIRONMENT);
+
+// With no explicit deployment environment, Production can answer 401/404 for a Sandbox transaction.
+// Retrying this narrow case on Sandbox supports TestFlight/App Review while a configured Sandbox
+// deployment remains Sandbox-only and configured Production retains its previous 404 behavior.
+const _shouldTrySandbox = (err, currentEnvironment, nextEnvironment, environmentHint = null) => {
+  if (nextEnvironment !== 'Sandbox') return false;
+  if (_isNotFound(err)) return true;
+  return !_hasExplicitAppleEnvironment() && !environmentHint && currentEnvironment === 'Production'
+    && [401, 404].includes(Number(err?.response?.status));
+};
+
+const _markAppleApiFailure = (err, { transactionId, environmentsTried, lookup, failures }) => {
+  err.appleApiFailure = true;
+  err.appleTransactionId = transactionId;
+  err.appleEnvironmentsTried = environmentsTried;
+  err.appleLookup = lookup;
+  err.appleHttpStatus = err.response?.status ?? null;
+  err.appleErrorCode = err.response?.data?.errorCode ?? null;
+  err.appleFailures = failures;
+  return err;
+};
+
 /**
  * Ask Apple directly "what is this transaction," rather than trusting
  * whatever the app claims — the whole point of server-side verification.
@@ -232,16 +255,35 @@ const _isNotFound = (err) =>
 const getTransactionInfo = async (transactionId, { environment = null } = {}) => {
   const axios = require('axios');
   const order = _environmentOrder(environment);
+  const environmentsTried = [];
+  const failures = [];
   for (let i = 0; ; i++) {
+    const currentEnvironment = order[i];
+    environmentsTried.push(currentEnvironment);
     try {
-      const response = await axios.get(`${APPLE_API_BASE[order[i]]}/inApps/v1/transactions/${transactionId}`, {
+      const response = await axios.get(`${APPLE_API_BASE[currentEnvironment]}/inApps/v1/transactions/${transactionId}`, {
         headers: { Authorization: `Bearer ${_appleApiJwt()}` },
         timeout: _appleApiTimeoutMs(),
       });
-      return appleApi.verifyAndDecode(response.data.signedTransactionInfo);
+      try {
+        return appleApi.verifyAndDecode(response.data.signedTransactionInfo);
+      } catch (err) {
+        err.appleApiFailure = true;
+        err.appleTransactionId = transactionId;
+        err.appleEnvironmentsTried = environmentsTried;
+        err.appleLookup = 'transaction';
+        err.appleHttpStatus = null;
+        err.appleErrorCode = null;
+        throw err;
+      }
     } catch (err) {
-      if (i + 1 < order.length && _isNotFound(err)) continue;
-      throw err;
+      const nextEnvironment = order[i + 1];
+      if (err.response) failures.push({ environment: currentEnvironment, httpStatus: err.response.status, errorCode: err.response.data?.errorCode ?? null });
+      if (nextEnvironment && _shouldTrySandbox(err, currentEnvironment, nextEnvironment, environment)) continue;
+      if (err.response || err.code || err.appleApiFailure) {
+        throw _markAppleApiFailure(err, { transactionId, environmentsTried, lookup: 'transaction', failures });
+      }
+      throw err; // Local API-key configuration errors are server errors, not Apple responses.
     }
   }
 };
@@ -366,19 +408,43 @@ const getLatestTransaction = async (transactionId, { environment = null } = {}) 
   const known = await appleApi.getTransactionInfo(transactionId, { environment });
   const originalId = String(known.originalTransactionId);
   // The environment that found the transaction answers for its subscription too.
-  const base = APPLE_API_BASE[_appleEnvironment(known.environment) || _environmentOrder(environment)[0]];
-  const response = await axios.get(`${base}/inApps/v1/subscriptions/${encodeURIComponent(originalId)}`, {
-    headers: { Authorization: `Bearer ${_appleApiJwt()}` },
-    timeout: _appleApiTimeoutMs(),
-  });
+  const firstEnvironment = _appleEnvironment(known.environment) || _environmentOrder(environment)[0];
+  const environmentsTried = [];
+  const failures = [];
+  let response;
+  for (const currentEnvironment of [firstEnvironment, ...(
+    !_hasExplicitAppleEnvironment() && !environment && firstEnvironment === 'Production' ? ['Sandbox'] : []
+  )]) {
+    environmentsTried.push(currentEnvironment);
+    try {
+      response = await axios.get(`${APPLE_API_BASE[currentEnvironment]}/inApps/v1/subscriptions/${encodeURIComponent(originalId)}`, {
+        headers: { Authorization: `Bearer ${_appleApiJwt()}` },
+        timeout: _appleApiTimeoutMs(),
+      });
+      break;
+    } catch (err) {
+      const nextEnvironment = currentEnvironment === 'Production' && environmentsTried.length === 1 ? 'Sandbox' : null;
+      if (err.response) failures.push({ environment: currentEnvironment, httpStatus: err.response.status, errorCode: err.response.data?.errorCode ?? null });
+      if (nextEnvironment && _shouldTrySandbox(err, currentEnvironment, nextEnvironment, environment)) continue;
+      if (err.response || err.code) {
+        throw _markAppleApiFailure(err, { transactionId, environmentsTried, lookup: 'subscription_status', failures });
+      }
+      throw err;
+    }
+  }
   for (const group of response.data?.data || []) {
     for (const last of group.lastTransactions || []) {
       if (String(last.originalTransactionId) === originalId && last.signedTransactionInfo) {
-        return {
-          ...appleApi.verifyAndDecode(last.signedTransactionInfo),
-          subscriptionStatus: last.status ?? null,
-          renewalInfo: last.signedRenewalInfo ? appleApi.verifyAndDecode(last.signedRenewalInfo) : null,
-        };
+        try {
+          return {
+            ...appleApi.verifyAndDecode(last.signedTransactionInfo),
+            subscriptionStatus: last.status ?? null,
+            renewalInfo: last.signedRenewalInfo ? appleApi.verifyAndDecode(last.signedRenewalInfo) : null,
+          };
+        } catch (err) {
+          err.appleApiFailure = true;
+          throw _markAppleApiFailure(err, { transactionId, environmentsTried, lookup: 'subscription_status', failures });
+        }
       }
     }
   }
@@ -417,7 +483,34 @@ const _assertOurBundle = (decodedTransaction) => {
  * `environment` (a notification's, a stored row's) is asked first, when known.
  */
 const syncFromApple = async ({ transactionId, organizationId = null, originListingId = null, environment = null }) => {
-  const decodedTransaction = await appleApi.getLatestTransaction(transactionId, { environment });
+  let decodedTransaction;
+  try {
+    decodedTransaction = await appleApi.getLatestTransaction(transactionId, { environment });
+  } catch (err) {
+    if (!err.appleApiFailure) throw err;
+    const status = Number(err.appleHttpStatus);
+    const unreachable = status === 408 || status >= 500 || (!status && [
+      'ECONNABORTED', 'ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT', 'ERR_NETWORK',
+    ].includes(err.code));
+    const failure = createError(
+      unreachable ? 'The App Store is temporarily unavailable. Please try again shortly.' : 'We could not verify this App Store purchase. Please try again.',
+      unreachable ? 503 : 502,
+      unreachable ? 'apple_unavailable' : 'apple_verification_failed'
+    );
+    const requestId = require('../utils/request-context').get()?.requestId || null;
+    require('../utils/logger').logger.warn({
+      source: 'apple-billing',
+      event: 'sync_verification_failed',
+      transactionId: String(transactionId),
+      environmentsTried: err.appleEnvironmentsTried || [],
+      lookup: err.appleLookup || 'unknown',
+      appleHttpStatus: err.appleHttpStatus,
+      appleErrorCode: err.appleErrorCode,
+      appleFailures: err.appleFailures || [],
+      requestId,
+    }, 'Apple purchase verification failed');
+    throw failure;
+  }
   _assertOurBundle(decodedTransaction);
   const owner =
     organizationId ||
