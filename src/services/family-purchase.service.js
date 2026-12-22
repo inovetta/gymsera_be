@@ -261,6 +261,7 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey, collectionMeth
     for (const member of roster) {
       const userId = member.userId || member.contactlessMemberId;
       await models.MemberProfile.findOrCreate({ where: { userId }, defaults: { userId }, transaction });
+      await require('./user-gender.service').snapshotTenantGender(req.tenantDb, userId, transaction);
       const subscription = await models.MemberSubscription.create({
         userId, branchId: family.branchId, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType: 'FAMILY',
         startDate: today, endDate, status: 'PENDING', autoRenew: false, qrCode: null, subscribedAt: now,

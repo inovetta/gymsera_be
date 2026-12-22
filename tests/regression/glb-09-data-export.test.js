@@ -22,6 +22,7 @@ const {
   GymReview,
   PlatformAuditLog,
   UserGymMembership,
+  UserGenderChange,
 } = require('../../src/models/platform');
 const { signToken } = require('../../src/utils/jwt.utils');
 const { settingsFor } = require('../../src/middleware/rateLimiters');
@@ -50,6 +51,8 @@ describe('GLB-09: GET /me/data-export', () => {
   /** One member with personal rows in a gym; `tag` makes every secret/note unique to this person. */
   const seedMember = async (gym, tag) => {
     const member = await factories.createUser({ role: 'MEMBER', email: `${tag}@gymseratest.com`, phone: '+923001234567' });
+    await member.update({ gender: 'MALE' });
+    await UserGenderChange.create({ userId: member.id, oldGender: null, newGender: 'MALE', source: 'PROFILE', changedAt: new Date() });
     const { models } = db;
     const mkGym = (await models.Gym.findOne()) || (await models.Gym.create({ name: 'G' }));
     const plan = await models.MembershipPlan.create({ businessId: mkGym.id, name: `Monthly-${tag}`, price: 3000 });
@@ -107,6 +110,8 @@ describe('GLB-09: GET /me/data-export', () => {
     expect(data.complete).toBe(true);
     expect(data.unavailable).toEqual([]);
     expect(data.account).toMatchObject({ id: member.id, email: 'alice@gymseratest.com', phone: '+923001234567' });
+    expect(data.account.gender).toBe('MALE');
+    expect(data.genderChanges).toEqual([expect.objectContaining({ oldGender: null, newGender: 'MALE', source: 'PROFILE' })]);
 
     const all = JSON.stringify(data);
     for (const needle of [

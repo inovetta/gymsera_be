@@ -3,6 +3,10 @@ const familyPurchase = require('../../src/services/family-purchase.service');
 const familyMembers = require('../../src/services/family-members.service');
 const paymentService = require('../../src/services/payment.service');
 const { computeBusinessDate } = require('../../src/services/ledger.service');
+const setTenantGender = async (tenantDb, userId, gender) => {
+  const [profile] = await tenantDb.models.MemberProfile.findOrCreate({ where: { userId }, defaults: { userId, gender } });
+  await profile.update({ gender });
+};
 
 describe('NEW-434 family checkout and payment verification atomicity', () => {
   let harness;
@@ -90,15 +94,59 @@ describe('NEW-434 family checkout and payment verification atomicity', () => {
     expect(activatedSubscriptions.every((row) => row.status === 'ACTIVE')).toBe(true);
   });
 
+  test('family purchase checks each linked account instead of reusing the payer gender', async () => {
+    const { createUser } = require('../harness/factories');
+    const payer = await createUser({ role: 'MEMBER', email: `new434.gender.payer.${Date.now()}@gymsera.test`, fullName: 'Gender Family Payer' });
+    const other = await createUser({ role: 'MEMBER', email: `new434.gender.member.${Date.now()}@gymsera.test`, fullName: 'Gender Family Member' });
+    await payer.update({ gender: 'FEMALE' });
+    await other.update({ gender: 'MALE' });
+    for (const [userId, gender] of [[payer.id, 'MALE'], [other.id, 'FEMALE']]) {
+      const profile = await ctx.tenant1Db.models.MemberProfile.findOne({ where: { userId } });
+      if (profile) await profile.update({ gender });
+      else await ctx.tenant1Db.models.MemberProfile.create({ userId, gender });
+    }
+    const plan = await ctx.tenant1Db.models.MembershipPlan.create({
+      businessId: ctx.branch1.businessId, branchId: ctx.branch1.id, name: 'Women family audience', price: '3000.00',
+      joiningFee: 0, securityFee: 0, durationType: 'MONTHLY', durationValue: 1,
+      status: 'ACTIVE', isPublic: true, isDeactivated: false, audience: 'WOMEN',
+    });
+    const option = await ctx.tenant1Db.models.MembershipPricingOption.create({
+      membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 1, membershipType: 'FAMILY',
+      label: 'Two person family', price: '4000.00', status: 'ACTIVE',
+    });
+    const familyPlan = await ctx.tenant1Db.models.FamilyMembershipPlan.create({
+      branchId: ctx.branch1.id, pricingOptionId: option.id, name: 'Two person family', capacity: 2,
+      minMembers: 2, maxMembers: 2, allowUnderfilledActivation: false,
+      pricingMethod: 'PRIMARY_PLUS_PER_ADDITIONAL',
+      pricingRules: [{ durationUnit: 'MONTH', durationValue: 1, primaryAmount: 2500, perAdditionalAmount: 1500 }], status: 'ACTIVE',
+    });
+    const family = await ctx.tenant1Db.models.FamilySubscription.create({
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id,
+      status: 'PENDING', priceSnapshot: {},
+    });
+    await ctx.tenant1Db.models.FamilyMember.bulkCreate([
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 1, userId: payer.id, relationship: 'PRIMARY', state: 'ACCEPTED' },
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 2, userId: other.id, relationship: 'CHILD', state: 'ACCEPTED' },
+    ]);
+    await expect(familyPurchase.quote({ user: { id: payer.id }, tenantDb: ctx.tenant1Db }, {
+      familyId: family.id, pricingOptionId: option.id,
+    })).rejects.toMatchObject({ statusCode: 409, code: 'plan_audience_mismatch' });
+  });
+
   test('active-family add payment and member activation roll back together, then commit together', async () => {
     const { createUser } = require('../harness/factories');
+    const { User } = require('../../src/models/platform');
     const payer = await createUser({ role: 'MEMBER', email: `new434.add.payer.${Date.now()}@gymsera.test`, fullName: 'Family Add Payer' });
     const added = await createUser({ role: 'MEMBER', email: `new434.add.${Date.now()}@gymsera.test`, fullName: 'Added Family Member' });
     const { MembershipPlan, MembershipPricingOption, FamilyMembershipPlan, FamilySubscription, FamilyMember, MemberSubscription } = ctx.tenant1Db.models;
+    await User.update({ gender: 'FEMALE' }, { where: { id: payer.id } });
+    await User.update({ gender: 'MALE' }, { where: { id: added.id } });
+    await setTenantGender(ctx.tenant1Db, payer.id, 'MALE');
+    await setTenantGender(ctx.tenant1Db, added.id, 'FEMALE');
     const plan = await MembershipPlan.create({
       businessId: ctx.branch1.businessId, branchId: ctx.branch1.id, name: 'NEW-434 Midterm Family',
       price: '3000.00', joiningFee: '0.00', securityFee: 0, durationType: 'MONTHLY', durationValue: 1,
-      status: 'ACTIVE', isPublic: true, isDeactivated: false, audience: 'EVERYONE',
+      status: 'ACTIVE', isPublic: true, isDeactivated: false, audience: 'WOMEN',
     });
     const option = await MembershipPricingOption.create({
       membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 1, membershipType: 'FAMILY',
@@ -128,6 +176,13 @@ describe('NEW-434 family checkout and payment verification atomicity', () => {
     ]);
     const grants = { has: (permission) => ['family.manage', 'members.create', 'members.create.direct', 'members.pii.view'].includes(permission) };
     const req = { user: { id: personas.owner.user.id }, tenantDb: ctx.tenant1Db, grants, branchId: ctx.branch1.id };
+    await expect(familyMembers.quoteAddMember(req, family.id, {
+      identityType: 'EXISTING_USER', slotNumber: 2, email: added.email, relationship: 'SPOUSE',
+    })).rejects.toMatchObject({ statusCode: 409, code: 'plan_audience_mismatch' });
+    // The payer account is FEMALE while its tenant mirror is MALE; the added
+    // member account is MALE while their tenant mirror is FEMALE. Fixing only
+    // the added account lets its own check pass; the payer remains independent.
+    await User.update({ gender: 'FEMALE' }, { where: { id: added.id } });
     const quote = await familyMembers.quoteAddMember(req, family.id, {
       identityType: 'EXISTING_USER', slotNumber: 2, email: added.email, relationship: 'SPOUSE',
     });
@@ -169,6 +224,7 @@ describe('NEW-434 family checkout and payment verification atomicity', () => {
     expect(activeMember.state).toBe('ACTIVE');
 
     const rejectedUser = await createUser({ role: 'MEMBER', email: `new434.rejected.${Date.now()}@gymsera.test`, fullName: 'Rejected Family Member' });
+    await User.update({ gender: 'FEMALE' }, { where: { id: rejectedUser.id } });
     const rejectedMember = await FamilyMember.create({
       familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 3,
       userId: rejectedUser.id, relationship: 'CHILD', state: 'ACCEPTED',
@@ -198,15 +254,22 @@ describe('NEW-434 family checkout and payment verification atomicity', () => {
 
   test('family replacement keeps the old member active until payment commits, then swaps both subscriptions atomically', async () => {
     const { createUser } = require('../harness/factories');
+    const { User } = require('../../src/models/platform');
     const crypto = require('crypto');
     const payer = await createUser({ role: 'MEMBER', email: `new434.replace.payer.${Date.now()}@gymsera.test`, fullName: 'Family Replacement Payer' });
     const oldUser = await createUser({ role: 'MEMBER', email: `new434.replace.old.${Date.now()}@gymsera.test`, fullName: 'Original Family Member' });
     const replacementUser = await createUser({ role: 'MEMBER', email: `new434.replace.new.${Date.now()}@gymsera.test`, fullName: 'Replacement Family Member' });
+    await User.update({ gender: 'FEMALE' }, { where: { id: payer.id } });
+    await User.update({ gender: 'FEMALE' }, { where: { id: oldUser.id } });
+    await User.update({ gender: 'MALE' }, { where: { id: replacementUser.id } });
+    await setTenantGender(ctx.tenant1Db, payer.id, 'MALE');
+    await setTenantGender(ctx.tenant1Db, oldUser.id, 'MALE');
+    await setTenantGender(ctx.tenant1Db, replacementUser.id, 'FEMALE');
     const { MembershipPlan, MembershipPricingOption, FamilyMembershipPlan, FamilySubscription, FamilyMember, MemberSubscription, FamilyInvitation } = ctx.tenant1Db.models;
     const plan = await MembershipPlan.create({
       businessId: ctx.branch1.businessId, branchId: ctx.branch1.id, name: 'NEW-434 Replacement Family',
       price: '3000.00', joiningFee: '500.00', securityFee: 0, durationType: 'MONTHLY', durationValue: 1,
-      status: 'ACTIVE', isPublic: true, isDeactivated: false, audience: 'EVERYONE',
+      status: 'ACTIVE', isPublic: true, isDeactivated: false, audience: 'WOMEN',
     });
     const option = await MembershipPricingOption.create({
       membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 1, membershipType: 'FAMILY',
@@ -246,6 +309,11 @@ describe('NEW-434 family checkout and payment verification atomicity', () => {
     });
     const grants = { has: (permission) => ['family.manage', 'members.create', 'members.create.direct', 'members.pii.view'].includes(permission) };
     const req = { user: { id: personas.owner.user.id }, tenantDb: ctx.tenant1Db, grants, branchId: ctx.branch1.id };
+    await expect(familyMembers.quoteReplaceMember(req, family.id, oldRow.id, {
+      replacement: { identityType: 'EXISTING_USER', email: replacementUser.email }, relationship: 'CHILD',
+    })).rejects.toMatchObject({ statusCode: 409, code: 'plan_audience_mismatch' });
+    // The account gender wins over the deliberately opposite tenant mirror.
+    await User.update({ gender: 'FEMALE' }, { where: { id: replacementUser.id } });
     const quote = await familyMembers.quoteReplaceMember(req, family.id, oldRow.id, {
       replacement: { identityType: 'EXISTING_USER', email: replacementUser.email }, relationship: 'CHILD',
     });
@@ -312,6 +380,7 @@ describe('NEW-434 family checkout and payment verification atomicity', () => {
     expect(committed[2].endDate).toBe(endDate);
 
     const secondReplacement = await createUser({ role: 'MEMBER', email: `new434.replace.second.${Date.now()}@gymsera.test`, fullName: 'Second Replacement Member' });
+    await User.update({ gender: 'FEMALE' }, { where: { id: secondReplacement.id } });
     const inviteReq = { user: { id: payer.id }, tenantDb: ctx.tenant1Db };
     const invitationResult = await require('../../src/services/family-invitation.service').invite(inviteReq, family.id, {
       slotNumber: 2, email: secondReplacement.email, relationship: 'CHILD',

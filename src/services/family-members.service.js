@@ -268,6 +268,7 @@ const applyAddMember = async (req, familyId, { quoteId, idempotencyKey, reason }
     const now = new Date();
     const positive = toMinorUnits(quote.amount) > 0;
     await req.tenantDb.models.MemberProfile.findOrCreate({ where: { userId: memberId }, defaults: { userId: memberId }, transaction });
+    await require('./user-gender.service').snapshotTenantGender(req.tenantDb, memberId, transaction);
     const subscription = await req.tenantDb.models.MemberSubscription.create({
       userId: memberId, branchId: family.branchId, membershipPlanId: membershipPlan.id, pricingOptionId: option.id, membershipType: 'FAMILY',
       startDate: snapshot.period.startDate, endDate: snapshot.period.endDate, status: positive ? 'PENDING' : 'ACTIVE',

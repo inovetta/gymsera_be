@@ -585,11 +585,20 @@ const getGym = async (id, userId = null) => {
       }
       let profileGenderMissing = false;
       if (userId) {
-        const profile = await tenantDb.models.MemberProfile.findOne({ where: { userId }, attributes: ['gender'] });
-        const gender = require('./membership-audience.service').normalizeGender(profile?.gender);
-        profileGenderMissing = !gender;
-        const visibleAudiences = require('./membership-audience.service').allowedAudiences(gender);
-        membershipPlans = membershipPlans.filter((plan) => visibleAudiences.includes(plan.audience || 'EVERYONE'));
+        try {
+          const genderValue = await require('./effective-gender.service').resolveEffectiveGender(tenantDb.models, userId);
+          const gender = require('./membership-audience.service').normalizeGender(genderValue);
+          profileGenderMissing = !gender;
+          // Visibility is not purchase eligibility: let unknown-gender members inspect restricted plans,
+          // while the quote/purchase audience check still returns profile_gender_required.
+          const visibleAudiences = gender
+            ? require('./membership-audience.service').allowedAudiences(gender)
+            : ['EVERYONE', 'MEN', 'WOMEN'];
+          membershipPlans = membershipPlans.filter((plan) => visibleAudiences.includes(plan.audience || 'EVERYONE'));
+        } catch (_) {
+          console.warn('Could not resolve account gender for discovery; restricted plan visibility is suppressed.');
+          membershipPlans = [];
+        }
       }
       // BUG-09: each plan says which currency it is sold in.
       await require('./membership-plan.service').withCurrency(tenantDb, membershipPlans, resolvedBranch ? resolvedBranch.id : null);

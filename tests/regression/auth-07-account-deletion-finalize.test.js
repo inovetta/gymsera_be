@@ -25,6 +25,8 @@ const {
   SavedGym,
   PlatformAuditLog,
   UserGymMembership,
+  UserGenderChange,
+  UserGenderSync,
   TenantSubscription,
   PlatformInvoice,
   PayoutAccount,
@@ -329,6 +331,9 @@ describe('AUTH-07: day-30 deletion sweep', () => {
       gym = await seedGym(db1);
       a = await seedMember(gym, 'leaving');
       b = await seedMember(gym, 'staying');
+      await a.member.update({ gender: 'FEMALE' });
+      await UserGenderChange.create({ userId: a.member.id, oldGender: null, newGender: 'FEMALE', source: 'PROFILE', changedAt: new Date() });
+      await UserGenderSync.create({ userId: a.member.id, organizationId: gym.tenant.id, targetGender: 'FEMALE', status: 'PENDING' });
       await request(a.member);
       moneyBefore = await money(db1);
       jest.spyOn(storageService, 'deleteImage').mockResolvedValue(undefined);
@@ -337,11 +342,14 @@ describe('AUTH-07: day-30 deletion sweep', () => {
 
     test('works on a tenant database with mixed collations (no join, no "Illegal mix of collations")', async () => {
       const [col] = await db1.sequelize.query(
-        "SELECT COLLATION_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments' AND COLUMN_NAME = 'user_id'",
+        'SELECT COLLATION_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'payments\' AND COLUMN_NAME = \'user_id\'',
         { type: QueryTypes.SELECT }
       );
       expect(col.c).toBe('utf8mb4_general_ci');
       expect((await User.findByPk(a.member.id)).status).toBe('DELETED');
+      expect((await User.findByPk(a.member.id)).gender).toBeNull();
+      expect(await UserGenderChange.count({ where: { userId: a.member.id } })).toBe(0);
+      expect(await UserGenderSync.count({ where: { userId: a.member.id } })).toBe(0);
     });
 
     test('their personal rows in that gym are scrubbed, the money stays, the gym stays open', async () => {

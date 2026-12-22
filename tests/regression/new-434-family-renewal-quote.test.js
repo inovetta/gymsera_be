@@ -25,7 +25,7 @@ const makeReq = ({ audience = 'EVERYONE' } = {}) => {
     { id: 'family-member-1', slotNumber: 1, userId: 'payer-1', memberSubscriptionId: 'subscription-1', state: 'ACTIVE' },
     { id: 'family-member-2', slotNumber: 2, userId: 'member-2', memberSubscriptionId: 'subscription-2', state: 'ACTIVE' },
   ];
-  const subscriptions = members.map((member, index) => ({ id: member.memberSubscriptionId, userId: member.userId, branchId: 'branch-1', status: 'ACTIVE', endDate: mockDateOffset(31), gymGender: index === 0 ? 'MALE' : 'FEMALE' }));
+  const subscriptions = members.map((member, index) => ({ id: member.memberSubscriptionId, userId: member.userId, branchId: 'branch-1', membershipPlanId: 'plan-1', status: 'ACTIVE', endDate: mockDateOffset(31), gymGender: index === 0 ? 'MALE' : 'FEMALE' }));
   const models = {
     FamilySubscription: { findOne: jest.fn(async () => family) },
     FamilyMembershipPlan: { findOne: jest.fn(async () => familyPlan) },
@@ -41,6 +41,7 @@ const makeReq = ({ audience = 'EVERYONE' } = {}) => {
 };
 
 describe('NEW-434 family renewal quote', () => {
+  beforeEach(() => jest.clearAllMocks());
   test('registers the staff quote route with its strict request body key allow-list', () => {
     const source = fs.readFileSync(require.resolve('../../src/routes/host-families.routes'), 'utf8');
     expect(source).toMatch(/router\.post\(['"]\/families\/:familyId\/renew-quote['"]/);
@@ -68,5 +69,32 @@ describe('NEW-434 family renewal quote', () => {
     const req = makeReq({ audience: 'WOMEN' });
     await expect(renewal.quote(req, 'family-1', { pricingOptionId: 'option-1' })).rejects.toMatchObject({ code: 'plan_audience_mismatch' });
     expect(req.tenantDb.models.MembershipPriceQuote.create).not.toHaveBeenCalled();
+  });
+
+  test('renews each family member against that member current gender, including unknown gender', async () => {
+    const req = makeReq({ audience: 'WOMEN' });
+    const audience = require('../../src/services/membership-audience.service').assertAudience;
+    audience.mockImplementation(async (_models, _plan, userId) => {
+      // The payer and other member have distinct account-vs-tenant values. A
+      // same-plan family renewal permits unknown effective gender, but a known
+      // mismatch still rejects the whole family quote.
+      if (userId === 'payer-1') return true; // account FEMALE, stale tenant MALE
+      return true; // account gender unknown; stale tenant FEMALE is ignored
+    });
+    try {
+      await expect(renewal.quote(req, 'family-1', { pricingOptionId: 'option-1' })).resolves.toMatchObject({ memberCount: 2 });
+    } finally {
+      audience.mockImplementation(async (_models, plan, userId) => {
+        if (plan.audience === 'WOMEN' && userId === 'member-2') {
+          const error = new Error('Audience mismatch'); error.statusCode = 403; error.code = 'plan_audience_mismatch'; throw error;
+        }
+      });
+    }
+    expect(audience).toHaveBeenCalledTimes(2);
+    for (const [, plan, userId, options] of audience.mock.calls) {
+      expect(plan.audience).toBe('WOMEN');
+      expect(['payer-1', 'member-2']).toContain(userId);
+      expect(options).toEqual(expect.objectContaining({ allowSamePlanRenewal: true, currentPlanId: 'plan-1' }));
+    }
   });
 });

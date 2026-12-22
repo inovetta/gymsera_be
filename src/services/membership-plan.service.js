@@ -228,8 +228,8 @@ const listPublic = async (businessId, branchId, userId = null) => {
   // Gym-wide plans OR branch-specific plans for the requested branch
   let profileGenderMissing = false;
   if (userId) {
-    const profile = await models.MemberProfile.findOne({ where: { userId }, attributes: ['gender'] });
-    const gender = require('./membership-audience.service').normalizeGender(profile?.gender);
+    const genderValue = await require('./effective-gender.service').resolveEffectiveGender(models, userId);
+    const gender = require('./membership-audience.service').normalizeGender(genderValue);
     profileGenderMissing = !gender;
     where.audience = { [Op.in]: require('./membership-audience.service').allowedAudiences(gender) };
   }
@@ -246,16 +246,16 @@ const getPublic = async (planId, businessId, userId = null) => {
     where: { id: planId, status: 'ACTIVE', isDeactivated: false, isPublic: true },
   });
   if (!plan) throw createError('Plan not found', 404);
+  let effectiveGender = null;
   if (userId) {
-    const profile = await models.MemberProfile.findOne({ where: { userId }, attributes: ['gender'] });
-    const gender = require('./membership-audience.service').normalizeGender(profile?.gender);
+    effectiveGender = await require('./effective-gender.service').resolveEffectiveGender(models, userId);
+    const gender = require('./membership-audience.service').normalizeGender(effectiveGender);
     if (!require('./membership-audience.service').allowedAudiences(gender).includes(plan.audience || 'EVERYONE')) throw createError('Plan not found', 404, 'not_found');
   }
   await withCurrency(tenantDb, plan, branchId);
   await withPricingSummary(tenantDb, plan);
   if (!userId) return plan;
-  const profile = await models.MemberProfile.findOne({ where: { userId }, attributes: ['gender'] });
-  return { plan, ...(!require('./membership-audience.service').normalizeGender(profile?.gender) ? { profileGenderMissing: true } : {}) };
+  return { plan, ...(!require('./membership-audience.service').normalizeGender(effectiveGender) ? { profileGenderMissing: true } : {}) };
 };
 
 const _ensureTenantOnboardingPlans = async (tenantDb, organizationId) => {

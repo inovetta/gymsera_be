@@ -56,7 +56,9 @@ const quote = async (req, familyId, { pricingOptionId } = {}) => {
       branchId: family.branchId,
       genderScope: req.grants?.genderScope || 'BOTH',
     });
-    await require('./membership-audience.service').assertAudience(req.tenantDb.models, plan, sub.userId, { staffManaged: true, gymGender: sub.gymGender });
+    await require('./membership-audience.service').assertAudience(req.tenantDb.models, plan, sub.userId, {
+      staffManaged: true, gymGender: sub.gymGender, allowSamePlanRenewal: true, currentPlanId: sub.membershipPlanId,
+    });
     const startDate = sub.endDate && String(sub.endDate).slice(0, 10) > today ? String(sub.endDate).slice(0, 10) : today;
     const durationType = ({ DAY: 'DAILY', WEEK: 'WEEKLY', MONTH: 'MONTHLY', YEAR: 'YEARLY' })[option.durationUnit];
     periods[row.id] = { startDate, endDate: require('../utils/business-date.utils').addPlanDuration(startDate, durationType, option.durationValue) };
@@ -131,7 +133,10 @@ const assertQuoteCurrent = async (models, family, quoteRow, transaction, { requi
     if (!sub || sub.userId !== (row.userId || row.contactlessMemberId) || ['CANCELLED', 'REJECTED', 'PENDING'].includes(sub.status)) {
       throw createError('A family member subscription cannot be renewed.', 409, 'renewal_not_available');
     }
-    await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: true, gymGender: sub.gymGender, transaction });
+    await require('./membership-audience.service').assertAudience(models, plan, sub.userId, {
+      staffManaged: true, gymGender: sub.gymGender, allowSamePlanRenewal: true,
+      currentPlanId: sub.membershipPlanId, transaction,
+    });
   }
   return { familyPlan, option, plan, roster, subscriptions, byId, snapshot };
 };

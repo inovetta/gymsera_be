@@ -27,6 +27,7 @@ const {
   GymListing,
   TenantInvitation,
   PlatformAuditLog,
+  UserGenderChange,
 } = require('../models/platform');
 const { TenantStatus } = require('../constants/subscription-status');
 const TenantDbManager = require('../database/TenantDbManager');
@@ -49,7 +50,7 @@ const plainAll = (rows) => rows.map(plain);
 
 const ACCOUNT_FIELDS = [
   'id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'isHost', 'profileImageUrl',
-  'contactless', 'loginDisabled', 'claimedAt', 'createdAt', 'lastLoginAt', 'deletionRequestedAt', 'deletionScheduledFor',
+  'contactless', 'loginDisabled', 'claimedAt', 'gender', 'createdAt', 'lastLoginAt', 'deletionRequestedAt', 'deletionScheduledFor',
 ];
 
 /** One gym's database: everything it holds about `userId`. Throws if the database cannot be read. */
@@ -107,13 +108,14 @@ const buildUserDataExport = async (userId, { now = new Date() } = {}) => {
     ? await Message.findAll({ where: { conversationId: { [Op.in]: conversations.map((c) => c.id) } }, order: [['createdAt', 'ASC']] })
     : [];
 
-  const [devices, saved, notifications, reviews, invitations, owned] = await Promise.all([
+  const [devices, saved, notifications, reviews, invitations, owned, genderChanges] = await Promise.all([
     DeviceToken.findAll({ where: { userId } }),
     SavedGym.findAll({ where: { userId } }),
     Notification.findAll({ where: { userId }, order: [['createdAt', 'ASC']] }),
     GymReview.findAll({ where: { userId } }),
     TenantInvitation.findAll({ where: { ownerEmail: user.email } }),
     Tenant.findAll({ where: { ownerUserId: userId, status: { [Op.ne]: TenantStatus.DELETED } } }),
+    UserGenderChange.findAll({ where: { userId }, order: [['changedAt', 'ASC']] }),
   ]);
   const savedListings = saved.length
     ? await GymListing.findAll({ where: { id: { [Op.in]: saved.map((s) => s.businessId) } }, attributes: ['id', 'name'], raw: true })
@@ -129,6 +131,7 @@ const buildUserDataExport = async (userId, { now = new Date() } = {}) => {
     note: 'Sign-in secrets (password, session and push tokens) are never included. '
       + 'Payment and accounting records are kept for 6 years in anonymized form after account deletion.',
     account: Object.fromEntries(ACCOUNT_FIELDS.map((k) => [k, k === 'email' && user.contactless ? null : (user[k] ?? null)])),
+    genderChanges: plainAll(genderChanges),
     signInMethods: { password: Boolean(user.passwordHash), google: Boolean(user.googleId), apple: Boolean(user.appleId) },
     devices: plainAll(devices),
     savedGyms: saved.map((s) => ({ ...plain(s), businessName: titleOf[s.businessId] || null })),

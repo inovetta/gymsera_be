@@ -26,6 +26,7 @@ router.use(authenticate);
  * /me/profile:
  *   get:
  *     summary: Get own full profile (DB lookup)
+ *     description: profile.gender is the account-level User.gender. It is returned in the existing profile.gender field; private gender is never exposed by public routes.
  *     tags: [Me]
  *     security:
  *       - bearerAuth: []
@@ -40,6 +41,7 @@ router.get('/profile', meController.getProfile);
  * /me/profile:
  *   put:
  *     summary: Update own name, phone, fitness fields
+ *     description: gender updates User.gender and records an audited change; other fitness fields remain tenant-scoped. A no-op gender update creates no history row.
  *     tags: [Me]
  *     security:
  *       - bearerAuth: []
@@ -52,7 +54,7 @@ router.get('/profile', meController.getProfile);
  *             properties:
  *               fullName: { type: string }
  *               phone: { type: string }
- *               gender: { type: string, enum: [MALE, FEMALE, OTHER] }
+ *               gender: { type: string, nullable: true, enum: [MALE, FEMALE, OTHER] }
  *               dateOfBirth: { type: string, format: date }
  *               heightCm: { type: number }
  *               weightKg: { type: number }

@@ -1799,14 +1799,15 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
   }
 
   const scope = require('./member-gender-scope.service');
-  const visibleSubscriptions = scope.selectAuthoritativeSubscriptions([...shown.values()], { genderScope, genderScopes });
+  const genderEnriched = await scope.withEffectiveGymGender(tenantDb, [...shown.values()]);
+  const visibleSubscriptions = scope.selectAuthoritativeSubscriptions(genderEnriched, { genderScope, genderScopes });
   shown.clear();
   for (const subscription of visibleSubscriptions) shown.set(subscription.userId, subscription);
 
   // Filters apply to the authoritative subscription only. Applying them in SQL
   // first can select a historical NULL-gender/expired row and resurrect a member.
   for (const [userId, subscription] of shown) {
-    if (normalizedGender !== undefined && normalizeGymGender(subscription.gymGender) !== normalizedGender) shown.delete(userId);
+    if (normalizedGender !== undefined && normalizeGymGender(subscription.effectiveGymGender ?? subscription.gymGender) !== normalizedGender) shown.delete(userId);
     else if (membershipStatus && subscription.displayStatus !== wantedPlanStatus) shown.delete(userId);
   }
 
@@ -1855,7 +1856,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
       planName: planName.get(s.membershipPlanId) || null, // NEW-187: never an invented plan
       endDate: s.endDate || null,
       branchName: branchById.get(s.branchId)?.branchName || null,
-      ...(genderBranchIds === null || genderBranchIds === undefined || genderBranchIds.includes(s.branchId) ? { gymGender: s.gymGender } : {}),
+      ...(genderBranchIds === null || genderBranchIds === undefined || genderBranchIds.includes(s.branchId) ? { gymGender: s.effectiveGymGender ?? s.gymGender ?? null } : {}),
       canViewGender: genderBranchIds === null || genderBranchIds === undefined || genderBranchIds.includes(s.branchId),
       canEditGender: genderManageBranchIds === null || genderManageBranchIds === undefined || genderManageBranchIds.includes(s.branchId),
     };
@@ -2349,8 +2350,9 @@ const memberGenderSummary = async (tenantDb, { branchId, branchIds, genderScope 
   for (const row of rows) latest.set(row.userId, row);
   const byGender = { male: 0, female: 0, notSet: 0, total: latest.size };
   for (const row of latest.values()) {
-    if (row.gymGender === 'MALE') byGender.male++;
-    else if (row.gymGender === 'FEMALE') byGender.female++;
+    const effectiveGender = row.effectiveGymGender ?? row.gymGender;
+    if (effectiveGender === 'MALE') byGender.male++;
+    else if (effectiveGender === 'FEMALE') byGender.female++;
     else byGender.notSet++;
   }
   return byGender;
