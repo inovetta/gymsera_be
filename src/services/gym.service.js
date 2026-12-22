@@ -1848,9 +1848,16 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     const s = shown.get(u.id);
     const identity = identities.get(u.id);
     return {
-      ...u.toJSON(),
-      genderManagedByAccount: isAccountGenderAuthoritative(u),
+      id: u.id,
+      fullName: u.fullName,
       email: u.contactless ? null : u.email,
+      phone: u.phone,
+      status: u.status,
+      isVerified: u.isVerified,
+      profileImageUrl: u.profileImageUrl,
+      createdAt: u.createdAt,
+      contactless: u.contactless,
+      genderManagedByAccount: isAccountGenderAuthoritative(u),
       noContact: !!u.contactless,
       memberCode: identity?.pin == null ? null : `M-${String(identity.pin).padStart(6, '0')}`,
       membershipStatus: s.displayStatus,
@@ -1875,7 +1882,17 @@ const searchMember = async (email) => {
   });
   return {
     user: user
-      ? { ...user.toJSON(), genderManagedByAccount: isAccountGenderAuthoritative(user) }
+      ? {
+        id: user.id,
+        fullName: user.fullName,
+        email: user.email,
+        phone: user.phone,
+        status: user.status,
+        profileImageUrl: user.profileImageUrl,
+        isVerified: user.isVerified,
+        contactless: user.contactless,
+        genderManagedByAccount: isAccountGenderAuthoritative(user),
+      }
       : null,
   };
 };

@@ -395,6 +395,8 @@ describe('NEW-426 real HTTP permission matrix', () => {
     expect(linkedDetail.status).toBe(200);
     expect(linkedDetail.body.data.user).toHaveProperty('genderManagedByAccount', true);
     expect(linkedDetail.body.data.user.profile).toHaveProperty('gender', 'FEMALE');
+    expect(linkedDetail.body.data.user).not.toHaveProperty('claimedAt');
+    expect(linkedDetail.body.data.user).not.toHaveProperty('deletedAt');
 
     const noProfileLinked = await factories.createUser({ email: `linked-no-profile-${uuid()}@gymseratest.com` });
     await h.tenant1.models.MemberSubscription.create({
@@ -434,25 +436,43 @@ describe('NEW-426 real HTTP permission matrix', () => {
 
     const list = await auth(personas.owner.token, 'get', `/host/branches/${branchA.id}/members`);
     expect(list.status).toBe(200);
-    expect(list.body.data.users.find((row) => row.id === noProfileLinked.id)).toHaveProperty('genderManagedByAccount', true);
-    expect(list.body.data.users.find((row) => row.id === contactless.id)).toHaveProperty('genderManagedByAccount', false);
+    const linkedListRow = list.body.data.users.find((row) => row.id === noProfileLinked.id);
+    const contactlessListRow = list.body.data.users.find((row) => row.id === contactless.id);
+    expect(linkedListRow).toHaveProperty('genderManagedByAccount', true);
+    expect(contactlessListRow).toHaveProperty('genderManagedByAccount', false);
+    expect(linkedListRow).not.toHaveProperty('claimedAt');
+    expect(linkedListRow).not.toHaveProperty('deletedAt');
+    expect(contactlessListRow).not.toHaveProperty('claimedAt');
+    expect(contactlessListRow).not.toHaveProperty('deletedAt');
 
     const lookup = await auth(personas.owner.token, 'get', `/host/branches/${branchA.id}/members/lookup?email=${encodeURIComponent(contactless.email)}`);
     expect(lookup.status).toBe(200);
     expect(lookup.body.data.user).toHaveProperty('genderManagedByAccount', false);
+    expect(lookup.body.data.user).not.toHaveProperty('claimedAt');
+    expect(lookup.body.data.user).not.toHaveProperty('deletedAt');
 
     const search = await auth(personas.owner.token, 'get', `/organizations/me/members/search?email=${encodeURIComponent(linked.email)}`);
     expect(search.status).toBe(200);
     expect(search.body.data.user).toHaveProperty('genderManagedByAccount', true);
+    expect(search.body.data.user).not.toHaveProperty('claimedAt');
+    expect(search.body.data.user).not.toHaveProperty('deletedAt');
 
     const orgList = await auth(personas.owner.token, 'get', `/organizations/me/members?branchId=${branchA.id}&limit=100`);
     expect(orgList.status).toBe(200);
-    expect(orgList.body.data.members.find((row) => row.id === noProfileLinked.id)).toHaveProperty('genderManagedByAccount', true);
-    expect(orgList.body.data.members.find((row) => row.id === contactless.id)).toHaveProperty('genderManagedByAccount', false);
+    const linkedOrgRow = orgList.body.data.members.find((row) => row.id === noProfileLinked.id);
+    const contactlessOrgRow = orgList.body.data.members.find((row) => row.id === contactless.id);
+    expect(linkedOrgRow).toHaveProperty('genderManagedByAccount', true);
+    expect(contactlessOrgRow).toHaveProperty('genderManagedByAccount', false);
+    expect(linkedOrgRow).not.toHaveProperty('claimedAt');
+    expect(linkedOrgRow).not.toHaveProperty('deletedAt');
+    expect(contactlessOrgRow).not.toHaveProperty('claimedAt');
+    expect(contactlessOrgRow).not.toHaveProperty('deletedAt');
 
     const updated = await auth(personas.owner.token, 'put', `/users/${contactless.id}`).send({ fullName: 'Contactless Flag Member Updated' });
     expect(updated.status).toBe(200);
     expect(updated.body.data.user).toHaveProperty('genderManagedByAccount', false);
+    expect(updated.body.data.user).not.toHaveProperty('claimedAt');
+    expect(updated.body.data.user).not.toHaveProperty('deletedAt');
     expect(updated.body.data.user.profile).toBeNull();
     expect(updated.body.data.user.fullName).toBe('Contactless Flag Member Updated');
 

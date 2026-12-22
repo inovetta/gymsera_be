@@ -1256,8 +1256,15 @@ const getBranchMembers = async (req, res, next) => {
       const u = userMap.get(sub.userId);
       if (u) {
         usersList.push({
-          ...u,
+          id: u.id,
+          fullName: u.fullName,
           email: u.contactless ? null : u.email,
+          phone: u.phone,
+          role: u.role,
+          isVerified: u.isVerified,
+          profileImageUrl: u.profileImageUrl,
+          createdAt: u.createdAt,
+          contactless: u.contactless,
           noContact: !!u.contactless,
           genderManagedByAccount: isAccountGenderAuthoritative(u),
           memberCode: identities.get(u.id)?.pin == null ? null : `M-${String(identities.get(u.id).pin).padStart(6, '0')}`,

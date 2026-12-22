@@ -192,7 +192,10 @@ describe('NEW-244: GET /organizations/me/members reports the plan status like th
     expect(keys).toEqual(
       ['id', 'fullName', 'email', 'phone', 'status', 'isVerified', 'profileImageUrl', 'createdAt',
         'membershipStatus', 'subscriptionStatus', 'planName', 'endDate', 'branchName',
-        'gymGender', 'canViewGender', 'canEditGender', 'contactless', 'noContact', 'memberCode'].sort()
+        'gymGender', 'canViewGender', 'canEditGender', 'contactless', 'noContact', 'memberCode',
+        'genderManagedByAccount'].sort()
     );
+    expect(res.body.data.members[0]).not.toHaveProperty('claimedAt');
+    expect(res.body.data.members[0]).not.toHaveProperty('deletedAt');
   });
 });
