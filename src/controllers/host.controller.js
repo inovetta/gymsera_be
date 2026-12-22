@@ -1241,7 +1241,7 @@ const getBranchMembers = async (req, res, next) => {
     const users = userIds.length
       ? await User.findAll({
         where: { id: { [Op.in]: userIds } },
-        attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'createdAt', 'contactless', 'claimedAt']
+        attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'createdAt', 'contactless', 'claimedAt', 'deletedAt']
       })
       : [];
 

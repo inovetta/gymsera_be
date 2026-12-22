@@ -14,6 +14,7 @@ const { assertAreaInCity } = require('./places.service');
 const areaRequests = require('./area-requests.service');
 const branchHours = require('./branch-hours.service');
 const { activatedWhere } = require('./membership-eligibility.service');
+const { isAccountGenderAuthoritative } = require('./effective-gender.service');
 
 /** A valid IANA timezone, or a 400. Intl throws on an unknown zone, which would break every date in the branch. */
 const _assertTimezone = (timezone) => {
@@ -1830,7 +1831,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
   const { count, rows } = await User.findAndCountAll({
     where,
     // NEW-404: isVerified too, the same column GET /users/:id reports (the list's Verified column).
-    attributes: ['id', 'fullName', 'email', 'phone', 'status', 'isVerified', 'profileImageUrl', 'createdAt', 'contactless'],
+    attributes: ['id', 'fullName', 'email', 'phone', 'status', 'isVerified', 'profileImageUrl', 'createdAt', 'contactless', 'claimedAt', 'deletedAt'],
     order: [['createdAt', 'DESC']],
     limit,
     offset,
@@ -1848,6 +1849,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     const identity = identities.get(u.id);
     return {
       ...u.toJSON(),
+      genderManagedByAccount: isAccountGenderAuthoritative(u),
       email: u.contactless ? null : u.email,
       noContact: !!u.contactless,
       memberCode: identity?.pin == null ? null : `M-${String(identity.pin).padStart(6, '0')}`,
@@ -1869,9 +1871,13 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
 const searchMember = async (email) => {
   const user = await User.findOne({
     where: { email: email.toLowerCase().trim(), contactless: false },
-    attributes: ['id', 'fullName', 'email', 'phone', 'status', 'profileImageUrl', 'isVerified'],
+    attributes: ['id', 'fullName', 'email', 'phone', 'status', 'profileImageUrl', 'isVerified', 'contactless', 'claimedAt', 'deletedAt'],
   });
-  return { user: user || null };
+  return {
+    user: user
+      ? { ...user.toJSON(), genderManagedByAccount: isAccountGenderAuthoritative(user) }
+      : null,
+  };
 };
 
 // ── Enroll member (walk-in or staff-assigned) ─────────────────────────────────

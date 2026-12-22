@@ -110,7 +110,7 @@ const searchUsers = async ({ q, role, status, page, limit, offset, scopedMemberI
  */
 const getUserById = async (userId, tenantDb = null) => {
   const user = await User.findByPk(userId, {
-    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'googleId', 'appleId', 'passwordHash', 'createdAt', 'lastLoginAt', 'contactless', 'loginDisabled', 'claimedAt'],
+    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'googleId', 'appleId', 'passwordHash', 'createdAt', 'lastLoginAt', 'contactless', 'loginDisabled', 'claimedAt', 'deletedAt'],
   });
   if (!user) throw createError('User not found', 404);
 
@@ -140,11 +140,11 @@ const getUserById = async (userId, tenantDb = null) => {
     memberSince: user.createdAt,
     isManualMember: !isDirectAppUser,
     isDirectAppUser,
+    genderManagedByAccount,
     profile: memberProfile
       ? {
         dateOfBirth: memberProfile.dateOfBirth || null,
         gender: memberProfile.gender || null,
-        genderManagedByAccount,
         heightCm: memberProfile.heightCm || null,
         weightKg: memberProfile.weightKg || null,
         fitnessGoal: memberProfile.fitnessGoal || null,

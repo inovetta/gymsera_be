@@ -20,6 +20,16 @@ Discovery resolves the signed-in account gender and returns only `profileGenderM
 
 Generic `User` JSON serialization omits gender. The self-profile shape and authorized account export explicitly include it. Account export includes gender change history; account deletion clears `User.gender` and removes its change-log/outbox rows. Public APIs do not return gender.
 
+## CMS account-gender management flag
+
+CMS staff responses use one additive boolean at the top level of each user object: `user.genderManagedByAccount`. It is never placed inside `profile` and it carries no account gender value. `GET /users/:id` always returns it even when `profile` is null. `PUT /users/:id` deliberately keeps it because the write response returns the same user shape as the GET detail; tests cover that response and the existing profile write. The field does not alter or trigger any write.
+
+The field is returned at `data.user.genderManagedByAccount` for `GET /users/:id`, `PUT /users/:id`, `GET /host/branches/:branchId/members/lookup`, and `GET /organizations/me/members/search`. It is returned at `data.users[].genderManagedByAccount` for `GET /host/branches/:branchId/members`, and `data.members[].genderManagedByAccount` for `GET /organizations/me/members` (that endpoint's member rows are under `data.members`, not `data.users`). The organization search route returns `{ user }` in its data envelope; the organization list returns `{ members, pagination, callerCapabilities }` in its data envelope.
+
+The predicate is shared with `effective-gender.service.js`: true when a platform User exists, is not deleted/anonymized (`status !== DELETED` and no `deletedAt`), and is not an unclaimed contactless identity. False for missing/deleted accounts and unclaimed contactless identities. A linked account with null gender is still true because the account remains the eligibility source. Staff and other non-contactless live accounts follow the resolver exactly: the resolver treats their account gender as authoritative, so the flag is true. One account linked in multiple gyms has the same true flag in each; account gender is global. Tenant schema is unchanged, and no MemberSubscription.gymGender write path is changed.
+
+The host branch member-list query count was measured against isolated MySQL 5.7 with 5 and then 50 matching members. Both sizes issued 3 platform queries and 7 tenant queries (10 total), so the flag adds no per-member query.
+
 ## Maintenance commands
 
 All commands run from the API checkout with the deployment service account’s existing environment. Do not put database credentials in command arguments.

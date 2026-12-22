@@ -1,7 +1,9 @@
 const { User } = require('../models/platform');
 const { createError } = require('../utils/response.utils');
 
-const isAccountGenderAuthoritative = (account) => Boolean(account && !(account.contactless && !account.claimedAt));
+const isAccountGenderAuthoritative = (account) => Boolean(
+  account && account.status !== 'DELETED' && !account.deletedAt && !(account.contactless && !account.claimedAt),
+);
 
 /**
  * One account/tenant precedence rule for plan eligibility and visibility.
@@ -12,7 +14,7 @@ const isAccountGenderAuthoritative = (account) => Boolean(account && !(account.c
 const resolveEffectiveGender = async (tenantModels, userId, { staffManaged = false, gymGender = null } = {}) => {
   let account;
   try {
-    account = userId ? await User.findByPk(userId, { attributes: ['id', 'gender', 'contactless', 'claimedAt'] }) : null;
+    account = userId ? await User.findByPk(userId, { attributes: ['id', 'gender', 'contactless', 'claimedAt', 'status', 'deletedAt'] }) : null;
   } catch (_) {
     throw createError('Unable to verify this member’s gender right now. Please retry.', 503, 'gender_lookup_unavailable');
   }
