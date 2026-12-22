@@ -215,19 +215,31 @@ const _tenantRelation = async (userId, organizationId, memo) => {
 
 /**
  * Work out which tenant this request belongs to.
- * Tenant identity comes strictly from authentication and validated selectors.
- * Never from client body input.
+ * Tenant identity comes from authentication and route-specific validated selectors.
+ * Body selection is disabled by default and enabled only for family draft branchId.
  * @returns {Promise<string|null>}
  */
-const resolveTenantId = async (req, memo = null, { memberRoute = false, allowPublicBranch = false } = {}) => {
+const resolveTenantId = async (req, memo = null, { memberRoute = false, allowPublicBranch = false, allowFamilyHeader = false, allowBodyBranch = false } = {}) => {
   const user = req.user;
   const userId = user?.id || user?.sub;
   const isPlatformAdmin = user?.role === 'PLATFORM_ADMIN';
+
+  // For a new family draft, the branch is the product selection and takes
+  // precedence over a token's default gym. A supplied header must agree with it.
+  if (allowBodyBranch && req.body?.branchId) {
+    const fromBranch = await membershipService.resolveTenantForBranch(req.body.branchId);
+    if (!fromBranch || (req.headers['x-organization-id'] && req.headers['x-organization-id'] !== fromBranch)) return null;
+    return (await loadActiveTenant(memo, fromBranch)) ? fromBranch : null;
+  }
 
   // 1. Header-based tenant selector (X-Organization-Id)
   // Validated against tenants the user actually belongs to.
   const headerTenantId = req.headers['x-organization-id'];
   if (headerTenantId) {
+    if (allowFamilyHeader) {
+      const exists = await loadActiveTenant(memo, headerTenantId);
+      return exists ? headerTenantId : null;
+    }
     if (isPlatformAdmin) {
       const exists = await loadActiveTenant(memo, headerTenantId);
       return exists ? headerTenantId : null;
@@ -274,7 +286,7 @@ const resolveTenantId = async (req, memo = null, { memberRoute = false, allowPub
  *   gym's team gets 403, not 400 `missing_tenant_context`. A platform admin keeps the 400: they may
  *   act in a tenant once one is chosen with X-Organization-Id, so "choose a gym" is the right answer.
  */
-const makeTenantContext = ({ memberRoute = false, noTenantIsForbidden = false, allowPublicBranch = false } = {}) => async (req, res, next) => {
+const makeTenantContext = ({ memberRoute = false, noTenantIsForbidden = false, allowPublicBranch = false, allowFamilyHeader = false, allowBodyBranch = false } = {}) => async (req, res, next) => {
   try {
     const memo = newRequestMemo(); // this request only; see newRequestMemo
     const user = req.user;
@@ -314,14 +326,19 @@ const makeTenantContext = ({ memberRoute = false, noTenantIsForbidden = false, a
           return rejectTenantNotFound(res);
         }
       } else {
-        const belongs = await userBelongsToTenant(userId, headerTenantId, memo);
-        if (!belongs) {
-          return rejectTenantNotFound(res);
+        if (allowFamilyHeader) {
+          const exists = await loadActiveTenant(memo, headerTenantId);
+          if (!exists) return rejectTenantNotFound(res);
+        } else {
+          const belongs = await userBelongsToTenant(userId, headerTenantId, memo);
+          if (!belongs) {
+            return rejectTenantNotFound(res);
+          }
         }
       }
     }
 
-    const organizationId = await resolveTenantId(req, memo, { memberRoute, allowPublicBranch });
+    const organizationId = await resolveTenantId(req, memo, { memberRoute, allowPublicBranch, allowFamilyHeader, allowBodyBranch });
 
     if (!organizationId) {
       // BUG-14/15: a host whose own gym is not live yet gets a clear code the
@@ -393,6 +410,12 @@ module.exports.forTeamRoutes = makeTenantContext({ noTenantIsForbidden: true });
 // Public offer reads may resolve a tenant from a required branchId query only.
 // Anonymous X-Organization-Id selectors remain rejected above.
 module.exports.forPublicBranchRoutes = makeTenantContext({ allowPublicBranch: true });
+// Traveller family routes are safe with an unlinked X-Organization-Id because their
+// handlers independently scope every family/invitation operation to the caller.
+module.exports.forFamilyRoutes = makeTenantContext({ allowFamilyHeader: true });
+// The first family draft is selected by its validated body branchId for compatibility
+// with app 1.1, which does not send X-Organization-Id.
+module.exports.forFamilyDraftRoutes = makeTenantContext({ allowFamilyHeader: true, allowBodyBranch: true });
 module.exports.resolveTenant = tenantContext;
 module.exports.resolveTenantId = resolveTenantId;
 module.exports.userBelongsToTenant = userBelongsToTenant;

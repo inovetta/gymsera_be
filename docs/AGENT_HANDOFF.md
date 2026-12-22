@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-22 (account gender response privacy fix) |
+| Last updated | 2026-12-23 (NEW-434 first-time traveller tenant selection) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | Keep internal eligibility fields out of account-gender member responses. Backend branch `feat/gender-managed-flag`, based on `origin/main` `1c38d91e`. |
+| Current prompt | Fix first-time traveller family tenant selection. Backend branch `fix/family-tenant-selection`, based on `origin/main` `491d16cc`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | Additive staff response flag for account-managed gender |
-| Step within issue | Removed internal `claimedAt` and `deletedAt` from member list/search response mappings while retaining them in ORM projections for the shared eligibility predicate. User detail, host lookup and organization search/list serializers are explicit allow-lists. Updated NEW-244 to allow only `genderManagedByAccount` as the new key and assert both internal fields remain absent; HTTP matrix covers all affected routes including GET/PUT detail. Focused tests pass 2 suites / 43 tests. Full CI-style Node 20 shards on isolated MySQL 5.7 pass: 1/3 178 suites / 1,578 tests (20:08), 2/3 177 / 1,503 (16:24), 3/3 177 / 2,226 (21:40). Changed-file ESLint 0 errors / 10 existing warnings. Next: commit and push to `feat/gender-managed-flag`; `.vscode/` remains untouched. |
+| Issue in progress | NEW-434 traveller family tenant selection |
+| Step within issue | Family-only context factories now allow an active `X-Organization-Id` without membership, and only `POST /me/families` resolves its body `branchId`. Existing ownership checks remain in services; no schema change or membership row. Real-tenant focused test 3 suites / 18 tests passed; all CI-style MySQL 5.7 shards passed (1/3 178 suites / 1,555 tests, 20:19; 2/3 178 / 1,530, 15:09; 3/3 177 / 2,226, 19:33). Changed-file ESLint 0 errors / 1 existing warning. Next: commit and push `fix/family-tenant-selection`, then wait for hosted CI; owned MySQL container must be removed before closing. |
 
 ## 2. Done in the current prompt (checklist)
 
@@ -38,6 +38,12 @@ next agent won't know it.
 - [x] Full CI-style Node 20.19.5 shard runs passed: shard 1 178 suites / 1,574 tests (18:35), shard 2 177 / 1,495 (14:44), shard 3 177 / 2,224 (20:59).
 - [x] Clean `origin/main` `0b8e9454` shard 1 passed 177 suites / 1,546 tests (19:49), confirming branch runtime is not a regression.
 - [x] Final focused run after version-increment, FAILED retry, and direct p040 replay coverage: 7 suites / 58 tests passed in 13 seconds. Changed-file ESLint: 0 errors / 21 warnings; `git diff --check` clean.
+
+**NEW-434 first-time traveller tenant selection:**
+- [x] Audited traveller family handlers: service reads and writes remain scoped to the payer, caller's own roster member, or authenticated invitation recipient.
+- [x] Added family-scoped tenant selectors for draft body `branchId` and active-tenant `X-Organization-Id`; ordinary SEC-02 and staff/member routes are unchanged. No migration or platform membership row.
+- [x] Real MySQL 5.7 focused regression: 3 suites / 18 tests; full CI-style shards: 1/3 178 / 1,555, 2/3 178 / 1,530, 3/3 177 / 2,226. Changed-file ESLint 0 errors / 1 existing warning.
+- [ ] Commit and push branch; hosted CI pending. Remove owned MySQL container.
 
 **NEW-436 guest service catalogue:**
 - [x] Verified existing service catalogue required authentication and that no `GET /services/:id` route or mobile detail-route dependency exists.
@@ -948,3 +954,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 263 | 2026-12-22 | Codex (functions.exec + GPT-6) | Account-level gender Release 1 | Core `373d17cf` pushed to `feat/account-gender-core`: platform v40, canonical account gender/audit/outbox, branch fallback, audience checks, data rights, maintenance scripts and runbook. Core focused batch 6 suites / 76 tests passed; full serial Jest run crashed in Node/V8 without a summary. Separate discovery test passed 1 suite / 2 tests. | in progress | no |
 | 264 | 2026-12-22 | Codex (functions.exec + GPT-6) | Account gender ownership response flag, review round 2 | Moved the additive boolean to top-level user objects on GET/PUT user detail, host branch list/lookup, and organization member search/list. Predicate excludes deleted/anonymized and unclaimed contactless identities and is consistent with effective-gender resolution, including live staff accounts. Tests cover empty account gender, deleted/staff accounts, multiple gyms, profile-less linked/contactless records, claiming, all read routes and PUT response. Focused tests 3 suites / 69 tests passed on owned MySQL 5.7 with Redis disabled. Query count: 5 and 50 list rows each issued 3 platform + 7 tenant queries (10 total). Changed-file ESLint 0 errors; hosted CI pending. | commit and push branch; hosted CI pending | no |
 | 265 | 2026-12-22 | Codex (functions.exec + GPT-6) | Account gender internal-field response leak | Fixed ORM-projection `claimedAt`/`deletedAt` leaks from host branch member list and organization member list/search by replacing response spreads with explicit field mappings. NEW-244 now permits only `genderManagedByAccount` as the added key and explicitly checks both fields remain absent; NEW-426 HTTP assertions check detail GET/PUT, host list/lookup, organization search/list. Focused tests 2/43 pass. Full Node 20 MySQL 5.7 CI shards: 1/3 178 suites / 1,578 tests (20:08), 2/3 177 / 1,503 (16:24), 3/3 177 / 2,226 (21:40). Changed-file ESLint 0 errors / 10 existing warnings. Owned MySQL container removed after final verification. | commit and push to `feat/gender-managed-flag`; hosted CI pending | no |
+| 266 | 2026-12-23 | Codex (functions.exec + GPT-6) | NEW-434 first-time traveller tenant selection | Added family-scoped tenant selectors for body-selected draft branch and active organization headers on other traveller family routes. Ownership predicates audited; real-tenant focused 3/18 and full shards 178/1,555, 178/1,530, 177/2,226 pass; changed-file ESLint 0 errors / 1 existing warning. No migration or membership row. | commit and push `fix/family-tenant-selection`; hosted CI pending | no |
