@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-22 (account-level gender Release 1) |
+| Last updated | 2026-12-22 (account gender ownership flag) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | Account-level gender Release 1 on `feat/account-gender-core`, isolated worktree `/private/tmp/gymsera-account-gender`, based on `origin/main` `0b8e9454`. |
+| Current prompt | Account gender ownership response flag. Backend branch `feat/gender-managed-flag` from `origin/main` `1c38d91e`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | Account gender canonical storage, audit, outbox sync and branch fallback. |
-| Step within issue | Round 2 fixes committed as `36b9dded` and pushed normally to `feat/account-gender-core`. Local shard 1 178 / 1,578 in 18:19; shard 2 177 / 1,499 in 14:24; shard 3 177 / 2,224 in 19:47. Focused unit batch 4 / 48 and DB batch 5 / 20 passed; family checkout integration 4 / 4 passed. Changed-file ESLint 0 errors / 16 warnings; full `lint:src` 0 errors / 232 warnings. Hosted Backend CI runs `51035069648` and `51035069676` are queued for `36b9dded`. |
+| Issue in progress | Additive staff response flag for account-managed gender |
+| Step within issue | Implemented `genderManagedByAccount` on user detail profile, host branch member list rows, and host branch member lookup. The shared effective-gender account predicate is reused. Integration test `new-426-member-gender-http-matrix` passes 28/28 on the owned MySQL 5.7 container at port 3391; changed-file ESLint 0 errors with existing warnings. Next: final lint, commit and push this branch, then report hosted CI pending. The pre-existing untracked `.vscode/` directory was left untouched. |
 
 ## 2. Done in the current prompt (checklist)
 
@@ -946,3 +946,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 261 | 2026-12-19 | Codex (functions.exec + GPT-6) | NEW-436 guest service catalogue | Optional authentication for public service list, active/live branch gating, safe public projection, and public/private route coverage; focused 3 suites / 13 tests pass; all three full suite shards pass (529 suites / 5,255 tests); CI lint 0 errors / 227 warnings; Gitleaks 8.30.1 branch-range scan 0 findings. Implementation `cee616c9` pushed; final handoff checkpoint and container cleanup remain, hosted CI pending. | in progress | no |
 | 262 | 2026-12-20 | Codex (functions.exec + GPT-6) | NEW-437 wizard plan audience | Optional `firstBranch.packages[].audience` with legacy EVERYONE default, draft/resume persistence, gym-gender validation, and audience persistence in branch/provisioning writes. Focused 3 suites / 9 tests pass; shard 1 passes 177/1,543, shard 2 177/1,503, shard 3 175 suites/2,212 tests pass with one unrelated `zkteco-p4-push-load` failure; lint 0 errors / 227 warnings; Gitleaks 8.30.1 over `origin/main..HEAD` reports 0 findings. Implementation `c08135c5` pushed to `feat/new-437-wizard-plan-audience`; owned MySQL 5.7 container removed. Hosted CI pending. | task complete; owner checks hosted CI | yes |
 | 263 | 2026-12-22 | Codex (functions.exec + GPT-6) | Account-level gender Release 1 | Core `373d17cf` pushed to `feat/account-gender-core`: platform v40, canonical account gender/audit/outbox, branch fallback, audience checks, data rights, maintenance scripts and runbook. Core focused batch 6 suites / 76 tests passed; full serial Jest run crashed in Node/V8 without a summary. Separate discovery test passed 1 suite / 2 tests. | in progress | no |
+| 264 | 2026-12-22 | Codex (functions.exec + GPT-6) | Account gender ownership response flag | Reused the effective-gender account-authority predicate for an additive `genderManagedByAccount` field on user detail profile, host branch member list rows, and host branch member lookup. Regression integration suite 28/28 on owned MySQL 5.7 at port 3391; changed-file ESLint 0 errors with existing warnings. No tenant schema change. | commit and push branch; hosted CI pending | no |

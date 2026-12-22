@@ -382,6 +382,44 @@ describe('NEW-426 real HTTP permission matrix', () => {
     expect(lookupViewed.body.data.user).toHaveProperty('gymGender', 'MALE');
   });
 
+  test('genderManagedByAccount is true for linked members and false for unclaimed contactless members across staff reads', async () => {
+    const linked = await factories.createUser({ email: `linked-flag-${uuid()}@gymseratest.com` });
+    await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: linked.id, branchId: branchA.id, membershipPlanId: plan.id,
+      startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'ACTIVE', activatedAt: new Date(),
+      sourceChannel: 'WALK_IN', newMemberRequest: true,
+    });
+    await h.tenant1.models.MemberProfile.create({ userId: linked.id, gender: 'FEMALE' });
+    const linkedDetail = await auth(personas.owner.token, 'get', `/users/${linked.id}`);
+    expect(linkedDetail.status).toBe(200);
+    expect(linkedDetail.body.data.user.profile).toHaveProperty('genderManagedByAccount', true);
+
+    const contactless = await factories.createUser({
+      email: `contactless-flag-${uuid()}@gymseratest.com`, fullName: 'Contactless Flag Member',
+      passwordHash: null, contactless: true, loginDisabled: true, claimedAt: null,
+    });
+    const contactlessSub = await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: contactless.id, branchId: branchA.id, membershipPlanId: plan.id,
+      startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'ACTIVE', activatedAt: new Date(),
+      sourceChannel: 'WALK_IN', newMemberRequest: true,
+    });
+    await h.tenant1.models.MemberProfile.create({ userId: contactless.id, gender: 'MALE' });
+
+    const list = await auth(personas.owner.token, 'get', `/host/branches/${branchA.id}/members`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.users.find((row) => row.id === linked.id)).toHaveProperty('genderManagedByAccount', true);
+    expect(list.body.data.users.find((row) => row.id === contactless.id)).toHaveProperty('genderManagedByAccount', false);
+
+    const lookup = await auth(personas.owner.token, 'get', `/host/branches/${branchA.id}/members/lookup?email=${encodeURIComponent(contactless.email)}`);
+    expect(lookup.status).toBe(200);
+    expect(lookup.body.data.user).toHaveProperty('genderManagedByAccount', false);
+
+    const unlinkedDetail = await auth(personas.owner.token, 'get', `/users/${contactless.id}`);
+    expect(unlinkedDetail.status).toBe(200);
+    expect(unlinkedDetail.body.data.user.profile).toHaveProperty('genderManagedByAccount', false);
+    expect(contactlessSub).toBeTruthy();
+  });
+
   test('organization enroll and allowed activation accept gymGender', async () => {
     const email = `org-enroll-gender-${uuid()}@gymseratest.com`;
     const enrolled = await auth(personas.owner.token, 'post', '/organizations/me/members/enroll')

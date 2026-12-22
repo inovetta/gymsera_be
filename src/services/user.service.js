@@ -8,6 +8,7 @@ const { createError, buildPagination } = require('../utils/response.utils');
 const { generateOtpCode } = require('../utils/otp.utils');
 const { UserRole } = require('../constants/roles');
 const { activatedWhere } = require('./membership-eligibility.service');
+const { isAccountGenderAuthoritative } = require('./effective-gender.service');
 
 const BCRYPT_ROUNDS = 12;
 
@@ -118,6 +119,7 @@ const getUserById = async (userId, tenantDb = null) => {
     ? await require('./devices/device-identity.service').identityOf(tenantDb, userId).catch(() => null)
     : null;
   const isDirectAppUser = Boolean(user.passwordHash || user.googleId || user.appleId || user.lastLoginAt);
+  const genderManagedByAccount = isAccountGenderAuthoritative(user);
 
   return {
     id: user.id,
@@ -142,6 +144,7 @@ const getUserById = async (userId, tenantDb = null) => {
       ? {
         dateOfBirth: memberProfile.dateOfBirth || null,
         gender: memberProfile.gender || null,
+        genderManagedByAccount,
         heightCm: memberProfile.heightCm || null,
         weightKg: memberProfile.weightKg || null,
         fitnessGoal: memberProfile.fitnessGoal || null,
