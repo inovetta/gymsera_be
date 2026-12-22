@@ -5,11 +5,13 @@ const { checkGenderDrift } = require('../services/user-gender-maintenance.servic
 
 async function main() {
   await sequelize.authenticate();
-  const counts = await checkGenderDrift();
+  const repair = process.argv.includes('--repair');
+  const counts = await checkGenderDrift({ repair });
   console.log(`accounts checked: ${counts.accountsChecked}`);
   console.log(`gym copies in sync: ${counts.gymCopiesInSync}`);
   console.log(`out of sync: ${counts.outOfSync}`);
   console.log(`unreadable tenant: ${counts.unreadableTenant}`);
+  if (repair) console.log(`sync rows requeued: ${counts.requeued || 0}`);
   await TenantDbManager.releaseAll().catch(() => {});
   await sequelize.close();
 }

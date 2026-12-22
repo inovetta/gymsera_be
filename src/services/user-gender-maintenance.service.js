@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { User, Tenant, UserGymMembership, UserGenderChange } = require('../models/platform');
+const { User, Tenant, UserGymMembership, UserGenderChange, UserGenderSync } = require('../models/platform');
 const TenantDbManager = require('../database/TenantDbManager');
 
 const provisionedTenants = async () => (await Tenant.findAll({
@@ -45,7 +45,7 @@ const runGenderBackfill = async ({ apply = false, now = new Date() } = {}) => {
   return counts;
 };
 
-const checkGenderDrift = async () => {
+const checkGenderDrift = async ({ repair = false, now = new Date() } = {}) => {
   const links = await UserGymMembership.findAll({ attributes: ['userId', 'organizationId'], group: ['userId', 'organizationId'], raw: true });
   const userIds = [...new Set(links.map((link) => link.userId))];
   const users = userIds.length ? await User.findAll({ where: { id: { [Op.in]: userIds } }, attributes: ['id', 'gender', 'contactless', 'claimedAt'] }) : [];
@@ -74,7 +74,28 @@ const checkGenderDrift = async () => {
       for (const link of tenantLinks) {
         const accountGender = userById.get(link.userId)?.gender || null;
         if (accountGender === (genderByUser.get(link.userId) || null)) stats.gymCopiesInSync += 1;
-        else stats.outOfSync += 1;
+        else {
+          stats.outOfSync += 1;
+          if (repair) {
+            await User.sequelize.transaction(async (transaction) => {
+              const current = await User.findByPk(link.userId, { attributes: ['id', 'gender'], transaction, lock: transaction.LOCK?.UPDATE });
+              if (!current) return;
+              const sync = await UserGenderSync.findOne({ where: { userId: link.userId, organizationId }, transaction, lock: transaction.LOCK?.UPDATE });
+              if (sync) {
+                await sync.update({
+                  targetGender: current.gender || null, version: Number(sync.version || 0) + 1,
+                  status: 'PENDING', leaseUntil: null, leaseToken: null, lastError: null, updatedAt: now,
+                }, { transaction });
+              } else {
+                await UserGenderSync.create({
+                  userId: link.userId, organizationId, targetGender: current.gender || null,
+                  version: 1, status: 'PENDING', leaseUntil: null, leaseToken: null, lastError: null,
+                }, { transaction });
+              }
+            });
+            stats.requeued = (stats.requeued || 0) + 1;
+          }
+        }
       }
     } catch (_) { stats.unreadableTenant += 1; }
   }

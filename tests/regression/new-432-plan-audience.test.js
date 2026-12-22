@@ -36,12 +36,37 @@ describe('NEW-432 plan audience', () => {
     await expect(audience.assertAudience(modelsFor(null), plan('EVERYONE'), 'u1')).resolves.toBe(true);
   });
 
-  test('linked account gender wins over gymGender; accountless staff members use gymGender; same-plan renewal survives an audience edit', async () => {
+  test('linked account gender wins over gymGender and accountless staff members use gymGender', async () => {
     jest.spyOn(User, 'findByPk').mockImplementation(async (userId) => userId === 'linked' ? { gender: 'MALE', contactless: false } : null);
     await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'linked', { staffManaged: true, gymGender: 'FEMALE' })).rejects.toMatchObject({ code: 'plan_audience_mismatch' });
     await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'unlinked', { staffManaged: true, gymGender: 'FEMALE' })).resolves.toBe(true);
-    await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'u1', { allowSamePlanRenewal: true, currentPlanId: 'p1' })).resolves.toBe(true);
     await expect(resolveEffectiveGender(modelsFor('MALE', 'FEMALE'), 'unlinked', { staffManaged: true })).resolves.toBe('FEMALE');
+  });
+
+  test('same-plan renewal checks matching, mismatched, unknown and unavailable account gender', async () => {
+    const renewal = { allowSamePlanRenewal: true, currentPlanId: 'p1' };
+    jest.spyOn(User, 'findByPk')
+      .mockResolvedValueOnce({ id: 'matching', gender: 'FEMALE', contactless: false })
+      .mockResolvedValueOnce({ id: 'mismatch', gender: 'MALE', contactless: false })
+      .mockResolvedValueOnce({ id: 'unknown', gender: null, contactless: false });
+    await expect(audience.assertAudience(modelsFor('MALE'), plan('WOMEN'), 'matching', renewal)).resolves.toBe(true);
+    await expect(audience.assertAudience(modelsFor('FEMALE'), plan('WOMEN'), 'mismatch', renewal)).rejects.toMatchObject({ statusCode: 409, code: 'plan_audience_mismatch' });
+    await expect(audience.assertAudience(modelsFor('FEMALE'), plan('WOMEN'), 'unknown', renewal)).resolves.toBe(true);
+    jest.spyOn(User, 'findByPk').mockRejectedValue(new Error('platform unavailable'));
+    await expect(audience.assertAudience(modelsFor('FEMALE'), plan('WOMEN'), 'unavailable', renewal)).rejects.toMatchObject({ statusCode: 503, code: 'gender_lookup_unavailable' });
+  });
+
+  test('same-plan renewal never blocks EVERYONE and OTHER only qualifies for EVERYONE', async () => {
+    const renewal = { allowSamePlanRenewal: true, currentPlanId: 'p1' };
+    jest.spyOn(User, 'findByPk').mockResolvedValue({ id: 'other', gender: 'OTHER', contactless: false });
+    await expect(audience.assertAudience(modelsFor('FEMALE'), plan('EVERYONE'), 'other', renewal)).resolves.toBe(true);
+    await expect(audience.assertAudience(modelsFor('FEMALE'), plan('MEN'), 'other', renewal)).rejects.toMatchObject({ code: 'plan_audience_mismatch' });
+  });
+
+  test('discovery suppresses restricted plan visibility and emits only a safe warning on resolver failure', () => {
+    const body = source('services/discovery.service.js');
+    expect(body).toMatch(/console\.warn\('Could not resolve account gender for discovery; restricted plan visibility is suppressed\.'\)/);
+    expect(body).toMatch(/catch \(_\) \{[\s\S]*membershipPlans = \[\]/);
   });
 
   test('restricted women and men can read matching plus EVERYONE plans and write only their own audience; owner sees all', async () => {

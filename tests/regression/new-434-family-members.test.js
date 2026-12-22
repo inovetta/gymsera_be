@@ -36,7 +36,7 @@ const makeModels = ({ slotState = 'ACCEPTED' } = {}) => {
     models: {
       FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'ACTIVE', familyPlanId: familyPlan.id, branchId: 'branch-1', primaryUserId: 'payer-1' })) },
       FamilyMembershipPlan: { findOne: jest.fn(async () => familyPlan) },
-      FamilyMember: { findAll: jest.fn(async () => roster) },
+      FamilyMember: { findOne: jest.fn(async () => roster[1]), findAll: jest.fn(async () => roster) },
       MembershipPricingOption: { findOne: jest.fn(async () => option) },
       MembershipPricingDiscountRule: { findAll: jest.fn(async () => []) },
       MembershipPlan: { findOne: jest.fn(async () => membershipPlan) },
@@ -52,7 +52,13 @@ const request = (models, grants = ['members.create', 'members.create.direct', 'm
   grants: { has: (permission) => grants.includes(permission) },
 });
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  const { User } = require('../../src/models/platform');
+  User.findOne.mockResolvedValue({ id: 'invitee-1', fullName: 'Invitee One' });
+  User.findByPk.mockResolvedValue({ id: 'invitee-1', fullName: 'Invitee One' });
+  assertAudience.mockImplementation(async () => true);
+});
 
 describe('NEW-434 active family member-add quote', () => {
   test('prices only the additional member for the remaining active period', async () => {
@@ -90,6 +96,40 @@ describe('NEW-434 active family member-add quote', () => {
       })).rejects.toMatchObject({ statusCode: 409, code: 'plan_audience_mismatch' });
     } finally { assertAudience.mockImplementation(async () => true); }
     expect(assertAudience.mock.calls.map((call) => call[2])).toEqual(['payer-1', 'invitee-1']);
+    expect(models.MembershipPriceQuote.create).not.toHaveBeenCalled();
+  });
+
+  test('replacement checks the replacement account independently from payer and conflicting tenant mirrors', async () => {
+    const { models } = makeModels();
+    const oldMember = { id: 'old-member-row', slotNumber: 2, state: 'ACTIVE', userId: 'old-member', memberSubscriptionId: 'old-sub', relationship: 'SPOUSE', branchId: 'branch-1' };
+    const replacement = { id: 'replacement-row', slotNumber: 2, state: 'ACCEPTED', userId: 'replacement-user', memberSubscriptionId: null, relationship: 'SPOUSE', branchId: 'branch-1' };
+    models.FamilyMember.findAll.mockResolvedValue([
+      { id: 'primary-row', slotNumber: 1, state: 'ACTIVE', userId: 'payer-1', memberSubscriptionId: 'primary-sub' }, oldMember, replacement,
+    ]);
+    models.FamilyMember.findOne.mockImplementation(async ({ where }) => where.id === 'old-member-row' ? oldMember : replacement);
+    models.FamilyInvitation = { findOne: jest.fn(async () => ({ status: 'ACCEPTED' })) };
+    models.MemberSubscription.findOne.mockImplementation(async ({ where }) => where.id === 'old-sub'
+      ? { id: 'old-sub', userId: 'old-member', branchId: 'branch-1', status: 'ACTIVE', pricingOptionId: 'option-1', membershipPlanId: 'membership-plan-1', endDate: new Date(Date.now() + 20 * 86400000) }
+      : null);
+    models.MembershipPlan.findOne.mockResolvedValue({ id: 'membership-plan-1', audience: 'WOMEN', price: 100, joiningFee: 0, securityFee: 0, updatedAt: new Date() });
+    models.Branch.findOne = jest.fn(async () => ({ currency: 'USD', timezone: 'UTC' }));
+    models.MembershipPricingDiscountRule = { findAll: jest.fn(async () => []) };
+    const { User } = require('../../src/models/platform');
+    User.findOne.mockResolvedValue({ id: 'replacement-user', fullName: 'Replacement Member' });
+    const checkedUsers = [];
+    assertAudience.mockImplementation(async (_models, _plan, userId) => {
+      checkedUsers.push(userId);
+      // Payer account is FEMALE despite a stale MALE tenant copy. Replacement
+      // account is MALE despite a stale FEMALE tenant copy, so only its own
+      // effective account gender determines the rejection.
+      if (userId === 'replacement-user') {
+        const error = new Error('Audience mismatch'); error.statusCode = 409; error.code = 'plan_audience_mismatch'; throw error;
+      }
+    });
+    await expect(familyMembers.quoteReplaceMember(request(models), 'family-1', 'old-member-row', {
+      replacement: { identityType: 'EXISTING_USER', email: 'replacement@example.test' }, relationship: 'SPOUSE',
+    })).rejects.toMatchObject({ statusCode: 409, code: 'plan_audience_mismatch' });
+    expect(checkedUsers).toEqual(['payer-1', 'replacement-user']);
     expect(models.MembershipPriceQuote.create).not.toHaveBeenCalled();
   });
 

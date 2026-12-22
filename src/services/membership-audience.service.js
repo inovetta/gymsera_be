@@ -29,9 +29,13 @@ const assertPlanAudiencesCompatible = (gymGenderType, plans) => {
 };
 
 const assertAudience = async (models, plan, memberId, { staffManaged = false, gymGender = null, allowSamePlanRenewal = false, currentPlanId = null } = {}) => {
-  if (!plan || plan.audience === 'EVERYONE' || (allowSamePlanRenewal && String(plan.id) === String(currentPlanId))) return true;
+  if (!plan || plan.audience === 'EVERYONE') return true;
+  const samePlanRenewal = allowSamePlanRenewal && String(plan.id) === String(currentPlanId);
   const genderValue = await require('./effective-gender.service').resolveEffectiveGender(models, memberId, { staffManaged, gymGender });
   const gender = normalizeGender(genderValue);
+  // Existing members may renew when their current gender is unknown, but a known
+  // current mismatch and an unavailable platform lookup must still fail closed.
+  if (samePlanRenewal && !gender) return true;
   if (!gender) throw createError('Complete the member profile gender before purchasing this plan.', 409, 'profile_gender_required');
   if (plan.audience !== gender) throw createError('This member does not match the plan audience.', 409, 'plan_audience_mismatch');
   return true;
