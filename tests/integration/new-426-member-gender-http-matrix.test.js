@@ -502,6 +502,10 @@ describe('NEW-426 real HTTP permission matrix', () => {
     };
 
     await seedMembers(5);
+    // A cold first request may do one-time route/database setup. Warm this exact
+    // list path before measuring so the assertion compares steady-state counts.
+    const warmup = await auth(personas.owner.token, 'get', `/host/branches/${branchA.id}/members?q=${encodeURIComponent(prefix)}&limit=100`);
+    expect(warmup.status).toBe(200);
     const five = await countQueries();
     await seedMembers(45);
     const fifty = await countQueries();
