@@ -8,6 +8,7 @@ const { createError, buildPagination } = require('../utils/response.utils');
 const { generateOtpCode } = require('../utils/otp.utils');
 const { UserRole } = require('../constants/roles');
 const { activatedWhere } = require('./membership-eligibility.service');
+const { isAccountGenderAuthoritative } = require('./effective-gender.service');
 
 const BCRYPT_ROUNDS = 12;
 
@@ -109,7 +110,7 @@ const searchUsers = async ({ q, role, status, page, limit, offset, scopedMemberI
  */
 const getUserById = async (userId, tenantDb = null) => {
   const user = await User.findByPk(userId, {
-    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'googleId', 'appleId', 'passwordHash', 'createdAt', 'lastLoginAt', 'contactless', 'loginDisabled', 'claimedAt'],
+    attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'googleId', 'appleId', 'passwordHash', 'createdAt', 'lastLoginAt', 'contactless', 'loginDisabled', 'claimedAt', 'deletedAt'],
   });
   if (!user) throw createError('User not found', 404);
 
@@ -118,6 +119,7 @@ const getUserById = async (userId, tenantDb = null) => {
     ? await require('./devices/device-identity.service').identityOf(tenantDb, userId).catch(() => null)
     : null;
   const isDirectAppUser = Boolean(user.passwordHash || user.googleId || user.appleId || user.lastLoginAt);
+  const genderManagedByAccount = isAccountGenderAuthoritative(user);
 
   return {
     id: user.id,
@@ -138,6 +140,7 @@ const getUserById = async (userId, tenantDb = null) => {
     memberSince: user.createdAt,
     isManualMember: !isDirectAppUser,
     isDirectAppUser,
+    genderManagedByAccount,
     profile: memberProfile
       ? {
         dateOfBirth: memberProfile.dateOfBirth || null,

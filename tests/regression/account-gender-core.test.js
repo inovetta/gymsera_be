@@ -15,6 +15,7 @@ jest.mock('../../src/models/platform', () => ({
 jest.mock('../../src/database/TenantDbManager', () => mockTenantDbManager);
 
 const { setAccountGender, snapshotTenantGender, processUserGenderSync, drainUserGenderSync } = require('../../src/services/user-gender.service');
+const { resolveEffectiveGender, isAccountGenderAuthoritative } = require('../../src/services/effective-gender.service');
 const audience = require('../../src/services/membership-audience.service');
 const meService = require('../../src/services/me.service');
 const maintenance = require('../../src/services/user-gender-maintenance.service');
@@ -34,6 +35,45 @@ describe('account-level gender core', () => {
     mockUserGenderSync.findByPk.mockResolvedValue(null);
   });
   afterEach(async () => { await drainUserGenderSync(); });
+
+  test('linked accounts govern eligibility even when account gender is empty', async () => {
+    mockUser.findByPk.mockResolvedValue({ id: 'member-1', gender: null, contactless: false, claimedAt: null, status: 'ACTIVE' });
+    const MemberProfile = { findOne: jest.fn().mockResolvedValue({ gender: 'FEMALE' }) };
+    await expect(resolveEffectiveGender({ MemberProfile }, 'member-1')).resolves.toBeNull();
+    expect(isAccountGenderAuthoritative({ gender: null, contactless: false, status: 'ACTIVE' })).toBe(true);
+    expect(MemberProfile.findOne).not.toHaveBeenCalled();
+  });
+
+  test('contactless account is tenant-managed before claim and account-managed after claim', async () => {
+    mockUser.findByPk
+      .mockResolvedValueOnce({ id: 'member-2', gender: null, contactless: true, claimedAt: null, status: 'ACTIVE' })
+      .mockResolvedValueOnce({ id: 'member-2', gender: null, contactless: false, claimedAt: new Date(), status: 'ACTIVE' });
+    const MemberProfile = { findOne: jest.fn().mockResolvedValue({ gender: 'MALE' }) };
+    await expect(resolveEffectiveGender({ MemberProfile }, 'member-2')).resolves.toBe('MALE');
+    await expect(resolveEffectiveGender({ MemberProfile }, 'member-2')).resolves.toBeNull();
+    expect(isAccountGenderAuthoritative({ contactless: true, claimedAt: null, status: 'ACTIVE' })).toBe(false);
+    expect(isAccountGenderAuthoritative({ contactless: false, claimedAt: new Date(), status: 'ACTIVE' })).toBe(true);
+  });
+
+  test('deleted or anonymized accounts do not own gender; staff follows resolver authority', async () => {
+    mockUser.findByPk
+      .mockResolvedValueOnce({ id: 'deleted-1', gender: null, contactless: false, status: 'DELETED', deletedAt: new Date() })
+      .mockResolvedValueOnce({ id: 'staff-1', gender: 'MALE', role: 'GYM_HOST', contactless: false, status: 'ACTIVE' });
+    const MemberProfile = { findOne: jest.fn().mockResolvedValue({ gender: 'FEMALE' }) };
+    await expect(resolveEffectiveGender({ MemberProfile }, 'deleted-1')).resolves.toBe('FEMALE');
+    expect(isAccountGenderAuthoritative({ status: 'DELETED', deletedAt: new Date(), contactless: false })).toBe(false);
+    await expect(resolveEffectiveGender({ MemberProfile }, 'staff-1')).resolves.toBe('MALE');
+    expect(isAccountGenderAuthoritative({ role: 'GYM_HOST', status: 'ACTIVE', contactless: false, gender: 'MALE' })).toBe(true);
+  });
+
+  test('the same account gender governs a linked member in two gyms', async () => {
+    mockUser.findByPk.mockResolvedValue({ id: 'member-3', gender: 'FEMALE', contactless: false, status: 'ACTIVE' });
+    const tenantA = { MemberProfile: { findOne: jest.fn().mockResolvedValue({ gender: 'MALE' }) } };
+    const tenantB = { MemberProfile: { findOne: jest.fn().mockResolvedValue({ gender: 'OTHER' }) } };
+    await expect(resolveEffectiveGender(tenantA, 'member-3')).resolves.toBe('FEMALE');
+    await expect(resolveEffectiveGender(tenantB, 'member-3')).resolves.toBe('FEMALE');
+    expect(isAccountGenderAuthoritative({ gender: 'FEMALE', contactless: false, status: 'ACTIVE' })).toBe(true);
+  });
 
   test('profile gender change writes account, log and one outbox row per linked tenant in the platform transaction', async () => {
     const update = jest.fn().mockResolvedValue(undefined);

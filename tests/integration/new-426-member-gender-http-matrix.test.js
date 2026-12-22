@@ -382,6 +382,154 @@ describe('NEW-426 real HTTP permission matrix', () => {
     expect(lookupViewed.body.data.user).toHaveProperty('gymGender', 'MALE');
   });
 
+  test('managed flag is top-level and present without profiles across the requested staff read routes', async () => {
+    const linked = await factories.createUser({ email: `linked-flag-${uuid()}@gymseratest.com`, gender: null });
+    const linkedSub = await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: linked.id, branchId: branchA.id, membershipPlanId: plan.id,
+      startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'ACTIVE', activatedAt: new Date(),
+      sourceChannel: 'WALK_IN', newMemberRequest: false,
+    });
+    // Account gender is empty while the tenant has an old value: the account still owns eligibility.
+    await h.tenant1.models.MemberProfile.create({ userId: linked.id, gender: 'FEMALE' });
+    const linkedDetail = await auth(personas.owner.token, 'get', `/users/${linked.id}`);
+    expect(linkedDetail.status).toBe(200);
+    expect(linkedDetail.body.data.user).toHaveProperty('genderManagedByAccount', true);
+    expect(linkedDetail.body.data.user.profile).toHaveProperty('gender', 'FEMALE');
+    expect(linkedDetail.body.data.user).not.toHaveProperty('claimedAt');
+    expect(linkedDetail.body.data.user).not.toHaveProperty('deletedAt');
+
+    const noProfileLinked = await factories.createUser({ email: `linked-no-profile-${uuid()}@gymseratest.com` });
+    await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: noProfileLinked.id, branchId: branchA.id, membershipPlanId: plan.id,
+      startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'ACTIVE', activatedAt: new Date(),
+      sourceChannel: 'WALK_IN', newMemberRequest: false,
+    });
+    const linkedWithoutProfile = await auth(personas.owner.token, 'get', `/users/${noProfileLinked.id}`);
+    expect(linkedWithoutProfile.status).toBe(200);
+    expect(linkedWithoutProfile.body.data.user.profile).toBeNull();
+    expect(linkedWithoutProfile.body.data.user).toHaveProperty('genderManagedByAccount', true);
+
+    const contactless = await factories.createUser({
+      email: `contactless-flag-${uuid()}@gymseratest.com`, fullName: 'Contactless Flag Member',
+      passwordHash: null, contactless: true, loginDisabled: true, claimedAt: null,
+    });
+    await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: contactless.id, branchId: branchA.id, membershipPlanId: plan.id,
+      startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'ACTIVE', activatedAt: new Date(),
+      sourceChannel: 'WALK_IN', newMemberRequest: false,
+    });
+    const noProfileContactless = await auth(personas.owner.token, 'get', `/users/${contactless.id}`);
+    expect(noProfileContactless.status).toBe(200);
+    expect(noProfileContactless.body.data.user.profile).toBeNull();
+    expect(noProfileContactless.body.data.user).toHaveProperty('genderManagedByAccount', false);
+
+    const deleted = await factories.createUser({ email: `deleted-flag-${uuid()}@gymseratest.com` });
+    await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: deleted.id, branchId: branchA.id, membershipPlanId: plan.id,
+      startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'ACTIVE', activatedAt: new Date(),
+      sourceChannel: 'WALK_IN', newMemberRequest: false,
+    });
+    await deleted.update({ status: 'DELETED', deletedAt: new Date(), gender: null });
+    const deletedDetail = await auth(personas.owner.token, 'get', `/users/${deleted.id}`);
+    expect(deletedDetail.status).toBe(200);
+    expect(deletedDetail.body.data.user).toHaveProperty('genderManagedByAccount', false);
+
+    const list = await auth(personas.owner.token, 'get', `/host/branches/${branchA.id}/members`);
+    expect(list.status).toBe(200);
+    const linkedListRow = list.body.data.users.find((row) => row.id === noProfileLinked.id);
+    const contactlessListRow = list.body.data.users.find((row) => row.id === contactless.id);
+    expect(linkedListRow).toHaveProperty('genderManagedByAccount', true);
+    expect(contactlessListRow).toHaveProperty('genderManagedByAccount', false);
+    expect(linkedListRow).not.toHaveProperty('claimedAt');
+    expect(linkedListRow).not.toHaveProperty('deletedAt');
+    expect(contactlessListRow).not.toHaveProperty('claimedAt');
+    expect(contactlessListRow).not.toHaveProperty('deletedAt');
+
+    const lookup = await auth(personas.owner.token, 'get', `/host/branches/${branchA.id}/members/lookup?email=${encodeURIComponent(contactless.email)}`);
+    expect(lookup.status).toBe(200);
+    expect(lookup.body.data.user).toHaveProperty('genderManagedByAccount', false);
+    expect(lookup.body.data.user).not.toHaveProperty('claimedAt');
+    expect(lookup.body.data.user).not.toHaveProperty('deletedAt');
+
+    const search = await auth(personas.owner.token, 'get', `/organizations/me/members/search?email=${encodeURIComponent(linked.email)}`);
+    expect(search.status).toBe(200);
+    expect(search.body.data.user).toHaveProperty('genderManagedByAccount', true);
+    expect(search.body.data.user).not.toHaveProperty('claimedAt');
+    expect(search.body.data.user).not.toHaveProperty('deletedAt');
+
+    const orgList = await auth(personas.owner.token, 'get', `/organizations/me/members?branchId=${branchA.id}&limit=100`);
+    expect(orgList.status).toBe(200);
+    const linkedOrgRow = orgList.body.data.members.find((row) => row.id === noProfileLinked.id);
+    const contactlessOrgRow = orgList.body.data.members.find((row) => row.id === contactless.id);
+    expect(linkedOrgRow).toHaveProperty('genderManagedByAccount', true);
+    expect(contactlessOrgRow).toHaveProperty('genderManagedByAccount', false);
+    expect(linkedOrgRow).not.toHaveProperty('claimedAt');
+    expect(linkedOrgRow).not.toHaveProperty('deletedAt');
+    expect(contactlessOrgRow).not.toHaveProperty('claimedAt');
+    expect(contactlessOrgRow).not.toHaveProperty('deletedAt');
+
+    const updated = await auth(personas.owner.token, 'put', `/users/${contactless.id}`).send({ fullName: 'Contactless Flag Member Updated' });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.user).toHaveProperty('genderManagedByAccount', false);
+    expect(updated.body.data.user).not.toHaveProperty('claimedAt');
+    expect(updated.body.data.user).not.toHaveProperty('deletedAt');
+    expect(updated.body.data.user.profile).toBeNull();
+    expect(updated.body.data.user.fullName).toBe('Contactless Flag Member Updated');
+
+    await contactless.update({ contactless: false, loginDisabled: false, claimedAt: new Date() });
+    const claimed = await auth(personas.owner.token, 'get', `/users/${contactless.id}`);
+    expect(claimed.status).toBe(200);
+    expect(claimed.body.data.user).toHaveProperty('genderManagedByAccount', true);
+
+    await linkedSub.reload();
+  });
+
+  test('managed flag adds no per-row SQL on branch member lists (5 vs 50 members)', async () => {
+    const TenantDbManager = require('../../src/database/TenantDbManager');
+    const tenantConnection = await TenantDbManager.getConnection(personas.owner.organizationId, h.tenant1.encryptedConnStr);
+    const prefix = `managed-query-${uuid()}`;
+    let nextNumber = 0;
+    const seedMembers = async (count) => {
+      const users = Array.from({ length: count }, () => {
+        nextNumber += 1;
+        return {
+          id: uuid(), email: `managed-query-${nextNumber}-${uuid()}@gymseratest.com`, fullName: `${prefix} ${nextNumber}`,
+          phone: null, passwordHash: null, role: 'MEMBER', status: 'ACTIVE', isVerified: true,
+          contactless: false, loginDisabled: false,
+        };
+      });
+      await User.bulkCreate(users);
+      await h.tenant1.models.MemberSubscription.bulkCreate(users.map((user) => ({
+        id: uuid(), userId: user.id, branchId: branchA.id, membershipPlanId: plan.id,
+        startDate: today(), endDate: addPlanDuration(today(), 'MONTHLY', 1), status: 'ACTIVE', activatedAt: new Date(),
+        sourceChannel: 'WALK_IN', newMemberRequest: false,
+      })));
+    };
+    const countQueries = async () => {
+      const counts = { platform: 0, tenant: 0 };
+      const priorPlatformLogging = User.sequelize.options.logging;
+      const priorTenantLogging = tenantConnection.sequelize.options.logging;
+      User.sequelize.options.logging = () => { counts.platform += 1; };
+      tenantConnection.sequelize.options.logging = () => { counts.tenant += 1; };
+      try {
+        const response = await auth(personas.owner.token, 'get', `/host/branches/${branchA.id}/members?q=${encodeURIComponent(prefix)}&limit=100`);
+        expect(response.status).toBe(200);
+        return { ...counts, total: counts.platform + counts.tenant };
+      } finally {
+        User.sequelize.options.logging = priorPlatformLogging;
+        tenantConnection.sequelize.options.logging = priorTenantLogging;
+      }
+    };
+
+    await seedMembers(5);
+    const five = await countQueries();
+    await seedMembers(45);
+    const fifty = await countQueries();
+    console.log(`genderManagedByAccount SQL query counts, 5 vs 50 members: ${JSON.stringify({ five, fifty })}`);
+    expect(five.total).toBeGreaterThan(0);
+    expect(fifty).toEqual(five);
+  });
+
   test('organization enroll and allowed activation accept gymGender', async () => {
     const email = `org-enroll-gender-${uuid()}@gymseratest.com`;
     const enrolled = await auth(personas.owner.token, 'post', '/organizations/me/members/enroll')
