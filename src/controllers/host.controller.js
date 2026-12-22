@@ -23,6 +23,7 @@ const { activatedWhere } = require('../services/membership-eligibility.service')
 const { businessDayRange, startOfBusinessDay, monthStartOf, addDays } = require('../utils/business-date.utils');
 const { membershipDisplayStatus } = require('../utils/membership-status.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
+const { isAccountGenderAuthoritative } = require('../services/effective-gender.service');
 const { redactContactless } = require('../utils/pii.utils');
 
 /**
@@ -1240,7 +1241,7 @@ const getBranchMembers = async (req, res, next) => {
     const users = userIds.length
       ? await User.findAll({
         where: { id: { [Op.in]: userIds } },
-        attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'createdAt', 'contactless']
+        attributes: ['id', 'fullName', 'email', 'phone', 'role', 'status', 'isVerified', 'profileImageUrl', 'createdAt', 'contactless', 'claimedAt']
       })
       : [];
 
@@ -1258,6 +1259,7 @@ const getBranchMembers = async (req, res, next) => {
           ...u,
           email: u.contactless ? null : u.email,
           noContact: !!u.contactless,
+          genderManagedByAccount: isAccountGenderAuthoritative(u),
           memberCode: identities.get(u.id)?.pin == null ? null : `M-${String(identities.get(u.id).pin).padStart(6, '0')}`,
           status: sub.status === 'ACTIVE' ? 'ACTIVE' : (sub.status || u.status),
           planName: sub.plan ? sub.plan.name : null, // NEW-187: never an invented plan
@@ -1577,6 +1579,7 @@ const lookupBranchMember = async (req, res, next) => {
           fullName: user.fullName,
           email: user.email,
           contactless: !!user.contactless,
+          genderManagedByAccount: isAccountGenderAuthoritative(user),
           phone: user.phone || null,
           profileImageUrl: user.profileImageUrl || null,
           status: subscription.status,
