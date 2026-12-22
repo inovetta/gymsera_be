@@ -71,8 +71,26 @@ describe('NEW-434 active family member-add quote', () => {
       userId: 'payer-1', memberId: 'payer-1', membershipType: 'FAMILY',
       pricingSnapshot: expect.objectContaining({ operation: 'FAMILY_MEMBER_ADD', familyId: 'family-1', memberId: 'invitee-1' }),
     }));
-    expect(assertAudience).toHaveBeenCalledTimes(2);
+    expect(assertAudience.mock.calls.map((call) => call[2])).toEqual(['payer-1', 'invitee-1']);
     expect(priceFirstPayment).toHaveBeenCalledWith(models, expect.objectContaining({ id: 'membership-plan-1' }), 'invitee-1', 'branch-1');
+  });
+
+  test('checks payer and added member independently so payer gender is never reused for the roster member', async () => {
+    const { models } = makeModels();
+    assertAudience.mockImplementation(async (_models, _plan, userId) => {
+      if (userId === 'invitee-1') {
+        const error = new Error('This member does not match the plan audience.');
+        error.statusCode = 409; error.code = 'plan_audience_mismatch'; throw error;
+      }
+      return true;
+    });
+    try {
+      await expect(familyMembers.quoteAddMember(request(models), 'family-1', {
+        identityType: 'EXISTING_USER', slotNumber: 2, email: 'invitee@example.test', relationship: 'SPOUSE',
+      })).rejects.toMatchObject({ statusCode: 409, code: 'plan_audience_mismatch' });
+    } finally { assertAudience.mockImplementation(async () => true); }
+    expect(assertAudience.mock.calls.map((call) => call[2])).toEqual(['payer-1', 'invitee-1']);
+    expect(models.MembershipPriceQuote.create).not.toHaveBeenCalled();
   });
 
   test('rejects a member slot without accepted invitation or desk consent', async () => {

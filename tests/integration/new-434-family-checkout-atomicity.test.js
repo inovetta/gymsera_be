@@ -90,6 +90,45 @@ describe('NEW-434 family checkout and payment verification atomicity', () => {
     expect(activatedSubscriptions.every((row) => row.status === 'ACTIVE')).toBe(true);
   });
 
+  test('family purchase checks each linked account instead of reusing the payer gender', async () => {
+    const { createUser } = require('../harness/factories');
+    const payer = await createUser({ role: 'MEMBER', email: `new434.gender.payer.${Date.now()}@gymsera.test`, fullName: 'Gender Family Payer' });
+    const other = await createUser({ role: 'MEMBER', email: `new434.gender.member.${Date.now()}@gymsera.test`, fullName: 'Gender Family Member' });
+    await payer.update({ gender: 'FEMALE' });
+    await other.update({ gender: 'MALE' });
+    for (const [userId, gender] of [[payer.id, 'MALE'], [other.id, 'FEMALE']]) {
+      const profile = await ctx.tenant1Db.models.MemberProfile.findOne({ where: { userId } });
+      if (profile) await profile.update({ gender });
+      else await ctx.tenant1Db.models.MemberProfile.create({ userId, gender });
+    }
+    const plan = await ctx.tenant1Db.models.MembershipPlan.create({
+      businessId: ctx.branch1.businessId, branchId: ctx.branch1.id, name: 'Women family audience', price: '3000.00',
+      joiningFee: 0, securityFee: 0, durationType: 'MONTHLY', durationValue: 1,
+      status: 'ACTIVE', isPublic: true, isDeactivated: false, audience: 'WOMEN',
+    });
+    const option = await ctx.tenant1Db.models.MembershipPricingOption.create({
+      membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 1, membershipType: 'FAMILY',
+      label: 'Two person family', price: '4000.00', status: 'ACTIVE',
+    });
+    const familyPlan = await ctx.tenant1Db.models.FamilyMembershipPlan.create({
+      branchId: ctx.branch1.id, pricingOptionId: option.id, name: 'Two person family', capacity: 2,
+      minMembers: 2, maxMembers: 2, allowUnderfilledActivation: false,
+      pricingMethod: 'PRIMARY_PLUS_PER_ADDITIONAL',
+      pricingRules: [{ durationUnit: 'MONTH', durationValue: 1, primaryAmount: 2500, perAdditionalAmount: 1500 }], status: 'ACTIVE',
+    });
+    const family = await ctx.tenant1Db.models.FamilySubscription.create({
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id,
+      status: 'PENDING', priceSnapshot: {},
+    });
+    await ctx.tenant1Db.models.FamilyMember.bulkCreate([
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 1, userId: payer.id, relationship: 'PRIMARY', state: 'ACCEPTED' },
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 2, userId: other.id, relationship: 'CHILD', state: 'ACCEPTED' },
+    ]);
+    await expect(familyPurchase.quote({ user: { id: payer.id }, tenantDb: ctx.tenant1Db }, {
+      familyId: family.id, pricingOptionId: option.id,
+    })).rejects.toMatchObject({ statusCode: 409, code: 'plan_audience_mismatch' });
+  });
+
   test('active-family add payment and member activation roll back together, then commit together', async () => {
     const { createUser } = require('../harness/factories');
     const payer = await createUser({ role: 'MEMBER', email: `new434.add.payer.${Date.now()}@gymsera.test`, fullName: 'Family Add Payer' });

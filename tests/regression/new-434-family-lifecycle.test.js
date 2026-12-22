@@ -1,4 +1,5 @@
 const familyLifecycle = require('../../src/services/family-lifecycle.service');
+const { User } = require('../../src/models/platform');
 
 const dateFromNow = (days) => {
   const date = new Date();
@@ -96,15 +97,45 @@ describe('NEW-434 family linked subscription lifecycle', () => {
     expect(ctx.family.update).not.toHaveBeenCalled();
   });
 
-  test('rechecks the plan audience for each linked member before activation', async () => {
+  test('rechecks account gender for each linked member before activation', async () => {
     const ctx = setup();
     ctx.tenantDb.models.MembershipPlan.findOne = jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', audience: 'WOMEN' }));
+    ctx.tenantDb.models.MemberProfile.findOne = jest.fn(async () => ({ gender: 'FEMALE' }));
+    const accountLookup = jest.spyOn(User, 'findByPk').mockImplementation(async (id) => ({ id, gender: id === 'user-1' ? 'FEMALE' : 'MALE', contactless: false, claimedAt: null }));
     const activateSubscription = jest.fn();
 
-    await expect(familyLifecycle.activateGroup(ctx.tenantDb, 'sub-1', {
-      transaction: ctx.transaction, activateSubscription,
-    })).rejects.toMatchObject({ code: 'plan_audience_mismatch', statusCode: 409 });
+    try {
+      await expect(familyLifecycle.activateGroup(ctx.tenantDb, 'sub-1', {
+        transaction: ctx.transaction, activateSubscription,
+      })).rejects.toMatchObject({ code: 'plan_audience_mismatch', statusCode: 409 });
+    } finally { accountLookup.mockRestore(); }
 
+    expect(activateSubscription).not.toHaveBeenCalled();
+  });
+
+  test('uses a non-account family member tenant profile gender when checking audience', async () => {
+    const ctx = setup();
+    ctx.tenantDb.models.MembershipPlan.findOne = jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', audience: 'WOMEN' }));
+    ctx.tenantDb.models.MemberProfile.findOne = jest.fn(async ({ where }) => ({ gender: where.userId === 'user-1' ? 'FEMALE' : 'FEMALE' }));
+    const accountLookup = jest.spyOn(User, 'findByPk').mockImplementation(async (id) => id === 'user-1'
+      ? ({ id, gender: 'FEMALE', contactless: false, claimedAt: null }) : null);
+    const activateSubscription = jest.fn();
+    try {
+      await familyLifecycle.activateGroup(ctx.tenantDb, 'sub-1', { transaction: ctx.transaction, activateSubscription });
+    } finally { accountLookup.mockRestore(); }
+    expect(activateSubscription.mock.calls.map((call) => call[1])).toEqual(['sub-1', 'sub-2']);
+  });
+
+  test('fails closed when account gender lookup is unavailable during family activation', async () => {
+    const ctx = setup();
+    ctx.tenantDb.models.MembershipPlan.findOne = jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', audience: 'WOMEN' }));
+    const accountLookup = jest.spyOn(User, 'findByPk').mockRejectedValue(new Error('platform unavailable'));
+    const activateSubscription = jest.fn();
+    try {
+      await expect(familyLifecycle.activateGroup(ctx.tenantDb, 'sub-1', {
+        transaction: ctx.transaction, activateSubscription,
+      })).rejects.toMatchObject({ code: 'gender_lookup_unavailable', statusCode: 503 });
+    } finally { accountLookup.mockRestore(); }
     expect(activateSubscription).not.toHaveBeenCalled();
   });
 

@@ -585,7 +585,7 @@ const getGym = async (id, userId = null) => {
       }
       let profileGenderMissing = false;
       if (userId) {
-        const genderValue = await require('./user-gender.service').effectiveGenderForAudience(tenantDb.models, userId);
+        const genderValue = await require('./effective-gender.service').resolveEffectiveGender(tenantDb.models, userId);
         const gender = require('./membership-audience.service').normalizeGender(genderValue);
         profileGenderMissing = !gender;
         // Visibility is not purchase eligibility: let unknown-gender members inspect restricted plans,

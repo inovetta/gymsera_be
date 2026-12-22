@@ -22,7 +22,7 @@ next agent won't know it.
 | Current prompt | Account-level gender Release 1 on `feat/account-gender-core`, isolated worktree `/private/tmp/gymsera-account-gender`, based on `origin/main` `0b8e9454`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | Account gender canonical storage, audit, outbox sync and branch fallback. |
-| Step within issue | Core implementation `373d17cf` is pushed to `feat/account-gender-core`. Core focused batch passed 6 suites / 76 tests; separate discovery integration test passed 1 suite / 2 tests; changed-file ESLint has 0 errors / 11 warnings for the discovery files; `git diff --check` clean. Full local serial Jest run crashed in Node/V8 without a final summary; it is inconclusive. Next: commit/push the separate discovery visibility slice, then report both commits and reader behavior. |
+| Step within issue | Owner review fixes are locally complete on the same branch. Full CI-style runs passed shard 1 (178 suites / 1,574 tests, 18:35), shard 2 (177 / 1,495, 14:44), and shard 3 (177 / 2,224, 20:59) on Node 20.19.5 + isolated MySQL 5.7, Redis disabled. Clean `origin/main` `0b8e9454` shard 1 passed 177 / 1,546 in 19:49. Final focused run after extra retry/version and migration-replay assertions passed 7 suites / 58 tests. Changed-file ESLint: 0 errors / 21 warnings. Next: commit the review fixes and push a normal update to `feat/account-gender-core`; hosted Backend CI is pending. |
 
 ## 2. Done in the current prompt (checklist)
 
@@ -30,8 +30,14 @@ next agent won't know it.
 - [x] Created v40 platform schema, User audit/outbox models, account profile integration, per-user audience resolution, empty-only membership snapshots, independent tenant sync with `previous_tenant_gender`, account export/deletion, dry-run backfill, drift check and scheduled worker.
 - [x] Preserved unlinked/unclaimed staff-created members; sync scope is `UserGymMembership` only, and tenant `MemberSubscription.gymGender` is never written. Claiming an existing contactless profile preserves its branch values; audience checks then use the linked account gender.
 - [x] Added focused regression and migration coverage; 6 suites / 76 tests pass. Full serial Jest run crashed in Node/V8 and gave no final summary (inconclusive). Repository-wide lint reports 322 errors in the checkout; lint over touched files has 0 errors (36 existing warnings).
-- [x] Pushed core commit `373d17cf` to `feat/account-gender-core`; full serial Jest run was inconclusive after a Node/V8 crash.
-- [x] Separate discovery change lets signed-in unknown-gender members see all three audiences with `profileGenderMissing`, while `assertAudience` still rejects restricted purchases; integration test passed 1 suite / 2 tests and focused lint has 0 errors / 11 warnings. Push this commit next.
+- [x] Pushed core commit `373d17cf` and discovery commit `4fce3253` to `feat/account-gender-core`.
+- [x] Fixed plan list/detail to use account gender for linked accounts, with conflicting account/tenant regression coverage.
+- [x] Added monotonic outbox versions, PROCESSING lease claims, compare-and-set completion, retryable failure state, tracked sync promises, and interleaving/lease tests.
+- [x] Added family purchase and member-add tests proving each roster member is checked with their own gender; lifecycle tests cover mismatch, accountless tenant fallback, and fail-closed platform lookup.
+- [x] Fixed v39-to-v40 migration expectations and documented `GENDER_SYNC_BATCH_SIZE=100` in `.env.example`.
+- [x] Full CI-style Node 20.19.5 shard runs passed: shard 1 178 suites / 1,574 tests (18:35), shard 2 177 / 1,495 (14:44), shard 3 177 / 2,224 (20:59).
+- [x] Clean `origin/main` `0b8e9454` shard 1 passed 177 suites / 1,546 tests (19:49), confirming branch runtime is not a regression.
+- [x] Final focused run after version-increment, FAILED retry, and direct p040 replay coverage: 7 suites / 58 tests passed in 13 seconds. Changed-file ESLint: 0 errors / 21 warnings; `git diff --check` clean.
 
 **NEW-436 guest service catalogue:**
 - [x] Verified existing service catalogue required authentication and that no `GET /services/:id` route or mobile detail-route dependency exists.
@@ -642,6 +648,7 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 239 | 2026-12-17 | Codex (functions.exec + GPT-6) | NEW-433 pending and option notifications | Local commit `6079d5b` adds idempotent pending-purchase notices and host-owner option-change notices. Focused tests: 5 suites / 21 passed; complete requested selection 75 suites / 572 tests passed; CI hold. | in progress | no |
 | 240 | 2026-12-17 | Codex (functions.exec + GPT-6) | NEW-433 payment/cancellation invariant | Local commit `32d6a12` prevents cancellation from stranding PENDING/STAFF_COLLECTED SERVICE payments. Focused cancellation/crawl/route: 3 suites / 12 tests; complete requested selection 75 suites / 572 passed; CI hold. | in progress | no |
 | 241 | 2026-12-22 | Codex (functions.exec + GPT-6) | Account-level gender Release 1 | Added platform migration v40, canonical account gender and audit, membership-scoped tenant outbox, branch fallback, audience enforcement, account data rights, dry-run backfill/drift/worker scripts and runbook. Focused integration/regression: 3 suites / 44 tests pass; full test suite running on isolated MySQL 5.7 at port 3383. | in progress | no |
+| 242 | 2026-12-22 | Codex (functions.exec + GPT-6) | Account gender blocking review fixes | Shared effective-gender resolution, versioned/leased outbox CAS, list/detail and family regressions, v40 test assertions and `.env.example` fix. Full local shards 1–3 and clean-main shard 1 passed; final focused batch 7 / 58 passed; ESLint 0 errors / 21 warnings. Local work is ready for commit/push; hosted CI pending. | in progress | no |
 | 241 | 2026-12-17 | Codex (functions.exec + GPT-6) | NEW-433 CI #801 triage | #801 has lint/shard 2 green, shards 1 and 3 red; exposed annotations only give exit 1 and run logs require admin. Clean `origin/main` at `2e176b2` passes the shared required focus selection, 56 suites / 500 tests; branch passes 75 / 572. | obtain failing suite names and compare baseline before any further push | no |
 | 215 | 2026-12-14 | Codex (exec + GPT-6) | NEW-424 contract follow-up | Added the test-first transfer, scoped duplicate-check and claim-state contract; implementation awaits CI | context still active | no |
 | 161 | 2026-12-09 | Codex (exec + GPT-5) | NEW-424 | Contract pushed first (`6cb401a`); implementation and failing-first tests locally pass 11/11 on isolated MySQL 5.7; awaiting final commit and CI | in progress | no |

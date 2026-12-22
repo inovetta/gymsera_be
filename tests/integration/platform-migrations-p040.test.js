@@ -55,10 +55,17 @@ describe('Platform migration p040 account gender', () => {
     const user = await seq.query('SELECT email, gender FROM users WHERE id = \'u1\'', { type: QueryTypes.SELECT });
     expect(user[0]).toEqual({ email: 'u1@example.test', gender: null });
     const fields = await seq.query('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'user_gender_sync\'', { type: QueryTypes.SELECT });
-    expect(fields.map((row) => row.COLUMN_NAME)).toEqual(expect.arrayContaining(['user_id', 'organization_id', 'target_gender', 'previous_tenant_gender', 'status', 'attempts', 'last_error']));
+    expect(fields.map((row) => row.COLUMN_NAME)).toEqual(expect.arrayContaining([
+      'user_id', 'organization_id', 'target_gender', 'previous_tenant_gender', 'status', 'version',
+      'lease_until', 'lease_token', 'attempts', 'last_error',
+    ]));
     const indices = await seq.query('SHOW INDEX FROM user_gender_sync', { type: QueryTypes.SELECT });
     expect(indices.some((row) => row.Key_name === 'user_gender_sync_user_tenant_uq')).toBe(true);
+    expect(indices.some((row) => row.Key_name === 'user_gender_sync_claim_lease')).toBe(true);
     const repeated = await runPlatformMigrations(seq, { targetVersion: 40 });
     expect(repeated.applied).toHaveLength(0);
+    await PLATFORM_MIGRATIONS.find((item) => item.version === 40).up(seq);
+    const afterDirectReplay = await seq.query('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \'user_gender_sync\'', { type: QueryTypes.SELECT });
+    expect(afterDirectReplay.map((row) => row.COLUMN_NAME)).toEqual(expect.arrayContaining(['version', 'lease_until', 'lease_token', 'previous_tenant_gender']));
   });
 });

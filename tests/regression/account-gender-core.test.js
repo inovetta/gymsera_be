@@ -2,7 +2,7 @@ const mockUser = { sequelize: { transaction: async (callback) => callback({ LOCK
 const mockUserGymMembership = { findAll: jest.fn(), findOne: jest.fn() };
 const mockTenant = { findByPk: jest.fn(), findOne: jest.fn(), findAll: jest.fn() };
 const mockUserGenderChange = { create: jest.fn() };
-const mockUserGenderSync = { upsert: jest.fn(), findAll: jest.fn() };
+const mockUserGenderSync = { upsert: jest.fn(), findOne: jest.fn(), create: jest.fn(), findByPk: jest.fn(), update: jest.fn(), findAll: jest.fn() };
 const mockTenantDbManager = { getConnection: jest.fn() };
 
 jest.mock('../../src/models/platform', () => ({
@@ -14,7 +14,7 @@ jest.mock('../../src/models/platform', () => ({
 }));
 jest.mock('../../src/database/TenantDbManager', () => mockTenantDbManager);
 
-const { setAccountGender, snapshotTenantGender, processUserGenderSync } = require('../../src/services/user-gender.service');
+const { setAccountGender, snapshotTenantGender, processUserGenderSync, drainUserGenderSync } = require('../../src/services/user-gender.service');
 const audience = require('../../src/services/membership-audience.service');
 const meService = require('../../src/services/me.service');
 const maintenance = require('../../src/services/user-gender-maintenance.service');
@@ -27,7 +27,12 @@ describe('account-level gender core', () => {
     mockUserGenderSync.findAll.mockResolvedValue([]);
     mockUser.findAll.mockResolvedValue([]);
     mockTenant.findAll.mockResolvedValue([]);
+    mockUserGenderSync.findOne.mockResolvedValue(null);
+    mockUserGenderSync.create.mockResolvedValue({});
+    mockUserGenderSync.update.mockResolvedValue([1]);
+    mockUserGenderSync.findByPk.mockResolvedValue(null);
   });
+  afterEach(async () => { await drainUserGenderSync(); });
 
   test('profile gender change writes account, log and one outbox row per linked tenant in the platform transaction', async () => {
     const update = jest.fn().mockResolvedValue(undefined);
@@ -36,15 +41,27 @@ describe('account-level gender core', () => {
     await expect(setAccountGender('traveller-1', 'MALE', { source: 'PROFILE' })).resolves.toBe(true);
     expect(update).toHaveBeenCalledWith({ gender: 'MALE' }, expect.objectContaining({ transaction: expect.any(Object) }));
     expect(mockUserGenderChange.create).toHaveBeenCalledWith(expect.objectContaining({ userId: 'traveller-1', oldGender: 'FEMALE', newGender: 'MALE', source: 'PROFILE' }), expect.any(Object));
-    expect(mockUserGenderSync.upsert).toHaveBeenCalledTimes(2);
-    expect(mockUserGenderSync.upsert).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'tenant-a', targetGender: 'MALE', status: 'PENDING' }), expect.any(Object));
+    expect(mockUserGenderSync.create).toHaveBeenCalledTimes(2);
+    expect(mockUserGenderSync.create).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'tenant-a', targetGender: 'MALE', status: 'PENDING', version: 1 }), expect.any(Object));
   });
 
   test('a no-op profile write creates no change log or outbox rows', async () => {
     mockUser.findByPk.mockResolvedValue({ gender: 'MALE', update: jest.fn() });
     await expect(setAccountGender('traveller-1', 'MALE')).resolves.toBe(false);
     expect(mockUserGenderChange.create).not.toHaveBeenCalled();
-    expect(mockUserGenderSync.upsert).not.toHaveBeenCalled();
+    expect(mockUserGenderSync.create).not.toHaveBeenCalled();
+  });
+
+  test('each later account change increments the existing tenant outbox version', async () => {
+    const syncUpdate = jest.fn().mockResolvedValue(undefined);
+    mockUser.findByPk.mockResolvedValue({ gender: 'FEMALE', update: jest.fn() });
+    mockUserGymMembership.findAll.mockResolvedValue([{ organizationId: 'tenant-a' }]);
+    mockUserGenderSync.findOne.mockResolvedValue({ version: 8, update: syncUpdate });
+    await expect(setAccountGender('traveller-1', 'MALE')).resolves.toBe(true);
+    expect(syncUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      targetGender: 'MALE', version: 9, status: 'PENDING', leaseUntil: null, leaseToken: null,
+    }), expect.any(Object));
+    expect(mockUserGenderSync.create).not.toHaveBeenCalled();
   });
 
   test('GET and PATCH /me/profile preserve profile.gender while returning account gender with no tenant profile', async () => {
@@ -69,12 +86,16 @@ describe('account-level gender core', () => {
 
   test('outbox sync replaces only linked tenant profile gender and records its previous value', async () => {
     const profileUpdate = jest.fn().mockResolvedValue(undefined);
-    const rowUpdate = jest.fn().mockResolvedValue(undefined);
     const subscriptionUpdate = jest.fn();
     const staffSubscription = { gymGender: 'FEMALE', update: subscriptionUpdate };
     const profile = { gender: 'FEMALE', update: profileUpdate };
-    const outbox = { id: 'sync-1', userId: 'traveller-1', organizationId: 'tenant-a', previousTenantGender: null, attempts: 0, update: rowUpdate };
+    const outbox = { id: 'sync-1', userId: 'traveller-1', organizationId: 'tenant-a', version: 1, previousTenantGender: null, attempts: 0, status: 'PENDING' };
     mockUserGenderSync.findAll.mockResolvedValue([outbox]);
+    mockUserGenderSync.findByPk.mockResolvedValue(outbox);
+    mockUserGenderSync.update.mockImplementation(async (values, options) => {
+      Object.assign(outbox, values);
+      return [1];
+    });
     mockUser.findByPk.mockResolvedValue({ gender: 'MALE', contactless: false, claimedAt: null });
     mockUserGymMembership.findOne.mockResolvedValue({ id: 'link-1' });
     mockTenant.findByPk.mockResolvedValue({ id: 'tenant-a', status: 'ACTIVE', connectionStringEncrypted: 'encrypted-placeholder' });
@@ -85,38 +106,42 @@ describe('account-level gender core', () => {
     const result = await processUserGenderSync();
     expect(result).toEqual({ attempted: 1, done: 1, pending: 0 });
     expect(profileUpdate).toHaveBeenCalledWith({ gender: 'MALE' }, expect.any(Object));
-    expect(rowUpdate).toHaveBeenCalledWith(expect.objectContaining({ previousTenantGender: 'FEMALE', status: 'DONE' }));
+    expect(mockUserGenderSync.update).toHaveBeenLastCalledWith(expect.objectContaining({ previousTenantGender: 'FEMALE', status: 'DONE' }), expect.any(Object));
     expect(staffSubscription.gymGender).toBe('FEMALE');
     expect(subscriptionUpdate).not.toHaveBeenCalled();
   });
 
   test('an unlinked or unclaimed staff-created member is not touched', async () => {
-    const rowUpdate = jest.fn().mockResolvedValue(undefined);
-    const row = { userId: 'walk-in-1', organizationId: 'tenant-a', attempts: 0, update: rowUpdate };
+    const row = { id: 'sync-2', userId: 'walk-in-1', organizationId: 'tenant-a', version: 1, attempts: 0, status: 'PENDING' };
     mockUserGenderSync.findAll.mockResolvedValue([row]);
+    mockUserGenderSync.findByPk.mockResolvedValue(row);
+    mockUserGenderSync.update.mockImplementation(async (values) => { Object.assign(row, values); return [1]; });
     mockUser.findByPk.mockResolvedValue({ gender: 'MALE', contactless: true, claimedAt: null });
     mockUserGymMembership.findOne.mockResolvedValue({ id: 'link-1' });
     await processUserGenderSync();
     expect(mockTenantDbManager.getConnection).not.toHaveBeenCalled();
-    expect(rowUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'DONE' }));
+    expect(mockUserGenderSync.update).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'DONE' }), expect.any(Object));
   });
 
   test('a tenant without a UserGymMembership is never opened or updated by sync', async () => {
-    const rowUpdate = jest.fn().mockResolvedValue(undefined);
-    mockUserGenderSync.findAll.mockResolvedValue([{ userId: 'u1', organizationId: 'tenant-a', attempts: 0, update: rowUpdate }]);
+    const row = { id: 'sync-3', userId: 'u1', organizationId: 'tenant-a', version: 1, attempts: 0, status: 'PENDING' };
+    mockUserGenderSync.findAll.mockResolvedValue([row]);
+    mockUserGenderSync.findByPk.mockResolvedValue(row);
+    mockUserGenderSync.update.mockImplementation(async (values) => { Object.assign(row, values); return [1]; });
     mockUser.findByPk.mockResolvedValue({ id: 'u1', gender: 'FEMALE', contactless: false, claimedAt: null });
     mockUserGymMembership.findOne.mockResolvedValue(null);
     await processUserGenderSync();
     expect(mockTenantDbManager.getConnection).not.toHaveBeenCalled();
-    expect(rowUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'DONE' }));
+    expect(mockUserGenderSync.update).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'DONE' }), expect.any(Object));
   });
 
-  test('failed tenant remains pending and does not block a different successful tenant', async () => {
-    const brokenUpdate = jest.fn().mockResolvedValue(undefined);
-    const goodUpdate = jest.fn().mockResolvedValue(undefined);
-    const broken = { userId: 'u1', organizationId: 'tenant-down', attempts: 0, update: brokenUpdate };
-    const good = { userId: 'u2', organizationId: 'tenant-ok', attempts: 0, update: goodUpdate };
+  test('failed tenant is marked retryable and a later worker succeeds without blocking another tenant', async () => {
+    const broken = { id: 'sync-broken', userId: 'u1', organizationId: 'tenant-down', version: 1, attempts: 0, status: 'PENDING' };
+    const good = { id: 'sync-good', userId: 'u2', organizationId: 'tenant-ok', version: 1, attempts: 0, status: 'PENDING' };
+    const rows = new Map([[broken.id, broken], [good.id, good]]);
     mockUserGenderSync.findAll.mockResolvedValue([broken, good]);
+    mockUserGenderSync.findByPk.mockImplementation(async (id) => rows.get(id));
+    mockUserGenderSync.update.mockImplementation(async (values, options) => { const row = rows.get(options.where.id); Object.assign(row, values); return [1]; });
     mockUser.findByPk.mockImplementation(async (id) => ({ id, gender: 'MALE', contactless: false, claimedAt: null }));
     mockUserGymMembership.findOne.mockResolvedValue({ id: 'membership' });
     mockTenant.findByPk.mockImplementation(async (id) => id === 'tenant-down' ? null : ({ id, status: 'ACTIVE', connectionStringEncrypted: 'encrypted-placeholder' }));
@@ -126,8 +151,87 @@ describe('account-level gender core', () => {
     });
     const result = await processUserGenderSync();
     expect(result).toEqual({ attempted: 2, done: 1, pending: 1 });
-    expect(brokenUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'PENDING', lastError: 'TENANT_UNAVAILABLE' }));
-    expect(goodUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'DONE' }));
+    expect(broken.status).toBe('FAILED');
+    expect(broken.lastError).toBe('TENANT_UNAVAILABLE');
+    expect(good.status).toBe('DONE');
+    mockTenant.findByPk.mockResolvedValue({ id: 'tenant-down', status: 'ACTIVE', connectionStringEncrypted: 'encrypted-placeholder' });
+    await expect(processUserGenderSync()).resolves.toEqual({ attempted: 2, done: 1, pending: 0 });
+    expect(broken.status).toBe('DONE');
+  });
+
+  test('a profile PATCH between account read and completion loops to the newer outbox version', async () => {
+    const row = { id: 'sync-race', userId: 'u-race', organizationId: 'tenant-a', version: 1, targetGender: 'MALE', status: 'PENDING', attempts: 0, leaseUntil: null, leaseToken: null };
+    const profile = { gender: 'FEMALE', update: jest.fn(async ({ gender }) => { profile.gender = gender; }) };
+    mockUserGenderSync.findAll.mockResolvedValue([row]);
+    mockUserGenderSync.findByPk.mockResolvedValue(row);
+    mockUserGenderSync.update.mockImplementation(async (values, options) => {
+      if (Number(options.where.version) !== Number(row.version)) return [0];
+      if (values.status === 'PROCESSING' && row.status === 'PROCESSING' && new Date(row.leaseUntil) > new Date()) return [0];
+      if (options.where.status === 'PROCESSING' && (row.status !== 'PROCESSING' || row.leaseToken !== options.where.leaseToken)) return [0];
+      Object.assign(row, values);
+      return [1];
+    });
+    let accountReads = 0;
+    mockUser.findByPk.mockImplementation(async () => {
+      accountReads += 1;
+      if (accountReads === 1) {
+        // Emulate a committed PATCH while the worker is doing tenant I/O.
+        row.version = 2; row.targetGender = 'FEMALE'; row.status = 'PENDING'; row.leaseUntil = null; row.leaseToken = null;
+        return { id: 'u-race', gender: 'MALE', contactless: false, claimedAt: null };
+      }
+      return { id: 'u-race', gender: 'FEMALE', contactless: false, claimedAt: null };
+    });
+    mockUserGymMembership.findOne.mockResolvedValue({ id: 'link-race' });
+    mockTenant.findByPk.mockResolvedValue({ id: 'tenant-a', status: 'ACTIVE', connectionStringEncrypted: 'encrypted-placeholder' });
+    mockTenantDbManager.getConnection.mockResolvedValue({
+      sequelize: { transaction: async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } }) },
+      models: { MemberProfile: { findOne: jest.fn().mockResolvedValue(profile) } },
+    });
+
+    await expect(processUserGenderSync()).resolves.toEqual({ attempted: 1, done: 1, pending: 0 });
+    expect(accountReads).toBe(2);
+    expect(profile.gender).toBe('FEMALE');
+    expect(row).toMatchObject({ version: 2, targetGender: 'FEMALE', status: 'DONE', leaseToken: null });
+  });
+
+  test('two workers cannot claim the same unexpired row at once', async () => {
+    const row = { id: 'sync-workers', userId: 'u-workers', organizationId: 'tenant-a', version: 1, status: 'PENDING', attempts: 0, leaseUntil: null, leaseToken: null };
+    const profile = { gender: 'MALE', update: jest.fn() };
+    mockUserGenderSync.findAll.mockResolvedValue([row]);
+    mockUserGenderSync.findByPk.mockResolvedValue(row);
+    mockUserGenderSync.update.mockImplementation(async (values, options) => {
+      if (Number(options.where.version) !== Number(row.version)) return [0];
+      if (values.status === 'PROCESSING') {
+        if (row.status === 'PROCESSING' && new Date(row.leaseUntil) > new Date()) return [0];
+        Object.assign(row, values); return [1];
+      }
+      if (options.where.status === 'PROCESSING' && (row.status !== 'PROCESSING' || row.leaseToken !== options.where.leaseToken)) return [0];
+      Object.assign(row, values); return [1];
+    });
+    mockUser.findByPk.mockResolvedValue({ id: 'u-workers', gender: 'MALE', contactless: false, claimedAt: null });
+    mockUserGymMembership.findOne.mockResolvedValue({ id: 'link-workers' });
+    mockTenant.findByPk.mockResolvedValue({ id: 'tenant-a', status: 'ACTIVE', connectionStringEncrypted: 'encrypted-placeholder' });
+    mockTenantDbManager.getConnection.mockResolvedValue({
+      sequelize: { transaction: async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } }) },
+      models: { MemberProfile: { findOne: jest.fn().mockResolvedValue(profile) } },
+    });
+
+    const results = await Promise.all([processUserGenderSync(), processUserGenderSync()]);
+    expect(results.reduce((sum, result) => sum + result.done, 0)).toBe(1);
+    expect(mockTenantDbManager.getConnection).toHaveBeenCalledTimes(1);
+    expect(row.status).toBe('DONE');
+  });
+
+  test('an expired PROCESSING lease can be claimed and completed', async () => {
+    const row = { id: 'sync-expired', userId: 'u-expired', organizationId: 'tenant-a', version: 1, status: 'PROCESSING', attempts: 1, leaseUntil: new Date(Date.now() - 5000), leaseToken: 'old-lease' };
+    mockUserGenderSync.findAll.mockResolvedValue([row]);
+    mockUserGenderSync.findByPk.mockResolvedValue(row);
+    mockUserGenderSync.update.mockImplementation(async (values) => { Object.assign(row, values); return [1]; });
+    mockUser.findByPk.mockResolvedValue({ id: 'u-expired', gender: 'OTHER', contactless: false, claimedAt: null });
+    mockUserGymMembership.findOne.mockResolvedValue(null);
+    await expect(processUserGenderSync()).resolves.toEqual({ attempted: 1, done: 1, pending: 0 });
+    expect(row).toMatchObject({ status: 'DONE', targetGender: 'OTHER', leaseToken: null });
+    expect(row.attempts).toBe(2);
   });
 
   test('membership snapshot fills only an empty profile and never changes the staff gymGender field', async () => {

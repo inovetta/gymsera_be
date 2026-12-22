@@ -216,3 +216,24 @@ test('unknown account gender sees restricted plans in discovery but purchase eli
     context.tenant2Db.models, men, unknown.id,
   )).rejects.toMatchObject({ statusCode: 409, code: 'profile_gender_required' });
 });
+
+test('plan list and detail use account gender when tenant profile disagrees', async () => {
+  await member.update({ gender: 'FEMALE' });
+  const profile = await context.tenant2Db.models.MemberProfile.findOne({ where: { userId: member.id } });
+  if (profile) await profile.update({ gender: 'MALE' });
+  else await context.tenant2Db.models.MemberProfile.create({ userId: member.id, gender: 'MALE' });
+  const women = await context.tenant2Db.models.MembershipPlan.create({
+    businessId: context.listing2.id, branchId: context.branch2.id, name: 'Account women plan', price: '1000.00',
+    durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE', isPublic: true, audience: 'WOMEN',
+  });
+  const men = await context.tenant2Db.models.MembershipPlan.create({
+    businessId: context.listing2.id, branchId: context.branch2.id, name: 'Tenant men plan', price: '1000.00',
+    durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE', isPublic: true, audience: 'MEN',
+  });
+  const service = require('../../src/services/membership-plan.service');
+  const listed = await service.listPublic(context.listing2.id, context.branch2.id, member.id);
+  expect(listed.plans.map((row) => row.id)).toContain(women.id);
+  expect(listed.plans.map((row) => row.id)).not.toContain(men.id);
+  await expect(service.getPublic(women.id, context.listing2.id, member.id)).resolves.toMatchObject({ plan: { id: women.id } });
+  await expect(service.getPublic(men.id, context.listing2.id, member.id)).rejects.toMatchObject({ statusCode: 404, code: 'not_found' });
+});

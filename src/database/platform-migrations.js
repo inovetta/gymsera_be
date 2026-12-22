@@ -1717,7 +1717,10 @@ const PLATFORM_MIGRATIONS = [
         organization_id CHAR(36) BINARY NOT NULL,
         target_gender ENUM('MALE','FEMALE','OTHER') NULL,
         previous_tenant_gender ENUM('MALE','FEMALE','OTHER') NULL,
-        status ENUM('PENDING','DONE','FAILED') NOT NULL DEFAULT 'PENDING',
+        status ENUM('PENDING','PROCESSING','DONE','FAILED') NOT NULL DEFAULT 'PENDING',
+        version BIGINT UNSIGNED NOT NULL DEFAULT 1,
+        lease_until DATETIME NULL,
+        lease_token CHAR(36) NULL,
         attempts INT NOT NULL DEFAULT 0,
         last_error ENUM('TENANT_UNAVAILABLE','TENANT_SYNC_FAILED') NULL,
         created_at DATETIME NOT NULL,
@@ -1725,6 +1728,24 @@ const PLATFORM_MIGRATIONS = [
         UNIQUE KEY user_gender_sync_user_tenant_uq (user_id, organization_id),
         INDEX user_gender_sync_status_time (status, updated_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      const syncColumns = {
+        version: 'BIGINT UNSIGNED NOT NULL DEFAULT 1',
+        lease_until: 'DATETIME NULL',
+        lease_token: 'CHAR(36) NULL',
+      };
+      for (const [column, definition] of Object.entries(syncColumns)) {
+        if (!(await r.columnInfo(sequelize, 'user_gender_sync', column))) {
+          await sequelize.query(`ALTER TABLE user_gender_sync ADD COLUMN ${column} ${definition}`);
+        }
+      }
+      const statusInfo = await r.columnInfo(sequelize, 'user_gender_sync', 'status');
+      if (statusInfo && !String(statusInfo.type || '').toLowerCase().includes('processing')) {
+        await sequelize.query('ALTER TABLE user_gender_sync MODIFY COLUMN status ENUM(\'PENDING\',\'PROCESSING\',\'DONE\',\'FAILED\') NOT NULL DEFAULT \'PENDING\'');
+      }
+      const syncIndexes = await sequelize.getQueryInterface().showIndex('user_gender_sync').catch(() => []);
+      if (!syncIndexes.some((index) => index.name === 'user_gender_sync_claim_lease')) {
+        await sequelize.query('CREATE INDEX user_gender_sync_claim_lease ON user_gender_sync (status, lease_until, updated_at)');
+      }
     },
   },
 ];
