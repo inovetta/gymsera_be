@@ -983,6 +983,14 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     throw createError(`Payment is already ${payment.status.toLowerCase()}`, 409);
   }
 
+  let waiverResult = null;
+  if (waiveJoiningFee === true || waiveJoiningFee === 'true') {
+    waiverResult = await require('./joining-fee-waiver.service').apply(
+      tenantDb, paymentId, verifiedByUserId, auditContext.reason, auditContext.actorRole || 'HOST', 'VERIFY'
+    );
+    await payment.reload();
+  }
+
   let finalAmountMinor = toMinorUnits(payment.amount);
   let waivedJoiningMinor = 0;
   let membershipPrice = null;
@@ -1037,9 +1045,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     if (familyLink && familyLink.family.status !== 'PENDING' && !familyMemberAdd && !familyRenewal) {
       throw createError('Family lifecycle payments must use the family quote and renewal flow.', 409, 'family_quote_required');
     }
-    if (familyLink && (waiveJoiningFee === true || waiveJoiningFee === 'true')) {
-      throw createError('A family joining-fee waiver must be included in its quote before payment.', 409, 'family_quote_required');
-    }
+    if (familyLink && (waiveJoiningFee === true || waiveJoiningFee === 'true')) throw createError('Family joining fees must be waived in the family quote before payment.', 409, 'family_quote_required');
   }
   // Validate the override before completing the payment or invoice. Activation
   // calls the same authority again when it writes the final dates.
@@ -1051,21 +1057,9 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
       tenantDb.models, membershipSubscription, null, requestedStartDate, auditContext.reason
     );
   }
-  if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP' && (waiveJoiningFee === true || waiveJoiningFee === 'true')) {
-    if (membershipSubscription) {
-      const joiningFeeMinor = toMinorUnits(membershipPlan?.joiningFee || 0);
-      if (membershipPlan && joiningFeeMinor > 0) {
-        // Subtract only the joining fee actually present in this payment. A
-        // returning member's payment already excludes it, and a previously
-        // reduced staff payment must never be waived twice.
-        const includedJoiningMinor = Math.max(
-          0,
-          finalAmountMinor - toMinorUnits(membershipPlan.price) - toMinorUnits(membershipPlan.securityFee || 0)
-        );
-        waivedJoiningMinor = Math.min(joiningFeeMinor, includedJoiningMinor);
-        finalAmountMinor -= waivedJoiningMinor;
-      }
-    }
+  if (waiverResult) {
+    waivedJoiningMinor = toMinorUnits(waiverResult.waivedAmount);
+    finalAmountMinor = toMinorUnits(payment.amount);
   }
 
   const finalAmount = fromMinorUnits(finalAmountMinor);
@@ -1123,7 +1117,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         ? { id: familyMemberAdd.snapshot.invoiceId, status: InvoiceStatus.ISSUED }
         : { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED };
       const [invoicesUpdated] = await Invoice.update(
-        { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount, ...(waivedJoiningMinor > 0 ? { discountAmount: fromMinorUnits(waivedJoiningMinor) } : {}) },
+        { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount },
         { where: invoiceWhere, transaction }
       );
       if (invoicesUpdated === 0) throw createError('The family payment invoice was not found for verification.', 409, 'family_invoice_missing');
@@ -1166,7 +1160,16 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     else Object.assign(payment, values);
     serviceInvoiceHandled = true;
   } else {
-    await payment.update(updatePayload, { fromPaymentServiceTransition: true });
+    if (waiverResult) {
+      await tenantDb.sequelize.transaction(async (transaction) => {
+        const lockedPayment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!lockedPayment || !verifiableStatuses.includes(lockedPayment.status)) throw createError('Payment is no longer awaiting verification.', 409, 'payment_not_verifiable');
+        await lockedPayment.update(updatePayload, { transaction, fromPaymentServiceTransition: true });
+        const values = lockedPayment.get({ plain: true });
+        if (typeof payment.set === 'function') payment.set(values);
+        else Object.assign(payment, values);
+      });
+    } else await payment.update(updatePayload, { fromPaymentServiceTransition: true });
   }
   if (payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId) {
     await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'CONFIRM', actorId: verifiedByUserId });
@@ -1179,7 +1182,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
 
   if (payment.referenceEntityId) {
     const [invoicesUpdated] = (familyActivationCommitted || serviceInvoiceHandled) ? [1] : await Invoice.update(
-      { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount, ...(waivedJoiningMinor > 0 ? { discountAmount: fromMinorUnits(waivedJoiningMinor) } : {}) },
+      { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount },
       { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED } }
     );
 
@@ -1257,23 +1260,8 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     }
   }
 
-  if (waivedJoiningMinor > 0) {
-    await require('./audit.service').record(
-      {
-        tenantDb,
-        userId: verifiedByUserId,
-        roleKey: auditContext.roleKey || auditContext.actorRole || null,
-        branchId: payment.branchId,
-        req: auditContext.req,
-      },
-      {
-        action: 'payments.waive_joining_fee',
-        targetType: 'Payment',
-        targetId: payment.id,
-        after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: finalAmount },
-      }
-    );
-  }
+  // The waiver adjustment and its immutable audit entry were committed together
+  // by joining-fee-waiver.service before the payment transition.
 
   if (requestedStartDate) {
     await require('./audit.service').record(
@@ -1485,10 +1473,10 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
   if (action === 'collectAndVerify') {
     await validateRequestedMembershipStart();
     await verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
-      action: 'collect', notes, startDate, reason, shift, method, gymGender, req, deferActivation: true,
+      action: 'collect', notes, waiveJoiningFee, startDate, reason, shift, method, gymGender, req, deferActivation: true,
     });
     return verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
-      action: 'verify', notes, waiveJoiningFee, startDate, reason, gymGender, req,
+      action: 'verify', notes, waiveJoiningFee: false, startDate, reason, gymGender, req,
     });
   }
 
@@ -1506,15 +1494,9 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
         : undefined;
       throw createError(`Cannot collect a payment that is already ${payment.status.toLowerCase()}`, 409, code);
     }
-    let waivedJoiningMinor = 0;
-    if (waiveJoiningFee === true && payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
-      const subForWaiver = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
-      const planForWaiver = subForWaiver && await tenantDb.models.MembershipPlan.findByPk(subForWaiver.membershipPlanId);
-      if (planForWaiver) {
-        const joining = toMinorUnits(planForWaiver.joiningFee || 0);
-        const included = Math.max(0, toMinorUnits(payment.amount) - toMinorUnits(planForWaiver.price) - toMinorUnits(planForWaiver.securityFee || 0));
-        waivedJoiningMinor = Math.min(joining, included);
-      }
+    if (waiveJoiningFee === true) {
+      await require('./joining-fee-waiver.service').apply(tenantDb, payment.id, actorUserId, reason, actorRole);
+      await payment.reload();
     }
     const collectionMethod = method || payment.method;
     const allowedCollectionMethods = Object.values(require('../constants/payment-status').PaymentMethod)
@@ -1556,7 +1538,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
         );
       }
     }
-    await payment.update({
+    const collectedValues = {
       status: PaymentStatus.STAFF_COLLECTED,
       method: collectionMethod,
       staffCollectedBy: actorUserId,
@@ -1566,20 +1548,23 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       collectedAt: collectionTime,
       businessDate,
       notes: notes || payment.notes,
-      ...(waivedJoiningMinor > 0 ? { amount: fromMinorUnits(toMinorUnits(payment.amount) - waivedJoiningMinor) } : {}),
       ...(startDate || !payment.periodStartDate ? {
         periodStartDate: periodForCollection?.startDate || null,
         periodEndDate: periodForCollection?.endDate || null,
       } : {}),
-    }, { fromCollectionTransition: true });
-    if (waivedJoiningMinor > 0) {
-      const invoice = await Invoice.findOne({ where: { referenceEntityId: payment.referenceEntityId }, order: [['createdAt', 'DESC']] });
-      if (invoice) await invoice.update({ totalAmount: payment.amount, discountAmount: fromMinorUnits(waivedJoiningMinor) });
-      await require('./audit.service').record(
-        { tenantDb, userId: actorUserId, roleKey: actorRole, branchId: effectiveBranchId },
-        { action: 'payments.waive_joining_fee', targetType: 'Payment', targetId: payment.id, after: { waivedAmount: fromMinorUnits(waivedJoiningMinor), paymentAmount: payment.amount, reason: reason || 'Legacy client waiver' } }
-      );
-    }
+    };
+    if (waiveJoiningFee === true) {
+      const collectedState = await tenantDb.sequelize.transaction(async (transaction) => {
+        const lockedPayment = await Payment.findByPk(payment.id, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!lockedPayment || lockedPayment.status !== PaymentStatus.PENDING) throw createError('Payment is no longer pending collection.', 409, 'payment_already_collected');
+        await lockedPayment.update(collectedValues, { transaction, fromCollectionTransition: true });
+        return lockedPayment.get({ plain: true });
+      });
+      if (typeof payment.set === 'function') payment.set(collectedState);
+      else Object.assign(payment, collectedState);
+    } else await payment.update(collectedValues, { fromCollectionTransition: true });
+    // A requested waiver was atomically recorded with the payment/invoice
+    // adjustment before this status transition.
     if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
       // Collection grants access; verification only changes the money state.
       const currentSubscription = await tenantDb.models.MemberSubscription.findByPk(payment.referenceEntityId);
@@ -1842,6 +1827,15 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
   const allowedMethods = Object.values(PaymentMethod).filter((value) => value !== PaymentMethod.TEST);
   if (!allowedMethods.includes(method)) {
     throw createError(`Invalid collection method: ${method}`, 422, 'validation_error');
+  }
+
+  if (options.waiveJoiningFee === true) {
+    require('./joining-fee-waiver.service').validateReason(options.reason);
+    for (const paymentId of paymentIds) {
+      const target = await Payment.findByPk(paymentId);
+      if (target?.status === PaymentStatus.PENDING) await require('./joining-fee-waiver.service').apply(tenantDb, target.id, staffUserId, options.reason, 'HOST');
+      else throw createError('A joining fee cannot be waived after payment is collected.', 409, 'payment_already_collected');
+    }
   }
 
   const collectionTime = new Date();

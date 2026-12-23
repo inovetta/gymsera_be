@@ -280,7 +280,7 @@ const collectionPreview = async (req, res, next) => {
     if (req.body.startDate && !(await hasBranchAccess(req, sub.branchId, 'subscriptions.set_start_date'))) {
       throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
     }
-    const result = await subscriptionService.previewCollection(req.tenantDb, req.params.id, req.body);
+    const result = await subscriptionService.previewCollection(req.tenantDb, req.params.id, { ...req.body, actorId: req.user.id || req.user.sub, actorRole: req.user.roleKey || req.user.role, req });
     return sendSuccess(res, result, 'Collection preview calculated');
   } catch (err) { next(err); }
 };

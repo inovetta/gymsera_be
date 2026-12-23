@@ -5,6 +5,10 @@ const { sendSuccess, parsePagination, createError } = require('../utils/response
 const { hasBranchAccess } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
 
+const validateWaiverReason = (body) => {
+  if (body?.waiveJoiningFee === true) require('../services/joining-fee-waiver.service').validateReason(body.reason);
+};
+
 const assertPaymentMemberScope = async (req, payment) => {
   if (!payment?.userId || !payment?.branchId) return;
   const grants = await accessService.resolve(req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, payment.branchId);
@@ -177,6 +181,7 @@ const ACTION_PERMISSION = { collect: 'payments.record', recordCollection: 'payme
 // ── POST /payments/:id/action — collect / verify / reject ─────────────────────
 const verifyOrReject = async (req, res, next) => {
   try {
+    validateWaiverReason(req.body);
     const { Payment } = req.tenantDb.models;
     const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'referenceEntityId', 'userId'] });
     if (!existing) throw createError('Payment not found', 404);
@@ -323,6 +328,7 @@ const markPrinted = async (req, res, next) => {
 // ── POST /payments/collection-action ──────────────────────────────────────────
 const collectionAction = async (req, res, next) => {
   try {
+    validateWaiverReason(req.body);
     const paymentIds = req.body.paymentIds || [];
     const { Payment } = req.tenantDb.models;
     const targets = await Payment.findAll({ where: { id: paymentIds }, attributes: ['id', 'branchId'] });
