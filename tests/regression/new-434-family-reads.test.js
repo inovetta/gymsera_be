@@ -45,9 +45,12 @@ describe('NEW-434 family list and payer draft reads', () => {
         { id: 'branch-1', branchName: 'Downtown', businessId: 'business-1' },
         { id: 'branch-2', branchName: 'North Branch', businessId: 'business-2' },
       ]) },
-      FamilyMember: { findAll: jest.fn(async ({ where }) => where.userId ? ownRows : allFamilies
-        .filter((family) => where.familySubscriptionId[require('sequelize').Op.in].includes(family.id))
-        .map((family) => ({ familySubscriptionId: family.id, state: family.id === 'draft-1' ? 'INVITED' : 'ACTIVE' }))) },
+      FamilyMember: {
+        findAll: jest.fn(async ({ where }) => where.userId ? ownRows : allFamilies
+          .filter((family) => where.familySubscriptionId[require('sequelize').Op.in].includes(family.id))
+          .map((family) => ({ familySubscriptionId: family.id, state: family.id === 'draft-1' ? 'INVITED' : 'ACTIVE' }))),
+        count: jest.fn(async ({ where }) => where.userId ? ownRows.length : allFamilies.length),
+      },
       MemberSubscription: { findAll: jest.fn(async ({ where }) => where.id[require('sequelize').Op.in]
         .filter((id) => subscriptionStatuses[id]).map((id) => ({ id, status: subscriptionStatuses[id] }))) },
       sequelize: { transaction: jest.fn() },
@@ -163,6 +166,8 @@ describe('NEW-434 family list and payer draft reads', () => {
     const result = await familyInvitations.listFamilies({ ...reqFor(models), familyTenantDbs: [tenantDb, { ...tenantDb, organizationId: 'org-2' }] }, { page: 1, limit: 20, offset: 0 });
     expect(models.FamilySubscription.findAndCountAll).toHaveBeenCalledTimes(2);
     expect(models.FamilySubscription.findAndCountAll.mock.calls.map(([args]) => args.limit)).toEqual([100, 100]);
+    const ownRosterCalls = models.FamilyMember.findAll.mock.calls.filter(([args]) => args.where.userId);
+    expect(ownRosterCalls.map(([args]) => args.limit)).toEqual([100, 100]);
     expect(result.total).toBe(300);
     expect(result.partial).toBe(true);
     expect(result.families).toHaveLength(0);

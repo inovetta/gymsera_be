@@ -402,14 +402,16 @@ async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * l
   const userId = idOf(req.user);
   const { Op } = require('sequelize');
   const { FamilyMember, FamilySubscription } = req.tenantDb.models;
-  const ownRosterRows = await FamilyMember.findAll({
-    where: { userId },
-    attributes: ['id', 'familySubscriptionId', 'state', 'memberSubscriptionId'],
-    order: [['familySubscriptionId', 'ASC'], ['slotNumber', 'ASC'], ['id', 'ASC']],
-    limit: rowBudget + 1,
-  });
-  const rosterPartial = ownRosterRows.length > rowBudget;
-  ownRosterRows.length = Math.min(ownRosterRows.length, rowBudget);
+  const [ownRosterRows, ownRosterCount] = await Promise.all([
+    FamilyMember.findAll({
+      where: { userId },
+      attributes: ['id', 'familySubscriptionId', 'state', 'memberSubscriptionId'],
+      order: [['familySubscriptionId', 'ASC'], ['slotNumber', 'ASC'], ['id', 'ASC']],
+      limit: rowBudget,
+    }),
+    FamilyMember.count({ where: { userId } }),
+  ]);
+  const rosterPartial = ownRosterCount > rowBudget;
   const memberships = ownRosterRows.filter((row) => ['ACCEPTED', 'ACTIVE'].includes(row.state));
   const activeFamilyIds = [...new Set(memberships.filter((row) => row.state !== 'REMOVED').map((row) => row.familySubscriptionId))];
   const visibleMemberFamilyIds = activeFamilyIds;
@@ -431,10 +433,11 @@ async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * l
   ]);
   const pricingOptionIds = [...new Set(plans.map((plan) => plan.pricingOptionId).filter(Boolean))];
   const ownSubscriptionIds = [...new Set(ownRosterRows.map((row) => row.memberSubscriptionId).filter(Boolean))];
-  const [pricingOptions, roster, ownSubscriptions] = await Promise.all([
+  const [pricingOptions, roster, ownSubscriptions, rosterCount] = await Promise.all([
     pricingOptionIds.length ? req.tenantDb.models.MembershipPricingOption.findAll({ where: { id: { [Op.in]: pricingOptionIds } }, attributes: ['id', 'membershipPlanId'], order: [['id', 'ASC']] }) : [],
-    families.length ? FamilyMember.findAll({ where: { familySubscriptionId: { [Op.in]: families.map((family) => family.id) } }, attributes: ['familySubscriptionId', 'state'], order: [['familySubscriptionId', 'ASC'], ['slotNumber', 'ASC'], ['id', 'ASC']], limit: rowBudget + 1 }) : [],
+    families.length ? FamilyMember.findAll({ where: { familySubscriptionId: { [Op.in]: families.map((family) => family.id) } }, attributes: ['familySubscriptionId', 'state'], order: [['familySubscriptionId', 'ASC'], ['slotNumber', 'ASC'], ['id', 'ASC']], limit: rowBudget }) : [],
     ownSubscriptionIds.length ? req.tenantDb.models.MemberSubscription.findAll({ where: { id: { [Op.in]: ownSubscriptionIds }, userId }, attributes: ['id', 'status'], order: [['id', 'ASC']] }) : [],
+    families.length ? FamilyMember.count({ where: { familySubscriptionId: { [Op.in]: families.map((family) => family.id) } } }) : 0,
   ]);
   const plansById = new Map(plans.map((plan) => [String(plan.id), plan]));
   const branchesById = new Map(branches.map((branch) => [String(branch.id), branch]));
@@ -487,7 +490,7 @@ async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * l
       };
     }),
     total: count,
-    partial: rosterPartial || count > rowBudget || roster.length > rowBudget,
+    partial: rosterPartial || count > rowBudget || rosterCount > rowBudget,
     page,
     limit,
   };

@@ -166,7 +166,7 @@ describe('family tenant routing index', () => {
     const declineFamilyId = draft.body.data.familyId;
     const invited = await request(server).post(`/api/v1/me/families/${declineFamilyId}/invitations`)
       .set('Authorization', auth(payer)).send({ slotNumber: 2, email: declinee.email, relationship: 'CHILD' });
-    expect(invited.status).toBe(202);
+    expect({ status: invited.status, code: invited.body?.error?.code, data: invited.body?.data }).toMatchObject({ status: 202 });
     const { UserGymMembership } = require('../../src/models/platform');
     expect(await UserGymMembership.findOne({ where: { userId: declinee.id, organizationId: ctx.tenant1.id } })).toBeNull();
     const declined = await request(server).post(`/api/v1/me/family-invitations/${invited.body.data.invitationId}/decline`)
