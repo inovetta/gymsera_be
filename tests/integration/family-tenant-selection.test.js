@@ -104,6 +104,17 @@ describe('family tenant routing index', () => {
     expect(receivedNotice.deepLink).toContain(`businessId=${ctx.branch1.businessId}`);
     expect(receivedNotice.deepLink).toContain(`branchId=${ctx.branch1.id}`);
 
+    const secondInvite = await request(server).post(`/api/v1/me/families/${family2}/invitations`)
+      .set('Authorization', auth(payer)).set('X-Organization-Id', ctx.tenant2.id)
+      .send({ slotNumber: 2, email: recipient.email, relationship: 'CHILD' });
+    expect(secondInvite.status).toBe(202);
+    expect(secondInvite.body.data.invitationId).toEqual(expect.any(String));
+    const pagedInvitations = await request(server).get('/api/v1/me/family-invitations?page=1&limit=1')
+      .set('Authorization', auth(recipient));
+    expect(pagedInvitations.status).toBe(200);
+    expect(pagedInvitations.body.data.partial).toBe(false);
+    expect(pagedInvitations.body.data.hasMore).toBe(true);
+
     const accepted = await request(server).post(`/api/v1/me/family-invitations/${inviteId}/accept`).set('Authorization', auth(recipient));
     expect(accepted.status).toBe(200);
     const memberDetail = await request(server).get(`/api/v1/me/families/${family1}`).set('Authorization', auth(recipient));
@@ -124,18 +135,16 @@ describe('family tenant routing index', () => {
     expect(checkout.status).toBe(201);
     expect(checkout.body.data.family).toMatchObject({ id: family1, organizationId: ctx.tenant1.id, businessId: ctx.branch1.businessId, branchId: ctx.branch1.id });
 
-    const secondInvite = await request(server).post(`/api/v1/me/families/${family2}/invitations`)
-      .set('Authorization', auth(payer)).set('X-Organization-Id', ctx.tenant2.id)
-      .send({ slotNumber: 2, email: recipient.email, relationship: 'CHILD' });
-    expect(secondInvite.status).toBe(202);
     const secondAccept = await request(server).post(`/api/v1/me/family-invitations/${secondInvite.body.data.invitationId}/accept`)
       .set('Authorization', auth(recipient));
     expect(secondAccept.status).toBe(200);
+    expect(secondAccept.body.data).toMatchObject({ familyId: family2, state: 'ACCEPTED' });
     const acceptedMemberView = await request(server).get(`/api/v1/me/families/${family2}`)
       .set('Authorization', auth(recipient));
     expect(acceptedMemberView.status).toBe(200);
     expect(acceptedMemberView.body.data.members).toHaveLength(1);
     expect(acceptedMemberView.body.data.members[0]).toMatchObject({ state: 'ACCEPTED' });
+    expect(acceptedMemberView.body.data.members[0]).toMatchObject({ branchName: ctx.branch2.branchName });
     expect(acceptedMemberView.body.data.family.primaryName).toEqual(expect.any(String));
     expect(acceptedMemberView.body.data.members[0]).not.toHaveProperty('emailMasked');
     expect(acceptedMemberView.body.data.members[0]).not.toHaveProperty('invitationId');
@@ -155,18 +164,120 @@ describe('family tenant routing index', () => {
       .send({ familyId: family2, quoteId: secondQuote.body.data.quoteId, idempotencyKey: 'family-index-checkout-2' });
     expect(secondCheckout.status).toBe(201);
     expect(secondCheckout.body.data.family).toMatchObject({ id: family2, organizationId: ctx.tenant2.id, businessId: ctx.branch2.businessId, branchId: ctx.branch2.id });
+    const familyModels = ctx.tenant2Db.models;
+    await familyModels.FamilySubscription.update({ status: 'ACTIVE' }, { where: { id: family2 } });
+    await familyModels.FamilyMember.update({ state: 'ACTIVE' }, { where: { familySubscriptionId: family2, userId: recipient.id } });
+    const activeMemberView = await request(server).get(`/api/v1/me/families/${family2}`).set('Authorization', auth(recipient));
+    expect(activeMemberView.status).toBe(200);
+    expect(activeMemberView.body.data.family.state).toBe('ACTIVE');
+    expect(activeMemberView.body.data.members[0].state).toBe('ACTIVE');
+    const activePayerView = await request(server).get(`/api/v1/me/families/${family2}`)
+      .set('Authorization', auth(payer)).set('X-Organization-Id', ctx.tenant2.id);
+    expect(activePayerView.status).toBe(200);
+    expect(activePayerView.body.data.members.length).toBeGreaterThan(1);
+  });
+
+  test('headerless family pages merge each gym top window exactly in global order', async () => {
+    const listUser = await createUser({ email: `family-index-page-${Date.now()}@test.invalid`, fullName: 'Family Pagination User' });
+    const linkService = require('../../src/services/family-tenant-link.service');
+    const base = Math.floor((Date.now() - 1000000) / 1000) * 1000;
+    const expected = [];
+    const links = [];
+    for (let index = 0; index < 110; index += 1) {
+      const createdAt = new Date(base + 900000 + index * 1000);
+      const family = await ctx.tenant1Db.models.FamilySubscription.create({
+        branchId: ctx.branch1.id, familyPlanId: familyPlan1.id, primaryUserId: listUser.id, payerUserId: listUser.id,
+        status: 'PENDING', priceSnapshot: {}, createdAt,
+      });
+      expected.push({ id: family.id, createdAt, organizationId: ctx.tenant1.id });
+      links.push({ userId: listUser.id, organizationId: ctx.tenant1.id, familyId: family.id });
+    }
+    for (let index = 0; index < 90; index += 1) {
+      const createdAt = new Date(base + index * 1000);
+      const family = await ctx.tenant2Db.models.FamilySubscription.create({
+        branchId: ctx.branch2.id, familyPlanId: familyPlan2.id, primaryUserId: listUser.id, payerUserId: listUser.id,
+        status: 'PENDING', priceSnapshot: {}, createdAt,
+      });
+      expected.push({ id: family.id, createdAt, organizationId: ctx.tenant2.id });
+      links.push({ userId: listUser.id, organizationId: ctx.tenant2.id, familyId: family.id });
+    }
+    await linkService.rememberMany(links);
+    expected.sort((a, b) => b.createdAt - a.createdAt || String(a.organizationId).localeCompare(String(b.organizationId)) || String(a.id).localeCompare(String(b.id)));
+
+    const actual = [];
+    for (let page = 1; page <= 8; page += 1) {
+      const response = await request(server).get(`/api/v1/me/families?page=${page}&limit=25`).set('Authorization', auth(listUser));
+      expect(response.status).toBe(200);
+      expect(response.body.pagination.total).toBe(200);
+      expect(response.body.data.partial).toBe(false);
+      expect(response.body.data.hasMore).toBe(page < 8);
+      actual.push(...response.body.data.families.map((family) => family.familyId));
+    }
+    expect(actual).toEqual(expected.map((family) => family.id));
+    expect(new Set(actual).size).toBe(200);
+  });
+
+  test('headerless invitation pages merge each gym top window exactly in global order', async () => {
+    const crypto = require('crypto');
+    const invitee = await createUser({ email: `family-invitation-page-${Date.now()}@test.invalid`, fullName: 'Invitation Pagination User' });
+    const linkService = require('../../src/services/family-tenant-link.service');
+    const base = Math.floor((Date.now() - 1000000) / 1000) * 1000;
+    const expected = [];
+    const links = [];
+    const seedTenant = async (tenantDb, branch, familyPlan, count, firstSecond, organizationId) => {
+      const families = [];
+      const members = [];
+      const invitations = [];
+      for (let index = 0; index < count; index += 1) {
+        const createdAt = new Date(base + (firstSecond + index) * 1000);
+        const familyId = crypto.randomUUID();
+        const memberId = crypto.randomUUID();
+        const invitationId = crypto.randomUUID();
+        families.push({ id: familyId, branchId: branch.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id, status: 'PENDING', priceSnapshot: {}, createdAt });
+        members.push({ id: memberId, familySubscriptionId: familyId, branchId: branch.id, slotNumber: 2, userId: invitee.id, relationship: 'CHILD', state: 'INVITED', createdAt });
+        invitations.push({ id: invitationId, familySubscriptionId: familyId, familyMemberId: memberId, contactType: 'EMAIL', recipientUserId: invitee.id, status: 'INVITED', expiresAt: new Date(Date.now() + 86400000), invitedByUserId: payer.id, createdAt });
+        expected.push({ id: invitationId, createdAt, organizationId });
+        links.push({ userId: invitee.id, organizationId, invitationId });
+      }
+      await tenantDb.models.FamilySubscription.bulkCreate(families);
+      await tenantDb.models.FamilyMember.bulkCreate(members);
+      await tenantDb.models.FamilyInvitation.bulkCreate(invitations);
+    };
+    await seedTenant(ctx.tenant1Db, ctx.branch1, familyPlan1, 110, 90, ctx.tenant1.id);
+    await seedTenant(ctx.tenant2Db, ctx.branch2, familyPlan2, 90, 0, ctx.tenant2.id);
+    await linkService.rememberMany(links);
+    expected.sort((a, b) => b.createdAt - a.createdAt || String(a.organizationId).localeCompare(String(b.organizationId)) || String(a.id).localeCompare(String(b.id)));
+
+    const actual = [];
+    for (let page = 1; page <= 2; page += 1) {
+      const response = await request(server).get(`/api/v1/me/family-invitations?page=${page}&limit=100`).set('Authorization', auth(invitee));
+      expect(response.status).toBe(200);
+      expect(response.body.pagination.total).toBe(200);
+      expect(response.body.data.partial).toBe(false);
+      expect(response.body.data.hasMore).toBe(page === 1);
+      actual.push(...response.body.data.invitations.map((invitation) => invitation.id));
+    }
+    expect(actual).toEqual(expected.map((invitation) => invitation.id));
+    expect(new Set(actual).size).toBe(200);
   });
 
   test('invitee without membership can decline without a header and a stranger cannot resolve ids or gyms', async () => {
+    const declinePayer = await createUser({ email: `family-index-decline-payer-${Date.now()}@test.invalid`, fullName: 'Decline Scenario Payer' });
+    const removalPayer = await createUser({ email: `family-index-removal-payer-${Date.now()}@test.invalid`, fullName: 'Removal Scenario Payer' });
+    const expiredPayer = await createUser({ email: `family-index-expired-payer-${Date.now()}@test.invalid`, fullName: 'Expired Scenario Payer' });
     const declinee = await createUser({ email: `family-index-declinee-${Date.now()}@test.invalid`, fullName: 'Family Index Declinee' });
     const removee = await createUser({ email: `family-index-removee-${Date.now()}@test.invalid`, fullName: 'Family Index Removee' });
+    const expiree = await createUser({ email: `family-index-expiree-${Date.now()}@test.invalid`, fullName: 'Family Index Expiree' });
     const strangerDraft = await createDraft(stranger, familyPlan1, ctx.branch1);
     expect(strangerDraft.status).toBe(201);
-    const draft = await createDraft(payer, familyPlan1, ctx.branch1);
+    const draft = await createDraft(declinePayer, familyPlan1, ctx.branch1);
+    expect({ status: draft.status, code: draft.body?.error?.code }).toMatchObject({ status: 201 });
+    expect(draft.body.data.familyId).toEqual(expect.any(String));
     const declineFamilyId = draft.body.data.familyId;
     const invited = await request(server).post(`/api/v1/me/families/${declineFamilyId}/invitations`)
-      .set('Authorization', auth(payer)).send({ slotNumber: 2, email: declinee.email, relationship: 'CHILD' });
+      .set('Authorization', auth(declinePayer)).send({ slotNumber: 2, email: declinee.email, relationship: 'CHILD' });
     expect({ status: invited.status, code: invited.body?.error?.code, data: invited.body?.data }).toMatchObject({ status: 202 });
+    expect(invited.body.data.invitationId).toEqual(expect.any(String));
     const { UserGymMembership } = require('../../src/models/platform');
     expect(await UserGymMembership.findOne({ where: { userId: declinee.id, organizationId: ctx.tenant1.id } })).toBeNull();
     const declined = await request(server).post(`/api/v1/me/family-invitations/${invited.body.data.invitationId}/decline`)
@@ -182,12 +293,14 @@ describe('family tenant routing index', () => {
       .set('Authorization', auth(declinee));
     expect(declinedQr.status).toBe(404);
 
-    const removalDraft = await createDraft(payer, familyPlan1, ctx.branch1);
+    const removalDraft = await createDraft(removalPayer, familyPlan1, ctx.branch1);
+    expect({ status: removalDraft.status, code: removalDraft.body?.error?.code }).toMatchObject({ status: 201 });
+    expect(removalDraft.body.data.familyId).toEqual(expect.any(String));
     const removalInvite = await request(server).post(`/api/v1/me/families/${removalDraft.body.data.familyId}/invitations`)
-      .set('Authorization', auth(payer)).send({ slotNumber: 2, email: removee.email, relationship: 'CHILD' });
+      .set('Authorization', auth(removalPayer)).send({ slotNumber: 2, email: removee.email, relationship: 'CHILD' });
     expect(removalInvite.status).toBe(202);
     const removed = await request(server).delete(`/api/v1/me/families/${removalDraft.body.data.familyId}/invitations/${removalInvite.body.data.invitationId}`)
-      .set('Authorization', auth(payer));
+      .set('Authorization', auth(removalPayer));
     expect(removed.status).toBe(200);
     const removedMember = await FamilyMember.findOne({ where: { familySubscriptionId: removalDraft.body.data.familyId, userId: removee.id } });
     expect(removedMember.state).toBe('REMOVED');
@@ -197,6 +310,34 @@ describe('family tenant routing index', () => {
     const removedQr = await request(server).get(`/api/v1/me/families/${removalDraft.body.data.familyId}/members/${removedMember.id}/qr`)
       .set('Authorization', auth(removee));
     expect(removedQr.status).toBe(404);
+
+    await removedMember.update({ state: 'REPLACED' });
+    const replacedDetail = await request(server).get(`/api/v1/me/families/${removalDraft.body.data.familyId}`)
+      .set('Authorization', auth(removee));
+    expect(replacedDetail.status).toBe(404);
+    const replacedQr = await request(server).get(`/api/v1/me/families/${removalDraft.body.data.familyId}/members/${removedMember.id}/qr`)
+      .set('Authorization', auth(removee));
+    expect(replacedQr.status).toBe(404);
+
+    const expiredDraft = await createDraft(expiredPayer, familyPlan1, ctx.branch1);
+    expect({ status: expiredDraft.status, code: expiredDraft.body?.error?.code }).toMatchObject({ status: 201 });
+    expect(expiredDraft.body.data.familyId).toEqual(expect.any(String));
+    const expiredInvite = await request(server).post(`/api/v1/me/families/${expiredDraft.body.data.familyId}/invitations`)
+      .set('Authorization', auth(expiredPayer)).send({ slotNumber: 2, email: expiree.email, relationship: 'CHILD' });
+    expect({ status: expiredInvite.status, code: expiredInvite.body?.error?.code }).toMatchObject({ status: 202 });
+    expect(expiredInvite.body.data.invitationId).toEqual(expect.any(String));
+    const expiredModels = ctx.tenant1Db.models;
+    await expiredModels.FamilyInvitation.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: expiredInvite.body.data.invitationId } });
+    const inboxAfterExpiry = await request(server).get('/api/v1/me/family-invitations').set('Authorization', auth(expiree));
+    expect(inboxAfterExpiry.status).toBe(200);
+    const expiredMember = await expiredModels.FamilyMember.findOne({ where: { familySubscriptionId: expiredDraft.body.data.familyId, userId: expiree.id } });
+    expect(expiredMember.state).toBe('EXPIRED');
+    const expiredDetail = await request(server).get(`/api/v1/me/families/${expiredDraft.body.data.familyId}`)
+      .set('Authorization', auth(expiree));
+    expect(expiredDetail.status).toBe(404);
+    const expiredQr = await request(server).get(`/api/v1/me/families/${expiredDraft.body.data.familyId}/members/${expiredMember.id}/qr`)
+      .set('Authorization', auth(expiree));
+    expect(expiredQr.status).toBe(404);
 
     const foreignDetail = await request(server).get(`/api/v1/me/families/${family1}`)
       .set('Authorization', auth(stranger)).set('X-Organization-Id', ctx.tenant1.id);
@@ -249,12 +390,14 @@ describe('family tenant routing index', () => {
       const partialFamilies = await request(server).get('/api/v1/me/families').set('Authorization', auth(payer));
       expect(partialFamilies.status).toBe(200);
       expect(partialFamilies.body.data.partial).toBe(true);
+      expect(typeof partialFamilies.body.data.hasMore).toBe('boolean');
       expect(partialFamilies.body.data.skippedInactiveTenantCount).toBeGreaterThanOrEqual(1);
       const invitationList = await request(server).get('/api/v1/me/family-invitations?page=3&limit=100').set('Authorization', auth(recipient));
       expect(invitationList.status).toBe(422);
       const partialInvitations = await request(server).get('/api/v1/me/family-invitations').set('Authorization', auth(recipient));
       expect(partialInvitations.status).toBe(200);
       expect(partialInvitations.body.data.partial).toBe(true);
+      expect(typeof partialInvitations.body.data.hasMore).toBe('boolean');
       expect(partialInvitations.body.data.skippedInactiveTenantCount).toBeGreaterThanOrEqual(1);
     } finally {
       await UserFamilyTenantLink.destroy({ where: { userId: [payer.id, recipient.id], organizationId: missingOrg } });

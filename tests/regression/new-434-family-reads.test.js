@@ -48,7 +48,7 @@ describe('NEW-434 family list and payer draft reads', () => {
       FamilyMember: {
         findAll: jest.fn(async ({ where }) => where.userId ? ownRows : allFamilies
           .filter((family) => where.familySubscriptionId[require('sequelize').Op.in].includes(family.id))
-          .map((family) => ({ familySubscriptionId: family.id, state: family.id === 'draft-1' ? 'INVITED' : 'ACTIVE' }))),
+          .map((family) => ({ familySubscriptionId: family.id, memberCount: 1 }))),
         count: jest.fn(async ({ where }) => where.userId ? ownRows.length : allFamilies.length),
       },
       MemberSubscription: { findAll: jest.fn(async ({ where }) => where.id[require('sequelize').Op.in]
@@ -159,17 +159,18 @@ describe('NEW-434 family list and payer draft reads', () => {
     expect(result.members[0].allowedActions.invite).toEqual({ allowed: false, reasonCode: 'member_not_owned' });
   });
 
-  test('multi-gym family listing allocates one 200-row global candidate budget and marks truncation', async () => {
+  test('multi-gym family listing fetches each exact top window and separates paging from partial results', async () => {
     const models = createModels();
     models.FamilySubscription.findAndCountAll = jest.fn(async () => ({ count: 150, rows: [] }));
     const tenantDb = { models, sequelize: models.sequelize, organizationId: 'org-1' };
     const result = await familyInvitations.listFamilies({ ...reqFor(models), familyTenantDbs: [tenantDb, { ...tenantDb, organizationId: 'org-2' }] }, { page: 1, limit: 20, offset: 0 });
     expect(models.FamilySubscription.findAndCountAll).toHaveBeenCalledTimes(2);
-    expect(models.FamilySubscription.findAndCountAll.mock.calls.map(([args]) => args.limit)).toEqual([100, 100]);
+    expect(models.FamilySubscription.findAndCountAll.mock.calls.map(([args]) => args.limit)).toEqual([20, 20]);
     const ownRosterCalls = models.FamilyMember.findAll.mock.calls.filter(([args]) => args.where.userId);
-    expect(ownRosterCalls.map(([args]) => args.limit)).toEqual([100, 100]);
+    expect(ownRosterCalls.map(([args]) => args.limit)).toEqual([20, 20]);
     expect(result.total).toBe(300);
-    expect(result.partial).toBe(true);
+    expect(result.partial).toBe(false);
+    expect(result.hasMore).toBe(true);
     expect(result.families).toHaveLength(0);
   });
 });

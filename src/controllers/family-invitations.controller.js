@@ -12,7 +12,7 @@ const list = async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const result = await familyInvitations.listInvitations(req, { page, limit, offset });
-    return sendSuccess(res, { invitations: result.invitations, partial: result.partial || req.familyTenantListMeta?.partial === true,
+    return sendSuccess(res, { invitations: result.invitations, partial: req.familyTenantListMeta?.partial === true, hasMore: result.hasMore,
       skippedInactiveTenantCount: req.familyTenantListMeta?.skippedInactiveTenantCount || 0,
       skippedUnprovisionedTenantCount: req.familyTenantListMeta?.skippedUnprovisionedTenantCount || 0 },
       'OK', 200, buildPagination(result.total, page, limit));
@@ -22,7 +22,7 @@ const listFamilies = async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const result = await familyInvitations.listFamilies(req, { page, limit, offset });
-    return sendSuccess(res, { families: result.families, partial: result.partial || req.familyTenantListMeta?.partial === true,
+    return sendSuccess(res, { families: result.families, partial: req.familyTenantListMeta?.partial === true, hasMore: result.hasMore,
       skippedInactiveTenantCount: req.familyTenantListMeta?.skippedInactiveTenantCount || 0,
       skippedUnprovisionedTenantCount: req.familyTenantListMeta?.skippedUnprovisionedTenantCount || 0 }, 'OK', 200, buildPagination(result.total, page, limit));
   } catch (err) { return next(err); }
