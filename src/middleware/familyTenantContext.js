@@ -50,13 +50,22 @@ const prepareListTenants = async (req) => {
   });
   const byId = new Map(tenants.map((tenant) => [tenant.id, tenant]));
   req.familyTenantDbs = [];
+  let skippedUnprovisionedTenantCount = 0;
   for (const organizationId of organizationIds) {
     const tenant = byId.get(organizationId);
-    if (!tenant || !tenant.connectionStringEncrypted || tenant.connectionStringEncrypted === 'PENDING_PROVISIONING') continue;
+    if (!tenant) continue;
+    if (!tenant.connectionStringEncrypted || tenant.connectionStringEncrypted === 'PENDING_PROVISIONING') { skippedUnprovisionedTenantCount += 1; continue; }
     const db = await TenantDbManager.getConnection(organizationId, tenant.connectionStringEncrypted);
     db.organizationId = organizationId;
     req.familyTenantDbs.push(db);
   }
+  req.familyTenantListMeta = {
+    linkedTenantCount: organizationIds.length,
+    queriedTenantCount: req.familyTenantDbs.length,
+    skippedInactiveTenantCount: organizationIds.length - tenants.length,
+    skippedUnprovisionedTenantCount,
+    partial: organizationIds.length !== req.familyTenantDbs.length,
+  };
 };
 
 const familyTenantContext = ({ allowDraftBranch = false, listAcross = false } = {}) => async (req, res, next) => {

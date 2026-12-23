@@ -131,6 +131,22 @@ describe('family tenant routing index', () => {
     const secondAccept = await request(server).post(`/api/v1/me/family-invitations/${secondInvite.body.data.invitationId}/accept`)
       .set('Authorization', auth(recipient));
     expect(secondAccept.status).toBe(200);
+    const acceptedMemberView = await request(server).get(`/api/v1/me/families/${family2}`)
+      .set('Authorization', auth(recipient));
+    expect(acceptedMemberView.status).toBe(200);
+    expect(acceptedMemberView.body.data.members).toHaveLength(1);
+    expect(acceptedMemberView.body.data.members[0]).toMatchObject({ state: 'ACCEPTED' });
+    expect(acceptedMemberView.body.data.family.primaryName).toEqual(expect.any(String));
+    expect(acceptedMemberView.body.data.members[0]).not.toHaveProperty('emailMasked');
+    expect(acceptedMemberView.body.data.members[0]).not.toHaveProperty('invitationId');
+    expect(acceptedMemberView.body.data.members[0]).not.toHaveProperty('memberSubscriptionId');
+    expect(acceptedMemberView.body.data.family).not.toHaveProperty('paymentId');
+    expect(acceptedMemberView.body.data.family).not.toHaveProperty('invoiceId');
+    const payerMemberView = await request(server).get(`/api/v1/me/families/${family2}`)
+      .set('Authorization', auth(payer)).set('X-Organization-Id', ctx.tenant2.id);
+    expect(payerMemberView.status).toBe(200);
+    expect(payerMemberView.body.data.members.length).toBeGreaterThan(1);
+    expect(payerMemberView.body.data.members.some((member) => member.invitationId)).toBe(true);
     const secondQuote = await request(server).post('/api/v1/families/quote')
       .set('Authorization', auth(payer)).send({ familyId: family2, pricingOptionId: option2.id });
     expect(secondQuote.status).toBe(200);
@@ -156,6 +172,15 @@ describe('family tenant routing index', () => {
     const declined = await request(server).post(`/api/v1/me/family-invitations/${invited.body.data.invitationId}/decline`)
       .set('Authorization', auth(declinee));
     expect(declined.status).toBe(200);
+    const { FamilyMember } = ctx.tenant1Db.models;
+    const declinedMember = await FamilyMember.findOne({ where: { familySubscriptionId: declineFamilyId, userId: declinee.id } });
+    expect(declinedMember.state).toBe('DECLINED');
+    const declinedDetail = await request(server).get(`/api/v1/me/families/${declineFamilyId}`)
+      .set('Authorization', auth(declinee));
+    expect(declinedDetail.status).toBe(404);
+    const declinedQr = await request(server).get(`/api/v1/me/families/${declineFamilyId}/members/${declinedMember.id}/qr`)
+      .set('Authorization', auth(declinee));
+    expect(declinedQr.status).toBe(404);
 
     const removalDraft = await createDraft(payer, familyPlan1, ctx.branch1);
     const removalInvite = await request(server).post(`/api/v1/me/families/${removalDraft.body.data.familyId}/invitations`)
@@ -164,6 +189,14 @@ describe('family tenant routing index', () => {
     const removed = await request(server).delete(`/api/v1/me/families/${removalDraft.body.data.familyId}/invitations/${removalInvite.body.data.invitationId}`)
       .set('Authorization', auth(payer));
     expect(removed.status).toBe(200);
+    const removedMember = await FamilyMember.findOne({ where: { familySubscriptionId: removalDraft.body.data.familyId, userId: removee.id } });
+    expect(removedMember.state).toBe('REMOVED');
+    const removedDetail = await request(server).get(`/api/v1/me/families/${removalDraft.body.data.familyId}`)
+      .set('Authorization', auth(removee));
+    expect(removedDetail.status).toBe(404);
+    const removedQr = await request(server).get(`/api/v1/me/families/${removalDraft.body.data.familyId}/members/${removedMember.id}/qr`)
+      .set('Authorization', auth(removee));
+    expect(removedQr.status).toBe(404);
 
     const foreignDetail = await request(server).get(`/api/v1/me/families/${family1}`)
       .set('Authorization', auth(stranger)).set('X-Organization-Id', ctx.tenant1.id);
@@ -202,6 +235,30 @@ describe('family tenant routing index', () => {
     expect(failedLookup.status).toBe(503);
     expect(failedLookup.body.error?.code || failedLookup.body.code).toBe('family_tenant_lookup_unavailable');
     findSpy.mockRestore();
+  });
+
+  test('headerless lists enforce the global page window and disclose skipped gyms', async () => {
+    const { UserFamilyTenantLink } = require('../../src/models/platform');
+    const missingOrg = '99999999-9999-4999-8999-999999999992';
+    const links = require('../../src/services/family-tenant-link.service');
+    await links.remember({ userId: payer.id, organizationId: missingOrg });
+    await links.remember({ userId: recipient.id, organizationId: missingOrg });
+    try {
+      const familyList = await request(server).get('/api/v1/me/families?page=3&limit=100').set('Authorization', auth(payer));
+      expect(familyList.status).toBe(422);
+      const partialFamilies = await request(server).get('/api/v1/me/families').set('Authorization', auth(payer));
+      expect(partialFamilies.status).toBe(200);
+      expect(partialFamilies.body.data.partial).toBe(true);
+      expect(partialFamilies.body.data.skippedInactiveTenantCount).toBeGreaterThanOrEqual(1);
+      const invitationList = await request(server).get('/api/v1/me/family-invitations?page=3&limit=100').set('Authorization', auth(recipient));
+      expect(invitationList.status).toBe(422);
+      const partialInvitations = await request(server).get('/api/v1/me/family-invitations').set('Authorization', auth(recipient));
+      expect(partialInvitations.status).toBe(200);
+      expect(partialInvitations.body.data.partial).toBe(true);
+      expect(partialInvitations.body.data.skippedInactiveTenantCount).toBeGreaterThanOrEqual(1);
+    } finally {
+      await UserFamilyTenantLink.destroy({ where: { userId: [payer.id, recipient.id], organizationId: missingOrg } });
+    }
   });
 
   test('backfill is dry-run by default and idempotent against real platform and tenant databases', async () => {

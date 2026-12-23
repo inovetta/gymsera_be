@@ -9,13 +9,22 @@ const invite = async (req, res, next) => {
   try { return sendSuccess(res, await familyInvitations.invite(req, req.params.familyId, req.body), 'Invitation sent', 202); } catch (err) { return next(err); }
 };
 const list = async (req, res, next) => {
-  try { return sendSuccess(res, { invitations: await familyInvitations.listInvitations(req) }); } catch (err) { return next(err); }
+  try {
+    const { page, limit, offset } = parsePagination(req.query, 20, 100);
+    const result = await familyInvitations.listInvitations(req, { page, limit, offset });
+    return sendSuccess(res, { invitations: result.invitations, partial: result.partial || req.familyTenantListMeta?.partial === true,
+      skippedInactiveTenantCount: req.familyTenantListMeta?.skippedInactiveTenantCount || 0,
+      skippedUnprovisionedTenantCount: req.familyTenantListMeta?.skippedUnprovisionedTenantCount || 0 },
+      'OK', 200, buildPagination(result.total, page, limit));
+  } catch (err) { return next(err); }
 };
 const listFamilies = async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const result = await familyInvitations.listFamilies(req, { page, limit, offset });
-    return sendSuccess(res, { families: result.families }, 'OK', 200, buildPagination(result.total, page, limit));
+    return sendSuccess(res, { families: result.families, partial: result.partial || req.familyTenantListMeta?.partial === true,
+      skippedInactiveTenantCount: req.familyTenantListMeta?.skippedInactiveTenantCount || 0,
+      skippedUnprovisionedTenantCount: req.familyTenantListMeta?.skippedUnprovisionedTenantCount || 0 }, 'OK', 200, buildPagination(result.total, page, limit));
   } catch (err) { return next(err); }
 };
 const getFamily = async (req, res, next) => {

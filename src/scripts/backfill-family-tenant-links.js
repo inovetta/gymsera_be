@@ -6,69 +6,99 @@ const { rememberMany } = require('../services/family-tenant-link.service');
 
 const BATCH_SIZE = 500;
 
+const commitEntries = async (entries, apply, counts) => {
+  if (!entries.length) return;
+  if (apply) {
+    counts.linkRowsConsidered += await rememberMany(entries);
+    return;
+  }
+  const keys = new Set();
+  for (const entry of entries) {
+    keys.add(`${entry.userId}:ORGANIZATION:${entry.organizationId}`);
+    if (entry.familyId) keys.add(`${entry.userId}:FAMILY:${entry.familyId}`);
+    if (entry.invitationId) keys.add(`${entry.userId}:INVITATION:${entry.invitationId}`);
+  }
+  counts.linkRowsConsidered += keys.size;
+};
+
 const backfillFamilyTenantLinks = async ({ apply = false, tenants = null } = {}) => {
-  const provisioned = tenants || await Tenant.findAll({
-    where: {
-      status: { [Op.ne]: 'DELETED' },
-      [Op.and]: [
-        { connectionStringEncrypted: { [Op.ne]: null } },
-        { connectionStringEncrypted: { [Op.ne]: 'PENDING_PROVISIONING' } },
-      ],
-    },
-    attributes: ['id', 'connectionStringEncrypted'],
-    order: [['id', 'ASC']],
-  });
-  const counts = { tenantsScanned: 0, tenantsWithoutFamilySchema: 0, familyRowsScanned: 0, invitationRowsScanned: 0, usersScanned: 0, linkRowsConsidered: 0, tenantErrors: 0 };
-  const seenUsers = new Set();
-  for (const tenant of provisioned) {
-    counts.tenantsScanned += 1;
-    try {
-      const tenantDb = await TenantDbManager.getConnection(tenant.id, tenant.connectionStringEncrypted);
-      const tables = await tenantDb.sequelize.getQueryInterface().showAllTables();
-      const tableNames = new Set(tables.map((table) => typeof table === 'string' ? table : table.tableName));
-      if (!['family_subscriptions', 'family_members', 'family_invitations'].every((name) => tableNames.has(name))) {
-        counts.tenantsWithoutFamilySchema += 1;
-        continue;
-      }
-      const [families, members, invitations] = await Promise.all([
-        tenantDb.models.FamilySubscription.findAll({ attributes: ['id', 'primaryUserId'], raw: true, order: [['id', 'ASC']] }),
-        tenantDb.models.FamilyMember.findAll({ attributes: ['familySubscriptionId', 'userId'], raw: true, order: [['familySubscriptionId', 'ASC'], ['id', 'ASC']] }),
-        tenantDb.models.FamilyInvitation.findAll({ attributes: ['id', 'familySubscriptionId', 'recipientUserId'], raw: true, order: [['id', 'ASC']] }),
-      ]);
-      counts.familyRowsScanned += families.length;
-      counts.invitationRowsScanned += invitations.length;
-      const entries = [];
-      const add = (userId, familyId, invitationId = null) => {
-        if (!userId) return;
-        seenUsers.add(userId);
-        entries.push({ userId, organizationId: tenant.id, familyId, invitationId });
-      };
-      for (const family of families) add(family.primaryUserId, family.id);
-      const familiesById = new Map(families.map((family) => [String(family.id), family]));
-      const familyIds = new Set(familiesById.keys());
-      for (const member of members) if (familyIds.has(String(member.familySubscriptionId))) add(member.userId, member.familySubscriptionId);
-      for (const invitation of invitations) {
-        add(invitation.recipientUserId, invitation.familySubscriptionId, invitation.id);
-        const family = familiesById.get(String(invitation.familySubscriptionId));
-        if (family) add(family.primaryUserId, invitation.familySubscriptionId, invitation.id);
-      }
-      counts.usersScanned = seenUsers.size;
-      for (let index = 0; index < entries.length; index += BATCH_SIZE) {
-        const batch = entries.slice(index, index + BATCH_SIZE);
-        if (apply) counts.linkRowsConsidered += await rememberMany(batch);
-        else {
-          const uniqueKeys = new Set();
-          for (const entry of batch) {
-            uniqueKeys.add(`${entry.userId}:ORGANIZATION:${entry.organizationId}`);
-            if (entry.familyId) uniqueKeys.add(`${entry.userId}:FAMILY:${entry.familyId}`);
-            if (entry.invitationId) uniqueKeys.add(`${entry.userId}:INVITATION:${entry.invitationId}`);
-          }
-          counts.linkRowsConsidered += uniqueKeys.size;
+  const counts = { tenantsScanned: 0, tenantsWithoutFamilySchema: 0, familyRowsScanned: 0, memberRowsScanned: 0, invitationRowsScanned: 0, userReferencesScanned: 0, linkRowsConsidered: 0, tenantErrors: 0 };
+  let tenantCursor = '';
+  while (true) {
+    const batch = tenants
+      ? tenants.slice(counts.tenantsScanned, counts.tenantsScanned + BATCH_SIZE)
+      : await Tenant.findAll({
+        where: { id: { [Op.gt]: tenantCursor }, status: { [Op.ne]: 'DELETED' },
+          [Op.and]: [{ connectionStringEncrypted: { [Op.ne]: null } }, { connectionStringEncrypted: { [Op.ne]: 'PENDING_PROVISIONING' } }] },
+        attributes: ['id', 'connectionStringEncrypted'], order: [['id', 'ASC']], limit: BATCH_SIZE,
+      });
+    if (!batch.length) break;
+    for (const tenant of batch) {
+      tenantCursor = tenant.id;
+      counts.tenantsScanned += 1;
+      try {
+        const tenantDb = await TenantDbManager.getConnection(tenant.id, tenant.connectionStringEncrypted);
+        const tables = await tenantDb.sequelize.getQueryInterface().showAllTables();
+        const tableNames = new Set(tables.map((table) => typeof table === 'string' ? table : table.tableName));
+        if (!['family_subscriptions', 'family_members', 'family_invitations'].every((name) => tableNames.has(name))) {
+          counts.tenantsWithoutFamilySchema += 1;
+          continue;
         }
-      }
-    } catch (_) {
-      counts.tenantErrors += 1;
+        let familyCursor = '';
+        while (true) {
+          const families = await tenantDb.models.FamilySubscription.findAll({
+            where: { id: { [Op.gt]: familyCursor } }, attributes: ['id', 'primaryUserId'], raw: true,
+            order: [['id', 'ASC']], limit: BATCH_SIZE,
+          });
+          if (!families.length) break;
+          familyCursor = families[families.length - 1].id;
+          counts.familyRowsScanned += families.length;
+          const familyById = new Map(families.map((family) => [String(family.id), family]));
+          const familyIds = families.map((family) => family.id);
+          const entries = families.filter((family) => family.primaryUserId)
+            .map((family) => ({ userId: family.primaryUserId, organizationId: tenant.id, familyId: family.id }));
+          counts.userReferencesScanned += entries.length;
+
+          let memberCursor = '';
+          while (true) {
+            const members = await tenantDb.models.FamilyMember.findAll({
+              where: { familySubscriptionId: { [Op.in]: familyIds }, id: { [Op.gt]: memberCursor } },
+              attributes: ['id', 'familySubscriptionId', 'userId'], raw: true,
+              order: [['id', 'ASC']], limit: BATCH_SIZE,
+            });
+            if (!members.length) break;
+            memberCursor = members[members.length - 1].id;
+            counts.memberRowsScanned += members.length;
+            for (const member of members) if (member.userId) entries.push({ userId: member.userId, organizationId: tenant.id, familyId: member.familySubscriptionId });
+            counts.userReferencesScanned += members.filter((member) => Boolean(member.userId)).length;
+            await commitEntries(entries.splice(0, BATCH_SIZE), apply, counts);
+          }
+          await commitEntries(entries, apply, counts);
+
+          let invitationCursor = '';
+          while (true) {
+            const invitations = await tenantDb.models.FamilyInvitation.findAll({
+              where: { familySubscriptionId: { [Op.in]: familyIds }, id: { [Op.gt]: invitationCursor } },
+              attributes: ['id', 'familySubscriptionId', 'recipientUserId'], raw: true,
+              order: [['id', 'ASC']], limit: BATCH_SIZE,
+            });
+            if (!invitations.length) break;
+            invitationCursor = invitations[invitations.length - 1].id;
+            counts.invitationRowsScanned += invitations.length;
+            const invitationEntries = [];
+            for (const invitation of invitations) {
+              const family = familyById.get(String(invitation.familySubscriptionId));
+              if (invitation.recipientUserId) invitationEntries.push({ userId: invitation.recipientUserId, organizationId: tenant.id, familyId: invitation.familySubscriptionId, invitationId: invitation.id });
+              if (family?.primaryUserId) invitationEntries.push({ userId: family.primaryUserId, organizationId: tenant.id, familyId: invitation.familySubscriptionId, invitationId: invitation.id });
+            }
+            counts.userReferencesScanned += invitationEntries.length;
+            await commitEntries(invitationEntries, apply, counts);
+          }
+        }
+      } catch { counts.tenantErrors += 1; }
     }
+    if (tenants) break;
+    if (batch.length < BATCH_SIZE) break;
   }
   return counts;
 };
@@ -90,4 +120,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { backfillFamilyTenantLinks };
+module.exports = { BATCH_SIZE, backfillFamilyTenantLinks };
