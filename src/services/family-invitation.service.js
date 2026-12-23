@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { Op } = require('sequelize');
+const { Op, QueryTypes } = require('sequelize');
 const { createError } = require('../utils/response.utils');
 
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -8,6 +8,77 @@ const expireAt = (now) => new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 const READY_STATES = new Set(['ACCEPTED', 'DESK_CONSENTED']);
 const RELATIONSHIPS = new Set(['SPOUSE', 'CHILD', 'PARENT', 'SIBLING', 'OTHER']);
 const canManageInvitations = (family) => family.status === 'ACTIVE' || (family.status === 'PENDING' && !family.paymentId);
+
+const FAMILY_LIST_MAX_GYMS = 100;
+const FAMILY_LIST_MAX_PAGE_SIZE = 100;
+const FAMILY_LIST_MAX_LEGACY_WINDOW = 200;
+const FAMILY_LIST_MAX_ROSTER_ROWS_PER_GYM = 200;
+const FAMILY_LIST_MAX_EXPIRY_SIDE_EFFECTS = 20;
+const CURSOR_VERSION = 1;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const invalidCursor = () => createError('The family list cursor is invalid.', 422, 'family_cursor_invalid');
+const encodeFamilyListCursor = (row) => Buffer.from(JSON.stringify({
+  v: CURSOR_VERSION,
+  createdAt: new Date(row.createdAt).toISOString(),
+  organizationId: String(row.organizationId).toLowerCase(),
+  id: String(row.id || row.familyId).toLowerCase(),
+}), 'utf8').toString('base64url');
+const decodeFamilyListCursor = (value) => {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 512 || !/^[A-Za-z0-9_-]+$/.test(value)) throw invalidCursor();
+  let parsed;
+  try {
+    const decoded = Buffer.from(value, 'base64url');
+    if (decoded.toString('base64url') !== value) throw invalidCursor();
+    parsed = JSON.parse(decoded.toString('utf8'));
+  } catch (_) { throw invalidCursor(); }
+  if (!parsed || Object.keys(parsed).sort().join(',') !== 'createdAt,id,organizationId,v'
+    || parsed.v !== CURSOR_VERSION || !UUID_PATTERN.test(parsed.organizationId || '') || !UUID_PATTERN.test(parsed.id || '')
+    || typeof parsed.createdAt !== 'string') throw invalidCursor();
+  const createdAt = new Date(parsed.createdAt);
+  if (!Number.isFinite(createdAt.getTime()) || createdAt.toISOString() !== parsed.createdAt) throw invalidCursor();
+  return { createdAt, organizationId: parsed.organizationId.toLowerCase(), id: parsed.id.toLowerCase() };
+};
+
+const parseFamilyListOptions = (req, { page, limit, offset, cursor, windowCode }) => {
+  const query = req.query || {};
+  const requestedPage = page === undefined ? Number(query.page || 1) : page;
+  const requestedLimit = limit === undefined ? Number(query.limit || 20) : limit;
+  const requestedOffset = offset === undefined ? (requestedPage - 1) * requestedLimit : offset;
+  const rawCursor = cursor === undefined ? query.cursor : cursor;
+  if (!Number.isInteger(requestedPage) || requestedPage < 1 || !Number.isInteger(requestedLimit)
+    || requestedLimit < 1 || requestedLimit > FAMILY_LIST_MAX_PAGE_SIZE || !Number.isInteger(requestedOffset) || requestedOffset < 0) {
+    throw createError('Family list pagination is outside the supported range.', 422, windowCode);
+  }
+  if (rawCursor !== undefined && rawCursor !== null && rawCursor !== '') {
+    if (requestedPage > 1 || requestedOffset > 0 || Object.prototype.hasOwnProperty.call(query, 'offset')) throw invalidCursor();
+    return { page: 1, limit: requestedLimit, offset: 0, cursor: decodeFamilyListCursor(rawCursor), cursorMode: true };
+  }
+  if (requestedOffset + requestedLimit > FAMILY_LIST_MAX_LEGACY_WINDOW) {
+    throw createError('Family list page is outside the supported range.', 422, windowCode);
+  }
+  return { page: requestedPage, limit: requestedLimit, offset: requestedOffset, cursor: null, cursorMode: false };
+};
+
+const compareFamilyListRows = (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  || String(a.organizationId).localeCompare(String(b.organizationId))
+  || String(a.id || a.familyId).localeCompare(String(b.id || b.familyId));
+
+const afterCursorWhere = (cursor, organizationId) => {
+  if (!cursor) return null;
+  const org = String(organizationId).toLowerCase();
+  if (org > cursor.organizationId) return { [Op.or]: [{ createdAt: { [Op.lt]: cursor.createdAt } }, { createdAt: cursor.createdAt }] };
+  if (org < cursor.organizationId) return { createdAt: { [Op.lt]: cursor.createdAt } };
+  return { [Op.or]: [{ createdAt: { [Op.lt]: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { [Op.gt]: cursor.id } }] };
+};
+
+const finalizeListPage = (rows, total, options) => {
+  const eligibleAfterCursor = options.cursorMode;
+  const start = eligibleAfterCursor ? 0 : options.offset;
+  const pageRows = rows.slice(start, start + options.limit);
+  const hasMore = rows.length > start + options.limit;
+  return { rows: pageRows, total, hasMore, nextCursor: hasMore && pageRows.length ? encodeFamilyListCursor(pageRows[pageRows.length - 1]) : null };
+};
 
 async function notify({ userId, event, title, message, deepLink, familyId, memberId, invitationId, payerName, planName, businessId, branchId, organizationId }) {
   const query = businessId && branchId ? `?businessId=${encodeURIComponent(businessId)}&branchId=${encodeURIComponent(branchId)}` : '';
@@ -58,8 +129,14 @@ async function createDraft(req, { familyPlanId, branchId } = {}) {
   await require('./membership-audience.service').assertAudience(req.tenantDb.models, membershipPlan, userId);
   const tenantLinks = require('./family-tenant-link.service');
   const familyId = require('crypto').randomUUID();
-  await tenantLinks.remember({ userId, organizationId, familyId });
   const family = await req.tenantDb.sequelize.transaction(async (transaction) => {
+    const lockedBranch = await Branch.findOne({ where: { id: branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+    if (!lockedBranch) throw createError('Family plan is unavailable at this branch.', 404, 'family_plan_not_found');
+    const existingDraft = await FamilySubscription.findOne({
+      where: { primaryUserId: userId, branchId, status: 'PENDING', paymentId: null },
+      order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+    });
+    if (existingDraft) throw createError('You already have an unpaid family draft at this branch.', 409, 'family_draft_already_exists');
     const created = await FamilySubscription.create({
       id: familyId, branchId, familyPlanId: plan.id, primaryUserId: userId, payerUserId: userId,
       status: 'PENDING', priceSnapshot: {}, createdBy: userId, updatedBy: userId,
@@ -74,6 +151,7 @@ async function createDraft(req, { familyPlanId, branchId } = {}) {
     }, { transaction });
     return { created, primary };
   });
+  await tenantLinks.remember({ userId, organizationId, familyId });
   return { familyId: family.created.id, state: family.created.status, businessId: branch.businessId, branchId: branch.id, primaryMember: { familyMemberId: family.primary.id, slotNumber: 1, state: 'ACCEPTED' } };
 }
 
@@ -153,62 +231,106 @@ async function invite(req, familyId, { slotNumber, email, relationship } = {}) {
   return { invitationId: invitation.created.id, familyId: family.id, state: 'INVITED', expiresAt: invitation.created.expiresAt, businessId: branch?.businessId || null, branchId: family.branchId };
 }
 
-async function listInvitations(req, { page = Number(req.query?.page || 1), limit = Number(req.query?.limit || 20), offset = (page - 1) * limit } = {}) {
-  const window = offset + limit;
-  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || window > FAMILY_LIST_MAX_ROWS) {
-    throw createError('Invitation list page is outside the supported range.', 422, 'family_invitation_list_window_exceeded');
-  }
-  if (Array.isArray(req.familyTenantDbs)) {
-    const dbs = req.familyTenantDbs;
-    if (dbs.length > FAMILY_LIST_MAX_GYMS) throw createError('Too many linked gyms to list families safely.', 503, 'family_tenant_limit_exceeded');
-    const batches = await Promise.all(dbs.map((tenantDb) => listInvitations({ ...req, tenantDb, familyTenantDbs: null }, { page: 1, limit: window, offset: 0 })));
-    const invitations = batches.flatMap((batch) => batch.invitations)
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt) || String(a.organizationId).localeCompare(String(b.organizationId)) || String(a.id).localeCompare(String(b.id)));
-    const total = batches.reduce((sum, batch) => sum + batch.total, 0);
-    return { invitations: invitations.slice(offset, window), total, hasMore: total > window, partial: false };
-  }
-  const { FamilyInvitation, FamilyMember, FamilySubscription, FamilyMembershipPlan } = req.tenantDb.models;
-  const userId = idOf(req.user);
-  const now = new Date();
-  const expiredRows = await FamilyInvitation.findAll({
-    where: { recipientUserId: userId, status: 'INVITED', expiresAt: { [Op.lte]: now } },
-    order: [['expiresAt', 'ASC'], ['id', 'ASC']], limit: FAMILY_LIST_MAX_ROWS,
-  });
-  for (const expiredRow of expiredRows) {
-    const expiredMember = await FamilyMember.findOne({ where: { id: expiredRow.familyMemberId, userId }, order: [['id', 'ASC']] });
-    if (!expiredMember) continue;
-    const didExpire = await req.tenantDb.sequelize.transaction((transaction) => expireInvitation(req.tenantDb, expiredRow, expiredMember, now, transaction));
-    if (!didExpire) continue;
-    const expiredFamily = await FamilySubscription.findOne({ where: { id: expiredRow.familySubscriptionId }, order: [['id', 'ASC']] });
-    const expiredBranch = expiredFamily && await req.tenantDb.models.Branch.findByPk(expiredFamily.branchId, { attributes: ['businessId'] });
-    await notify({ userId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: '/traveler/inbox', familyId: expiredRow.familySubscriptionId, memberId: expiredMember.id, invitationId: expiredRow.id, organizationId: req.tenantDb.organizationId, businessId: expiredBranch?.businessId || null, branchId: expiredFamily?.branchId || null });
-    if (expiredFamily) {
-      const [payer, plan] = await Promise.all([
-        require('../models/platform').User.findByPk(expiredFamily.primaryUserId, { attributes: ['fullName'] }),
-        FamilyMembershipPlan.findByPk(expiredFamily.familyPlanId, { attributes: ['name'] }),
-      ]);
-      const context = { businessId: expiredBranch?.businessId || null, branchId: expiredFamily.branchId };
-      await emailNotice(userId, 'expired', payer?.fullName || 'A member', plan?.name || 'Family plan', expiredFamily.id, context);
-      await emailNotice(expiredFamily.primaryUserId, 'expired', 'A member', plan?.name || 'Family plan', expiredFamily.id, context);
-      await notify({ userId: expiredFamily.primaryUserId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: `/traveler/families/${expiredFamily.id}`, familyId: expiredFamily.id, memberId: expiredMember.id, invitationId: expiredRow.id, payerName: payer?.fullName, planName: plan?.name, organizationId: req.tenantDb.organizationId, businessId: expiredBranch?.businessId || null, branchId: expiredFamily.branchId });
+async function expireRecipientInvitationsForList(tenantDbs, userId, now) {
+  let remaining = FAMILY_LIST_MAX_EXPIRY_SIDE_EFFECTS;
+  const { User } = require('../models/platform');
+  for (const tenantDb of tenantDbs) {
+    if (remaining <= 0) break;
+    const { FamilyInvitation, FamilyMember, FamilySubscription, FamilyMembershipPlan } = tenantDb.models;
+    const expiredRows = await FamilyInvitation.findAll({
+      where: { recipientUserId: userId, status: 'INVITED', expiresAt: { [Op.lte]: now } },
+      order: [['expiresAt', 'ASC'], ['id', 'ASC']], limit: remaining,
+    });
+    remaining -= expiredRows.length;
+    for (const expiredRow of expiredRows) {
+      const expiredMember = await FamilyMember.findOne({ where: { id: expiredRow.familyMemberId, userId }, order: [['id', 'ASC']] });
+      if (!expiredMember) continue;
+      const didExpire = await tenantDb.sequelize.transaction((transaction) => expireInvitation(tenantDb, expiredRow, expiredMember, now, transaction));
+      if (!didExpire) continue;
+      const expiredFamily = await FamilySubscription.findOne({ where: { id: expiredRow.familySubscriptionId }, order: [['id', 'ASC']] });
+      const expiredBranch = expiredFamily && await tenantDb.models.Branch.findByPk(expiredFamily.branchId, { attributes: ['businessId'] });
+      await notify({ userId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: '/traveler/inbox', familyId: expiredRow.familySubscriptionId, memberId: expiredMember.id, invitationId: expiredRow.id, organizationId: tenantDb.organizationId, businessId: expiredBranch?.businessId || null, branchId: expiredFamily?.branchId || null });
+      if (expiredFamily) {
+        const [payer, plan] = await Promise.all([
+          User.findByPk(expiredFamily.primaryUserId, { attributes: ['fullName'] }),
+          FamilyMembershipPlan.findByPk(expiredFamily.familyPlanId, { attributes: ['name'] }),
+        ]);
+        const context = { businessId: expiredBranch?.businessId || null, branchId: expiredFamily.branchId };
+        await emailNotice(userId, 'expired', payer?.fullName || 'A member', plan?.name || 'Family plan', expiredFamily.id, context);
+        await emailNotice(expiredFamily.primaryUserId, 'expired', 'A member', plan?.name || 'Family plan', expiredFamily.id, context);
+        await notify({ userId: expiredFamily.primaryUserId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: `/traveler/families/${expiredFamily.id}`, familyId: expiredFamily.id, memberId: expiredMember.id, invitationId: expiredRow.id, payerName: payer?.fullName, planName: plan?.name, organizationId: tenantDb.organizationId, businessId: expiredBranch?.businessId || null, branchId: expiredFamily.branchId });
+      }
     }
   }
-  const { rows, count } = await FamilyInvitation.findAndCountAll({
-    where: { recipientUserId: userId, status: 'INVITED', expiresAt: { [Op.gt]: now } },
-    order: [['createdAt', 'DESC'], ['id', 'ASC']], limit, offset,
-  });
-  const invitations = [];
-  for (const row of rows) {
-    const member = await FamilyMember.findOne({ where: { id: row.familyMemberId, userId }, order: [['id', 'ASC']] });
-    if (!member) continue;
-    const family = await FamilySubscription.findOne({ where: { id: row.familySubscriptionId }, order: [['id', 'ASC']] });
-    if (!family || !canManageInvitations(family)) continue;
-    const primary = await require('../models/platform').User.findByPk(family.primaryUserId, { attributes: ['fullName'] });
-    const plan = await FamilyMembershipPlan.findByPk(family.familyPlanId, { attributes: ['name'] });
-    const branch = await req.tenantDb.models.Branch.findByPk(family.branchId, { attributes: ['id', 'branchName', 'businessId'] });
-    invitations.push({ id: row.id, familyId: family.id, state: 'INVITED', expiresAt: row.expiresAt, createdAt: row.createdAt, payerName: primary?.fullName || 'Member', planName: plan?.name || 'Family plan', branchName: branch?.branchName || null, organizationId: req.tenantDb.organizationId, businessId: branch?.businessId || null, branchId: family.branchId });
+}
+
+const invitationListSql = `
+  FROM family_invitations fi
+  INNER JOIN family_members fm ON fm.id = fi.family_member_id AND fm.family_subscription_id = fi.family_subscription_id
+  INNER JOIN family_subscriptions fs ON fs.id = fi.family_subscription_id
+  INNER JOIN family_membership_plans fmp ON fmp.id = fs.family_plan_id AND fmp.branch_id = fs.branch_id
+  INNER JOIN branches b ON b.id = fs.branch_id
+  WHERE fi.recipient_user_id = :userId AND fi.status = 'INVITED' AND fi.expires_at > :now
+    AND fm.user_id = :userId AND fm.state = 'INVITED'
+    AND (fs.status = 'ACTIVE' OR (fs.status = 'PENDING' AND fs.payment_id IS NULL))
+`;
+
+const invitationCursorSql = (organizationId, cursor) => {
+  if (!cursor) return '';
+  const org = String(organizationId).toLowerCase();
+  if (org > cursor.organizationId) return ' AND (fi.created_at < :cursorCreatedAt OR fi.created_at = :cursorCreatedAt)';
+  if (org < cursor.organizationId) return ' AND fi.created_at < :cursorCreatedAt';
+  return ' AND (fi.created_at < :cursorCreatedAt OR (fi.created_at = :cursorCreatedAt AND fi.id > :cursorId))';
+};
+
+async function readInvitationListForTenant(tenantDb, userId, now, cursor, candidateLimit) {
+  const replacements = { userId, now };
+  const cursorSql = invitationCursorSql(tenantDb.organizationId, cursor);
+  if (cursor) {
+    replacements.cursorCreatedAt = cursor.createdAt.toISOString().slice(0, 23).replace('T', ' ');
+    replacements.cursorId = cursor.id;
   }
-  return { invitations, total: count, hasMore: count > offset + limit, partial: false };
+  const [{ total = 0 } = {}] = await tenantDb.sequelize.query(
+    `SELECT COUNT(*) AS total FROM (
+       SELECT fi.id ${invitationListSql}
+       ORDER BY fi.created_at DESC, fi.id ASC LIMIT :totalLimit
+     ) AS eligible_invitations`,
+    { replacements: { ...replacements, totalLimit: FAMILY_LIST_MAX_ROSTER_ROWS_PER_GYM + 1 }, type: QueryTypes.SELECT }
+  );
+  const rows = await tenantDb.sequelize.query(
+    `SELECT fi.id, fi.family_subscription_id AS familyId, fi.created_at AS createdAt, fi.expires_at AS expiresAt,
+      fs.primary_user_id AS primaryUserId, fs.family_plan_id AS familyPlanId, fs.branch_id AS branchId,
+      b.branch_name AS branchName, b.business_id AS businessId, fmp.name AS planName
+     ${invitationListSql}${cursorSql}
+     ORDER BY fi.created_at DESC, fi.id ASC LIMIT :candidateLimit`,
+    { replacements: { ...replacements, candidateLimit }, type: QueryTypes.SELECT }
+  );
+  return { total: Number(total) || 0, totalCapped: Number(total) > FAMILY_LIST_MAX_ROSTER_ROWS_PER_GYM, rows: rows.map((row) => ({ ...row, organizationId: tenantDb.organizationId })) };
+}
+
+async function listInvitations(req, args = {}) {
+  const options = parseFamilyListOptions(req, { ...args, windowCode: 'family_invitation_list_window_exceeded' });
+  const tenantDbs = Array.isArray(req.familyTenantDbs) ? req.familyTenantDbs : [req.tenantDb];
+  if (tenantDbs.length > FAMILY_LIST_MAX_GYMS) throw createError('Too many linked gyms to list family invitations safely.', 503, 'family_tenant_limit_exceeded');
+  const userId = idOf(req.user);
+  const now = new Date();
+  await expireRecipientInvitationsForList(tenantDbs, userId, now);
+  const candidateLimit = options.cursorMode ? options.limit + 1 : options.offset + options.limit + 1;
+  const batches = await Promise.all(tenantDbs.map((tenantDb) => readInvitationListForTenant(tenantDb, userId, now, options.cursor, candidateLimit)));
+  const candidates = batches.flatMap((batch) => batch.rows).sort(compareFamilyListRows);
+  const total = batches.reduce((sum, batch) => sum + batch.total, 0);
+  const totalCapped = batches.some((batch) => batch.totalCapped);
+  const page = finalizeListPage(candidates, total, options);
+  const payerIds = [...new Set(page.rows.map((row) => row.primaryUserId).filter(Boolean))];
+  const { User } = require('../models/platform');
+  const payers = payerIds.length ? await User.findAll({ where: { id: { [Op.in]: payerIds } }, attributes: ['id', 'fullName'], order: [['id', 'ASC']] }) : [];
+  const payersById = new Map(payers.map((payer) => [String(payer.id), payer]));
+  const invitations = page.rows.map((row) => ({
+    id: row.id, familyId: row.familyId, state: 'INVITED', expiresAt: row.expiresAt, createdAt: row.createdAt,
+    payerName: payersById.get(String(row.primaryUserId))?.fullName || 'Member', planName: row.planName || 'Family plan',
+    branchName: row.branchName || null, organizationId: row.organizationId, businessId: row.businessId || null, branchId: row.branchId,
+  }));
+  return { invitations, total, totalCapped, hasMore: page.hasMore, nextCursor: page.nextCursor, partial: false, page: options.page, limit: options.limit, cursorMode: options.cursorMode };
 }
 
 async function decide(req, invitationId, decision) {
@@ -352,8 +474,9 @@ async function expireFamilyInvitations(tenantDb, family, now = new Date()) {
 }
 
 async function expireFamilyInvitationsForList(tenantDb, families, limit, now = new Date()) {
-  const familyIds = families.filter((family) => family.status === 'PENDING').map((family) => family.id);
-  if (!familyIds.length) return;
+  if (limit <= 0) return 0;
+  const familyIds = families.filter((family) => family.status === 'PENDING').map((family) => family.id || family.familyId);
+  if (!familyIds.length) return 0;
   const invitations = await tenantDb.models.FamilyInvitation.findAll({
     where: { familySubscriptionId: { [Op.in]: familyIds }, status: 'INVITED', expiresAt: { [Op.lte]: now } },
     order: [['expiresAt', 'ASC'], ['id', 'ASC']], limit,
@@ -362,6 +485,7 @@ async function expireFamilyInvitationsForList(tenantDb, families, limit, now = n
     const member = await tenantDb.models.FamilyMember.findOne({ where: { id: invitation.familyMemberId, familySubscriptionId: invitation.familySubscriptionId }, order: [['id', 'ASC']] });
     if (member) await tenantDb.sequelize.transaction((transaction) => expireInvitation(tenantDb, invitation, member, now, transaction));
   }
+  return invitations.length;
 }
 
 const maskEmail = (email) => {
@@ -393,68 +517,57 @@ async function familyMemberRows(tenantDb, family) {
   }));
 }
 
-const FAMILY_LIST_MAX_ROWS = 200;
-const FAMILY_LIST_MAX_GYMS = 100;
-
 const familyPayerName = (fullName) => {
   const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return null;
   return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1].slice(0, 1)}.` : parts[0];
 };
 
-async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * limit, rowBudget = FAMILY_LIST_MAX_ROWS } = {}) {
-  const window = offset + limit;
-  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || window > FAMILY_LIST_MAX_ROWS) throw createError('Family list page is outside the supported range.', 422, 'family_list_window_exceeded');
-  if (Array.isArray(req.familyTenantDbs)) {
-    const dbs = req.familyTenantDbs;
-    if (dbs.length > FAMILY_LIST_MAX_GYMS) throw createError('Too many linked gyms to list families safely.', 503, 'family_tenant_limit_exceeded');
-    const batches = await Promise.all(dbs.map((tenantDb) => listFamilies({ ...req, tenantDb, familyTenantDbs: null }, { page: 1, limit: window, offset: 0, rowBudget: window })));
-    const families = batches.flatMap((batch) => batch.families)
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt) || String(a.organizationId).localeCompare(String(b.organizationId)) || String(a.id).localeCompare(String(b.id)));
-    const total = batches.reduce((totalCount, batch) => totalCount + batch.total, 0);
-    return { families: families.slice(offset, window), total, hasMore: total > window, partial: false };
-  }
+async function listFamiliesForTenant(req, { candidateLimit, cursor }) {
   const userId = idOf(req.user);
-  const { Op, fn, col } = require('sequelize');
+  const { Op: SequelizeOp, fn, col } = require('sequelize');
   const { FamilyMember, FamilySubscription } = req.tenantDb.models;
-  const [ownRosterRows, ownRosterCount] = await Promise.all([
-    FamilyMember.findAll({
-      where: { userId },
-      attributes: ['id', 'familySubscriptionId', 'state', 'memberSubscriptionId'],
-      order: [['familySubscriptionId', 'ASC'], ['slotNumber', 'ASC'], ['id', 'ASC']],
-      limit: rowBudget,
-    }),
-    FamilyMember.count({ where: { userId } }),
-  ]);
-  if (ownRosterCount > rowBudget) throw createError('Family list membership window is too large to answer safely.', 422, 'family_list_membership_window_exceeded');
-  const memberships = ownRosterRows.filter((row) => ['ACCEPTED', 'ACTIVE'].includes(row.state));
-  const activeFamilyIds = [...new Set(memberships.filter((row) => row.state !== 'REMOVED').map((row) => row.familySubscriptionId))];
-  const visibleMemberFamilyIds = activeFamilyIds;
-  const visibleWhere = [{ primaryUserId: userId }];
-  if (visibleMemberFamilyIds.length) visibleWhere.push({ id: { [Op.in]: visibleMemberFamilyIds } });
-  const { count, rows: families } = await FamilySubscription.findAndCountAll({
-    where: { [Op.or]: visibleWhere },
-    order: [['createdAt', 'DESC'], ['id', 'ASC']], limit, offset, distinct: true,
+  const ownRosterRows = await FamilyMember.findAll({
+    where: { userId, state: { [SequelizeOp.in]: ['ACCEPTED', 'ACTIVE'] } },
+    attributes: ['id', 'familySubscriptionId', 'state', 'memberSubscriptionId'],
+    order: [['familySubscriptionId', 'ASC'], ['slotNumber', 'ASC'], ['id', 'ASC']],
+    limit: FAMILY_LIST_MAX_ROSTER_ROWS_PER_GYM + 1,
   });
-  await expireFamilyInvitationsForList(req.tenantDb, families, rowBudget);
+  if (ownRosterRows.length > FAMILY_LIST_MAX_ROSTER_ROWS_PER_GYM) {
+    throw createError('Family list membership window is too large to answer safely.', 422, 'family_list_membership_window_exceeded');
+  }
+  const visibleMemberFamilyIds = [...new Set(ownRosterRows.map((row) => row.familySubscriptionId))];
+  const visibleWhere = [{ primaryUserId: userId }];
+  if (visibleMemberFamilyIds.length) visibleWhere.push({ id: { [SequelizeOp.in]: visibleMemberFamilyIds } });
+  const familyWhere = { [SequelizeOp.or]: visibleWhere };
+  const after = afterCursorWhere(cursor, req.tenantDb.organizationId);
+  if (after) familyWhere[SequelizeOp.and] = after;
+  const families = await FamilySubscription.findAll({
+    where: familyWhere,
+    order: [['createdAt', 'DESC'], ['id', 'ASC']], limit: candidateLimit, offset: 0, distinct: true,
+  });
+  const countProbe = await FamilySubscription.findAll({
+    where: { [SequelizeOp.or]: visibleWhere }, attributes: ['id'],
+    order: [['createdAt', 'DESC'], ['id', 'ASC']], limit: FAMILY_LIST_MAX_ROSTER_ROWS_PER_GYM + 1,
+  });
 
   const familyPlanIds = [...new Set(families.map((family) => family.familyPlanId).filter(Boolean))];
   const branchIds = [...new Set(families.map((family) => family.branchId).filter(Boolean))];
   const payerIds = [...new Set(families.map((family) => family.primaryUserId).filter(Boolean))];
   const [plans, branches, payers] = await Promise.all([
-    familyPlanIds.length ? req.tenantDb.models.FamilyMembershipPlan.findAll({ where: { id: { [Op.in]: familyPlanIds } }, attributes: ['id', 'name', 'pricingOptionId'], order: [['id', 'ASC']] }) : [],
-    branchIds.length ? req.tenantDb.models.Branch.findAll({ where: { id: { [Op.in]: branchIds } }, attributes: ['id', 'branchName', 'businessId'], order: [['id', 'ASC']] }) : [],
-    payerIds.length ? require('../models/platform').User.findAll({ where: { id: { [Op.in]: payerIds } }, attributes: ['id', 'fullName'], order: [['id', 'ASC']] }) : [],
+    familyPlanIds.length ? req.tenantDb.models.FamilyMembershipPlan.findAll({ where: { id: { [SequelizeOp.in]: familyPlanIds } }, attributes: ['id', 'name', 'pricingOptionId'], order: [['id', 'ASC']] }) : [],
+    branchIds.length ? req.tenantDb.models.Branch.findAll({ where: { id: { [SequelizeOp.in]: branchIds } }, attributes: ['id', 'branchName', 'businessId'], order: [['id', 'ASC']] }) : [],
+    payerIds.length ? require('../models/platform').User.findAll({ where: { id: { [SequelizeOp.in]: payerIds } }, attributes: ['id', 'fullName'], order: [['id', 'ASC']] }) : [],
   ]);
   const pricingOptionIds = [...new Set(plans.map((plan) => plan.pricingOptionId).filter(Boolean))];
   const ownSubscriptionIds = [...new Set(ownRosterRows.map((row) => row.memberSubscriptionId).filter(Boolean))];
   const [pricingOptions, roster, ownSubscriptions] = await Promise.all([
-    pricingOptionIds.length ? req.tenantDb.models.MembershipPricingOption.findAll({ where: { id: { [Op.in]: pricingOptionIds } }, attributes: ['id', 'membershipPlanId'], order: [['id', 'ASC']] }) : [],
+    pricingOptionIds.length ? req.tenantDb.models.MembershipPricingOption.findAll({ where: { id: { [SequelizeOp.in]: pricingOptionIds } }, attributes: ['id', 'membershipPlanId'], order: [['id', 'ASC']] }) : [],
     families.length ? FamilyMember.findAll({
-      where: { familySubscriptionId: { [Op.in]: families.map((family) => family.id) }, state: { [Op.notIn]: ['REMOVED', 'REPLACED', 'DECLINED', 'EXPIRED'] } },
+      where: { familySubscriptionId: { [SequelizeOp.in]: families.map((family) => family.id) }, state: { [SequelizeOp.notIn]: ['REMOVED', 'REPLACED', 'DECLINED', 'EXPIRED'] } },
       attributes: ['familySubscriptionId', [fn('COUNT', col('id')), 'memberCount']], group: ['familySubscriptionId'], order: [['familySubscriptionId', 'ASC']], raw: true,
     }) : [],
-    ownSubscriptionIds.length ? req.tenantDb.models.MemberSubscription.findAll({ where: { id: { [Op.in]: ownSubscriptionIds }, userId }, attributes: ['id', 'status'], order: [['id', 'ASC']] }) : [],
+    ownSubscriptionIds.length ? req.tenantDb.models.MemberSubscription.findAll({ where: { id: { [SequelizeOp.in]: ownSubscriptionIds }, userId }, attributes: ['id', 'status'], order: [['id', 'ASC']] }) : [],
   ]);
   const plansById = new Map(plans.map((plan) => [String(plan.id), plan]));
   const branchesById = new Map(branches.map((branch) => [String(branch.id), branch]));
@@ -462,52 +575,62 @@ async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * l
   const optionsById = new Map(pricingOptions.map((option) => [String(option.id), option]));
   const ownRowsByFamilyId = new Map();
   for (const row of ownRosterRows) {
-    if (!['ACCEPTED', 'ACTIVE'].includes(row.state)) continue;
     const key = String(row.familySubscriptionId);
     if (!ownRowsByFamilyId.has(key)) ownRowsByFamilyId.set(key, row);
   }
   const ownSubscriptionsById = new Map(ownSubscriptions.map((subscription) => [String(subscription.id), subscription]));
-  const memberCountByFamilyId = new Map();
-  for (const group of roster) memberCountByFamilyId.set(String(group.familySubscriptionId), Number(group.memberCount) || 0);
-  return {
-    families: families.map((family) => {
-      const familyPlan = plansById.get(String(family.familyPlanId));
-      const branch = branchesById.get(String(family.branchId));
-      const pricingOption = familyPlan?.pricingOptionId ? optionsById.get(String(familyPlan.pricingOptionId)) : null;
-      const role = String(family.primaryUserId) === String(userId) ? 'PAYER' : 'MEMBER';
-      const isDraft = role === 'PAYER' && family.status === 'PENDING' && !family.paymentId;
-      const payerName = familyPayerName(payersById.get(String(family.primaryUserId))?.fullName);
-      const ownRosterRow = ownRowsByFamilyId.get(String(family.id)) || null;
-      const ownSubscription = ownRosterRow?.memberSubscriptionId
-        ? ownSubscriptionsById.get(String(ownRosterRow.memberSubscriptionId))
-        : null;
-      const qrAllowed = ownRosterRow?.state === 'ACTIVE' && family.status === 'ACTIVE' && ownSubscription?.status === 'ACTIVE';
-      const qrReason = qrAllowed ? null
-        : (!ownRosterRow ? 'family_member_not_found' : (ownSubscription?.status === 'FROZEN' ? 'member_frozen' : 'member_not_active'));
-      const canQuote = isDraft;
-      const canCancel = isDraft;
-      const canRenew = role === 'PAYER' && family.status === 'ACTIVE';
-      return {
-        familyId: family.id, state: family.status, isDraft, familyPlanId: family.familyPlanId,
-        organizationId: req.tenantDb.organizationId, branchId: family.branchId, businessId: branch?.businessId || null,
-        membershipPlanId: pricingOption?.membershipPlanId || null, pricingOptionId: familyPlan?.pricingOptionId || null,
-        memberCount: memberCountByFamilyId.get(String(family.id)) || 0, createdAt: family.createdAt,
-        planName: familyPlan?.name || null, branchName: branch?.branchName || null, primaryName: payerName, role,
-        myFamilyMemberId: ownRosterRow?.id || null,
-        allowedActions: {
-          quote: { allowed: canQuote, reasonCode: canQuote ? null : (role !== 'PAYER' ? 'member_not_owned' : 'family_not_pending') },
-          cancel: { allowed: canCancel, reasonCode: canCancel ? null : (role !== 'PAYER' ? 'member_not_owned' : (family.paymentId ? 'payment_exists' : 'family_not_pending')) },
-          renew: { allowed: canRenew, reasonCode: canRenew ? null : (role !== 'PAYER' ? 'member_not_owned' : 'family_not_active') },
-          qr: { allowed: qrAllowed, reasonCode: qrReason },
-        },
-      };
-    }),
-    total: count,
-    partial: false,
-    hasMore: count > offset + limit,
-    page,
-    limit,
-  };
+  const memberCountByFamilyId = new Map(roster.map((group) => [String(group.familySubscriptionId), Number(group.memberCount) || 0]));
+  const result = families.map((family) => {
+    const familyPlan = plansById.get(String(family.familyPlanId));
+    const branch = branchesById.get(String(family.branchId));
+    const pricingOption = familyPlan?.pricingOptionId ? optionsById.get(String(familyPlan.pricingOptionId)) : null;
+    const role = String(family.primaryUserId) === String(userId) ? 'PAYER' : 'MEMBER';
+    const isDraft = role === 'PAYER' && family.status === 'PENDING' && !family.paymentId;
+    const payerName = familyPayerName(payersById.get(String(family.primaryUserId))?.fullName);
+    const ownRosterRow = ownRowsByFamilyId.get(String(family.id)) || null;
+    const ownSubscription = ownRosterRow?.memberSubscriptionId ? ownSubscriptionsById.get(String(ownRosterRow.memberSubscriptionId)) : null;
+    const qrAllowed = ownRosterRow?.state === 'ACTIVE' && family.status === 'ACTIVE' && ownSubscription?.status === 'ACTIVE';
+    const qrReason = qrAllowed ? null : (!ownRosterRow ? 'family_member_not_found' : (ownSubscription?.status === 'FROZEN' ? 'member_frozen' : 'member_not_active'));
+    const canQuote = isDraft;
+    const canCancel = isDraft;
+    const canRenew = role === 'PAYER' && family.status === 'ACTIVE';
+    return {
+      familyId: family.id, id: family.id, state: family.status, isDraft, familyPlanId: family.familyPlanId,
+      organizationId: req.tenantDb.organizationId, branchId: family.branchId, businessId: branch?.businessId || null,
+      membershipPlanId: pricingOption?.membershipPlanId || null, pricingOptionId: familyPlan?.pricingOptionId || null,
+      memberCount: memberCountByFamilyId.get(String(family.id)) || 0, createdAt: family.createdAt,
+      planName: familyPlan?.name || null, branchName: branch?.branchName || null, primaryName: payerName, role,
+      myFamilyMemberId: ownRosterRow?.id || null,
+      allowedActions: {
+        quote: { allowed: canQuote, reasonCode: canQuote ? null : (role !== 'PAYER' ? 'member_not_owned' : 'family_not_pending') },
+        cancel: { allowed: canCancel, reasonCode: canCancel ? null : (role !== 'PAYER' ? 'member_not_owned' : (family.paymentId ? 'payment_exists' : 'family_not_pending')) },
+        renew: { allowed: canRenew, reasonCode: canRenew ? null : (role !== 'PAYER' ? 'member_not_owned' : 'family_not_active') },
+        qr: { allowed: qrAllowed, reasonCode: qrReason },
+      },
+    };
+  });
+  return { families: result, total: countProbe.length, totalCapped: countProbe.length > FAMILY_LIST_MAX_ROSTER_ROWS_PER_GYM };
+}
+
+async function listFamilies(req, args = {}) {
+  const options = parseFamilyListOptions(req, { ...args, windowCode: 'family_list_window_exceeded' });
+  const tenantDbs = Array.isArray(req.familyTenantDbs) ? req.familyTenantDbs : [req.tenantDb];
+  if (tenantDbs.length > FAMILY_LIST_MAX_GYMS) throw createError('Too many linked gyms to list families safely.', 503, 'family_tenant_limit_exceeded');
+  const candidateLimit = options.cursorMode ? options.limit + 1 : options.offset + options.limit + 1;
+  const batches = await Promise.all(tenantDbs.map((tenantDb) => listFamiliesForTenant({ ...req, tenantDb }, { candidateLimit, cursor: options.cursor })));
+  const candidates = batches.flatMap((batch) => batch.families).sort(compareFamilyListRows);
+  const total = batches.reduce((count, batch) => count + batch.total, 0);
+  const totalCapped = batches.some((batch) => batch.totalCapped);
+  const page = finalizeListPage(candidates, total, options);
+  let remainingExpirySideEffects = FAMILY_LIST_MAX_EXPIRY_SIDE_EFFECTS;
+  const now = new Date();
+  for (const tenantDb of tenantDbs) {
+    if (remainingExpirySideEffects <= 0) break;
+    const families = page.rows.filter((family) => family.organizationId === tenantDb.organizationId);
+    if (!families.length) continue;
+    remainingExpirySideEffects -= await expireFamilyInvitationsForList(tenantDb, families, remainingExpirySideEffects, now);
+  }
+  return { families: page.rows, total, totalCapped, partial: false, hasMore: page.hasMore, nextCursor: page.nextCursor, page: options.page, limit: options.limit, cursorMode: options.cursorMode };
 }
 
 async function getFamily(req, familyId) {

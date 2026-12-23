@@ -64,11 +64,15 @@ describe('NEW-434 family linked subscription lifecycle', () => {
   test('family expires when every linked subscription is expired or cancelled', async () => {
     const ctx = setup();
     ctx.family.status = 'ACTIVE';
+    ctx.tenantDb.models.FamilyInvitation = { update: jest.fn(async () => [1]) };
+    ctx.tenantDb.models.FamilyMember.update = jest.fn(async () => [1]);
     ctx.tenantDb.models.MemberSubscription.findAll = jest.fn(async () => [
       { id: 'sub-1', status: 'EXPIRED' }, { id: 'sub-2', status: 'CANCELLED' },
     ]);
     await familyLifecycle.refreshFamilyStateForSubscription(ctx.tenantDb, 'sub-1');
     expect(ctx.family.status).toBe('EXPIRED');
+    expect(ctx.tenantDb.models.FamilyInvitation.update).toHaveBeenCalledWith({ status: 'EXPIRED' }, expect.objectContaining({ where: { familySubscriptionId: ctx.family.id, status: 'INVITED' } }));
+    expect(ctx.tenantDb.models.FamilyMember.update).toHaveBeenCalledWith({ state: 'EXPIRED' }, expect.objectContaining({ where: { familySubscriptionId: ctx.family.id, state: 'INVITED' } }));
   });
 
   test('activates primary and additional member subscriptions in the same transaction', async () => {

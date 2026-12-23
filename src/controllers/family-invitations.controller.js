@@ -2,6 +2,20 @@ const familyInvitations = require('../services/family-invitation.service');
 const familyPurchase = require('../services/family-purchase.service');
 const { sendSuccess, parsePagination, buildPagination } = require('../utils/response.utils');
 
+const parseFamilyPage = (req, errorCode) => {
+  const parsed = parsePagination(req.query, 20, 100);
+  if (req.query?.offset === undefined) return parsed;
+  if (!/^(0|[1-9]\d*)$/.test(String(req.query.offset))) {
+    throw require('../utils/response.utils').createError('Family list offset is invalid.', 422, errorCode);
+  }
+  const offset = Number(req.query.offset);
+  if (!Number.isSafeInteger(offset)) throw require('../utils/response.utils').createError('Family list offset is invalid.', 422, errorCode);
+  if (req.query.page !== undefined && offset !== parsed.offset) {
+    throw require('../utils/response.utils').createError('Use either page or offset for family lists.', 422, errorCode);
+  }
+  return { page: Math.floor(offset / parsed.limit) + 1, limit: parsed.limit, offset };
+};
+
 const createDraft = async (req, res, next) => {
   try { return sendSuccess(res, await familyInvitations.createDraft(req, req.body), 'Family draft created', 201); } catch (err) { return next(err); }
 };
@@ -10,21 +24,22 @@ const invite = async (req, res, next) => {
 };
 const list = async (req, res, next) => {
   try {
-    const { page, limit, offset } = parsePagination(req.query, 20, 100);
-    const result = await familyInvitations.listInvitations(req, { page, limit, offset });
-    return sendSuccess(res, { invitations: result.invitations, partial: req.familyTenantListMeta?.partial === true, hasMore: result.hasMore,
+    const pagination = parseFamilyPage(req, 'family_invitation_list_window_exceeded');
+    const result = await familyInvitations.listInvitations(req, { ...pagination, cursor: req.query?.cursor });
+    return sendSuccess(res, { invitations: result.invitations, partial: req.familyTenantListMeta?.partial === true, hasMore: result.hasMore, nextCursor: result.nextCursor, totalCapped: result.totalCapped,
       skippedInactiveTenantCount: req.familyTenantListMeta?.skippedInactiveTenantCount || 0,
       skippedUnprovisionedTenantCount: req.familyTenantListMeta?.skippedUnprovisionedTenantCount || 0 },
-      'OK', 200, buildPagination(result.total, page, limit));
+      'OK', 200, result.cursorMode ? { total: result.total, limit: result.limit } : buildPagination(result.total, result.page, result.limit));
   } catch (err) { return next(err); }
 };
 const listFamilies = async (req, res, next) => {
   try {
-    const { page, limit, offset } = parsePagination(req.query, 20, 100);
-    const result = await familyInvitations.listFamilies(req, { page, limit, offset });
-    return sendSuccess(res, { families: result.families, partial: req.familyTenantListMeta?.partial === true, hasMore: result.hasMore,
+    const pagination = parseFamilyPage(req, 'family_list_window_exceeded');
+    const result = await familyInvitations.listFamilies(req, { ...pagination, cursor: req.query?.cursor });
+    return sendSuccess(res, { families: result.families, partial: req.familyTenantListMeta?.partial === true, hasMore: result.hasMore, nextCursor: result.nextCursor, totalCapped: result.totalCapped,
       skippedInactiveTenantCount: req.familyTenantListMeta?.skippedInactiveTenantCount || 0,
-      skippedUnprovisionedTenantCount: req.familyTenantListMeta?.skippedUnprovisionedTenantCount || 0 }, 'OK', 200, buildPagination(result.total, page, limit));
+      skippedUnprovisionedTenantCount: req.familyTenantListMeta?.skippedUnprovisionedTenantCount || 0 }, 'OK', 200,
+      result.cursorMode ? { total: result.total, limit: result.limit } : buildPagination(result.total, result.page, result.limit));
   } catch (err) { return next(err); }
 };
 const getFamily = async (req, res, next) => {

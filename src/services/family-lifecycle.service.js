@@ -185,6 +185,9 @@ const cancelRefundedGroup = async (tenantDb, primarySubscriptionId, { transactio
 };
 
 const refreshFamilyStateForSubscription = async (tenantDb, subscriptionId, transaction = null) => {
+  if (!transaction && typeof tenantDb.sequelize?.transaction === 'function') {
+    return tenantDb.sequelize.transaction((ownedTransaction) => refreshFamilyStateForSubscription(tenantDb, subscriptionId, ownedTransaction));
+  }
   const match = await familyForSubscription(tenantDb.models, subscriptionId, transaction);
   if (!match || match.family.status === 'PENDING' || match.family.status === 'CANCELLED') return match?.family || null;
   const { FamilyMember, MemberSubscription } = tenantDb.models;
@@ -205,6 +208,19 @@ const refreshFamilyStateForSubscription = async (tenantDb, subscriptionId, trans
   else if (statuses.includes('ACTIVE') || statuses.includes('PENDING')) state = 'ACTIVE';
   const changed = state !== match.family.status;
   if (changed) await match.family.update({ status: state }, transaction ? { transaction } : undefined);
+  if (state === 'EXPIRED') {
+    const updateOptions = transaction ? { transaction } : {};
+    if (tenantDb.models.FamilyInvitation?.update) {
+      await tenantDb.models.FamilyInvitation.update({ status: 'EXPIRED' }, {
+        where: { familySubscriptionId: match.family.id, status: 'INVITED' }, ...updateOptions,
+      });
+    }
+    if (FamilyMember.update) {
+      await FamilyMember.update({ state: 'EXPIRED' }, {
+        where: { familySubscriptionId: match.family.id, state: 'INVITED' }, ...updateOptions,
+      });
+    }
+  }
   if (changed && state === 'EXPIRED' && transaction && typeof transaction.afterCommit === 'function') {
     transaction.afterCommit(() => require('./family-notifications.service').notifyFamilyEvent(tenantDb, match.family.id, 'family_expired'));
   } else if (changed && state === 'EXPIRED' && !transaction) {

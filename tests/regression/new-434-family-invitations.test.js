@@ -47,7 +47,7 @@ describe('NEW-434 invitation agreement', () => {
     const family = { id: 'family-1', status: 'PENDING' };
     const models = {
       FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', pricingOptionId: 'option-1' })) },
-      FamilySubscription: { create: jest.fn(async () => family) },
+      FamilySubscription: { findOne: jest.fn(async () => null), create: jest.fn(async () => family) },
       FamilyMember: { create: jest.fn(async () => primary) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
       Branch: { findOne: jest.fn(async () => ({ id: 'branch-1', businessId: 'business-1' })) },
@@ -60,6 +60,22 @@ describe('NEW-434 invitation agreement', () => {
     await expect(familyInvitations.createDraft(request(models), { familyPlanId: 'plan-1', branchId: 'branch-1' }))
       .resolves.toEqual({ familyId: 'family-1', state: 'PENDING', businessId: 'business-1', branchId: 'branch-1', primaryMember: { familyMemberId: 'member-primary', slotNumber: 1, state: 'ACCEPTED' } });
     expect(models.FamilySubscription.create).toHaveBeenCalledWith(expect.objectContaining({ primaryUserId: 'payer-1', status: 'PENDING' }), { transaction: tx });
+  });
+
+  test('limits the caller to one unpaid family draft per branch', async () => {
+    const models = {
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', pricingOptionId: 'option-1' })) },
+      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'existing-family' })), create: jest.fn() },
+      Branch: { findOne: jest.fn(async () => ({ id: 'branch-1' })) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+
+    await expect(familyInvitations.createDraft(request(models), { familyPlanId: 'plan-1', branchId: 'branch-1' }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'family_draft_already_exists' });
+    expect(models.FamilySubscription.create).not.toHaveBeenCalled();
   });
 
   test('blocks an invite when an existing membership overlaps', async () => {
