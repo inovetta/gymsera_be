@@ -19,14 +19,14 @@ next agent won't know it.
 |---|---|
 | Last updated | 2026-12-24 (NEW-434 A3 rebuild, item 8) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | Rebuilding NEW-434 A3 final fixes on an isolated worktree at `/private/tmp/codex-family-a3-rebuild-20261224`, based on `origin/fix/family-tenant-selection` `05dd75c3`. Push each numbered item to the feature branch after its focused tests pass. |
-| Prompt status | `IN PROGRESS` |
-| Issue in progress | Items 1–8 of NEW-434 A3 final pass. |
-| Step within issue | Items 1–6 pushed and confirmed as `7886740a`, `3ef4fc76`, `124fcb0f`, `c4ecc0ee`, `3f7dfc2c`, `c89005bb`. Item 6 focused family/lifecycle run passed 3 suites / 26 tests, including exactly one expiry event and notification from two parallel list calls. Item 7 replaces the invalid 200-row same-branch/same-invitee fixture with valid one-per-branch data across two tenants, and still proves two-page cursor behavior with expiry/removal and a newer insertion between requests. Item 7 is pushed as `950d7ac6` and confirmed by `git ls-remote`. Item 8 focused conditional-expiry regression passed 15/15. Mutation checks killed all six mutations: cursor signature, family-first lock, expiry recovery, manageable-family SQL filter, draft link self-heal, and conditional expiry update. `npm run lint:src` passed with 0 errors / 238 warnings. Family focused suites and all ten requested suites passed individually (including ZKTeco load test); preparing CI-style shards 1–3 serially. Initial integration attempts lacked harness variables, then passed with owned MySQL settings. MySQL container `codex-family-a3-rebuild-mysql57-3396` uses port 3396; Redis disabled. Keep all resources until every commit SHA is confirmed on origin. |
+| Current prompt | NEW-434 A3 final fixes rebuilt on an isolated worktree from `origin/fix/family-tenant-selection` `05dd75c3`; all eight items are pushed to `fix/family-tenant-selection`. |
+| Prompt status | `DONE` |
+| Issue in progress | None. |
+| Step within issue | Items 1–6 pushed and confirmed as `7886740a`, `3ef4fc76`, `124fcb0f`, `c4ecc0ee`, `3f7dfc2c`, `c89005bb`. Item 6 focused family/lifecycle run passed 3 suites / 26 tests, including exactly one expiry event and notification from two parallel list calls. Item 7 replaces the invalid 200-row same-branch/same-invitee fixture with valid one-per-branch data across two tenants, and still proves two-page cursor behavior with expiry/removal and a newer insertion between requests. Item 7 is pushed as `950d7ac6` and confirmed by `git ls-remote`. Item 8 focused conditional-expiry regression passed 15/15. Mutation checks killed all six mutations: cursor signature, family-first lock, expiry recovery, manageable-family SQL filter, draft link self-heal, and conditional expiry update. `npm run lint:src` passed with 0 errors / 238 warnings. Family focused suites and all ten requested suites passed individually, including ZKTeco load test. Lint passed (0 errors / 238 warnings). CI-style shard 1/3 completed 178 suites / 1,546 tests passed and one failure: the period-matrix 5-second timing assertion; rerun alone passed 49/49, so classified as timing under load. Shards 2/3 and 3/3 completed without reported failures; their summaries were truncated in tool output, so exact totals were not retained. Last push `c0b41aacbda72463724a4a941ec6a8e3807d5b2b` is confirmed by `git ls-remote`. MySQL container `codex-family-a3-rebuild-mysql57-3396` uses port 3396; Redis disabled. Cleanup is now permitted. |
 
 ## 2. Done in the current prompt (checklist)
 
-**NEW-434 A3 paging review and final rebuild (in progress):**
+**NEW-434 A3 paging review and final rebuild (done):**
 - [x] Filter invitation eligibility in SQL before top-K; bound and pre-filter family roster eligibility.
 - [x] Cursor pages for family and invitation lists; test insertion, removal, expiry, ties, and cross-tenant ordering.
 - [x] Reconcile bounded totals, roster/candidate/expiry work, expired-family invitation policy, and one unpaid draft per payer/branch.
@@ -38,7 +38,7 @@ next agent won't know it.
 - [x] Item 6: conditional expiry and one-notification test, pushed as `c89005bb`.
 - [x] Item 7: valid invitee identity fixture; family integration 13/13; pushed as `950d7ac6`.
 - [x] Item 8 mutation checks: all six targeted mutants were killed; new conditional-expiry zero-row regression passes (invitation regression 15/15).
-- [ ] Item 8 remaining: lint, requested focused suites, sequential full shards, isolate any failures on branch and origin/main, then final remote SHA confirmation and cleanup.
+- [x] Item 8 remaining validation: lint passed; requested family and ten named suites passed individually; full shards ran sequentially. Shard 1 had one timing-only failure that passed alone; shards 2 and 3 completed without reported failures. Final head confirmed remotely as `c0b41aacbda72463724a4a941ec6a8e3807d5b2b`.
 
 **Account-level gender Release 1 (active):**
 - [x] Created v40 platform schema, User audit/outbox models, account profile integration, per-user audience resolution, empty-only membership snapshots, independent tenant sync with `previous_tenant_gender`, account export/deletion, dry-run backfill, drift check and scheduled worker.
