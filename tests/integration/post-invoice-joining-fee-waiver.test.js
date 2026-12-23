@@ -224,6 +224,112 @@ test('gateway-backed payments are refused with joining_fee_waiver_not_allowed_on
   expect(allowed.waiveJoiningFee).toEqual({ allowed: true });
 });
 
+test('batch waiver and collection succeed together and roll back the entire batch on one gateway payment', async () => {
+  const first = await quotedRequest('batch-good-1');
+  const second = await quotedRequest('batch-good-2');
+  const success = await asPersona('otherTenantOwner').post('/payments/collection-action')
+    .send({ paymentIds: [first.payment.id, second.payment.id], method: 'CASH', waiveJoiningFee: true, reason });
+  expect(success.status).toBe(200);
+  expect(success.body.data.collected).toBe(2);
+  for (const fixture of [first, second]) {
+    const payment = await fixture.payment.reload();
+    const { invoice, lines } = await invoiceState(fixture.invoice.id);
+    expect(payment.status).toBe('STAFF_COLLECTED');
+    expect(Number(payment.amount)).toBe(Number(invoice.totalAmount));
+    expect(lines.find((line) => line.type === 'JOINING_FEE').amount).toBe('0.00');
+  }
+
+  const cash = await quotedRequest('batch-rollback-cash');
+  const gateway = await quotedRequest('batch-rollback-online');
+  await gateway.payment.update({ method: 'ONLINE' });
+  const failed = await asPersona('otherTenantOwner').post('/payments/collection-action')
+    .send({ paymentIds: [cash.payment.id, gateway.payment.id], method: 'CASH', waiveJoiningFee: true, reason });
+  expect(failed.status).toBe(422);
+  expect(failed.body.error.code).toBe('joining_fee_waiver_not_allowed_online');
+  for (const fixture of [cash, gateway]) {
+    const payment = await fixture.payment.reload();
+    const { invoice, lines } = await invoiceState(fixture.invoice.id);
+    expect(payment.status).toBe('PENDING');
+    expect(Number(payment.amount)).toBe(Number(fixture.quote.total));
+    expect(Number(invoice.totalAmount)).toBe(Number(fixture.quote.total));
+    expect(lines.find((line) => line.type === 'JOINING_FEE').amount).toBe('250.00');
+  }
+});
+
+test('audit write failure returns joining_fee_waiver_audit_failed and rolls back all invoice/payment edits', async () => {
+  const fixture = await quotedRequest('audit-failure');
+  const originalAmount = Number(fixture.payment.amount);
+  const createAudit = jest.spyOn(context.tenant2Db.models.AuditLog, 'create').mockRejectedValueOnce(new Error('audit unavailable'));
+  try {
+    await expect(require('../../src/services/joining-fee-waiver.service').apply(
+      context.tenant2Db, fixture.payment.id, personas.otherTenantOwner.user.id, reason
+    )).rejects.toMatchObject({ statusCode: 500, code: 'joining_fee_waiver_audit_failed' });
+  } finally {
+    createAudit.mockRestore();
+  }
+  await fixture.payment.reload();
+  const { invoice, lines } = await invoiceState(fixture.invoice.id);
+  expect(Number(fixture.payment.amount)).toBe(originalAmount);
+  expect(Number(invoice.totalAmount)).toBe(originalAmount);
+  expect(lines.find((line) => line.type === 'JOINING_FEE').amount).toBe('250.00');
+  expect(await context.tenant2Db.models.AuditLog.count({ where: { action: 'payments.waive_joining_fee', targetId: fixture.payment.id } })).toBe(0);
+});
+
+test('a waiver between verify read and locked transition cannot restore the stale payment amount', async () => {
+  const fixture = await quotedRequest('verify-race-waiver-first');
+  const originalAmount = Number(fixture.payment.amount);
+  const Payment = context.tenant2Db.models.Payment;
+  const originalFindByPk = Payment.findByPk;
+  const findByPk = originalFindByPk.bind(Payment);
+  let paused = false;
+  let notifyInitialRead;
+  const initialRead = new Promise((resolve) => { notifyInitialRead = resolve; });
+  let releaseInitialRead;
+  const waitForRelease = new Promise((resolve) => { releaseInitialRead = resolve; });
+  Payment.findByPk = async (...args) => {
+    const row = await findByPk(...args);
+    if (!paused && !args[1]?.transaction) {
+      paused = true;
+      notifyInitialRead();
+      await waitForRelease;
+    }
+    return row;
+  };
+  try {
+    const verify = paymentService.verifyPayment(context.tenant2Db, fixture.payment.id, personas.otherTenantOwner.user.id, null);
+    await initialRead;
+    await require('../../src/services/joining-fee-waiver.service').apply(
+      context.tenant2Db, fixture.payment.id, personas.otherTenantOwner.user.id, reason
+    );
+    releaseInitialRead();
+    await verify;
+  } finally {
+    releaseInitialRead();
+    Payment.findByPk = originalFindByPk;
+  }
+  await fixture.payment.reload();
+  const { invoice, lines } = await invoiceState(fixture.invoice.id);
+  expect(fixture.payment.status).toBe('COMPLETED');
+  expect(Number(fixture.payment.amount)).toBe(originalAmount - 250);
+  expect(Number(invoice.totalAmount)).toBe(Number(fixture.payment.amount));
+  expect(lines.find((line) => line.type === 'JOINING_FEE').amount).toBe('0.00');
+});
+
+test('a verification that wins the row lock prevents a later waiver and keeps full amounts aligned', async () => {
+  const fixture = await quotedRequest('verify-race-verify-first');
+  const originalAmount = Number(fixture.payment.amount);
+  await paymentService.verifyPayment(context.tenant2Db, fixture.payment.id, personas.otherTenantOwner.user.id, null);
+  await expect(require('../../src/services/joining-fee-waiver.service').apply(
+    context.tenant2Db, fixture.payment.id, personas.otherTenantOwner.user.id, reason
+  )).rejects.toMatchObject({ statusCode: 409, code: 'payment_already_collected' });
+  await fixture.payment.reload();
+  const { invoice, lines } = await invoiceState(fixture.invoice.id);
+  expect(fixture.payment.status).toBe('COMPLETED');
+  expect(Number(fixture.payment.amount)).toBe(originalAmount);
+  expect(Number(invoice.totalAmount)).toBe(originalAmount);
+  expect(lines.find((line) => line.type === 'JOINING_FEE').amount).toBe('250.00');
+});
+
 test('a returning member with no joining fee in the frozen quote cannot waive membership or security amounts', async () => {
   const member = await createUser({ role: 'MEMBER', email: `post-waiver-returning-${Date.now()}@gymsera.test`, fullName: 'Returning Member' });
   const today = computeBusinessDate(new Date(), 'Asia/Karachi');

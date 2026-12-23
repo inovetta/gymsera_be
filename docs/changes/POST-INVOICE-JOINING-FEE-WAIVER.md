@@ -26,12 +26,12 @@ On collection-preview, payment-action, and batch collection requests, `waiveJoin
 - `payment_already_collected` (409): payment is no longer pending collection, including a waiver attempted during verification after a separate collection.
 - `subscription_not_collectable` (409): membership has been cancelled, rejected, or failed.
 - `joining_fee_invoice_unavailable` (409): there is no matching issued invoice to adjust.
-- `joining_fee_waiver_audit_failed` (503): the required quote audit could not be written.
+- `joining_fee_waiver_audit_failed` (500): the required audit could not be written; the entire waiver transaction rolls back.
 - `validation_failed` (422): `waiveJoiningFee` was present but was not a JSON boolean.
 - `joining_fee_waiver_not_allowed_online` (422): payment is online or gateway-backed (method other than cash/bank transfer, provider/gateway reference, active provider status, or provider source).
 - `joining_fee_waiver_unavailable` (409): payment is not a membership payment.
 
-Repeated application while the payment remains pending is idempotent: the row lock and existing immutable adjustment record prevent a second deduction. The payment transition is separately row-locked and rejects a concurrent second collect/verify transition. Completed payments are never edited; downstream ledger totals and refund balances use the reduced paid amount. Revenue reports therefore include only the money actually collected, while the invoice line and waiver audit retain the waived amount.
+Repeated application while the payment remains pending is idempotent: the row lock and existing immutable adjustment record prevent a second deduction. Verify and collect re-read the payment amount under the payment row lock immediately before transition, so a stale instance cannot restore the original amount. Batch waiver and collection run in the same transaction; any invalid item rolls back the entire batch. Audit write failures return HTTP 500 `joining_fee_waiver_audit_failed` and roll back all invoice and payment edits. Completed payments are never edited; downstream ledger totals and refund balances use the reduced paid amount. Revenue reports therefore include only the money actually collected, while the invoice line and waiver audit retain the waived amount.
 
 ## Verification record
 

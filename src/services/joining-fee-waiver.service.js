@@ -43,26 +43,30 @@ const adjustedLines = (lines, waivedMinor) => lines.map((line) => {
   return { ...line, amount: 0, waived: true, originalAmount, waivedAmount: toMajorUnitsNumber(waivedMinor) };
 });
 
-const adjustmentForPayment = async (tenantDb, paymentId) => {
+const adjustmentForPayment = async (tenantDb, paymentId, transaction = null) => {
   const { AuditLog } = tenantDb.models;
   if (!AuditLog) return null;
-  const entries = await AuditLog.findAll({ where: { action: ACTION, targetType: 'Payment', targetId: String(paymentId) }, order: [['createdAt', 'DESC']] });
+  const entries = await AuditLog.findAll({ where: { action: ACTION, targetType: 'Payment', targetId: String(paymentId) }, order: [['createdAt', 'DESC']], ...(transaction ? { transaction } : {}) });
   return entries.find((entry) => entry.afterState?.trigger !== 'QUOTE') || null;
 };
 
 const recordQuote = async (tenantDb, { paymentId, subscriptionId, actorUserId, actorRoleKey, branchId, originalAmount, finalAmount, waivedAmount, reason }) => {
   const { AuditLog } = tenantDb.models;
   if (!AuditLog) throw createError('The joining-fee waiver audit could not be saved.', 503, 'joining_fee_waiver_audit_failed');
-  return AuditLog.create({
-    branchId: branchId || null,
-    actorUserId,
-    actorRoleKey: actorRoleKey || null,
-    action: ACTION,
-    targetType: paymentId ? 'Payment' : 'MemberSubscription',
-    targetId: String(paymentId || subscriptionId),
-    beforeState: { originalAmount },
-    afterState: { originalAmount, finalAmount, waivedAmount, reason: validateReason(reason), trigger: 'QUOTE' },
-  });
+  try {
+    return await AuditLog.create({
+      branchId: branchId || null,
+      actorUserId,
+      actorRoleKey: actorRoleKey || null,
+      action: ACTION,
+      targetType: paymentId ? 'Payment' : 'MemberSubscription',
+      targetId: String(paymentId || subscriptionId),
+      beforeState: { originalAmount },
+      afterState: { originalAmount, finalAmount, waivedAmount, reason: validateReason(reason), trigger: 'QUOTE' },
+    });
+  } catch {
+    throw createError('The joining-fee waiver audit could not be saved.', 500, 'joining_fee_waiver_audit_failed');
+  }
 };
 
 // Returns the currently effective lines without mutating the immutable pricing snapshot.
@@ -71,10 +75,10 @@ const effectiveQuotedLines = async (tenantDb, paymentId, originalLines) => {
   return adjustment?.afterState?.adjustedLines || originalLines;
 };
 
-const apply = async (tenantDb, paymentId, actorUserId, reason, actorRoleKey = 'HOST', trigger = 'COLLECT') => {
+const apply = async (tenantDb, paymentId, actorUserId, reason, actorRoleKey = 'HOST', trigger = 'COLLECT', options = {}) => {
   const cleanReason = validateReason(reason);
   const { Payment, MemberSubscription, MembershipPlan, Invoice, InvoiceLine, MembershipPricingSnapshot, AuditLog } = tenantDb.models;
-  return tenantDb.sequelize.transaction(async (transaction) => {
+  const applyInTransaction = async (transaction) => {
     const payment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!payment) throw createError('Payment not found', 404);
     if (payment.paymentFor !== 'MEMBERSHIP' || !payment.referenceEntityId) throw createError('Joining fee waiver requires a membership payment.', 409, 'joining_fee_waiver_unavailable');
@@ -85,7 +89,7 @@ const apply = async (tenantDb, paymentId, actorUserId, reason, actorRoleKey = 'H
       throw createError('A joining fee cannot be waived for a cancelled membership.', 409, 'subscription_not_collectable');
     }
     const familyLink = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, subscription.id);
-    const prior = await adjustmentForPayment(tenantDb, payment.id);
+    const prior = await adjustmentForPayment(tenantDb, payment.id, transaction);
     if (prior) return { payment, alreadyApplied: true, waivedAmount: Number(prior.afterState?.waivedAmount || 0) };
     const plan = await MembershipPlan.findByPk(subscription.membershipPlanId, { transaction });
     if (!plan) throw createError('Membership plan not found.', 404);
@@ -128,28 +132,34 @@ const apply = async (tenantDb, paymentId, actorUserId, reason, actorRoleKey = 'H
       discountAmount: fromMinorUnits(toMinorUnits(invoice.discountAmount || 0) + waivedMinor),
       totalAmount: fromMinorUnits(nextTotalMinor),
     }, { transaction });
-    const audit = await AuditLog.create({
-      branchId: payment.branchId || subscription.branchId || null,
-      actorUserId,
-      actorRoleKey,
-      action: ACTION,
-      targetType: 'Payment',
-      targetId: String(payment.id),
-      beforeState: { originalAmount: toMajorUnitsNumber(originalAmountMinor), originalLines: quotedLines },
-      afterState: {
-        originalAmount: toMajorUnitsNumber(originalAmountMinor),
-        finalAmount: toMajorUnitsNumber(nextTotalMinor),
-        waivedAmount: toMajorUnitsNumber(waivedMinor),
-        reason: cleanReason,
-        trigger,
-        adjustedLines: nextLines,
-        invoiceId: invoice.id,
-        subscriptionId: subscription.id,
-      },
-    }, { transaction });
+    let audit;
+    try {
+      audit = await AuditLog.create({
+        branchId: payment.branchId || subscription.branchId || null,
+        actorUserId,
+        actorRoleKey,
+        action: ACTION,
+        targetType: 'Payment',
+        targetId: String(payment.id),
+        beforeState: { originalAmount: toMajorUnitsNumber(originalAmountMinor), originalLines: quotedLines },
+        afterState: {
+          originalAmount: toMajorUnitsNumber(originalAmountMinor),
+          finalAmount: toMajorUnitsNumber(nextTotalMinor),
+          waivedAmount: toMajorUnitsNumber(waivedMinor),
+          reason: cleanReason,
+          trigger,
+          adjustedLines: nextLines,
+          invoiceId: invoice.id,
+          subscriptionId: subscription.id,
+        },
+      }, { transaction });
+    } catch {
+      throw createError('The joining-fee waiver audit could not be saved.', 500, 'joining_fee_waiver_audit_failed');
+    }
     if (!audit) throw createError('The joining-fee waiver audit could not be saved.', 503, 'joining_fee_waiver_audit_failed');
     return { payment, invoice, waivedAmount: toMajorUnitsNumber(waivedMinor), alreadyApplied: false, adjustedLines: nextLines };
-  });
+  };
+  return options.transaction ? applyInTransaction(options.transaction) : tenantDb.sequelize.transaction(applyInTransaction);
 };
 
 module.exports = { ACTION, ONLINE_REFUSAL, parseFlag, isOnlinePayment, assertNotOnlinePayment, validateReason, adjustedLines, effectiveQuotedLines, apply, adjustmentForPayment, recordQuote };

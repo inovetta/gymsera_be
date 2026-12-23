@@ -992,6 +992,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   let finalAmountMinor = toMinorUnits(payment.amount);
+  let finalAmount = fromMinorUnits(finalAmountMinor);
   let waivedJoiningMinor = 0;
   let membershipPrice = null;
   let membershipSubscription = null;
@@ -1062,7 +1063,6 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     finalAmountMinor = toMinorUnits(payment.amount);
   }
 
-  const finalAmount = fromMinorUnits(finalAmountMinor);
   const collectedAt = payment.collectedAt || new Date();
   const collectedBy = payment.collectedBy || payment.staffCollectedBy || verifiedByUserId;
   const updatePayload = {
@@ -1109,10 +1109,22 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'CHECK', actorId: verifiedByUserId });
   }
   let serviceInvoiceHandled = false;
+  let ordinaryInvoiceUpdates = null;
+  const syncLockedAmount = (lockedPayment) => {
+    finalAmountMinor = toMinorUnits(lockedPayment.amount);
+    finalAmount = fromMinorUnits(finalAmountMinor);
+    updatePayload.amount = finalAmount;
+  };
   const shouldActivateFamily = familyLink && membershipSubscription && familyLink.family.status === 'PENDING';
   if (shouldActivateFamily || familyMemberAdd || familyRenewal) {
     await tenantDb.sequelize.transaction(async (transaction) => {
-      await payment.update(updatePayload, { transaction, fromPaymentServiceTransition: true });
+      const lockedPayment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!lockedPayment || !verifiableStatuses.includes(lockedPayment.status)) throw createError('Payment is no longer awaiting verification.', 409, 'payment_not_verifiable');
+      syncLockedAmount(lockedPayment);
+      await lockedPayment.update(updatePayload, { transaction, fromPaymentServiceTransition: true });
+      const lockedValues = lockedPayment.get({ plain: true });
+      if (typeof payment.set === 'function') payment.set(lockedValues);
+      else Object.assign(payment, lockedValues);
       const invoiceWhere = familyMemberAdd
         ? { id: familyMemberAdd.snapshot.invoiceId, status: InvoiceStatus.ISSUED }
         : { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED };
@@ -1137,6 +1149,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
       if (!lockedPayment || ![PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED].includes(lockedPayment.status)) {
         throw createError('Payment is no longer awaiting verification.', 409, 'payment_not_verifiable');
       }
+      syncLockedAmount(lockedPayment);
       const purchase = lockedPayment.referenceEntityId && tenantDb.models.ServicePurchase
         ? await tenantDb.models.ServicePurchase.findByPk(lockedPayment.referenceEntityId, { transaction, lock: transaction.LOCK.UPDATE })
         : null;
@@ -1160,16 +1173,22 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     else Object.assign(payment, values);
     serviceInvoiceHandled = true;
   } else {
-    if (waiverResult) {
-      await tenantDb.sequelize.transaction(async (transaction) => {
-        const lockedPayment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
-        if (!lockedPayment || !verifiableStatuses.includes(lockedPayment.status)) throw createError('Payment is no longer awaiting verification.', 409, 'payment_not_verifiable');
-        await lockedPayment.update(updatePayload, { transaction, fromPaymentServiceTransition: true });
-        const values = lockedPayment.get({ plain: true });
-        if (typeof payment.set === 'function') payment.set(values);
-        else Object.assign(payment, values);
-      });
-    } else await payment.update(updatePayload, { fromPaymentServiceTransition: true });
+    await tenantDb.sequelize.transaction(async (transaction) => {
+      const lockedPayment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!lockedPayment || !verifiableStatuses.includes(lockedPayment.status)) throw createError('Payment is no longer awaiting verification.', 409, 'payment_not_verifiable');
+      syncLockedAmount(lockedPayment);
+      await lockedPayment.update(updatePayload, { transaction, fromPaymentServiceTransition: true });
+      if (payment.referenceEntityId) {
+        const [count] = await Invoice.update(
+          { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount },
+          { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED }, transaction }
+        );
+        ordinaryInvoiceUpdates = count;
+      }
+      const values = lockedPayment.get({ plain: true });
+      if (typeof payment.set === 'function') payment.set(values);
+      else Object.assign(payment, values);
+    });
   }
   if (payment.paymentFor === 'MEMBERSHIP' && payment.referenceEntityId) {
     await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'CONFIRM', actorId: verifiedByUserId });
@@ -1181,7 +1200,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   if (payment.referenceEntityId) {
-    const [invoicesUpdated] = (familyActivationCommitted || serviceInvoiceHandled) ? [1] : await Invoice.update(
+    const [invoicesUpdated] = (familyActivationCommitted || serviceInvoiceHandled) ? [1] : ordinaryInvoiceUpdates !== null ? [ordinaryInvoiceUpdates] : await Invoice.update(
       { status: InvoiceStatus.PAID, paidAt: new Date(), totalAmount: finalAmount },
       { where: { referenceEntityId: payment.referenceEntityId, status: InvoiceStatus.ISSUED } }
     );
@@ -1494,10 +1513,6 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
         : undefined;
       throw createError(`Cannot collect a payment that is already ${payment.status.toLowerCase()}`, 409, code);
     }
-    if (waiveJoiningFee === true) {
-      await require('./joining-fee-waiver.service').apply(tenantDb, payment.id, actorUserId, reason, actorRole);
-      await payment.reload();
-    }
     const collectionMethod = method || payment.method;
     const allowedCollectionMethods = Object.values(require('../constants/payment-status').PaymentMethod)
       .filter((method) => method !== 'TEST');
@@ -1553,16 +1568,20 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
         periodEndDate: periodForCollection?.endDate || null,
       } : {}),
     };
-    if (waiveJoiningFee === true) {
-      const collectedState = await tenantDb.sequelize.transaction(async (transaction) => {
-        const lockedPayment = await Payment.findByPk(payment.id, { transaction, lock: transaction.LOCK.UPDATE });
-        if (!lockedPayment || lockedPayment.status !== PaymentStatus.PENDING) throw createError('Payment is no longer pending collection.', 409, 'payment_already_collected');
-        await lockedPayment.update(collectedValues, { transaction, fromCollectionTransition: true });
-        return lockedPayment.get({ plain: true });
-      });
-      if (typeof payment.set === 'function') payment.set(collectedState);
-      else Object.assign(payment, collectedState);
-    } else await payment.update(collectedValues, { fromCollectionTransition: true });
+    const collectedState = await tenantDb.sequelize.transaction(async (transaction) => {
+      const lockedPayment = await Payment.findByPk(payment.id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!lockedPayment || lockedPayment.status !== PaymentStatus.PENDING) throw createError('Payment is no longer pending collection.', 409, 'payment_already_collected');
+      if (waiveJoiningFee === true) {
+        await require('./joining-fee-waiver.service').apply(
+          tenantDb, lockedPayment.id, actorUserId, reason, actorRole, 'COLLECT', { transaction }
+        );
+        await lockedPayment.reload({ transaction });
+      }
+      await lockedPayment.update(collectedValues, { transaction, fromCollectionTransition: true });
+      return lockedPayment.get({ plain: true });
+    });
+    if (typeof payment.set === 'function') payment.set(collectedState);
+    else Object.assign(payment, collectedState);
     // A requested waiver was atomically recorded with the payment/invoice
     // adjustment before this status transition.
     if (payment.referenceEntityId && payment.paymentFor === 'MEMBERSHIP') {
@@ -1829,15 +1848,6 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
     throw createError(`Invalid collection method: ${method}`, 422, 'validation_error');
   }
 
-  if (options.waiveJoiningFee === true) {
-    require('./joining-fee-waiver.service').validateReason(options.reason);
-    for (const paymentId of paymentIds) {
-      const target = await Payment.findByPk(paymentId);
-      if (target?.status === PaymentStatus.PENDING) await require('./joining-fee-waiver.service').apply(tenantDb, target.id, staffUserId, options.reason, 'HOST');
-      else throw createError('A joining fee cannot be waived after payment is collected.', 409, 'payment_already_collected');
-    }
-  }
-
   const collectionTime = new Date();
   const transaction = await tenantDb.sequelize.transaction();
 
@@ -1847,6 +1857,17 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
       transaction,
       lock: transaction.LOCK.UPDATE,
     });
+    if (options.waiveJoiningFee === true) {
+      require('./joining-fee-waiver.service').validateReason(options.reason);
+      if (payments.length !== new Set(paymentIds).size) {
+        throw createError('Every payment in a waiver batch must still be pending.', 409, 'payment_already_collected');
+      }
+      for (const payment of payments) {
+        await require('./joining-fee-waiver.service').apply(
+          tenantDb, payment.id, staffUserId, options.reason, 'HOST', 'COLLECT', { transaction }
+        );
+      }
+    }
     const branchIds = [...new Set(payments.map((p) => p.branchId).filter(Boolean))];
     const branches = Branch ? await Branch.findAll({ where: { id: branchIds }, transaction }) : [];
     const branchById = new Map(branches.map((branch) => [branch.id, branch]));
