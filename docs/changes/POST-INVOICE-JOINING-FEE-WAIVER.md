@@ -8,7 +8,7 @@ The original `MembershipPricingSnapshot.lines` JSON is immutable. The invoice's 
 
 ## CMS requests and responses
 
-All waiver requests use `waiveJoiningFee: true` and a trimmed `reason` string with 10–500 characters. `reason` is the existing shared request key; old CMS builds which omit it receive HTTP 422 with `joining_fee_waiver_reason_required`.
+On collection-preview, payment-action, and batch collection requests, `waiveJoiningFee` must be a JSON boolean when present. The server rejects strings/numbers (including `"true"`, `1`, and `"1"`) with HTTP 422 `validation_failed`; it does not coerce them. A true waiver request also needs a trimmed `reason` string with 10–500 characters. `reason` is the existing shared request key; old CMS builds which omit it receive HTTP 422 with `joining_fee_waiver_reason_required`.
 
 | Route | Request fields | Permission | Response |
 |---|---|---|---|
@@ -27,6 +27,9 @@ All waiver requests use `waiveJoiningFee: true` and a trimmed `reason` string wi
 - `subscription_not_collectable` (409): membership has been cancelled, rejected, or failed.
 - `joining_fee_invoice_unavailable` (409): there is no matching issued invoice to adjust.
 - `joining_fee_waiver_audit_failed` (503): the required quote audit could not be written.
+- `validation_failed` (422): `waiveJoiningFee` was present but was not a JSON boolean.
+- `joining_fee_waiver_not_allowed_online` (422): payment is online or gateway-backed (method other than cash/bank transfer, provider/gateway reference, active provider status, or provider source).
+- `joining_fee_waiver_unavailable` (409): payment is not a membership payment.
 
 Repeated application while the payment remains pending is idempotent: the row lock and existing immutable adjustment record prevent a second deduction. The payment transition is separately row-locked and rejects a concurrent second collect/verify transition. Completed payments are never edited; downstream ledger totals and refund balances use the reduced paid amount. Revenue reports therefore include only the money actually collected, while the invoice line and waiver audit retain the waived amount.
 

@@ -5,9 +5,7 @@ const { sendSuccess, parsePagination, createError } = require('../utils/response
 const { hasBranchAccess } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
 
-const validateWaiverReason = (body) => {
-  if (body?.waiveJoiningFee === true) require('../services/joining-fee-waiver.service').validateReason(body.reason);
-};
+const parseWaiveJoiningFee = require('../services/joining-fee-waiver.service').parseFlag;
 
 const assertPaymentMemberScope = async (req, payment) => {
   if (!payment?.userId || !payment?.branchId) return;
@@ -181,7 +179,7 @@ const ACTION_PERMISSION = { collect: 'payments.record', recordCollection: 'payme
 // ── POST /payments/:id/action — collect / verify / reject ─────────────────────
 const verifyOrReject = async (req, res, next) => {
   try {
-    validateWaiverReason(req.body);
+    const waiveJoiningFee = parseWaiveJoiningFee(req.body);
     const { Payment } = req.tenantDb.models;
     const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'referenceEntityId', 'userId'] });
     if (!existing) throw createError('Payment not found', 404);
@@ -204,11 +202,11 @@ const verifyOrReject = async (req, res, next) => {
       throw createError('You do not have permission to perform this payment action', 403, 'permission_denied');
     }
     if (req.body.action === 'verify') await assertMayVerifyMembership(req, existing);
-    if (req.body.action === 'verify' && req.body.waiveJoiningFee === true
+    if (req.body.action === 'verify' && waiveJoiningFee
       && !(await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
-    if (req.body.waiveJoiningFee === true && !['verify'].includes(req.body.action)
+    if (waiveJoiningFee && !['verify'].includes(req.body.action)
       && !(await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
@@ -229,7 +227,7 @@ const verifyOrReject = async (req, res, next) => {
       req.params.id,
       req.user.id,
       req.user.role,
-      { ...req.body, req }
+      { ...req.body, waiveJoiningFee, req }
     );
     const msgs = { collect: 'Payment marked as collected', recordCollection: 'Payment marked as collected', collectAndVerify: 'Payment collected and verified', verify: 'Payment verified', reject: 'Payment rejected' };
     return sendSuccess(res, { payment }, msgs[req.body.action] || 'OK');
@@ -328,7 +326,7 @@ const markPrinted = async (req, res, next) => {
 // ── POST /payments/collection-action ──────────────────────────────────────────
 const collectionAction = async (req, res, next) => {
   try {
-    validateWaiverReason(req.body);
+    const waiveJoiningFee = parseWaiveJoiningFee(req.body);
     const paymentIds = req.body.paymentIds || [];
     const { Payment } = req.tenantDb.models;
     const targets = await Payment.findAll({ where: { id: paymentIds }, attributes: ['id', 'branchId'] });
@@ -342,7 +340,7 @@ const collectionAction = async (req, res, next) => {
       if (!(await hasBranchAccess(req, branchId, 'payments.record'))) {
         throw createError('You do not have permission to collect payments at one or more of these branches', 403);
       }
-      if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
+      if (waiveJoiningFee && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
         throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
       }
       if (req.body.startDate && !(await hasBranchAccess(req, branchId, 'subscriptions.set_start_date'))) {
@@ -355,7 +353,7 @@ const collectionAction = async (req, res, next) => {
       req.body.paymentIds,
       req.user.id,
       req.body.method,
-      { startDate: req.body.startDate || null, reason: req.body.reason || null, waiveJoiningFee: req.body.waiveJoiningFee === true }
+      { startDate: req.body.startDate || null, reason: req.body.reason || null, waiveJoiningFee }
     );
     return sendSuccess(res, result, `${result.collected} payment(s) marked as collected`);
   } catch (err) {

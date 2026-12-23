@@ -984,7 +984,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   }
 
   let waiverResult = null;
-  if (waiveJoiningFee === true || waiveJoiningFee === 'true') {
+  if (waiveJoiningFee === true) {
     waiverResult = await require('./joining-fee-waiver.service').apply(
       tenantDb, paymentId, verifiedByUserId, auditContext.reason, auditContext.actorRole || 'HOST', 'VERIFY'
     );
@@ -1028,7 +1028,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
         membershipPlan,
         membershipSubscription.userId,
         membershipSubscription.branchId,
-        { waiveJoiningFee: waiveJoiningFee === true || waiveJoiningFee === 'true' }
+        { waiveJoiningFee: waiveJoiningFee === true }
       );
     }
     familyLifecycle = require('./family-lifecycle.service');
@@ -1045,7 +1045,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     if (familyLink && familyLink.family.status !== 'PENDING' && !familyMemberAdd && !familyRenewal) {
       throw createError('Family lifecycle payments must use the family quote and renewal flow.', 409, 'family_quote_required');
     }
-    if (familyLink && (waiveJoiningFee === true || waiveJoiningFee === 'true')) throw createError('Family joining fees must be waived in the family quote before payment.', 409, 'family_quote_required');
+    if (familyLink && waiveJoiningFee === true) throw createError('Family joining fees must be waived in the family quote before payment.', 409, 'family_quote_required');
   }
   // Validate the override before completing the payment or invoice. Activation
   // calls the same authority again when it writes the final dates.

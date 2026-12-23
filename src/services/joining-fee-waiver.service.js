@@ -2,6 +2,32 @@ const { toMinorUnits, fromMinorUnits, toMajorUnitsNumber } = require('../utils/m
 const { createError } = require('../utils/response.utils');
 
 const ACTION = 'payments.waive_joining_fee';
+const ONLINE_REFUSAL = 'joining_fee_waiver_not_allowed_online';
+
+const parseFlag = (body = {}) => {
+  if (!Object.prototype.hasOwnProperty.call(body, 'waiveJoiningFee')) return false;
+  if (typeof body.waiveJoiningFee !== 'boolean') {
+    throw createError('waiveJoiningFee must be a boolean.', 422, 'validation_failed');
+  }
+  if (body.waiveJoiningFee) validateReason(body.reason);
+  return body.waiveJoiningFee;
+};
+
+const isOnlinePayment = (payment) => {
+  if (!payment) return false;
+  const method = String(payment.method || '').toUpperCase();
+  const onlineMethod = ['ONLINE', 'CARD', 'WALLET', 'POS', 'TEST'].includes(method);
+  const hasProviderReference = [payment.providerReference, payment.gatewayTransactionId].some((value) => typeof value === 'string' && value.trim().length > 0);
+  const providerStatus = String(payment.providerStatus || '').trim().toUpperCase();
+  const hasActiveProviderStatus = providerStatus !== '' && !['NONE', 'CANCELLED'].includes(providerStatus);
+  return onlineMethod || hasProviderReference || hasActiveProviderStatus || String(payment.source || '').toUpperCase() === 'PROVIDER';
+};
+
+const assertNotOnlinePayment = (payment) => {
+  if (isOnlinePayment(payment)) {
+    throw createError('Joining-fee waivers are not available for online or gateway payments.', 422, ONLINE_REFUSAL);
+  }
+};
 
 const validateReason = (reason) => {
   const value = typeof reason === 'string' ? reason.trim() : '';
@@ -52,6 +78,7 @@ const apply = async (tenantDb, paymentId, actorUserId, reason, actorRoleKey = 'H
     const payment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!payment) throw createError('Payment not found', 404);
     if (payment.paymentFor !== 'MEMBERSHIP' || !payment.referenceEntityId) throw createError('Joining fee waiver requires a membership payment.', 409, 'joining_fee_waiver_unavailable');
+    assertNotOnlinePayment(payment);
     if (payment.status !== 'PENDING') throw createError('A joining fee cannot be waived after payment is collected.', 409, 'payment_already_collected');
     const subscription = await MemberSubscription.findByPk(payment.referenceEntityId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!subscription || ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(subscription.status).toUpperCase())) {
@@ -125,4 +152,4 @@ const apply = async (tenantDb, paymentId, actorUserId, reason, actorRoleKey = 'H
   });
 };
 
-module.exports = { ACTION, validateReason, adjustedLines, effectiveQuotedLines, apply, adjustmentForPayment, recordQuote };
+module.exports = { ACTION, ONLINE_REFUSAL, parseFlag, isOnlinePayment, assertNotOnlinePayment, validateReason, adjustedLines, effectiveQuotedLines, apply, adjustmentForPayment, recordQuote };

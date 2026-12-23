@@ -6,8 +6,9 @@ const paymentService = require('../../src/services/payment.service');
 const { stopTestServer } = require('../harness/test-server');
 const { addDays } = require('../../src/utils/business-date.utils');
 const { computeBusinessDate } = require('../../src/services/ledger.service');
+const accessService = require('../../src/services/access.service');
 
-let h; let personas; let context; let plan; let option; let limitedStaff;
+let h; let personas; let context; let plan; let option; let limitedStaff; let verifyOnlyStaff; let verifyOnlyUserId;
 const reason = 'Owner approved this joining fee waiver after reviewing the request.';
 
 beforeAll(async () => {
@@ -28,6 +29,11 @@ beforeAll(async () => {
   await createRoleAssignment(context.tenant2Db, { userId: user.id, roleKey: 'FRONT_DESK', scopeType: 'BRANCH', scopeId: context.branch2.id, branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id } });
   const token = signToken({ sub: user.id, id: user.id, email: user.email, role: 'BRANCH_MANAGER', isVerified: true, organizationId: context.tenant2.id, branchId: context.branch2.id });
   limitedStaff = asPersona('anonymous', { Authorization: `Bearer ${token}`, 'X-Organization-Id': context.tenant2.id });
+  const verifier = await createUser({ role: 'BRANCH_MANAGER', email: `new438-verifier-${Date.now()}@gymsera.test`, fullName: 'NEW-438 Verifier' });
+  verifyOnlyUserId = verifier.id;
+  await createRoleAssignment(context.tenant2Db, { userId: verifier.id, roleKey: 'BRANCH_MANAGER', scopeType: 'BRANCH', scopeId: context.branch2.id, branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id } });
+  const verifierToken = signToken({ sub: verifier.id, id: verifier.id, email: verifier.email, role: 'BRANCH_MANAGER', isVerified: true, organizationId: context.tenant2.id, branchId: context.branch2.id });
+  verifyOnlyStaff = asPersona('anonymous', { Authorization: `Bearer ${verifierToken}`, 'X-Organization-Id': context.tenant2.id });
 });
 
 afterAll(async () => { await stopTestServer(); await teardownTestDatabases(); });
@@ -149,6 +155,73 @@ test('missing reason, family quote, and unauthorised staff are rejected with exp
   });
   await expect(require('../../src/services/joining-fee-waiver.service').apply(context.tenant2Db, familyPayment.id, personas.otherTenantOwner.user.id, reason))
     .rejects.toMatchObject({ statusCode: 409, code: 'family_quote_required' });
+});
+
+test('waiver flag must be a JSON boolean on preview, payment action, and batch collection', async () => {
+  const fixture = await quotedRequest('strict-flag');
+  const originalAmount = Number(fixture.payment.amount);
+  const grants = await accessService.resolve(context.tenant2Db, context.tenant2.id, verifyOnlyUserId, context.branch2.id);
+  expect(grants.has('payments.verify')).toBe(true);
+  expect(grants.has('payments.waive_joining_fee')).toBe(false);
+  const invalidValues = ['true', 1, '1'];
+  const routes = [
+    (waiveJoiningFee) => verifyOnlyStaff.post(`/subscriptions/staff/${fixture.subscription.id}/collection-preview`).send({ waiveJoiningFee, reason }),
+    (waiveJoiningFee) => verifyOnlyStaff.post(`/payments/${fixture.payment.id}/action`).send({ action: 'verify', waiveJoiningFee, reason }),
+    (waiveJoiningFee) => verifyOnlyStaff.post('/payments/collection-action').send({ paymentIds: [fixture.payment.id], method: 'CASH', waiveJoiningFee, reason }),
+  ];
+  for (const invalid of invalidValues) {
+    for (const route of routes) {
+      const response = await route(invalid);
+      expect(response.status).toBe(422);
+      expect(response.body.error.code).toBe('validation_failed');
+    }
+  }
+  for (const route of routes) {
+    const response = await route(true);
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('permission_denied');
+  }
+  const payment = await fixture.payment.reload();
+  expect(payment.status).toBe('PENDING');
+  expect(Number(payment.amount)).toBe(originalAmount);
+});
+
+test('gateway-backed payments are refused with joining_fee_waiver_not_allowed_online', async () => {
+  const fixture = await quotedRequest('gateway-refusal');
+  const waiverService = require('../../src/services/joining-fee-waiver.service');
+  const forbiddenCases = [
+    { method: 'ONLINE' },
+    { method: 'CARD' },
+    { method: 'CASH', providerReference: 'provider-session' },
+    { method: 'BANK_TRANSFER', gatewayTransactionId: 'intent-reference' },
+    { method: 'CASH', providerStatus: 'PROCESSING' },
+    { method: 'CASH', source: 'PROVIDER' },
+  ];
+  for (const [index, fields] of forbiddenCases.entries()) {
+    await fixture.payment.update({ ...fields, status: 'PENDING' });
+    if (index === 0) {
+      const preview = await asPersona('otherTenantOwner').post(`/subscriptions/staff/${fixture.subscription.id}/collection-preview`)
+        .send({ waiveJoiningFee: true, reason });
+      const collect = await asPersona('otherTenantOwner').post(`/payments/${fixture.payment.id}/action`)
+        .send({ action: 'collect', method: 'CASH', waiveJoiningFee: true, reason });
+      expect([preview.status, collect.status]).toEqual([422, 422]);
+      expect(preview.body.error.code).toBe('joining_fee_waiver_not_allowed_online');
+      expect(collect.body.error.code).toBe('joining_fee_waiver_not_allowed_online');
+    }
+    await expect(waiverService.apply(context.tenant2Db, fixture.payment.id, personas.otherTenantOwner.user.id, reason))
+      .rejects.toMatchObject({ statusCode: 422, code: 'joining_fee_waiver_not_allowed_online' });
+  }
+  await fixture.payment.update({ method: 'CASH', providerReference: null, gatewayTransactionId: null, providerStatus: null, source: 'STAFF' });
+  const preview = await asPersona('otherTenantOwner').post(`/subscriptions/staff/${fixture.subscription.id}/collection-preview`)
+    .send({ waiveJoiningFee: true, reason });
+  expect(preview.status).toBe(200);
+  const allowed = await require('../../src/services/subscription-action.service').allowedActionsFor({
+    tenantDb: context.tenant2Db,
+    subscription: fixture.subscription,
+    payment: fixture.payment,
+    permissions: { waiveJoiningFee: true },
+  });
+  expect(allowed.waiveJoiningFee).toEqual({ allowed: true });
 });
 
 test('a returning member with no joining fee in the frozen quote cannot waive membership or security amounts', async () => {

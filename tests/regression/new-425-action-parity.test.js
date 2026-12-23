@@ -65,5 +65,20 @@ describe('NEW-425 action parity', () => {
     expect(cancelled.waiveJoiningFee).toEqual({ allowed: false, reason: 'invalid_state' });
     const collected = await allowedActionsFor({ tenantDb: makeTenant(), subscription, payment: { ...payment, status: 'STAFF_COLLECTED' }, permissions });
     expect(collected.waiveJoiningFee).toEqual({ allowed: false, reason: 'already_collected' });
+    for (const onlinePayment of [
+      { ...payment, method: 'ONLINE' },
+      { ...payment, method: 'CARD' },
+      { ...payment, method: 'CASH', providerReference: 'gateway-ref' },
+      { ...payment, method: 'BANK_TRANSFER', gatewayTransactionId: 'session-ref' },
+      { ...payment, method: 'CASH', providerStatus: 'PROCESSING' },
+      { ...payment, method: 'CASH', source: 'PROVIDER' },
+    ]) {
+      const online = await allowedActionsFor({ tenantDb: makeTenant(), subscription, payment: onlinePayment, permissions });
+      expect(online.waiveJoiningFee).toEqual({ allowed: false, reason: 'joining_fee_waiver_not_allowed_online' });
+    }
+    for (const offlineMethod of ['CASH', 'BANK_TRANSFER']) {
+      const offline = await allowedActionsFor({ tenantDb: makeTenant(), subscription, payment: { ...payment, method: offlineMethod, providerStatus: 'CANCELLED' }, permissions });
+      expect(offline.waiveJoiningFee).toEqual({ allowed: true });
+    }
   });
 });

@@ -41,6 +41,7 @@ const allowedActionsFor = async ({ tenantDb, subscription, payment, permissions 
       ? await MembershipPricingSnapshot.findOne({ where: { paymentId: payment.id }, attributes: ['lines', 'membershipType'] }) : null;
     const familyLink = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, subscription.id);
     if (familyLink || String(snapshot?.membershipType || subscription.membershipType || '').toUpperCase() === 'FAMILY') waiverReason = 'family_quote_required';
+    else if (require('./joining-fee-waiver.service').isOnlinePayment(payment)) waiverReason = 'joining_fee_waiver_not_allowed_online';
     else {
       const joiningLine = snapshot?.lines?.find((line) => line.type === 'JOINING_FEE' && Number(line.amount) > 0);
       const unquotedIncluded = Math.max(0, Number(payment.amount || 0) - Number(plan?.price || 0) - Number(plan?.securityFee || 0));

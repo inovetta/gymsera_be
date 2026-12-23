@@ -1,4 +1,5 @@
 const subscriptionService = require('../services/subscription.service');
+const parseWaiveJoiningFee = require('../services/joining-fee-waiver.service').parseFlag;
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const { hasBranchAccess, resolveBranchScope } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields, redactContactless } = require('../utils/pii.utils');
@@ -272,15 +273,16 @@ const getForStaff = async (req, res, next) => {
 // NEW-425: server-priced collection quote for an existing membership.
 const collectionPreview = async (req, res, next) => {
   try {
+    const waiveJoiningFee = parseWaiveJoiningFee(req.body);
     const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
     if (!sub || !(await hasBranchAccess(req, sub.branchId, 'subscriptions.view'))) throw createError('Subscription not found', 404);
-    if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, sub.branchId, 'payments.waive_joining_fee'))) {
+    if (waiveJoiningFee && !(await hasBranchAccess(req, sub.branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
     if (req.body.startDate && !(await hasBranchAccess(req, sub.branchId, 'subscriptions.set_start_date'))) {
       throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
     }
-    const result = await subscriptionService.previewCollection(req.tenantDb, req.params.id, { ...req.body, actorId: req.user.id || req.user.sub, actorRole: req.user.roleKey || req.user.role, req });
+    const result = await subscriptionService.previewCollection(req.tenantDb, req.params.id, { ...req.body, waiveJoiningFee, actorId: req.user.id || req.user.sub, actorRole: req.user.roleKey || req.user.role, req });
     return sendSuccess(res, result, 'Collection preview calculated');
   } catch (err) { next(err); }
 };

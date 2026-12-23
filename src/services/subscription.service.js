@@ -1559,6 +1559,10 @@ const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = f
   if (!recordedPayment) recordedPayment = Payment && await Payment.findOne({ where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP' }, order: [['createdAt', 'DESC']] });
   const pendingPricingSnapshot = recordedPayment?.status === 'PENDING' && recordedPayment.id
     ? await tenantDb.models.MembershipPricingSnapshot.findOne({ where: { paymentId: recordedPayment.id } }) : null;
+  if (waiveJoiningFee && recordedPayment) {
+    if (recordedPayment.status !== 'PENDING') throw createError('A joining fee cannot be waived after payment is collected.', 409, 'payment_already_collected');
+    require('./joining-fee-waiver.service').assertNotOnlinePayment(recordedPayment);
+  }
   if (pendingPricingSnapshot) {
     let quotedTotalMinor = toMinorUnits(recordedPayment.amount);
     let quotedLines = pendingPricingSnapshot.lines || [];
