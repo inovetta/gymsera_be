@@ -70,6 +70,20 @@ describe('NEW-434 signed family list cursors', () => {
     }));
   });
 
+  test('returns family_cursor_invalid in the standard error response body for an invalid cursor', async () => {
+    const req = { headers: {}, user: { id: scope.userId }, query: { cursor: 'malformed-cursor' } };
+    const error = await familyInvitations.listFamilies(req).then(() => null, (caught) => caught);
+    const res = { req, locals: {}, status: jest.fn(() => res), json: jest.fn() };
+    require('../../src/middleware/errorHandler')(error, req, res, jest.fn());
+
+    expect(res.status).toHaveBeenCalledWith(422);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: false,
+      code: 'family_cursor_invalid',
+      error: expect.objectContaining({ code: 'family_cursor_invalid' }),
+    }));
+  });
+
   test('caps tenant fan-out for both family lists at 20 gyms', async () => {
     const req = { user: { id: 'user-1' }, query: {}, familyTenantDbs: Array.from({ length: 21 }, () => ({})) };
     await expect(familyInvitations.listFamilies(req)).rejects.toMatchObject({
