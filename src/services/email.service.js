@@ -533,7 +533,7 @@ const sendFamilyInvitationEmail = async (to, payerName, planName, invitationPath
   }
 };
 
-const sendFamilyInvitationUpdateEmail = async (to, event, personName, planName, familyId = null) => {
+const sendFamilyInvitationUpdateEmail = async (to, event, personName, planName, familyId = null, { businessId = null, branchId = null } = {}) => {
   const content = {
     accepted: ['Family invitation accepted', `${personName} accepted the family invitation for ${planName}.`],
     declined: ['Family invitation declined', `${personName} declined the family invitation for ${planName}.`],
@@ -552,7 +552,11 @@ const sendFamilyInvitationUpdateEmail = async (to, event, personName, planName, 
   }[event];
   if (!content || !smtpConfig.auth.user) return false;
   const base = (process.env.APP_URL || process.env.FRONTEND_URL || 'https://gymsera.com').replace(/\/+$/, '');
-  const familyLink = familyId ? `${base}/traveler/families/${encodeURIComponent(familyId)}` : null;
+  const familyParams = new URLSearchParams();
+  if (businessId) familyParams.set('businessId', businessId);
+  if (branchId) familyParams.set('branchId', branchId);
+  const familyQuery = familyParams.toString();
+  const familyLink = familyId ? `${base}/traveler/families/${encodeURIComponent(familyId)}${familyQuery ? `?${familyQuery}` : ''}` : null;
   try {
     await mailTransport.send({ from: smtpConfig.from, to, subject: `GymsEra — ${content[0]}`, text: `${content[1]}${familyLink ? ` Open GymsEra: ${familyLink}` : ''}`, html: `<p>${esc(content[1])}</p>${familyLink ? `<p><a href="${esc(familyLink)}">Open family membership</a> in GymsEra.</p>` : ''}` });
     return true;

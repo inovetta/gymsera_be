@@ -1,7 +1,6 @@
 const { Router } = require('express');
 const authenticate = require('../middleware/authenticate');
-const tenantContext = require('../middleware/tenantContext');
-const familyTenantContext = tenantContext.forFamilyRoutes;
+const familyTenantContext = require('../middleware/familyTenantContext').forFamilyRoutes;
 const validate = require('../middleware/validate');
 const controller = require('../controllers/family-invitations.controller');
 

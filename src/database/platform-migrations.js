@@ -1748,6 +1748,28 @@ const PLATFORM_MIGRATIONS = [
       }
     },
   },
+  {
+    version: 41,
+    name: 'p041_user_family_tenant_links',
+    description: 'Indexed per-user tenant routing for family and invitation routes.',
+    // ROLLBACK: deploy code that no longer reads this routing index first. The table is derived
+    // data and may remain in place on rollback; it contains no family details or contact data.
+    up: async (sequelize, context = {}) => {
+      if (context?.dryRun === true) return;
+      await sequelize.query(`CREATE TABLE IF NOT EXISTS user_family_tenant_links (
+        id CHAR(36) BINARY NOT NULL PRIMARY KEY,
+        user_id CHAR(36) BINARY NOT NULL,
+        organization_id CHAR(36) BINARY NOT NULL,
+        target_type ENUM('ORGANIZATION','FAMILY','INVITATION') NOT NULL,
+        target_id CHAR(36) BINARY NOT NULL,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL,
+        UNIQUE KEY user_family_tenant_entity_uq (user_id, target_type, target_id),
+        INDEX user_family_tenant_user_org (user_id, organization_id, target_type, created_at),
+        INDEX user_family_tenant_org_type (organization_id, target_type, target_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+    },
+  },
 ];
 
 const PLATFORM_TARGET_VERSION = PLATFORM_MIGRATIONS[PLATFORM_MIGRATIONS.length - 1].version;

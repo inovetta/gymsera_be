@@ -196,6 +196,19 @@ const applyAddMember = async (req, familyId, { quoteId, idempotencyKey, reason }
   if (req.grants?.has('members.create.direct') !== true && !approvedRequest) throw createError('Direct member creation permission is required.', 403, 'permission_denied');
   const cleanReason = String(reason || '').trim();
   const actorUserId = req.user.id || req.user.sub;
+  const quoteHint = await req.tenantDb.models.MembershipPriceQuote.findOne({
+    where: { quoteId, membershipType: 'FAMILY' }, attributes: ['pricingSnapshot'],
+  });
+  const linkedUserId = quoteHint?.pricingSnapshot?.memberId || quoteHint?.pricingSnapshot?.newMemberId;
+  const linkedMemberRow = linkedUserId && quoteHint?.pricingSnapshot?.familyId === familyId && await req.tenantDb.models.FamilyMember.findOne({
+    where: { id: quoteHint.pricingSnapshot.familyMemberId || quoteHint.pricingSnapshot.newFamilyMemberId, familySubscriptionId: familyId, userId: linkedUserId },
+    attributes: ['id'],
+  });
+  if (linkedUserId && linkedMemberRow) {
+    await require('./family-tenant-link.service').remember({
+      userId: linkedUserId, organizationId: req.organizationId || req.tenantDb.organizationId, familyId,
+    });
+  }
   const result = await req.tenantDb.sequelize.transaction(async (transaction) => {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     if (!family || family.status !== 'ACTIVE') throw createError('Only an active family can add a member.', 409, 'family_not_active');
@@ -325,6 +338,11 @@ const applyAddMember = async (req, familyId, { quoteId, idempotencyKey, reason }
     await quote.update({ consumedAt: now, idempotencyKey: key }, { transaction });
     return { replay: false, family, member, subscription, payment, invoice, snapshot, positive };
   });
+  if (result.member?.userId) {
+    await require('./family-tenant-link.service').remember({
+      userId: result.member.userId, organizationId: req.organizationId || req.tenantDb.organizationId, familyId: result.family.id,
+    });
+  }
   if (!result.replay) await familyMemberIndex(req.tenantDb, result.family, result.subscription, result.positive ? 'PENDING' : 'ACTIVE');
   if (!result.replay && result.snapshot.operation === 'FAMILY_MEMBER_REPLACE' && !result.positive) {
     const { UserGymMembership } = require('../models/platform');

@@ -25,11 +25,11 @@ const inScope = async (tenantDb, members, branchId, genderScope) => {
   }
 };
 
-const emailNotice = async (userId, event, planName, familyId) => {
+const emailNotice = async (userId, event, planName, familyId, { businessId, branchId } = {}) => {
   const { User } = require('../models/platform');
   const user = await User.findByPk(userId, { attributes: ['email', 'isVerified', 'contactless', 'loginDisabled'] });
   if (user?.email && user.isVerified && !user.contactless && !user.loginDisabled) {
-    await require('./email.service').sendFamilyInvitationUpdateEmail(user.email, event, planName, planName, familyId);
+    await require('./email.service').sendFamilyInvitationUpdateEmail(user.email, event, planName, planName, familyId, { businessId, branchId });
   }
 };
 
@@ -43,6 +43,9 @@ const notifyFamilyEvent = async (tenantDb, familyId, event, details = {}) => {
       where: { familySubscriptionId: family.id, branchId: family.branchId }, order: [['slotNumber', 'ASC'], ['id', 'ASC']],
     });
     const plan = await tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId }, order: [['id', 'ASC']] });
+    const branch = await tenantDb.models.Branch.findByPk(family.branchId, { attributes: ['businessId'] });
+    const businessId = branch?.businessId || null;
+    const organizationId = tenantDb.organizationId || null;
     const planName = plan?.name || 'family plan';
     const notifyingStates = new Set(['ACCEPTED', 'DESK_CONSENTED', 'READY', 'ACTIVE', 'FROZEN']);
     const currentParticipants = members
@@ -50,11 +53,14 @@ const notifyFamilyEvent = async (tenantDb, familyId, event, details = {}) => {
       .map((member) => member.userId || member.contactlessMemberId);
     const recipients = new Set([family.primaryUserId, ...currentParticipants, ...(details.memberUserIds || [])].filter(Boolean));
     if (details.memberUserId) recipients.add(details.memberUserId);
-    const memberDeepLink = `/traveler/families/${family.id}`;
+    const memberDeepLink = businessId
+      ? `/traveler/families/${family.id}?businessId=${encodeURIComponent(businessId)}&branchId=${encodeURIComponent(family.branchId)}`
+      : `/traveler/families/${family.id}`;
     const metadata = {
       event, familyId: family.id, ...(details.familyMemberId ? { familyMemberId: details.familyMemberId } : {}),
       ...(details.memberSubscriptionId ? { memberSubscriptionId: details.memberSubscriptionId } : {}),
-      ...(details.paymentId ? { paymentId: details.paymentId } : {}), occurredAt: new Date().toISOString(), planName,
+      ...(details.paymentId ? { paymentId: details.paymentId } : {}), organizationId, businessId,
+      branchId: family.branchId, occurredAt: new Date().toISOString(), planName,
     };
     const notifications = require('./notifications.service');
     for (const userId of recipients) {
@@ -62,7 +68,7 @@ const notifyFamilyEvent = async (tenantDb, familyId, event, details = {}) => {
         userId, role: 'traveler', type: event, title: copy[0], message: `${copy[1]} Plan: ${planName}.`,
         deepLink: memberDeepLink, metadataJson: metadata,
       }).catch(() => {});
-      await emailNotice(userId, event, planName, family.id).catch(() => {});
+      await emailNotice(userId, event, planName, family.id, { businessId, branchId: family.branchId }).catch(() => {});
     }
 
     const { RoleAssignment, RoleAssignmentBranch } = tenantDb.models;
@@ -83,7 +89,10 @@ const notifyFamilyEvent = async (tenantDb, familyId, event, details = {}) => {
       if (!grants?.has('family.view') || !await inScope(tenantDb, members, family.branchId, grants.genderScope)) continue;
       await notifications.createNotification({
         userId, role: 'staff', type: event, title: copy[0], message: `${copy[1]} Plan: ${planName}.`,
-        deepLink: `/host/families/${family.id}`, metadataJson: { ...metadata, branchId: family.branchId },
+        deepLink: businessId
+          ? `/host/families/${family.id}?businessId=${encodeURIComponent(businessId)}&branchId=${encodeURIComponent(family.branchId)}`
+          : `/host/families/${family.id}`,
+        metadataJson: metadata,
       }).catch(() => {});
     }
   } catch (err) {

@@ -2,6 +2,7 @@ const familyInvitations = require('../../src/services/family-invitation.service'
 const familyPurchase = require('../../src/services/family-purchase.service');
 
 jest.mock('../../src/models/platform', () => ({
+  UserFamilyTenantLink: { bulkCreate: jest.fn(async () => []) },
   User: {
     findOne: jest.fn(),
     findByPk: jest.fn(),
@@ -49,7 +50,7 @@ describe('NEW-434 invitation agreement', () => {
       FamilySubscription: { create: jest.fn(async () => family) },
       FamilyMember: { create: jest.fn(async () => primary) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
-      Branch: { findOne: jest.fn(async () => ({ id: 'branch-1' })) },
+      Branch: { findOne: jest.fn(async () => ({ id: 'branch-1', businessId: 'business-1' })) },
       MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
       MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
       sequelize: { transaction: jest.fn() },
@@ -57,7 +58,7 @@ describe('NEW-434 invitation agreement', () => {
     mockTransaction(models.sequelize);
 
     await expect(familyInvitations.createDraft(request(models), { familyPlanId: 'plan-1', branchId: 'branch-1' }))
-      .resolves.toEqual({ familyId: 'family-1', state: 'PENDING', primaryMember: { familyMemberId: 'member-primary', slotNumber: 1, state: 'ACCEPTED' } });
+      .resolves.toEqual({ familyId: 'family-1', state: 'PENDING', businessId: 'business-1', branchId: 'branch-1', primaryMember: { familyMemberId: 'member-primary', slotNumber: 1, state: 'ACCEPTED' } });
     expect(models.FamilySubscription.create).toHaveBeenCalledWith(expect.objectContaining({ primaryUserId: 'payer-1', status: 'PENDING' }), { transaction: tx });
   });
 
@@ -82,6 +83,7 @@ describe('NEW-434 invitation agreement', () => {
     const models = {
       FamilySubscription: { findOne: jest.fn(async () => family) },
       FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4 })), findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      Branch: { findByPk: jest.fn(async () => ({ businessId: 'business-1' })) },
       FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => member) },
       FamilyInvitation: { create: jest.fn(async () => invitation) },
       MemberSubscription: { findOne: jest.fn(async () => null) },
@@ -108,6 +110,7 @@ describe('NEW-434 invitation agreement', () => {
       FamilyMember: { findOne: jest.fn(async () => member) },
       FamilySubscription: { findOne: jest.fn(async () => family) },
       FamilyMembershipPlan: { findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      Branch: { findByPk: jest.fn(async () => ({ businessId: 'business-1' })) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
       sequelize: { transaction: jest.fn() },
     };
@@ -131,6 +134,7 @@ describe('NEW-434 invitation agreement', () => {
       FamilyMember: { findOne: jest.fn(async () => member) },
       FamilySubscription: { findOne: jest.fn(async () => family) },
       FamilyMembershipPlan: { findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      Branch: { findByPk: jest.fn(async () => ({ businessId: 'business-1' })) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
       sequelize: { transaction: jest.fn() },
     };

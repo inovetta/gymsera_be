@@ -40,6 +40,7 @@ const {
   PlatformAuditLog,
   UserGenderChange,
   UserGenderSync,
+  UserFamilyTenantLink,
 } = require('../models/platform');
 const { TenantStatus } = require('../constants/subscription-status');
 const TenantDbManager = require('../database/TenantDbManager');
@@ -160,6 +161,7 @@ const _finalizeTenantData = async (tenant, now) => {
   );
   await UserGymMembership.update({ status: 'CANCELLED' }, { where: { organizationId: tenant.id, status: { [Op.in]: ACTIVE_MEMBERSHIP_STATUSES } } });
   await UserOrgIndex.destroy({ where: { organizationId: tenant.id } });
+  await UserFamilyTenantLink.destroy({ where: { organizationId: tenant.id } });
 
   // The gym's chats with travelers go with it.
   const conversations = await Conversation.findAll({ where: { organizationId: tenant.id }, attributes: ['id'] });
@@ -213,6 +215,7 @@ const _finalizeUser = async (user, now) => {
   }
   await UserGymMembership.update({ status: 'CANCELLED' }, { where: { userId: user.id, status: { [Op.in]: ACTIVE_MEMBERSHIP_STATUSES } } });
   await UserOrgIndex.destroy({ where: { userId: user.id } });
+  await UserFamilyTenantLink.destroy({ where: { userId: user.id } });
 
   await RefreshToken.destroy({ where: { userId: user.id } });
   await DeviceToken.destroy({ where: { userId: user.id } });

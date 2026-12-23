@@ -9,23 +9,25 @@ const READY_STATES = new Set(['ACCEPTED', 'DESK_CONSENTED']);
 const RELATIONSHIPS = new Set(['SPOUSE', 'CHILD', 'PARENT', 'SIBLING', 'OTHER']);
 const canManageInvitations = (family) => family.status === 'ACTIVE' || (family.status === 'PENDING' && !family.paymentId);
 
-async function notify({ userId, event, title, message, deepLink, familyId, memberId, invitationId, payerName, planName }) {
+async function notify({ userId, event, title, message, deepLink, familyId, memberId, invitationId, payerName, planName, businessId, branchId, organizationId }) {
+  const query = businessId && branchId ? `?businessId=${encodeURIComponent(businessId)}&branchId=${encodeURIComponent(branchId)}` : '';
+  const scopedDeepLink = deepLink && deepLink !== '/traveler/inbox' && query && !deepLink.includes('?') ? `${deepLink}${query}` : deepLink;
   await require('./notifications.service').createNotification({
     userId,
     role: 'traveler',
     type: event,
     title,
     message,
-    deepLink,
-    metadata: { event, familyId, familyMemberId: memberId, invitationId, occurredAt: new Date().toISOString(), payerName, planName },
+    deepLink: scopedDeepLink,
+    metadata: { event, familyId, familyMemberId: memberId, invitationId, organizationId, businessId, branchId, occurredAt: new Date().toISOString(), payerName, planName },
   });
 }
 
-async function emailNotice(userId, event, personName, planName) {
+async function emailNotice(userId, event, personName, planName, familyId = null, context = {}) {
   const { User } = require('../models/platform');
   const user = await User.findByPk(userId, { attributes: ['email', 'isVerified', 'contactless'] });
   if (user?.email && user.isVerified && !user.contactless) {
-    await require('./email.service').sendFamilyInvitationUpdateEmail(user.email, event, personName, planName);
+    await require('./email.service').sendFamilyInvitationUpdateEmail(user.email, event, personName, planName, familyId, context);
   }
 }
 
@@ -46,6 +48,7 @@ async function expireInvitation(tenantDb, invitation, member, now, transaction) 
 async function createDraft(req, { familyPlanId, branchId } = {}) {
   const { FamilyMembershipPlan, FamilySubscription, FamilyMember, Branch } = req.tenantDb.models;
   const userId = idOf(req.user);
+  const organizationId = req.organizationId || req.tenantDb.organizationId;
   const plan = await FamilyMembershipPlan.findOne({ where: { id: familyPlanId, branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
   if (!plan) throw createError('Family plan not found', 404, 'family_plan_not_found');
   const branch = await Branch.findOne({ where: { id: branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
@@ -53,9 +56,12 @@ async function createDraft(req, { familyPlanId, branchId } = {}) {
   const membershipPlan = option && await req.tenantDb.models.MembershipPlan.findOne({ where: { id: option.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
   if (!branch || !membershipPlan) throw createError('Family plan is unavailable at this branch.', 404, 'family_plan_not_found');
   await require('./membership-audience.service').assertAudience(req.tenantDb.models, membershipPlan, userId);
+  const tenantLinks = require('./family-tenant-link.service');
+  const familyId = require('crypto').randomUUID();
+  await tenantLinks.remember({ userId, organizationId, familyId });
   const family = await req.tenantDb.sequelize.transaction(async (transaction) => {
     const created = await FamilySubscription.create({
-      branchId, familyPlanId: plan.id, primaryUserId: userId, payerUserId: userId,
+      id: familyId, branchId, familyPlanId: plan.id, primaryUserId: userId, payerUserId: userId,
       status: 'PENDING', priceSnapshot: {}, createdBy: userId, updatedBy: userId,
     }, { transaction });
     const primary = await FamilyMember.create({
@@ -68,7 +74,7 @@ async function createDraft(req, { familyPlanId, branchId } = {}) {
     }, { transaction });
     return { created, primary };
   });
-  return { familyId: family.created.id, state: family.created.status, primaryMember: { familyMemberId: family.primary.id, slotNumber: 1, state: 'ACCEPTED' } };
+  return { familyId: family.created.id, state: family.created.status, businessId: branch.businessId, branchId: branch.id, primaryMember: { familyMemberId: family.primary.id, slotNumber: 1, state: 'ACCEPTED' } };
 }
 
 async function invite(req, familyId, { slotNumber, email, relationship } = {}) {
@@ -102,6 +108,11 @@ async function invite(req, familyId, { slotNumber, email, relationship } = {}) {
   const membershipPlan = pricingOption && await MembershipPlan.findOne({ where: { id: pricingOption.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
   if (!membershipPlan) throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
   await require('./membership-audience.service').assertAudience(req.tenantDb.models, membershipPlan, account.id);
+  const invitationId = require('crypto').randomUUID();
+  await require('./family-tenant-link.service').rememberMany([
+    { userId: account.id, organizationId: req.organizationId || req.tenantDb.organizationId, familyId: family.id, invitationId },
+    { userId, organizationId: req.organizationId || req.tenantDb.organizationId, familyId: family.id, invitationId },
+  ]);
 
   const invitation = await req.tenantDb.sequelize.transaction(async (transaction) => {
     const slot = await FamilyMember.findOne({ where: { familySubscriptionId: family.id, slotNumber }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
@@ -116,7 +127,7 @@ async function invite(req, familyId, { slotNumber, email, relationship } = {}) {
       }, { transaction });
     }
     const created = await FamilyInvitation.create({
-      familySubscriptionId: family.id, familyMemberId: member.id,
+      id: invitationId, familySubscriptionId: family.id, familyMemberId: member.id,
       contactHash: digest(normalizedEmail), contactType: 'EMAIL',
       recipientUserId: account.id, status: 'INVITED', expiresAt: expireAt(new Date()), invitedByUserId: userId,
     }, { transaction });
@@ -128,18 +139,25 @@ async function invite(req, familyId, { slotNumber, email, relationship } = {}) {
   });
   const primaryUser = await require('../models/platform').User.findByPk(userId, { attributes: ['fullName'] });
   const familyPlan = await FamilyMembershipPlan.findByPk(family.familyPlanId, { attributes: ['name'] });
-  const deepLink = `/traveler/family-invitations/${invitation.created.id}`;
+  const branch = await req.tenantDb.models.Branch.findByPk(family.branchId, { attributes: ['id', 'businessId'] });
+  const organizationId = req.organizationId || req.tenantDb.organizationId;
+  const deepLink = `/traveler/family-invitations/${invitation.created.id}?businessId=${encodeURIComponent(branch?.businessId || '')}&branchId=${encodeURIComponent(family.branchId)}`;
   await notify({
     userId: account.id, event: 'family_invitation_received', title: 'Family membership invitation',
     message: `${primaryUser?.fullName || 'A member'} invited you to ${familyPlan?.name || 'a family plan'}.`,
     deepLink, familyId: family.id, memberId: invitation.member.id, invitationId: invitation.created.id,
     payerName: primaryUser?.fullName || 'A member', planName: familyPlan?.name || 'Family plan',
+    businessId: branch?.businessId || null, branchId: family.branchId, organizationId,
   });
   await require('./email.service').sendFamilyInvitationEmail(account.email, primaryUser?.fullName || 'A member', familyPlan?.name || 'Family plan', deepLink);
-  return { invitationId: invitation.created.id, state: 'INVITED', expiresAt: invitation.created.expiresAt };
+  return { invitationId: invitation.created.id, familyId: family.id, state: 'INVITED', expiresAt: invitation.created.expiresAt, businessId: branch?.businessId || null, branchId: family.branchId };
 }
 
 async function listInvitations(req) {
+  if (Array.isArray(req.familyTenantDbs)) {
+    const batches = await Promise.all(req.familyTenantDbs.map((tenantDb) => listInvitations({ ...req, tenantDb, familyTenantDbs: null })));
+    return batches.flat().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt) || String(a.organizationId).localeCompare(String(b.organizationId)) || String(a.id).localeCompare(String(b.id)));
+  }
   const { FamilyInvitation, FamilyMember, FamilySubscription, FamilyMembershipPlan } = req.tenantDb.models;
   const userId = idOf(req.user);
   const rows = await FamilyInvitation.findAll({
@@ -152,16 +170,18 @@ async function listInvitations(req) {
     if (!member) continue;
     const expired = await req.tenantDb.sequelize.transaction((transaction) => expireInvitation(req.tenantDb, row, member, new Date(), transaction));
     if (expired) {
-      await notify({ userId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: '/traveler/inbox', familyId: row.familySubscriptionId, memberId: member.id, invitationId: row.id });
       const expiredFamily = await FamilySubscription.findOne({ where: { id: row.familySubscriptionId }, order: [['id', 'ASC']] });
+      const expiredBranch = expiredFamily && await req.tenantDb.models.Branch.findByPk(expiredFamily.branchId, { attributes: ['businessId'] });
+      await notify({ userId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: '/traveler/inbox', familyId: row.familySubscriptionId, memberId: member.id, invitationId: row.id, organizationId: req.tenantDb.organizationId, businessId: expiredBranch?.businessId || null, branchId: expiredFamily?.branchId || null });
       if (expiredFamily) {
         const [payer, plan] = await Promise.all([
           require('../models/platform').User.findByPk(expiredFamily.primaryUserId, { attributes: ['fullName'] }),
           FamilyMembershipPlan.findByPk(expiredFamily.familyPlanId, { attributes: ['name'] }),
         ]);
-        await emailNotice(userId, 'expired', payer?.fullName || 'A member', plan?.name || 'Family plan');
-        await emailNotice(expiredFamily.primaryUserId, 'expired', 'A member', plan?.name || 'Family plan');
-        await notify({ userId: expiredFamily.primaryUserId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: `/traveler/families/${expiredFamily.id}`, familyId: expiredFamily.id, memberId: member.id, invitationId: row.id, payerName: payer?.fullName, planName: plan?.name });
+        const context = { businessId: expiredBranch?.businessId || null, branchId: expiredFamily.branchId };
+        await emailNotice(userId, 'expired', payer?.fullName || 'A member', plan?.name || 'Family plan', expiredFamily.id, context);
+        await emailNotice(expiredFamily.primaryUserId, 'expired', 'A member', plan?.name || 'Family plan', expiredFamily.id, context);
+        await notify({ userId: expiredFamily.primaryUserId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: `/traveler/families/${expiredFamily.id}`, familyId: expiredFamily.id, memberId: member.id, invitationId: row.id, payerName: payer?.fullName, planName: plan?.name, organizationId: req.tenantDb.organizationId, businessId: expiredBranch?.businessId || null, branchId: expiredFamily.branchId });
       }
       continue;
     }
@@ -169,8 +189,8 @@ async function listInvitations(req) {
     if (!family || !canManageInvitations(family)) continue;
     const primary = await require('../models/platform').User.findByPk(family.primaryUserId, { attributes: ['fullName'] });
     const plan = await FamilyMembershipPlan.findByPk(family.familyPlanId, { attributes: ['name'] });
-    const branch = await req.tenantDb.models.Branch.findByPk(family.branchId, { attributes: ['branchName'] });
-    invitations.push({ id: row.id, state: 'INVITED', expiresAt: row.expiresAt, payerName: primary?.fullName || 'Member', planName: plan?.name || 'Family plan', branchName: branch?.branchName || null });
+    const branch = await req.tenantDb.models.Branch.findByPk(family.branchId, { attributes: ['id', 'branchName', 'businessId'] });
+    invitations.push({ id: row.id, familyId: family.id, state: 'INVITED', expiresAt: row.expiresAt, createdAt: row.createdAt, payerName: primary?.fullName || 'Member', planName: plan?.name || 'Family plan', branchName: branch?.branchName || null, organizationId: req.tenantDb.organizationId, businessId: branch?.businessId || null, branchId: family.branchId });
   }
   return invitations;
 }
@@ -194,25 +214,32 @@ async function decide(req, invitationId, decision) {
     await req.tenantDb.models.FamilyRosterEvent.create({ familySubscriptionId: family.id, familyMemberId: member.id, actorUserId: userId, action: `INVITATION_${state}`, occurredAt: now }, { transaction });
     return { family, member, state };
   });
+  await require('./family-tenant-link.service').remember({
+    userId, organizationId: req.organizationId || req.tenantDb.organizationId,
+    familyId: result.family.id, invitationId,
+  });
   if (result.expired) {
-    await notify({ userId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: '/traveler/inbox', familyId: result.family.id, memberId: result.member.id, invitationId });
     const family = await FamilySubscription.findOne({ where: { id: result.family.id }, order: [['id', 'ASC']] });
+    const expiredBranch = family && await req.tenantDb.models.Branch.findByPk(family.branchId, { attributes: ['businessId'] });
+    await notify({ userId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: '/traveler/inbox', familyId: result.family.id, memberId: result.member.id, invitationId, organizationId: req.tenantDb.organizationId, businessId: expiredBranch?.businessId || null, branchId: family?.branchId || null });
     if (family) {
       const [payer, plan] = await Promise.all([
         require('../models/platform').User.findByPk(family.primaryUserId, { attributes: ['fullName'] }),
         FamilyMembershipPlan.findByPk(family.familyPlanId, { attributes: ['name'] }),
       ]);
-      await emailNotice(userId, 'expired', payer?.fullName || 'A member', plan?.name || 'Family plan');
-      await emailNotice(family.primaryUserId, 'expired', 'A member', plan?.name || 'Family plan');
-      await notify({ userId: family.primaryUserId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: `/traveler/families/${family.id}`, familyId: family.id, memberId: result.member.id, invitationId, payerName: payer?.fullName, planName: plan?.name });
+      const context = { businessId: expiredBranch?.businessId || null, branchId: family.branchId };
+      await emailNotice(userId, 'expired', payer?.fullName || 'A member', plan?.name || 'Family plan', family.id, context);
+      await emailNotice(family.primaryUserId, 'expired', 'A member', plan?.name || 'Family plan', family.id, context);
+      await notify({ userId: family.primaryUserId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: `/traveler/families/${family.id}`, familyId: family.id, memberId: result.member.id, invitationId, payerName: payer?.fullName, planName: plan?.name, organizationId: req.tenantDb.organizationId, businessId: expiredBranch?.businessId || null, branchId: family.branchId });
     }
     throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
   }
   const plan = await FamilyMembershipPlan.findByPk(result.family.familyPlanId, { attributes: ['name'] });
   const primary = await require('../models/platform').User.findByPk(result.family.primaryUserId, { attributes: ['fullName'] });
   const event = decision === 'accept' ? 'family_invitation_accepted' : 'family_invitation_declined';
-  await notify({ userId: result.family.primaryUserId, event, title: decision === 'accept' ? 'Family invitation accepted' : 'Family invitation declined', message: `${req.user.fullName || 'A member'} ${decision === 'accept' ? 'accepted' : 'declined'} your invitation.`, deepLink: `/traveler/families/${result.family.id}`, familyId: result.family.id, memberId: result.member.id, invitationId, payerName: primary?.fullName, planName: plan?.name });
-  await emailNotice(result.family.primaryUserId, decision === 'accept' ? 'accepted' : 'declined', req.user.fullName || 'A member', plan?.name || 'Family plan');
+  const branch = await req.tenantDb.models.Branch.findByPk(result.family.branchId, { attributes: ['businessId'] });
+  await notify({ userId: result.family.primaryUserId, event, title: decision === 'accept' ? 'Family invitation accepted' : 'Family invitation declined', message: `${req.user.fullName || 'A member'} ${decision === 'accept' ? 'accepted' : 'declined'} your invitation.`, deepLink: `/traveler/families/${result.family.id}`, familyId: result.family.id, memberId: result.member.id, invitationId, payerName: primary?.fullName, planName: plan?.name, organizationId: req.tenantDb.organizationId, businessId: branch?.businessId || null, branchId: result.family.branchId });
+  await emailNotice(result.family.primaryUserId, decision === 'accept' ? 'accepted' : 'declined', req.user.fullName || 'A member', plan?.name || 'Family plan', result.family.id, { businessId: branch?.businessId || null, branchId: result.family.branchId });
   return decision === 'accept'
     ? { familyId: result.family.id, familyMemberId: result.member.id, state: 'ACCEPTED' }
     : { state: 'DECLINED' };
@@ -232,12 +259,13 @@ async function remove(req, familyId, invitationId) {
     await req.tenantDb.models.FamilyRosterEvent.create({ familySubscriptionId: family.id, familyMemberId: member.id, actorUserId: userId, action: 'INVITATION_REMOVED', occurredAt: now }, { transaction });
     return { family, member, invitation };
   });
-  await notify({ userId: result.invitation.recipientUserId, event: 'family_invitation_removed', title: 'Family invitation removed', message: 'A family membership invitation was removed.', deepLink: '/traveler/inbox', familyId: result.family.id, memberId: result.member.id, invitationId });
+  const branch = await req.tenantDb.models.Branch.findByPk(result.family.branchId, { attributes: ['businessId'] });
+  await notify({ userId: result.invitation.recipientUserId, event: 'family_invitation_removed', title: 'Family invitation removed', message: 'A family membership invitation was removed.', deepLink: '/traveler/inbox', familyId: result.family.id, memberId: result.member.id, invitationId, organizationId: req.tenantDb.organizationId, businessId: branch?.businessId || null, branchId: result.family.branchId });
   const [payer, plan] = await Promise.all([
     require('../models/platform').User.findByPk(userId, { attributes: ['fullName'] }),
     req.tenantDb.models.FamilyMembershipPlan.findByPk(result.family.familyPlanId, { attributes: ['name'] }),
   ]);
-  await emailNotice(result.invitation.recipientUserId, 'removed', payer?.fullName || 'A member', plan?.name || 'Family plan');
+  await emailNotice(result.invitation.recipientUserId, 'removed', payer?.fullName || 'A member', plan?.name || 'Family plan', result.family.id, { businessId: branch?.businessId || null, branchId: result.family.branchId });
   return { state: 'REMOVED' };
 }
 
@@ -343,6 +371,15 @@ const familyPayerName = (fullName) => {
 };
 
 async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * limit } = {}) {
+  if (Array.isArray(req.familyTenantDbs)) {
+    if (offset + limit > 500) throw createError('Family list page is outside the supported range.', 422, 'family_list_window_exceeded');
+    const batches = await Promise.all(req.familyTenantDbs.map((tenantDb) => listFamilies(
+      { ...req, tenantDb, familyTenantDbs: null }, { page: 1, limit: offset + limit, offset: 0 },
+    )));
+    const families = batches.flatMap((batch) => batch.families)
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt) || String(a.organizationId).localeCompare(String(b.organizationId)) || String(a.id).localeCompare(String(b.id)));
+    return { families: families.slice(offset, offset + limit), total: batches.reduce((total, batch) => total + batch.total, 0) };
+  }
   const userId = idOf(req.user);
   const { Op } = require('sequelize');
   const { FamilyMember, FamilySubscription } = req.tenantDb.models;
@@ -418,7 +455,7 @@ async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * l
       const canRenew = role === 'PAYER' && family.status === 'ACTIVE';
       return {
         familyId: family.id, state: family.status, isDraft, familyPlanId: family.familyPlanId,
-        branchId: family.branchId, businessId: branch?.businessId || null,
+        organizationId: req.tenantDb.organizationId, branchId: family.branchId, businessId: branch?.businessId || null,
         membershipPlanId: pricingOption?.membershipPlanId || null, pricingOptionId: familyPlan?.pricingOptionId || null,
         memberCount: memberCountByFamilyId.get(String(family.id)) || 0, createdAt: family.createdAt,
         planName: familyPlan?.name || null, branchName: branch?.branchName || null, primaryName: payerName, role,
@@ -438,28 +475,37 @@ async function listFamilies(req, { page = 1, limit = 20, offset = (page - 1) * l
 }
 
 async function getFamily(req, familyId) {
-  const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId, primaryUserId: idOf(req.user) }, order: [['id', 'ASC']] });
+  const userId = idOf(req.user);
+  const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId }, order: [['id', 'ASC']] });
   if (!family) throw createError('Family not found.', 404, 'family_not_found');
+  const ownMember = family.primaryUserId === userId ? null : await req.tenantDb.models.FamilyMember.findOne({
+    where: { familySubscriptionId: family.id, userId }, order: [['id', 'ASC']],
+  });
+  if (family.primaryUserId !== userId && !ownMember) throw createError('Family not found.', 404, 'family_not_found');
+  const isPayer = family.primaryUserId === userId;
   if (family.status === 'PENDING') await expireFamilyInvitations(req.tenantDb, family);
-  const [plan, rows] = await Promise.all([
+  const [plan, rows, branch] = await Promise.all([
     req.tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId }, order: [['id', 'ASC']] }),
     familyMemberRows(req.tenantDb, family),
+    req.tenantDb.models.Branch.findByPk(family.branchId, { attributes: ['id', 'businessId'] }),
   ]);
   const included = rows.filter((member) => !['REMOVED', 'REPLACED', 'DECLINED', 'EXPIRED'].includes(member.state));
   const primaryMember = rows.find((member) => member.slotNumber === 1);
+  const scopedRows = rows.map((member) => ({ ...member, organizationId: req.tenantDb.organizationId, businessId: branch?.businessId || null, branchId: family.branchId }));
   return {
     family: {
       id: family.id, state: family.status, familyPlanId: family.familyPlanId, planName: plan?.name || null,
       pricingOptionId: plan?.pricingOptionId || null, primarySubscriptionId: primaryMember?.memberSubscriptionId || null,
-      paymentId: family.paymentId, invoiceId: family.invoiceId, memberCount: included.length, branchId: family.branchId,
-      createdAt: family.createdAt,
+      paymentId: family.paymentId, invoiceId: family.invoiceId, memberCount: included.length,
+      organizationId: req.tenantDb.organizationId, businessId: branch?.businessId || null, branchId: family.branchId,
+      createdAt: family.createdAt, role: isPayer ? 'PAYER' : 'MEMBER',
       allowedActions: {
-        quote: { allowed: family.status === 'PENDING' && !family.paymentId, reasonCode: family.status !== 'PENDING' ? 'family_not_pending' : (family.paymentId ? 'payment_exists' : null) },
-        cancel: { allowed: family.status === 'PENDING' && !family.paymentId, reasonCode: family.status !== 'PENDING' ? 'family_not_pending' : (family.paymentId ? 'payment_exists' : null) },
-        renew: { allowed: family.status === 'ACTIVE', reasonCode: family.status === 'ACTIVE' ? null : 'family_not_active' },
+        quote: { allowed: isPayer && family.status === 'PENDING' && !family.paymentId, reasonCode: !isPayer ? 'member_not_owned' : (family.status !== 'PENDING' ? 'family_not_pending' : (family.paymentId ? 'payment_exists' : null)) },
+        cancel: { allowed: isPayer && family.status === 'PENDING' && !family.paymentId, reasonCode: !isPayer ? 'member_not_owned' : (family.status !== 'PENDING' ? 'family_not_pending' : (family.paymentId ? 'payment_exists' : null)) },
+        renew: { allowed: isPayer && family.status === 'ACTIVE', reasonCode: !isPayer ? 'member_not_owned' : (family.status === 'ACTIVE' ? null : 'family_not_active') },
       },
     },
-    members: rows,
+    members: scopedRows,
   };
 }
 

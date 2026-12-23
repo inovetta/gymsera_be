@@ -137,6 +137,7 @@ describe('NEW-434 family list and payer draft reads', () => {
       FamilySubscription: { findOne: jest.fn(async () => family) },
       FamilyInvitation: { findOne: jest.fn(async () => ({ id: 'invite-1' })), findAll: jest.fn(async () => []) },
       FamilyMembershipPlan: { findOne: jest.fn(async () => ({ name: 'Family Gold', pricingOptionId: 'option-1' })) },
+      Branch: { findByPk: jest.fn(async () => ({ id: 'branch-1', businessId: 'business-1' })) },
       FamilyMember: { findAll: jest.fn(async () => [{ id: 'slot-2', slotNumber: 2, state: 'INVITED', relationship: 'SPOUSE', userId: 'private-user-id', memberSubscriptionId: null }]) },
       sequelize: { transaction: jest.fn() },
     };

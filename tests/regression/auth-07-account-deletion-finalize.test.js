@@ -334,6 +334,8 @@ describe('AUTH-07: day-30 deletion sweep', () => {
       await a.member.update({ gender: 'FEMALE' });
       await UserGenderChange.create({ userId: a.member.id, oldGender: null, newGender: 'FEMALE', source: 'PROFILE', changedAt: new Date() });
       await UserGenderSync.create({ userId: a.member.id, organizationId: gym.tenant.id, targetGender: 'FEMALE', status: 'PENDING' });
+      const { UserFamilyTenantLink } = require('../../src/models/platform');
+      await UserFamilyTenantLink.create({ userId: a.member.id, organizationId: gym.tenant.id, targetType: 'ORGANIZATION', targetId: gym.tenant.id });
       await request(a.member);
       moneyBefore = await money(db1);
       jest.spyOn(storageService, 'deleteImage').mockResolvedValue(undefined);
@@ -350,6 +352,8 @@ describe('AUTH-07: day-30 deletion sweep', () => {
       expect((await User.findByPk(a.member.id)).gender).toBeNull();
       expect(await UserGenderChange.count({ where: { userId: a.member.id } })).toBe(0);
       expect(await UserGenderSync.count({ where: { userId: a.member.id } })).toBe(0);
+      const { UserFamilyTenantLink } = require('../../src/models/platform');
+      expect(await UserFamilyTenantLink.count({ where: { userId: a.member.id } })).toBe(0);
     });
 
     test('their personal rows in that gym are scrubbed, the money stays, the gym stays open', async () => {

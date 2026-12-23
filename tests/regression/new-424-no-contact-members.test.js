@@ -8,7 +8,7 @@ const read = (file) => fs.readFileSync(path.join(__dirname, '../../src', file), 
 describe('NEW-424 no-contact member contract', () => {
   test('adds platform migration 039 without weakening users.email', () => {
     const migration = PLATFORM_MIGRATIONS.find((item) => item.version === 39);
-    expect(PLATFORM_TARGET_VERSION).toBeGreaterThanOrEqual(40);
+    expect(PLATFORM_TARGET_VERSION).toBeGreaterThanOrEqual(41);
     expect(migration?.name).toBe('p039_contactless_member_flags');
     expect(read('models/platform/User.model.js')).toMatch(/allowNull:\s*false/);
     expect(read('models/platform/User.model.js')).toMatch(/contactless/);
@@ -16,7 +16,7 @@ describe('NEW-424 no-contact member contract', () => {
   });
 
   test('keeps contactless account flags on platform schema and tenant target at NEW-427 v37', () => {
-    expect(PLATFORM_TARGET_VERSION).toBeGreaterThanOrEqual(40);
+    expect(PLATFORM_TARGET_VERSION).toBeGreaterThanOrEqual(41);
     expect(TARGET_SCHEMA_VERSION).toBeGreaterThanOrEqual(37);
     expect(PLATFORM_MIGRATIONS.map((item) => item.version)).toContain(39);
   });
