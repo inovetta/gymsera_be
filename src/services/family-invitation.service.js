@@ -15,32 +15,55 @@ const FAMILY_LIST_MAX_LEGACY_WINDOW = 200;
 const FAMILY_LIST_MAX_ROSTER_ROWS_PER_GYM = 200;
 const FAMILY_LIST_MAX_EXPIRY_SIDE_EFFECTS = 20;
 const CURSOR_VERSION = 1;
+const CURSOR_TTL_MS = 15 * 60 * 1000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const invalidCursor = () => createError('The family list cursor is invalid.', 422, 'family_cursor_invalid');
-const encodeFamilyListCursor = (row) => Buffer.from(JSON.stringify({
-  v: CURSOR_VERSION,
-  createdAt: new Date(row.createdAt).toISOString(),
-  organizationId: String(row.organizationId).toLowerCase(),
-  id: String(row.id || row.familyId).toLowerCase(),
-}), 'utf8').toString('base64url');
-const decodeFamilyListCursor = (value) => {
-  if (typeof value !== 'string' || value.length < 1 || value.length > 512 || !/^[A-Za-z0-9_-]+$/.test(value)) throw invalidCursor();
+const cursorSigningKey = () => {
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) throw new Error('JWT_SECRET is not set');
+  return crypto.createHmac('sha256', jwtSecret).update('family-list-cursor:v1').digest();
+};
+const encodeFamilyListCursor = (row, { userId, listType, now = Date.now() }) => {
+  const payload = Buffer.from(JSON.stringify({
+    v: CURSOR_VERSION,
+    createdAt: new Date(row.createdAt).toISOString(),
+    organizationId: String(row.organizationId).toLowerCase(),
+    id: String(row.id || row.familyId).toLowerCase(),
+    userId: String(userId),
+    listType,
+    issuedAt: now,
+  }), 'utf8').toString('base64url');
+  const signature = crypto.createHmac('sha256', cursorSigningKey()).update(payload).digest('base64url');
+  return `${payload}.${signature}`;
+};
+const decodeFamilyListCursor = (value, { userId, listType, now = Date.now() }) => {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 768 || !/^[A-Za-z0-9_.-]+$/.test(value)) throw invalidCursor();
+  const [payload, signature, extra] = value.split('.');
+  if (!payload || !signature || extra !== undefined) throw invalidCursor();
+  let suppliedSignature;
+  let expectedSignature;
+  try {
+    suppliedSignature = Buffer.from(signature, 'base64url');
+    expectedSignature = crypto.createHmac('sha256', cursorSigningKey()).update(payload).digest();
+    if (suppliedSignature.length !== expectedSignature.length || !crypto.timingSafeEqual(suppliedSignature, expectedSignature)) throw invalidCursor();
+  } catch (_) { throw invalidCursor(); }
   let parsed;
   try {
-    const decoded = Buffer.from(value, 'base64url');
-    if (decoded.toString('base64url') !== value) throw invalidCursor();
+    const decoded = Buffer.from(payload, 'base64url');
+    if (decoded.toString('base64url') !== payload) throw invalidCursor();
     parsed = JSON.parse(decoded.toString('utf8'));
   } catch (_) { throw invalidCursor(); }
-  if (!parsed || Object.keys(parsed).sort().join(',') !== 'createdAt,id,organizationId,v'
+  if (!parsed || Object.keys(parsed).sort().join(',') !== 'createdAt,id,issuedAt,listType,organizationId,userId,v'
     || parsed.v !== CURSOR_VERSION || !UUID_PATTERN.test(parsed.organizationId || '') || !UUID_PATTERN.test(parsed.id || '')
-    || typeof parsed.createdAt !== 'string') throw invalidCursor();
+    || typeof parsed.createdAt !== 'string' || parsed.userId !== String(userId) || parsed.listType !== listType
+    || !Number.isSafeInteger(parsed.issuedAt) || parsed.issuedAt > now || now - parsed.issuedAt > CURSOR_TTL_MS) throw invalidCursor();
   const createdAt = new Date(parsed.createdAt);
   if (!Number.isFinite(createdAt.getTime()) || createdAt.toISOString() !== parsed.createdAt) throw invalidCursor();
   return { createdAt, organizationId: parsed.organizationId.toLowerCase(), id: parsed.id.toLowerCase() };
 };
 
-const parseFamilyListOptions = (req, { page, limit, offset, cursor, windowCode }) => {
+const parseFamilyListOptions = (req, { page, limit, offset, cursor, windowCode, listType }) => {
   const query = req.query || {};
   const requestedPage = page === undefined ? Number(query.page || 1) : page;
   const requestedLimit = limit === undefined ? Number(query.limit || 20) : limit;
@@ -52,12 +75,15 @@ const parseFamilyListOptions = (req, { page, limit, offset, cursor, windowCode }
   }
   if (rawCursor !== undefined && rawCursor !== null && rawCursor !== '') {
     if (requestedPage > 1 || requestedOffset > 0 || Object.prototype.hasOwnProperty.call(query, 'offset')) throw invalidCursor();
-    return { page: 1, limit: requestedLimit, offset: 0, cursor: decodeFamilyListCursor(rawCursor), cursorMode: true };
+    return { page: 1, limit: requestedLimit, offset: 0,
+      cursor: decodeFamilyListCursor(rawCursor, { userId: idOf(req.user), listType }), cursorMode: true,
+      userId: idOf(req.user), listType };
   }
   if (requestedOffset + requestedLimit > FAMILY_LIST_MAX_LEGACY_WINDOW) {
     throw createError('Family list page is outside the supported range.', 422, windowCode);
   }
-  return { page: requestedPage, limit: requestedLimit, offset: requestedOffset, cursor: null, cursorMode: false };
+  return { page: requestedPage, limit: requestedLimit, offset: requestedOffset, cursor: null, cursorMode: false,
+    userId: idOf(req.user), listType };
 };
 
 const compareFamilyListRows = (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -77,7 +103,8 @@ const finalizeListPage = (rows, total, options) => {
   const start = eligibleAfterCursor ? 0 : options.offset;
   const pageRows = rows.slice(start, start + options.limit);
   const hasMore = rows.length > start + options.limit;
-  return { rows: pageRows, total, hasMore, nextCursor: hasMore && pageRows.length ? encodeFamilyListCursor(pageRows[pageRows.length - 1]) : null };
+  return { rows: pageRows, total, hasMore, nextCursor: hasMore && pageRows.length
+    ? encodeFamilyListCursor(pageRows[pageRows.length - 1], { userId: options.userId, listType: options.listType }) : null };
 };
 
 async function notify({ userId, event, title, message, deepLink, familyId, memberId, invitationId, payerName, planName, businessId, branchId, organizationId }) {
@@ -309,7 +336,7 @@ async function readInvitationListForTenant(tenantDb, userId, now, cursor, candid
 }
 
 async function listInvitations(req, args = {}) {
-  const options = parseFamilyListOptions(req, { ...args, windowCode: 'family_invitation_list_window_exceeded' });
+  const options = parseFamilyListOptions(req, { ...args, listType: 'invitations', windowCode: 'family_invitation_list_window_exceeded' });
   const tenantDbs = Array.isArray(req.familyTenantDbs) ? req.familyTenantDbs : [req.tenantDb];
   if (tenantDbs.length > FAMILY_LIST_MAX_GYMS) throw createError('Too many linked gyms to list family invitations safely.', 503, 'family_tenant_limit_exceeded');
   const userId = idOf(req.user);
@@ -613,7 +640,7 @@ async function listFamiliesForTenant(req, { candidateLimit, cursor }) {
 }
 
 async function listFamilies(req, args = {}) {
-  const options = parseFamilyListOptions(req, { ...args, windowCode: 'family_list_window_exceeded' });
+  const options = parseFamilyListOptions(req, { ...args, listType: 'families', windowCode: 'family_list_window_exceeded' });
   const tenantDbs = Array.isArray(req.familyTenantDbs) ? req.familyTenantDbs : [req.tenantDb];
   if (tenantDbs.length > FAMILY_LIST_MAX_GYMS) throw createError('Too many linked gyms to list families safely.', 503, 'family_tenant_limit_exceeded');
   const candidateLimit = options.cursorMode ? options.limit + 1 : options.offset + options.limit + 1;
@@ -678,4 +705,7 @@ async function getFamily(req, familyId) {
   };
 }
 
-module.exports = { createDraft, invite, listInvitations, decide, remove, addDeskMember, expireAt, READY_STATES, listFamilies, getFamily };
+module.exports = {
+  createDraft, invite, listInvitations, decide, remove, addDeskMember, expireAt, READY_STATES, listFamilies, getFamily,
+  __test: { encodeFamilyListCursor, decodeFamilyListCursor },
+};

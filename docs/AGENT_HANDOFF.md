@@ -17,20 +17,20 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-23 (NEW-434 A3 paging review) |
+| Last updated | 2026-12-24 (NEW-434 A3 rebuild, item 1) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | NEW-434 A3 paging review and cursor hardening on `fix/family-tenant-selection` (isolated clone `/private/tmp/codex-family-tenant-selection-2340`). |
-| Prompt status | `DONE` |
-| Issue in progress | None. |
-| Step within issue | Completed in commit `78ab8f32`: opaque keyset cursors, validated `{createdAt,organizationId,id}` sort key, invitation SQL eligibility before candidate LIMIT, bounded per-gym counts/roster probes, expiry side-effect cap, `totalCapped`, legacy offset compatibility, lifecycle expiry cleanup, and serialized one-pending-draft-per-payer/branch limit. Focused MySQL 5.7 batch: 7 suites / 51 tests pass; SEC-16: 23 / 23. Detail, QR and cursor mutation checks all killed their mutants. `npm run lint:src`: 0 errors / 234 pre-existing warnings. Full shards: 1/3 179 / 1,550 pass; 2/3 178 / 1,537 pass; 3/3 177 / 2,237 pass, with only known `zkteco-p4-push-load.test.js` timing failure (6,399 ms vs 5,000 ms push limit; polling max/p95 pass). Branch push and owned-resource cleanup complete; temporary MySQL 5.7 container was removed, and the isolated clone was removed after push. |
+| Current prompt | Rebuilding NEW-434 A3 final fixes on an isolated worktree at `/private/tmp/codex-family-a3-rebuild-20261224`, based on `origin/fix/family-tenant-selection` `05dd75c3`. Push each numbered item to the feature branch after its focused tests pass. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | Items 1–8 of NEW-434 A3 final pass. |
+| Step within issue | Item 1 implemented: signed caller/list-bound 15-minute HMAC cursor derived from existing `JWT_SECRET`, returning HTTP 422 `family_cursor_invalid`. Focused `new-434-family-invitations.test.js`: 13/13 pass, including valid, tampered, truncated, cross-user, cross-list and expired cases. Commit/push/remote SHA verification pending. Own MySQL 5.7 container `codex-family-a3-rebuild-mysql57-3396` uses port 3396; Redis disabled. Do not merge, push main, deploy or force push. Keep all resources until every commit SHA is confirmed on origin. |
 
 ## 2. Done in the current prompt (checklist)
 
-**NEW-434 A3 paging review (complete):**
+**NEW-434 A3 paging review and final rebuild (in progress):**
 - [x] Filter invitation eligibility in SQL before top-K; bound and pre-filter family roster eligibility.
 - [x] Cursor pages for family and invitation lists; test insertion, removal, expiry, ties, and cross-tenant ordering.
 - [x] Reconcile bounded totals, roster/candidate/expiry work, expired-family invitation policy, and one unpaid draft per payer/branch.
-- [x] Focused real MySQL suites, three mutation checks, lint and all full shards completed; shard 3 has the documented timing-sensitive ZKTeco push failure. Commit `78ab8f32`, push the feature branch only, and remove owned resources.
+- [ ] Rebuild A3 final items from the origin branch and push each focused, tested item; preserve owned resources until remote confirmation for every pushed SHA.
 
 **Account-level gender Release 1 (active):**
 - [x] Created v40 platform schema, User audit/outbox models, account profile integration, per-user audience resolution, empty-only membership snapshots, independent tenant sync with `previous_tenant_gender`, account export/deletion, dry-run backfill, drift check and scheduled worker.
@@ -973,3 +973,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 
 | 269 | 2026-12-23 | Codex (functions.exec + GPT-6) | NEW-434 pagination correctness and lifecycle regressions | Replaced per-gym quota with exact per-gym top-window fetches and deterministic global order. Separated `hasMore` from skipped-gym `partial`, bounded result rows and fail-closed oversized roster windows, filtered/expired invitations in a bounded pre-pass, and added `branchName` to safe member detail rows. Real MySQL family/invitation pages cover two gyms with 110 newest rows in one gym, exact totals and no skips/duplicates; decline/remove/replaced/expired detail+QR and accepted/payer cases are asserted. Root of prior 404: reused payer draft got 409 duplicate-pending-family, test then used undefined family ID; fresh payers and setup asserts added. Mutation guard killed and restored. Focused p041/backfill/family: 4 suites / 18 tests. Final shards 179/1,549 (1,206s), 178/1,537 (987s), 178/2,237 (1,344s); first shard 3 had two outdated unit expectations, corrected and rerun green. Changed-file ESLint 0 errors / 0 warnings. | push branch after review; no PR, merge or deploy | yes |
 | 270 | 2026-12-23 | Codex (functions.exec + GPT-6) | NEW-434 A3 keyset paging, bounded work and expired-family invitation cleanup | Focused MySQL 5.7 batch 7 suites / 51 tests; SEC-16 23/23; detail/QR/cursor mutants killed; lint:src 0 errors / 234 warnings. CI shard 1 179/1,550 and shard 2 178/1,537 passed. Shard 3 177/2,237 passed with only known `zkteco-p4-push-load` timing failure (slowest push 6,399 ms vs 5,000 ms limit); no test changes. Commit `78ab8f32` pushed to `fix/family-tenant-selection`; compare link `https://github.com/inovetta/gymsera_be/compare/main...fix/family-tenant-selection`; owned MySQL container, isolated clone, symlink and temp logs removed. | task complete with known timing flake | yes |
+| 271 | 2026-12-24 | Codex (functions.exec + GPT-6) | NEW-434 A3 rebuild item 1: HMAC-signed caller/list-bound cursor | From origin `05dd75c3`. Cursor derives a signing key from existing `JWT_SECRET`, binds user/list, TTL 15 minutes, rejects invalid values with 422 `family_cursor_invalid`. Focused invitation regression suite 13/13 passed, covering valid, tampered, truncated, cross-user, cross-list, expired. Docs and handoff updated. Commit/push and remote confirmation pending. | complete item 1 commit and verify remote, then start item 2 | no |

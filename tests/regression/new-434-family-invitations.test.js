@@ -31,6 +31,46 @@ const request = (models, user = { id: 'payer-1', fullName: 'Payer One' }) => ({
 
 beforeEach(() => jest.clearAllMocks());
 
+describe('NEW-434 signed family list cursors', () => {
+  const { encodeFamilyListCursor, decodeFamilyListCursor } = familyInvitations.__test;
+  const row = {
+    createdAt: '2026-12-01T12:00:00.000Z',
+    organizationId: '11111111-1111-4111-8111-111111111111',
+    id: '22222222-2222-4222-8222-222222222222',
+  };
+  const scope = { userId: 'user-1', listType: 'families', now: 1_800_000_000_000 };
+
+  beforeAll(() => { process.env.JWT_SECRET = 'new434-cursor-test-secret-do-not-use-in-production'; });
+
+  test('accepts a valid signed cursor and rejects tampering, truncation, user/list replay and expiry with 422', () => {
+    const cursor = encodeFamilyListCursor(row, scope);
+    expect(decodeFamilyListCursor(cursor, scope)).toMatchObject({
+      organizationId: row.organizationId,
+      id: row.id,
+      createdAt: new Date(row.createdAt),
+    });
+    const [payload, signature] = cursor.split('.');
+    const tampered = `${payload}.${signature.slice(0, -1)}${signature.endsWith('A') ? 'B' : 'A'}`;
+    for (const invalid of [
+      tampered,
+      cursor.slice(0, -5),
+    ]) {
+      expect(() => decodeFamilyListCursor(invalid, scope)).toThrow(expect.objectContaining({
+        statusCode: 422, code: 'family_cursor_invalid',
+      }));
+    }
+    expect(() => decodeFamilyListCursor(cursor, { ...scope, userId: 'user-2' })).toThrow(expect.objectContaining({
+      statusCode: 422, code: 'family_cursor_invalid',
+    }));
+    expect(() => decodeFamilyListCursor(cursor, { ...scope, listType: 'invitations' })).toThrow(expect.objectContaining({
+      statusCode: 422, code: 'family_cursor_invalid',
+    }));
+    expect(() => decodeFamilyListCursor(cursor, { ...scope, now: scope.now + 15 * 60 * 1000 + 1 })).toThrow(expect.objectContaining({
+      statusCode: 422, code: 'family_cursor_invalid',
+    }));
+  });
+});
+
 describe('NEW-434 invitation agreement', () => {
   test('rejects relationship values outside the family relationship enum with 422', async () => {
     await expect(familyInvitations.invite(request({}), 'family-1', {
