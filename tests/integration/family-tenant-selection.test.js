@@ -225,6 +225,34 @@ describe('family tenant routing index', () => {
     expect(page.body.data.invitations.map((invitation) => invitation.id)).toEqual([eligibleInvitation.body.data.invitationId]);
   });
 
+  test('repairs a missing draft link after a failed write and on family list reads', async () => {
+    const { UserFamilyTenantLink } = require('../../src/models/platform');
+    const tenantLinks = require('../../src/services/family-tenant-link.service');
+    const payerAfterFailure = await createUser({ email: `family-link-failure-${Date.now()}@test.invalid`, fullName: 'Link Failure Payer' });
+    const remember = jest.spyOn(tenantLinks, 'remember').mockRejectedValueOnce(new Error('injected platform-link failure'));
+    try {
+      const failed = await createDraft(payerAfterFailure, familyPlan1, ctx.branch1);
+      expect(failed.status).toBe(500);
+      const draft = await ctx.tenant1Db.models.FamilySubscription.findOne({ where: { primaryUserId: payerAfterFailure.id, branchId: ctx.branch1.id, status: 'PENDING', paymentId: null } });
+      expect(draft).not.toBeNull();
+      const duplicate = await createDraft(payerAfterFailure, familyPlan1, ctx.branch1);
+      expect(duplicate.status).toBe(409);
+      expect(duplicate.body.error.code).toBe('family_draft_already_exists');
+      await expect(UserFamilyTenantLink.findOne({ where: { userId: payerAfterFailure.id, organizationId: ctx.tenant1.id, targetType: 'FAMILY', targetId: draft.id } })).resolves.not.toBeNull();
+    } finally {
+      remember.mockRestore();
+    }
+
+    const payerForListRepair = await createUser({ email: `family-link-list-${Date.now()}@test.invalid`, fullName: 'List Repair Payer' });
+    const created = await createDraft(payerForListRepair, familyPlan1, ctx.branch1);
+    expect(created.status).toBe(201);
+    await UserFamilyTenantLink.destroy({ where: { userId: payerForListRepair.id, organizationId: ctx.tenant1.id, targetType: 'FAMILY', targetId: created.body.data.familyId } });
+    const families = await request(server).get('/api/v1/me/families').set('Authorization', auth(payerForListRepair));
+    expect(families.status).toBe(200);
+    expect(families.body.data.families.map((family) => family.familyId)).toContain(created.body.data.familyId);
+    await expect(UserFamilyTenantLink.findOne({ where: { userId: payerForListRepair.id, organizationId: ctx.tenant1.id, targetType: 'FAMILY', targetId: created.body.data.familyId } })).resolves.not.toBeNull();
+  });
+
   test('headerless family pages merge each gym top window exactly in global order', async () => {
     const listUser = await createUser({ email: `family-index-page-${Date.now()}@test.invalid`, fullName: 'Family Pagination User' });
     const linkService = require('../../src/services/family-tenant-link.service');

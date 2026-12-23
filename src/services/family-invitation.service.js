@@ -176,28 +176,38 @@ async function createDraft(req, { familyPlanId, branchId } = {}) {
   await require('./membership-audience.service').assertAudience(req.tenantDb.models, membershipPlan, userId);
   const tenantLinks = require('./family-tenant-link.service');
   const familyId = require('crypto').randomUUID();
-  const family = await req.tenantDb.sequelize.transaction(async (transaction) => {
-    const lockedBranch = await Branch.findOne({ where: { id: branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
-    if (!lockedBranch) throw createError('Family plan is unavailable at this branch.', 404, 'family_plan_not_found');
-    const existingDraft = await FamilySubscription.findOne({
-      where: { primaryUserId: userId, branchId, status: 'PENDING', paymentId: null },
-      order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+  let family;
+  try {
+    family = await req.tenantDb.sequelize.transaction(async (transaction) => {
+      const lockedBranch = await Branch.findOne({ where: { id: branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+      if (!lockedBranch) throw createError('Family plan is unavailable at this branch.', 404, 'family_plan_not_found');
+      const existingDraft = await FamilySubscription.findOne({
+        where: { primaryUserId: userId, branchId, status: 'PENDING', paymentId: null },
+        order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+      });
+      if (existingDraft) throw createError('You already have an unpaid family draft at this branch.', 409, 'family_draft_already_exists');
+      const created = await FamilySubscription.create({
+        id: familyId, branchId, familyPlanId: plan.id, primaryUserId: userId, payerUserId: userId,
+        status: 'PENDING', priceSnapshot: {}, createdBy: userId, updatedBy: userId,
+      }, { transaction });
+      const primary = await FamilyMember.create({
+        familySubscriptionId: created.id, branchId, slotNumber: 1, userId,
+        relationship: 'PRIMARY', state: 'ACCEPTED', acceptedAt: new Date(), createdBy: userId, updatedBy: userId,
+      }, { transaction });
+      await req.tenantDb.models.FamilyRosterEvent.create({
+        familySubscriptionId: created.id, familyMemberId: primary.id, actorUserId: userId,
+        action: 'DRAFT_CREATED', occurredAt: new Date(),
+      }, { transaction });
+      return { created, primary };
     });
-    if (existingDraft) throw createError('You already have an unpaid family draft at this branch.', 409, 'family_draft_already_exists');
-    const created = await FamilySubscription.create({
-      id: familyId, branchId, familyPlanId: plan.id, primaryUserId: userId, payerUserId: userId,
-      status: 'PENDING', priceSnapshot: {}, createdBy: userId, updatedBy: userId,
-    }, { transaction });
-    const primary = await FamilyMember.create({
-      familySubscriptionId: created.id, branchId, slotNumber: 1, userId,
-      relationship: 'PRIMARY', state: 'ACCEPTED', acceptedAt: new Date(), createdBy: userId, updatedBy: userId,
-    }, { transaction });
-    await req.tenantDb.models.FamilyRosterEvent.create({
-      familySubscriptionId: created.id, familyMemberId: primary.id, actorUserId: userId,
-      action: 'DRAFT_CREATED', occurredAt: new Date(),
-    }, { transaction });
-    return { created, primary };
-  });
+  } catch (error) {
+    if (error.code !== 'family_draft_already_exists') throw error;
+    const existingDraft = await FamilySubscription.findOne({
+      where: { primaryUserId: userId, branchId, status: 'PENDING', paymentId: null }, order: [['id', 'ASC']],
+    });
+    if (existingDraft) await tenantLinks.remember({ userId, organizationId, familyId: existingDraft.id });
+    throw error;
+  }
   await tenantLinks.remember({ userId, organizationId, familyId });
   return { familyId: family.created.id, state: family.created.status, businessId: branch.businessId, branchId: branch.id, primaryMember: { familyMemberId: family.primary.id, slotNumber: 1, state: 'ACCEPTED' } };
 }
@@ -677,6 +687,7 @@ async function listFamiliesForTenant(req, { candidateLimit, cursor }) {
 
 async function listFamilies(req, args = {}) {
   const options = parseFamilyListOptions(req, { ...args, listType: 'families', windowCode: 'family_list_window_exceeded' });
+  const userId = idOf(req.user);
   const tenantDbs = Array.isArray(req.familyTenantDbs) ? req.familyTenantDbs : [req.tenantDb];
   if (tenantDbs.length > FAMILY_LIST_MAX_GYMS) throw createError('Too many linked gyms to list families safely.', 503, 'family_tenant_limit_exceeded');
   const candidateLimit = options.cursorMode ? options.limit + 1 : options.offset + options.limit + 1;
@@ -685,6 +696,9 @@ async function listFamilies(req, args = {}) {
   const total = batches.reduce((count, batch) => count + batch.total, 0);
   const totalCapped = batches.some((batch) => batch.totalCapped);
   const page = finalizeListPage(candidates, total, options);
+  await require('./family-tenant-link.service').rememberMany(page.rows.map((family) => ({
+    userId, organizationId: family.organizationId, familyId: family.id,
+  })));
   let remainingExpirySideEffects = FAMILY_LIST_MAX_EXPIRY_SIDE_EFFECTS;
   const now = new Date();
   for (const tenantDb of tenantDbs) {

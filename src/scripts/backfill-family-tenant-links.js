@@ -22,7 +22,7 @@ const commitEntries = async (entries, apply, counts) => {
 };
 
 const backfillFamilyTenantLinks = async ({ apply = false, tenants = null } = {}) => {
-  const counts = { tenantsScanned: 0, tenantsWithoutFamilySchema: 0, familyRowsScanned: 0, memberRowsScanned: 0, invitationRowsScanned: 0, userReferencesScanned: 0, linkRowsConsidered: 0, tenantErrors: 0 };
+  const counts = { tenantsScanned: 0, tenantsWithoutFamilySchema: 0, familyRowsScanned: 0, draftRowsScanned: 0, memberRowsScanned: 0, invitationRowsScanned: 0, userReferencesScanned: 0, linkRowsConsidered: 0, tenantErrors: 0 };
   let tenantCursor = '';
   while (true) {
     const batch = tenants
@@ -47,12 +47,13 @@ const backfillFamilyTenantLinks = async ({ apply = false, tenants = null } = {})
         let familyCursor = '';
         while (true) {
           const families = await tenantDb.models.FamilySubscription.findAll({
-            where: { id: { [Op.gt]: familyCursor } }, attributes: ['id', 'primaryUserId'], raw: true,
+            where: { id: { [Op.gt]: familyCursor } }, attributes: ['id', 'primaryUserId', 'status', 'paymentId'], raw: true,
             order: [['id', 'ASC']], limit: BATCH_SIZE,
           });
           if (!families.length) break;
           familyCursor = families[families.length - 1].id;
           counts.familyRowsScanned += families.length;
+          counts.draftRowsScanned += families.filter((family) => family.status === 'PENDING' && !family.paymentId).length;
           const familyById = new Map(families.map((family) => [String(family.id), family]));
           const familyIds = families.map((family) => family.id);
           const entries = families.filter((family) => family.primaryUserId)

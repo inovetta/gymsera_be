@@ -35,7 +35,8 @@ describe('NEW-434 family tenant link backfill', () => {
 
   test('apply passes one bounded idempotent batch to the link writer', async () => {
     const models = {
-      FamilySubscription: { findAll: jest.fn(async ({ where }) => String(where.id[require('sequelize').Op.gt]) === '' ? [{ id: 'family-1', primaryUserId: 'payer-1' }] : []) },
+      FamilySubscription: { findAll: jest.fn(async ({ where }) => String(where.id[require('sequelize').Op.gt]) === ''
+        ? [{ id: 'family-1', primaryUserId: 'payer-1', status: 'PENDING', paymentId: null }] : []) },
       FamilyMember: { findAll: jest.fn(async () => []) },
       FamilyInvitation: { findAll: jest.fn(async () => []) },
     };
@@ -46,5 +47,6 @@ describe('NEW-434 family tenant link backfill', () => {
     const result = await backfillFamilyTenantLinks({ apply: true, tenants: [{ id: 'org-1', connectionStringEncrypted: 'test-only' }] });
     expect(links.rememberMany).toHaveBeenCalledWith([{ userId: 'payer-1', organizationId: 'org-1', familyId: 'family-1' }]);
     expect(result.linkRowsConsidered).toBe(1);
+    expect(result.draftRowsScanned).toBe(1);
   });
 });
