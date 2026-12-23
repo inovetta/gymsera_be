@@ -177,6 +177,31 @@ describe('family tenant routing index', () => {
     expect(activePayerView.body.data.members.length).toBeGreaterThan(1);
   });
 
+  test('serializes concurrent invitation acceptance and expiration with family-first locks', async () => {
+    const concurrentPayer = await createUser({ email: `family-lock-payer-${Date.now()}@test.invalid`, fullName: 'Family Lock Payer' });
+    const concurrentRecipient = await createUser({ email: `family-lock-recipient-${Date.now()}@test.invalid`, fullName: 'Family Lock Recipient' });
+    const created = await createDraft(concurrentPayer, familyPlan1, ctx.branch1);
+    expect(created.status).toBe(201);
+    const familyIdForRace = created.body.data.familyId;
+    const invited = await request(server).post(`/api/v1/me/families/${familyIdForRace}/invitations`)
+      .set('Authorization', auth(concurrentPayer)).set('X-Organization-Id', ctx.tenant1.id)
+      .send({ slotNumber: 2, email: concurrentRecipient.email, relationship: 'CHILD' });
+    expect(invited.status).toBe(202);
+    const invitationIdForRace = invited.body.data.invitationId;
+    const tenantModels = ctx.tenant1Db.models;
+    await tenantModels.FamilyInvitation.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: invitationIdForRace } });
+
+    const [accepted, listed] = await Promise.all([
+      request(server).post(`/api/v1/me/family-invitations/${invitationIdForRace}/accept`).set('Authorization', auth(concurrentRecipient)),
+      request(server).get('/api/v1/me/family-invitations').set('Authorization', auth(concurrentRecipient)),
+    ]);
+    expect([200, 404]).toContain(accepted.status);
+    expect(listed.status).toBe(200);
+    const finalInvitation = await tenantModels.FamilyInvitation.findByPk(invitationIdForRace);
+    const finalMember = await tenantModels.FamilyMember.findByPk(finalInvitation.familyMemberId);
+    expect([['ACCEPTED', 'ACCEPTED'], ['EXPIRED', 'EXPIRED']]).toContainEqual([finalInvitation.status, finalMember.state]);
+  });
+
   test('headerless family pages merge each gym top window exactly in global order', async () => {
     const listUser = await createUser({ email: `family-index-page-${Date.now()}@test.invalid`, fullName: 'Family Pagination User' });
     const linkService = require('../../src/services/family-tenant-link.service');

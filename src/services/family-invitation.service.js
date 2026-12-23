@@ -143,6 +143,26 @@ async function expireInvitation(tenantDb, invitation, member, now, transaction) 
   return true;
 }
 
+async function expireInvitationInLockOrder(tenantDb, { familyId, memberId, invitationId, recipientUserId, now }, transaction) {
+  const { FamilySubscription, FamilyMember, FamilyInvitation } = tenantDb.models;
+  const family = await FamilySubscription.findOne({
+    where: { id: familyId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+  });
+  if (!family) return null;
+  const member = await FamilyMember.findOne({
+    where: { id: memberId, familySubscriptionId: family.id, ...(recipientUserId ? { userId: recipientUserId } : {}) },
+    order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+  });
+  if (!member) return null;
+  const invitation = await FamilyInvitation.findOne({
+    where: { id: invitationId, familySubscriptionId: family.id, familyMemberId: member.id,
+      status: 'INVITED', ...(recipientUserId ? { recipientUserId } : {}) },
+    order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+  });
+  if (!invitation) return null;
+  return { family, member, invitation, changed: await expireInvitation(tenantDb, invitation, member, now, transaction) };
+}
+
 async function createDraft(req, { familyPlanId, branchId } = {}) {
   const { FamilyMembershipPlan, FamilySubscription, FamilyMember, Branch } = req.tenantDb.models;
   const userId = idOf(req.user);
@@ -263,18 +283,18 @@ async function expireRecipientInvitationsForList(tenantDbs, userId, now) {
   const { User } = require('../models/platform');
   for (const tenantDb of tenantDbs) {
     if (remaining <= 0) break;
-    const { FamilyInvitation, FamilyMember, FamilySubscription, FamilyMembershipPlan } = tenantDb.models;
+    const { FamilyInvitation, FamilySubscription, FamilyMembershipPlan } = tenantDb.models;
     const expiredRows = await FamilyInvitation.findAll({
       where: { recipientUserId: userId, status: 'INVITED', expiresAt: { [Op.lte]: now } },
       order: [['expiresAt', 'ASC'], ['id', 'ASC']], limit: remaining,
     });
     remaining -= expiredRows.length;
     for (const expiredRow of expiredRows) {
-      const expiredMember = await FamilyMember.findOne({ where: { id: expiredRow.familyMemberId, userId }, order: [['id', 'ASC']] });
-      if (!expiredMember) continue;
-      const didExpire = await tenantDb.sequelize.transaction((transaction) => expireInvitation(tenantDb, expiredRow, expiredMember, now, transaction));
-      if (!didExpire) continue;
-      const expiredFamily = await FamilySubscription.findOne({ where: { id: expiredRow.familySubscriptionId }, order: [['id', 'ASC']] });
+      const result = await tenantDb.sequelize.transaction((transaction) => expireInvitationInLockOrder(tenantDb, {
+        familyId: expiredRow.familySubscriptionId, memberId: expiredRow.familyMemberId, invitationId: expiredRow.id, recipientUserId: userId, now,
+      }, transaction));
+      if (!result?.changed) continue;
+      const { family: expiredFamily, member: expiredMember } = result;
       const expiredBranch = expiredFamily && await tenantDb.models.Branch.findByPk(expiredFamily.branchId, { attributes: ['businessId'] });
       await notify({ userId, event: 'family_invitation_expired', title: 'Family invitation expired', message: 'A family membership invitation expired.', deepLink: '/traveler/inbox', familyId: expiredRow.familySubscriptionId, memberId: expiredMember.id, invitationId: expiredRow.id, organizationId: tenantDb.organizationId, businessId: expiredBranch?.businessId || null, branchId: expiredFamily?.branchId || null });
       if (expiredFamily) {
@@ -364,13 +384,27 @@ async function decide(req, invitationId, decision) {
   const { FamilyInvitation, FamilyMember, FamilySubscription, FamilyMembershipPlan } = req.tenantDb.models;
   const userId = idOf(req.user);
   const result = await req.tenantDb.sequelize.transaction(async (transaction) => {
-    const invitation = await FamilyInvitation.findOne({ where: { id: invitationId, recipientUserId: userId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
-    if (!invitation) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
-    const member = await FamilyMember.findOne({ where: { id: invitation.familyMemberId, userId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+    // Lock order is family → member → invitation in lifecycle and recipient flows.
+    const invitationHint = await FamilyInvitation.findOne({
+      where: { id: invitationId, recipientUserId: userId }, order: [['id', 'ASC']], transaction,
+    });
+    if (!invitationHint) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
+    const family = await FamilySubscription.findOne({
+      where: { id: invitationHint.familySubscriptionId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+    });
+    if (!family) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
+    const member = await FamilyMember.findOne({
+      where: { id: invitationHint.familyMemberId, familySubscriptionId: family.id, userId },
+      order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+    });
     if (!member) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
+    const invitation = await FamilyInvitation.findOne({
+      where: { id: invitationId, recipientUserId: userId, familySubscriptionId: family.id, familyMemberId: member.id },
+      order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+    });
+    if (!invitation) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
     if (await expireInvitation(req.tenantDb, invitation, member, new Date(), transaction)) return { expired: true, family: { id: invitation.familySubscriptionId }, member, invitation };
     if (invitation.status !== 'INVITED' || member.state !== 'INVITED') throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
-    const family = await FamilySubscription.findOne({ where: { id: invitation.familySubscriptionId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     if (!family || !canManageInvitations(family)) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
     const now = new Date();
     const state = decision === 'accept' ? 'ACCEPTED' : 'DECLINED';
@@ -495,8 +529,9 @@ async function addDeskMember(req, familyId, payload, actorId = idOf(req.user)) {
 async function expireFamilyInvitations(tenantDb, family, now = new Date()) {
   const invitations = await tenantDb.models.FamilyInvitation.findAll({ where: { familySubscriptionId: family.id, status: 'INVITED', expiresAt: { [Op.lte]: now } }, order: [['id', 'ASC']] });
   for (const invitation of invitations) {
-    const member = await tenantDb.models.FamilyMember.findOne({ where: { id: invitation.familyMemberId, familySubscriptionId: family.id }, order: [['id', 'ASC']] });
-    if (member) await tenantDb.sequelize.transaction((transaction) => expireInvitation(tenantDb, invitation, member, now, transaction));
+    await tenantDb.sequelize.transaction((transaction) => expireInvitationInLockOrder(tenantDb, {
+      familyId: family.id, memberId: invitation.familyMemberId, invitationId: invitation.id, now,
+    }, transaction));
   }
 }
 
@@ -509,8 +544,9 @@ async function expireFamilyInvitationsForList(tenantDb, families, limit, now = n
     order: [['expiresAt', 'ASC'], ['id', 'ASC']], limit,
   });
   for (const invitation of invitations) {
-    const member = await tenantDb.models.FamilyMember.findOne({ where: { id: invitation.familyMemberId, familySubscriptionId: invitation.familySubscriptionId }, order: [['id', 'ASC']] });
-    if (member) await tenantDb.sequelize.transaction((transaction) => expireInvitation(tenantDb, invitation, member, now, transaction));
+    await tenantDb.sequelize.transaction((transaction) => expireInvitationInLockOrder(tenantDb, {
+      familyId: invitation.familySubscriptionId, memberId: invitation.familyMemberId, invitationId: invitation.id, now,
+    }, transaction));
   }
   return invitations.length;
 }

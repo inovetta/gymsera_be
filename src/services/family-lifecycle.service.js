@@ -3,17 +3,26 @@ const { createError } = require('../utils/response.utils');
 
 const familyForSubscription = async (models, subscriptionId, transaction = null) => {
   if (!models.FamilyMember || !models.FamilySubscription || !subscriptionId) return null;
-  const member = await models.FamilyMember.findOne({
+  // Read the relationship first without a row lock, then always lock family before member.
+  const memberHint = await models.FamilyMember.findOne({
     where: { memberSubscriptionId: subscriptionId, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
+    order: [['id', 'ASC']],
+    ...(transaction ? { transaction } : {}),
+  });
+  if (!memberHint) return null;
+  const family = await models.FamilySubscription.findOne({
+    where: { id: memberHint.familySubscriptionId },
+    order: [['id', 'ASC']],
+    ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
+  });
+  if (!family) return null;
+  const member = await models.FamilyMember.findOne({
+    where: { id: memberHint.id, memberSubscriptionId: subscriptionId, familySubscriptionId: family.id,
+      state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
     order: [['id', 'ASC']],
     ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
   });
   if (!member) return null;
-  const family = await models.FamilySubscription.findOne({
-    where: { id: member.familySubscriptionId },
-    order: [['id', 'ASC']],
-    ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
-  });
   return family ? { family, member } : null;
 };
 
@@ -194,7 +203,7 @@ const refreshFamilyStateForSubscription = async (tenantDb, subscriptionId, trans
   const members = await FamilyMember.findAll({
     where: { familySubscriptionId: match.family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
     order: [['slotNumber', 'ASC'], ['id', 'ASC']],
-    ...(transaction ? { transaction } : {}),
+    ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
   });
   const ids = members.map((row) => row.memberSubscriptionId).filter(Boolean);
   const subscriptions = ids.length ? await MemberSubscription.findAll({
