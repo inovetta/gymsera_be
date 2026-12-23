@@ -9,7 +9,7 @@ const READY_STATES = new Set(['ACCEPTED', 'DESK_CONSENTED']);
 const RELATIONSHIPS = new Set(['SPOUSE', 'CHILD', 'PARENT', 'SIBLING', 'OTHER']);
 const canManageInvitations = (family) => family.status === 'ACTIVE' || (family.status === 'PENDING' && !family.paymentId);
 
-const FAMILY_LIST_MAX_GYMS = 100;
+const FAMILY_LIST_MAX_GYMS = 20;
 const FAMILY_LIST_MAX_PAGE_SIZE = 100;
 const FAMILY_LIST_MAX_LEGACY_WINDOW = 200;
 const FAMILY_LIST_MAX_ROSTER_ROWS_PER_GYM = 200;

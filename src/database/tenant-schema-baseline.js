@@ -138,6 +138,7 @@ const ADDS = {
     indexes: { family_members: ['uq_family_members_live_identity'] },
   },
   43: { tables: ['referral_programmes', 'referral_partners', 'referral_invitations', 'referral_events'] },
+  44: { indexes: { family_invitations: ['ix_family_invitations_recipient_expiry'] } },
 };
 
 // R-120: a table renamed by a later migration, looked up under its old name on a database before that
@@ -459,6 +460,7 @@ const PROBES = {
   },
   42: async (s) => allAdded(s, ADDS[42]),
   43: async (s) => allAdded(s, ADDS[43]),
+  44: async (s) => allAdded(s, ADDS[44]),
 };
 
 /** Tables and columns the tenant models read (Sequelize field names, no VIRTUAL attributes). */

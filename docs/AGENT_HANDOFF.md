@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-24 (NEW-434 A3 rebuild, item 3) |
+| Last updated | 2026-12-24 (NEW-434 A3 rebuild, item 4) |
 | Updated by | Codex (GPT-6) |
 | Current prompt | Rebuilding NEW-434 A3 final fixes on an isolated worktree at `/private/tmp/codex-family-a3-rebuild-20261224`, based on `origin/fix/family-tenant-selection` `05dd75c3`. Push each numbered item to the feature branch after its focused tests pass. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | Items 1–8 of NEW-434 A3 final pass. |
-| Step within issue | Item 1 pushed as `7886740a` (cursor tests 13/13); item 2 pushed as `3ef4fc76` (3 suites / 23 focused tests, including concurrent accept/expiry and fail-once next-run retry); item 3 implemented and `family-tenant-selection.test.js` passed 11/11. Item 3 commit/push pending. Own MySQL 5.7 container `codex-family-a3-rebuild-mysql57-3396` uses port 3396; Redis disabled. Do not merge, push main, deploy or force push. Keep all resources until every commit SHA is confirmed on origin. |
+| Step within issue | Items 1–3 pushed and confirmed as `7886740a`, `3ef4fc76`, `124fcb0f`. Item 4 migration 044 is implemented: schema target 44, baseline probe, model index, 20-tenant list cap, dry-run/apply/rollback and MySQL 5.7 EXPLAIN coverage. EXPLAIN selected the new index for both list and expiry query shapes. Six migration-related suites were run; two provisioning suites first failed because local TENANT_DB_ADMIN settings were absent, then each passed alone with credentials for the owned container. The other four passed. Item 4 commit/push pending. MySQL container `codex-family-a3-rebuild-mysql57-3396` uses port 3396; Redis disabled. Keep all resources until every commit SHA is confirmed on origin. |
 
 ## 2. Done in the current prompt (checklist)
 
@@ -32,8 +32,9 @@ next agent won't know it.
 - [x] Reconcile bounded totals, roster/candidate/expiry work, expired-family invitation policy, and one unpaid draft per payer/branch.
 - [x] Item 1: HMAC cursor contract and tests, pushed as `7886740a`.
 - [x] Item 2: family → member → invitation lock order and cron recovery, pushed as `3ef4fc76`.
-- [ ] Item 3: regression test proves ineligible cancelled-family invitation cannot crowd out eligible rows before page limit; focused family integration suite 11/11 passed; commit/push pending.
-- [ ] Items 3–8: rebuild, focused tests, commit and push one at a time.
+- [x] Item 3: canceled-family invitation cannot crowd out eligible rows; focused family integration suite 11/11; pushed as `124fcb0f`.
+- [ ] Item 4: migration 044/20-tenant cap and tests implemented; focused checks passed after correcting provisioning test environment; commit/push pending.
+- [ ] Items 5–8: rebuild, focused tests, commit and push one at a time.
 
 **Account-level gender Release 1 (active):**
 - [x] Created v40 platform schema, User audit/outbox models, account profile integration, per-user audience resolution, empty-only membership snapshots, independent tenant sync with `previous_tenant_gender`, account export/deletion, dry-run backfill, drift check and scheduled worker.
@@ -979,3 +980,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 271 | 2026-12-24 | Codex (functions.exec + GPT-6) | NEW-434 A3 rebuild item 1: HMAC-signed caller/list-bound cursor | From origin `05dd75c3`. Cursor derives a signing key from existing `JWT_SECRET`, binds user/list, TTL 15 minutes, rejects invalid values with 422 `family_cursor_invalid`. Focused invitation regression suite 13/13 passed, covering valid, tampered, truncated, cross-user, cross-list, expired. Docs and handoff updated. Commit/push and remote confirmation pending. | complete item 1 commit and verify remote, then start item 2 | no |
 | 272 | 2026-12-24 | Codex (functions.exec + GPT-6) | NEW-434 A3 rebuild item 2: lock order and recoverable family expiry | `familyForSubscription`, acceptance, and invitation expiry now lock family → member → invitation; cron scans expired member subscriptions still linked to ACTIVE/FROZEN families so a failed refresh is retried next run. Added lock-order, fail-once retry, and concurrent accept/expiry tests. Focused MySQL 5.7 run 3 suites / 23 tests passed. Commit/push and remote SHA confirmation pending. | commit and push item 2; verify with `git ls-remote`, then item 3 | no |
 | 273 | 2026-12-24 | Codex (functions.exec + GPT-6) | NEW-434 A3 rebuild item 3: filter before page limit | Added real MySQL 5.7 regression with a newer live invitation under a cancelled family in one tenant and a valid invitation in another. Page returns only the eligible row and exact `pagination.total=1` with `hasMore=false`. Focused integration suite 11/11 passed. Commit/push and remote SHA confirmation pending. | commit and push item 3; verify with `git ls-remote`, then item 4 | no |
+| 274 | 2026-12-24 | Codex (functions.exec + GPT-6) | NEW-434 A3 rebuild item 4: migration 044 and bounded tenant fan-out | Added idempotent v44 index with dry-run and rollback, target/baseline probe, and cap 20 list tenants. MySQL 5.7 migration suite verifies dry-run, apply, rerun, rollback, and both EXPLAIN plans choose `ix_family_invitations_recipient_expiry`; invitation cursor/cap suite passed. Six migration-related suites: four passed on first grouped run; provisioning and fresh-approval suites initially lacked test-only admin env, then each passed alone against the owned container (1/1 and 8/8); no code fix was needed. Local synthetic EXPLAIN seeded 1,000 invitation rows; no production size was queried. Commands are documented in NEW-434. Commit/push pending. | commit and push item 4; verify remote, then item 5 | no |

@@ -14,4 +14,4 @@ module.exports = (sequelize) => sequelize.define('FamilyInvitation', {
   acceptedByUserId: { field: 'accepted_by_user_id', type: DataTypes.UUID, allowNull: true },
   revokedAt: { field: 'revoked_at', type: DataTypes.DATE, allowNull: true },
   invitedByUserId: { field: 'invited_by_user_id', type: DataTypes.UUID, allowNull: false },
-}, { tableName: 'family_invitations', underscored: true, timestamps: true, indexes: [{ name: 'ix_family_invitations_family_expiry', fields: ['family_subscription_id', 'expires_at'] }, { name: 'ix_family_invitations_member_status', fields: ['family_member_id', 'status'] }] });
+}, { tableName: 'family_invitations', underscored: true, timestamps: true, indexes: [{ name: 'ix_family_invitations_family_expiry', fields: ['family_subscription_id', 'expires_at'] }, { name: 'ix_family_invitations_member_status', fields: ['family_member_id', 'status'] }, { name: 'ix_family_invitations_recipient_expiry', fields: ['recipient_user_id', 'status', 'expires_at', 'id', 'created_at'] }] });

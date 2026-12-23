@@ -69,6 +69,16 @@ describe('NEW-434 signed family list cursors', () => {
       statusCode: 422, code: 'family_cursor_invalid',
     }));
   });
+
+  test('caps tenant fan-out for both family lists at 20 gyms', async () => {
+    const req = { user: { id: 'user-1' }, query: {}, familyTenantDbs: Array.from({ length: 21 }, () => ({})) };
+    await expect(familyInvitations.listFamilies(req)).rejects.toMatchObject({
+      statusCode: 503, code: 'family_tenant_limit_exceeded',
+    });
+    await expect(familyInvitations.listInvitations(req)).rejects.toMatchObject({
+      statusCode: 503, code: 'family_tenant_limit_exceeded',
+    });
+  });
 });
 
 describe('NEW-434 invitation agreement', () => {

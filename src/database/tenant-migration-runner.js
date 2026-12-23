@@ -2345,6 +2345,47 @@ const MIGRATIONS = [
       return { dropped: existing, retained: false };
     },
   },
+  {
+    version: 44,
+    name: '044_family_invitation_list_indexes',
+    // Add the recipient-led index used by both invite list and expiry queries.
+    // MySQL 5.7 InnoDB supports this secondary-index build online with LOCK=NONE.
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const [table] = await sequelize.query(
+        'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',
+        { replacements: ['family_invitations'], type: QueryTypes.SELECT }
+      );
+      if (!Number(table?.n || 0)) throw new Error('044 requires family_invitations from tenant migration 042');
+      const [index] = await sequelize.query(
+        'SELECT COUNT(*) AS n FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?',
+        { replacements: ['family_invitations', 'ix_family_invitations_recipient_expiry'], type: QueryTypes.SELECT }
+      );
+      if (!Number(index?.n || 0)) {
+        await sequelize.query(
+          'ALTER TABLE family_invitations ADD INDEX ix_family_invitations_recipient_expiry (recipient_user_id, status, expires_at, id, created_at), ALGORITHM=INPLACE, LOCK=NONE'
+        );
+      }
+      return { indexAdded: !Number(index?.n || 0) };
+    },
+    rollback: async (sequelize) => {
+      const [index] = await sequelize.query(
+        'SELECT COUNT(*) AS n FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?',
+        { replacements: ['family_invitations', 'ix_family_invitations_recipient_expiry'], type: QueryTypes.SELECT }
+      );
+      if (Number(index?.n || 0)) {
+        await sequelize.query(
+          'ALTER TABLE family_invitations DROP INDEX ix_family_invitations_recipient_expiry, ALGORITHM=INPLACE, LOCK=NONE'
+        );
+      }
+      const [tracking] = await sequelize.query(
+        'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',
+        { replacements: ['schema_migrations'], type: QueryTypes.SELECT }
+      );
+      if (Number(tracking?.n || 0)) await sequelize.query('DELETE FROM schema_migrations WHERE version=44');
+      return { rolledBack: true };
+    },
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
