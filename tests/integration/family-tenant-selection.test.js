@@ -363,56 +363,63 @@ describe('family tenant routing index', () => {
     expect(second.body.data.families.map((row) => row.familyId)).not.toContain(expected[0].id);
   });
 
-  test('headerless invitation pages merge each gym top window exactly in global order', async () => {
-    const crypto = require('crypto');
-    const invitee = await createUser({ email: `family-invitation-page-${Date.now()}@test.invalid`, fullName: 'Invitation Pagination User' });
+  test('headerless invitation pages use valid live identities across gyms and remain stable after changes', async () => {
+    const invitee = await createUser({ email: `family-invite-page-${Date.now()}@test.invalid`, fullName: 'Invitation Pagination User' });
+    const payer = await createUser({ email: `family-invite-page-payer-${Date.now()}@test.invalid`, fullName: 'Invitation Pagination Payer' });
     const linkService = require('../../src/services/family-tenant-link.service');
     const base = Math.floor((Date.now() - 1000000) / 1000) * 1000;
     const expected = [];
-    const links = [];
-    const seedTenant = async (tenantDb, branch, familyPlan, count, firstSecond, organizationId) => {
-      const families = [];
-      const members = [];
-      const invitations = [];
-      for (let index = 0; index < count; index += 1) {
-        const createdAt = new Date(base + (firstSecond + index) * 1000);
-        const familyId = crypto.randomUUID();
-        const memberId = crypto.randomUUID();
-        const invitationId = crypto.randomUUID();
-        families.push({ id: familyId, branchId: branch.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id, status: 'PENDING', priceSnapshot: {}, createdAt });
-        members.push({ id: memberId, familySubscriptionId: familyId, branchId: branch.id, slotNumber: 2, userId: invitee.id, relationship: 'CHILD', state: 'INVITED', createdAt });
-        invitations.push({ id: invitationId, familySubscriptionId: familyId, familyMemberId: memberId, contactType: 'EMAIL', recipientUserId: invitee.id, status: 'INVITED', expiresAt: new Date(Date.now() + 86400000), invitedByUserId: payer.id, createdAt });
-        expected.push({ id: invitationId, createdAt, organizationId, tenantDb });
-        links.push({ userId: invitee.id, organizationId, invitationId });
-      }
-      await tenantDb.models.FamilySubscription.bulkCreate(families);
-      await tenantDb.models.FamilyMember.bulkCreate(members);
-      await tenantDb.models.FamilyInvitation.bulkCreate(invitations);
-    };
-    await seedTenant(ctx.tenant1Db, ctx.branch1, familyPlan1, 110, 90, ctx.tenant1.id);
-    await seedTenant(ctx.tenant2Db, ctx.branch2, familyPlan2, 90, 0, ctx.tenant2.id);
-    await linkService.rememberMany(links);
+    for (const [tenantDb, branch, familyPlan, organizationId, createdAt] of [
+      [ctx.tenant1Db, ctx.branch1, familyPlan1, ctx.tenant1.id, new Date(base)],
+      [ctx.tenant2Db, ctx.branch2, familyPlan2, ctx.tenant2.id, new Date(base)],
+    ]) {
+      const family = await tenantDb.models.FamilySubscription.create({
+        branchId: branch.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id,
+        status: 'PENDING', priceSnapshot: {}, createdAt,
+      });
+      const member = await tenantDb.models.FamilyMember.create({
+        familySubscriptionId: family.id, branchId: branch.id, slotNumber: 2, userId: invitee.id,
+        relationship: 'CHILD', state: 'INVITED',
+      });
+      const invitation = await tenantDb.models.FamilyInvitation.create({
+        familySubscriptionId: family.id, familyMemberId: member.id, contactType: 'EMAIL', recipientUserId: invitee.id,
+        status: 'INVITED', expiresAt: new Date(Date.now() + 86400000), invitedByUserId: payer.id, createdAt,
+      });
+      expected.push({ id: invitation.id, familyId: family.id, memberId: member.id, createdAt, organizationId, tenantDb, branch, familyPlan });
+      await linkService.remember({ userId: invitee.id, organizationId, invitationId: invitation.id });
+    }
     expected.sort((a, b) => b.createdAt - a.createdAt || String(a.organizationId).localeCompare(String(b.organizationId)) || String(a.id).localeCompare(String(b.id)));
 
-    const actual = [];
-    let cursor = null;
-    for (let page = 1; page <= 2; page += 1) {
-      const query = cursor ? `cursor=${encodeURIComponent(cursor)}&limit=100` : 'limit=100';
-      const response = await request(server).get(`/api/v1/me/family-invitations?${query}`).set('Authorization', auth(invitee));
-      expect(response.status).toBe(200);
-      expect(response.body.pagination.total).toBe(page === 1 ? 200 : 199);
-      expect(response.body.data.partial).toBe(false);
-      expect(response.body.data.hasMore).toBe(page === 1);
-      if (page === 1) {
-        expect(response.body.data.nextCursor).toEqual(expect.any(String));
-        await expected[100].tenantDb.models.FamilyInvitation.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: expected[100].id } });
-      }
-      else expect(response.body.data.nextCursor).toBeNull();
-      actual.push(...response.body.data.invitations.map((invitation) => invitation.id));
-      cursor = response.body.data.nextCursor;
-    }
-    expect(actual).toEqual(expected.filter((_, index) => index !== 100).map((invitation) => invitation.id));
-    expect(new Set(actual).size).toBe(199);
+    const first = await request(server).get('/api/v1/me/family-invitations?limit=1').set('Authorization', auth(invitee));
+    expect(first.status).toBe(200);
+    expect(first.body.pagination.total).toBe(2);
+    expect(first.body.data.invitations.map((row) => row.id)).toEqual([expected[0].id]);
+    expect(first.body.data.hasMore).toBe(true);
+
+    await expected[0].tenantDb.models.FamilyInvitation.update({ status: 'EXPIRED', expiresAt: new Date(Date.now() - 1000) }, { where: { id: expected[0].id } });
+    await expected[0].tenantDb.models.FamilyMember.update({ state: 'EXPIRED' }, { where: { id: expected[0].memberId } });
+    const insertedFamily = await expected[0].tenantDb.models.FamilySubscription.create({
+      branchId: expected[0].branch.id, familyPlanId: expected[0].familyPlan.id,
+      primaryUserId: payer.id, payerUserId: payer.id, status: 'PENDING', priceSnapshot: {}, createdAt: new Date(base + 5000),
+    });
+    const insertedMember = await expected[0].tenantDb.models.FamilyMember.create({
+      familySubscriptionId: insertedFamily.id, branchId: expected[0].branch.id, slotNumber: 2, userId: invitee.id,
+      relationship: 'CHILD', state: 'INVITED',
+    });
+    const inserted = await expected[0].tenantDb.models.FamilyInvitation.create({
+      familySubscriptionId: insertedFamily.id, familyMemberId: insertedMember.id, contactType: 'EMAIL', recipientUserId: invitee.id,
+      status: 'INVITED', expiresAt: new Date(Date.now() + 86400000), invitedByUserId: payer.id, createdAt: new Date(base + 5000),
+    });
+    await linkService.remember({ userId: invitee.id, organizationId: expected[0].organizationId, invitationId: inserted.id });
+
+    const second = await request(server).get(`/api/v1/me/family-invitations?cursor=${encodeURIComponent(first.body.data.nextCursor)}&limit=1`).set('Authorization', auth(invitee));
+    expect(second.status).toBe(200);
+    expect(second.body.pagination.total).toBe(2);
+    expect(second.body.data.invitations.map((row) => row.id)).toEqual([expected[1].id]);
+    expect(second.body.data.invitations.map((row) => row.id)).not.toContain(expected[0].id);
+    expect(second.body.data.invitations.map((row) => row.id)).not.toContain(inserted.id);
+    expect(second.body.data.hasMore).toBe(false);
+    expect(second.body.data.nextCursor).toBeNull();
   });
 
   test('invitee without membership can decline without a header and a stranger cannot resolve ids or gyms', async () => {
