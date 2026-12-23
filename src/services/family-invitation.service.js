@@ -760,5 +760,5 @@ async function getFamily(req, familyId) {
 
 module.exports = {
   createDraft, invite, listInvitations, decide, remove, addDeskMember, expireAt, READY_STATES, listFamilies, getFamily,
-  __test: { encodeFamilyListCursor, decodeFamilyListCursor },
+  __test: { encodeFamilyListCursor, decodeFamilyListCursor, expireInvitation },
 };

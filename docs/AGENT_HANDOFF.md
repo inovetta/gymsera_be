@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-24 (NEW-434 A3 rebuild, item 7) |
+| Last updated | 2026-12-24 (NEW-434 A3 rebuild, item 8) |
 | Updated by | Codex (GPT-6) |
 | Current prompt | Rebuilding NEW-434 A3 final fixes on an isolated worktree at `/private/tmp/codex-family-a3-rebuild-20261224`, based on `origin/fix/family-tenant-selection` `05dd75c3`. Push each numbered item to the feature branch after its focused tests pass. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | Items 1–8 of NEW-434 A3 final pass. |
-| Step within issue | Items 1–6 pushed and confirmed as `7886740a`, `3ef4fc76`, `124fcb0f`, `c4ecc0ee`, `3f7dfc2c`, `c89005bb`. Item 6 focused family/lifecycle run passed 3 suites / 26 tests, including exactly one expiry event and notification from two parallel list calls. Item 7 replaces the invalid 200-row same-branch/same-invitee fixture with valid one-per-branch data across two tenants, and still proves two-page cursor behavior with expiry/removal and a newer insertion between requests. Family integration suite passed 13/13. Item 7 commit/push pending. MySQL container `codex-family-a3-rebuild-mysql57-3396` uses port 3396; Redis disabled. Keep all resources until every commit SHA is confirmed on origin. |
+| Step within issue | Items 1–6 pushed and confirmed as `7886740a`, `3ef4fc76`, `124fcb0f`, `c4ecc0ee`, `3f7dfc2c`, `c89005bb`. Item 6 focused family/lifecycle run passed 3 suites / 26 tests, including exactly one expiry event and notification from two parallel list calls. Item 7 replaces the invalid 200-row same-branch/same-invitee fixture with valid one-per-branch data across two tenants, and still proves two-page cursor behavior with expiry/removal and a newer insertion between requests. Item 7 is pushed as `950d7ac6` and confirmed by `git ls-remote`. Item 8 focused conditional-expiry regression passed 15/15. Mutation checks killed all six mutations: cursor signature, family-first lock, expiry recovery, manageable-family SQL filter, draft link self-heal, and conditional expiry update. Lint and full sequential shards remain. MySQL container `codex-family-a3-rebuild-mysql57-3396` uses port 3396; Redis disabled. Keep all resources until every commit SHA is confirmed on origin. |
 
 ## 2. Done in the current prompt (checklist)
 
@@ -36,8 +36,9 @@ next agent won't know it.
 - [x] Item 4: migration 044/20-tenant cap and tests, pushed as `c4ecc0ee`.
 - [x] Item 5: draft/list self-heal and pending-draft backfill, pushed as `3f7dfc2c`.
 - [x] Item 6: conditional expiry and one-notification test, pushed as `c89005bb`.
-- [ ] Item 7: valid invitee identity fixture, cursor integration suite 13/13; commit/push pending.
-- [ ] Item 8: mutation checks for items 1, 2, 3, 5 and 6, then lint/full shards and failure comparison.
+- [x] Item 7: valid invitee identity fixture; family integration 13/13; pushed as `950d7ac6`.
+- [x] Item 8 mutation checks: all six targeted mutants were killed; new conditional-expiry zero-row regression passes (invitation regression 15/15).
+- [ ] Item 8 remaining: lint, requested focused suites, sequential full shards, isolate any failures on branch and origin/main, then final remote SHA confirmation and cleanup.
 
 **Account-level gender Release 1 (active):**
 - [x] Created v40 platform schema, User audit/outbox models, account profile integration, per-user audience resolution, empty-only membership snapshots, independent tenant sync with `previous_tenant_gender`, account export/deletion, dry-run backfill, drift check and scheduled worker.

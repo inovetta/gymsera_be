@@ -81,6 +81,25 @@ describe('NEW-434 signed family list cursors', () => {
   });
 });
 
+describe('NEW-434 conditional invitation expiration', () => {
+  test('does not update the member or record an event when the conditional invitation update changes zero rows', async () => {
+    const now = new Date('2026-12-24T12:00:00.000Z');
+    const invitation = { id: 'invitation-1', status: 'INVITED', expiresAt: new Date(now.getTime() - 1), invitedByUserId: 'inviter-1', familySubscriptionId: 'family-1' };
+    const member = { id: 'member-1', update: jest.fn() };
+    const tenantDb = { models: {
+      FamilyInvitation: { update: jest.fn(async () => [0]) },
+      FamilyRosterEvent: { create: jest.fn() },
+    } };
+
+    await expect(familyInvitations.__test.expireInvitation(tenantDb, invitation, member, now, {})).resolves.toBe(false);
+    expect(tenantDb.models.FamilyInvitation.update).toHaveBeenCalledWith({ status: 'EXPIRED' }, expect.objectContaining({
+      where: expect.objectContaining({ id: invitation.id, status: 'INVITED', expiresAt: expect.any(Object) }),
+    }));
+    expect(member.update).not.toHaveBeenCalled();
+    expect(tenantDb.models.FamilyRosterEvent.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('NEW-434 invitation agreement', () => {
   test('rejects relationship values outside the family relationship enum with 422', async () => {
     await expect(familyInvitations.invite(request({}), 'family-1', {
