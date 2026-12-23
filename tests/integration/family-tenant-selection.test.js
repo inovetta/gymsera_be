@@ -202,6 +202,30 @@ describe('family tenant routing index', () => {
     expect([['ACCEPTED', 'ACCEPTED'], ['EXPIRED', 'EXPIRED']]).toContainEqual([finalInvitation.status, finalMember.state]);
   });
 
+  test('parallel invitation list calls expire once and send one notification', async () => {
+    const recipientForExpiry = await createUser({ email: `family-expiry-race-${Date.now()}@test.invalid`, fullName: 'Expiry Race Recipient' });
+    const payerForExpiry = await createUser({ email: `family-expiry-payer-${Date.now()}@test.invalid`, fullName: 'Expiry Race Payer' });
+    const created = await createDraft(payerForExpiry, familyPlan1, ctx.branch1);
+    const invited = await request(server).post(`/api/v1/me/families/${created.body.data.familyId}/invitations`)
+      .set('Authorization', auth(payerForExpiry)).set('X-Organization-Id', ctx.tenant1.id)
+      .send({ slotNumber: 2, email: recipientForExpiry.email, relationship: 'CHILD' });
+    const invitationId = invited.body.data.invitationId;
+    await ctx.tenant1Db.models.FamilyInvitation.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { id: invitationId } });
+    const startedAt = new Date(Date.now() - 1000);
+
+    const responses = await Promise.all([
+      request(server).get('/api/v1/me/family-invitations').set('Authorization', auth(recipientForExpiry)),
+      request(server).get('/api/v1/me/family-invitations').set('Authorization', auth(recipientForExpiry)),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    const invitation = await ctx.tenant1Db.models.FamilyInvitation.findByPk(invitationId);
+    const member = await ctx.tenant1Db.models.FamilyMember.findByPk(invitation.familyMemberId);
+    expect([invitation.status, member.state]).toEqual(['EXPIRED', 'EXPIRED']);
+    expect(await ctx.tenant1Db.models.FamilyRosterEvent.count({ where: { familySubscriptionId: created.body.data.familyId, familyMemberId: member.id, action: 'INVITATION_EXPIRED' } })).toBe(1);
+    const { Notification } = require('../../src/models/platform');
+    expect(await Notification.count({ where: { userId: recipientForExpiry.id, type: 'family_invitation_expired', createdAt: { [require('sequelize').Op.gte]: startedAt } } })).toBe(1);
+  });
+
   test('filters non-manageable family invitations before the global page limit', async () => {
     const filterPayer = await createUser({ email: `family-filter-payer-${Date.now()}@test.invalid`, fullName: 'Family Filter Payer' });
     const filterRecipient = await createUser({ email: `family-filter-recipient-${Date.now()}@test.invalid`, fullName: 'Family Filter Recipient' });

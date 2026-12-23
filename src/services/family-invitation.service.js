@@ -131,7 +131,10 @@ async function emailNotice(userId, event, personName, planName, familyId = null,
 
 async function expireInvitation(tenantDb, invitation, member, now, transaction) {
   if (invitation.status !== 'INVITED' || new Date(invitation.expiresAt) > now) return false;
-  await invitation.update({ status: 'EXPIRED' }, { transaction });
+  const [affectedRows] = await tenantDb.models.FamilyInvitation.update({ status: 'EXPIRED' }, {
+    where: { id: invitation.id, status: 'INVITED', expiresAt: { [Op.lte]: now } }, transaction,
+  });
+  if (Number(affectedRows) !== 1) return false;
   await member.update({ state: 'EXPIRED', updatedBy: invitation.invitedByUserId }, { transaction });
   await tenantDb.models.FamilyRosterEvent.create({
     familySubscriptionId: invitation.familySubscriptionId,
