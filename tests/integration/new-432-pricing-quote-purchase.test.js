@@ -378,3 +378,27 @@ test('owner and organization admin have the default past-start-date permission',
   const grants = await access.resolve(context.tenant2Db, context.tenant2.id, admin.id, context.branch2.id);
   expect(grants.has('subscriptions.set_start_date')).toBe(true);
 });
+
+test('enrollment and approval command require an auditable reason for every joining-fee waiver', async () => {
+  const name = `Waiver reason ${Date.now()}`;
+  const quoteResponse = await asPersona('otherTenantOwner').post('/host/subscriptions/quote').send({
+    newMember: { fullName: `${name} quote`, email: `waiver-reason-quote-${Date.now()}@gymsera.test` },
+    planId: plan.id, branchId: context.branch2.id, pricingOptionId: option.id,
+    membershipType: 'INDIVIDUAL', waiveJoiningFee: true,
+  });
+  expect(quoteResponse.status).toBe(422);
+  expect(quoteResponse.body.code).toBe('joining_fee_waiver_reason_required');
+
+  await expect(require('../../src/services/gym.service').enrollMember(
+    context.tenant2Db, context.tenant2.id,
+    { noContact: true, fullName: name, planId: plan.id, branchId: context.branch2.id, waiveJoiningFee: true },
+    { id: personas.otherTenantOwner.user.id, role: 'GYM_HOST', canVerify: true },
+  )).rejects.toMatchObject({ statusCode: 422, code: 'joining_fee_waiver_reason_required' });
+
+  const command = require('../../src/services/commands').getOrThrow('members.create');
+  await expect(command.validate({
+    tenantDb: context.tenant2Db, organizationId: context.tenant2.id, userId: personas.otherTenantOwner.user.id,
+    branchId: context.branch2.id, grants: require('../../src/services/access.service').ownerGrants(),
+  }, { noContact: true, fullName: `${name} approval`, branchId: context.branch2.id, planId: plan.id, waiveJoiningFee: true }))
+    .rejects.toMatchObject({ statusCode: 422, code: 'joining_fee_waiver_reason_required' });
+});

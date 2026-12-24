@@ -114,6 +114,7 @@ register({
     // Sending the request: the caller is the requester. Approving it: an
     // unpermitted requester's waiver is dropped, so the approver needs nothing for it.
     if ((await withRequesterWaiver(ctx, payload)).waiveJoiningFee === true) {
+      require('../joining-fee-waiver.service').validateReason(payload.reason);
       const branchId = payload.branchId || ctx.branchId;
       const permitted = !ctx.approvalId && branchId !== ctx.branchId
         ? await accessService.can(ctx.tenantDb, ctx.organizationId, ctx.userId, WAIVE, branchId)

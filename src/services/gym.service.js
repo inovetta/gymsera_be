@@ -1910,6 +1910,7 @@ const searchMember = async (email) => {
  */
 const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee = false, gymGender, noContact = false, dateOfBirth, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null }, enroller = { role: 'GYM_HOST' }, collection = null) => {
   const { MemberSubscription, MembershipPlan, MemberProfile } = tenantDb.models;
+  const waiverReason = waiveJoiningFee ? require('./joining-fee-waiver.service').validateReason(reason) : null;
   const normalizedGymGender = normalizeGymGender(gymGender);
   const requestedPaymentMethod = collection?.collectionMethod || paymentMethod;
   if (requestedPaymentMethod === 'TEST' && process.env.NODE_ENV === 'production') {
@@ -2297,7 +2298,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
         action: 'payments.waive_joining_fee',
         targetType: 'Payment',
         targetId: payment.id,
-        after: { waivedAmount: fromMinorUnits(priced.waivedJoiningMinor), paymentAmount: totalAmount, reason: String(reason || boundPricingQuote?.pricingSnapshot?.waiverReason || '').trim() || 'Legacy client waiver' },
+        after: { waivedAmount: fromMinorUnits(priced.waivedJoiningMinor), paymentAmount: totalAmount, reason: waiverReason },
       }
     );
   }

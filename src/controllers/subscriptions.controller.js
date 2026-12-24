@@ -552,7 +552,7 @@ const staffFirstPaymentQuote = async (req, res, next) => {
     }
     if (waiveJoiningFee === true) {
       if (!(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
-      if (!String(reason || '').trim()) throw createError('A reason is required to waive the joining fee.', 422, 'reason_required');
+      require('../services/joining-fee-waiver.service').validateReason(reason);
     }
     const plan = await req.tenantDb.models.MembershipPlan.findByPk(planId, { attributes: ['id', 'branchId', 'audience'] });
     if (!plan) throw createError('Not found', 404, 'not_found');

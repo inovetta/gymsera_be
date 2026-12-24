@@ -1061,3 +1061,9 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - Red tests reproduced both gaps: a Branch Manager's direct enrollment returned 201, and approval-command validation resolved for a Branch Manager without the permission. Both now reject. Added checks that Owner and Organization Admin get the permission by default.
 - Focused pricing/enrollment integration suite: 1 suite / 11 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 7 existing warnings in `host.controller.js`.
 - Next: commit/push item 4, then add item 5's failing waiver-reason tests.
+
+### Enrollment contract follow-up — item 5 (2026-12-24)
+- Enrollment service, approval command, and staff quote use the shared joining-fee waiver reason validator: 10–500 trimmed characters, 422 `joining_fee_waiver_reason_required`. Enrollment audit records now store the validated supplied reason (no legacy fallback text).
+- Red test showed direct contactless enrollment waived the fee without a reason and created the member; approval command likewise accepted a missing reason. Added service/command/quote assertions for the coded error. Existing successful quote/enrollment test still checks the audit reason is retained.
+- Focused pricing/enrollment suite: 1 suite / 12 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 3 existing warnings in `gym.service.js`.
+- Next: commit/push item 5, then add item 6's failing renewal approval test.
