@@ -131,4 +131,52 @@ describe('RBAC plan write routes', () => {
     const response = await asPersona('manager').post('/host/expense-categories', { name: `Authorized category ${Date.now()}` });
     expect(response.status).toBe(201);
   });
+
+  const expenseFixture = async (title) => {
+    await require('../../src/services/expense-category.service').ensureDefaultCategories(dbHarness.tenant1);
+    const category = await dbHarness.tenant1.models.ExpenseCategory.findOne({ where: { isSystem: true } });
+    return dbHarness.tenant1.models.Expense.create({
+      branchId, categoryId: category.id, title, amount: 400, expenseDate: '2026-12-24',
+      paymentMethod: 'cash', status: 'approved', createdBy: context.owner.user.id,
+    });
+  };
+
+  test('Branch Manager expense update is requested and leaves the expense unchanged', async () => {
+    const expense = await expenseFixture('Protected update');
+    const response = await asPersona('manager').patch(`/host/branches/${branchId}/expenses/${expense.id}`, { title: 'Requested title' });
+    expect(response.status).toBe(202);
+    expect(response.body.data.status).toBe('PENDING');
+    expect((await expense.reload()).title).toBe('Protected update');
+  });
+
+  test('Branch Manager expense delete is requested and leaves the expense present', async () => {
+    const expense = await expenseFixture('Protected delete');
+    const response = await asPersona('manager').delete(`/host/branches/${branchId}/expenses/${expense.id}`);
+    expect(response.status).toBe(202);
+    expect(response.body.data.status).toBe('PENDING');
+    expect(await dbHarness.tenant1.models.Expense.findByPk(expense.id)).not.toBeNull();
+  });
+
+  test.each(['branchAdmin', 'frontDesk', 'trainer', 'support', 'cleaner'])(
+    '%s cannot update or delete an expense without expenses.delete', async (persona) => {
+      const expense = await expenseFixture(`Denied expense ${persona}`);
+      const update = await asPersona(persona).patch(`/host/branches/${branchId}/expenses/${expense.id}`, { title: 'Denied title' });
+      expect(update.status).toBe(403);
+      const remove = await asPersona(persona).delete(`/host/branches/${branchId}/expenses/${expense.id}`);
+      expect(remove.status).toBe(403);
+      expect((await expense.reload()).title).toBe(`Denied expense ${persona}`);
+    }
+  );
+
+  test('Owner expense update and delete remain direct', async () => {
+    const updateExpense = await expenseFixture('Owner update');
+    const update = await asPersona('owner').patch(`/host/branches/${branchId}/expenses/${updateExpense.id}`, { title: 'Updated by owner' });
+    expect(update.status).toBe(200);
+    expect((await updateExpense.reload()).title).toBe('Updated by owner');
+
+    const deleteExpense = await expenseFixture('Owner delete');
+    const remove = await asPersona('owner').delete(`/host/branches/${branchId}/expenses/${deleteExpense.id}`);
+    expect(remove.status).toBe(200);
+    expect(await dbHarness.tenant1.models.Expense.findByPk(deleteExpense.id)).toBeNull();
+  });
 });

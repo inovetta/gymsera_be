@@ -441,87 +441,23 @@ const getExpenseDetail = async (req, res, next) => {
 const updateExpense = async (req, res, next) => {
   try {
     const { branchId, expenseId } = req.params;
-    const hasAccess = await hasExpenseAccess(req, branchId, 'expenses.delete');
-    if (!hasAccess) {
-      throw createError('Access denied: Modifying expenses is host and admin only.', 403);
+    const expense = await req.tenantDb.models.Expense.findOne({ where: { id: expenseId, branchId } });
+    if (!expense) throw createError('Expense not found', 404);
+    const patch = {};
+    for (const key of ['categoryId', 'title', 'amount', 'expenseDate', 'paymentMethod', 'vendorName', 'notes', 'receiptUrl', 'isRecurring', 'recurrenceFrequency', 'recurrenceEndDate']) {
+      if (req.body[key] !== undefined) patch[key] = req.body[key];
     }
-
-    const { updateSeries = false } = req.query;
-    const {
-      categoryId,
-      title,
-      amount,
-      expenseDate,
-      paymentMethod,
-      vendorName,
-      notes,
-      receiptUrl,
-      isRecurring,
-      recurrenceFrequency,
-      recurrenceEndDate,
-    } = req.body;
-
-    const { Expense, ExpenseCategory } = req.tenantDb.models;
-
-    const expense = await Expense.findOne({
-      where: { id: expenseId, branchId },
-    });
-
-    if (!expense) {
-      throw createError('Expense not found', 404);
-    }
-
-    const updates = {};
-    if (categoryId !== undefined) updates.categoryId = categoryId;
-    if (title !== undefined) updates.title = title.trim();
-    if (amount !== undefined) updates.amount = parseFloat(amount);
-    if (expenseDate !== undefined) updates.expenseDate = expenseDate;
-    if (paymentMethod !== undefined) updates.paymentMethod = paymentMethod;
-    if (vendorName !== undefined) updates.vendorName = vendorName ? vendorName.trim() : null;
-    if (notes !== undefined) updates.notes = notes ? notes.trim() : null;
-    if (receiptUrl !== undefined) updates.receiptUrl = receiptUrl;
-    if (isRecurring !== undefined) updates.isRecurring = Boolean(isRecurring);
-    if (recurrenceFrequency !== undefined) updates.recurrenceFrequency = recurrenceFrequency;
-    if (recurrenceEndDate !== undefined) updates.recurrenceEndDate = recurrenceEndDate;
-
-    await expense.update(updates);
-
-    // If updateSeries is true, update the template and all linked generated rows
-    const shouldUpdateSeries =
-      updateSeries === true ||
-      updateSeries === 'true' ||
-      updateSeries === '1';
-
-    if (shouldUpdateSeries) {
-      const templateId = expense.recurringTemplateId || expense.id;
-      const seriesUpdates = {};
-      if (categoryId !== undefined) seriesUpdates.categoryId = categoryId;
-      if (title !== undefined) seriesUpdates.title = title.trim();
-      if (amount !== undefined) seriesUpdates.amount = parseFloat(amount);
-      if (paymentMethod !== undefined) seriesUpdates.paymentMethod = paymentMethod;
-      if (vendorName !== undefined) seriesUpdates.vendorName = vendorName ? vendorName.trim() : null;
-
-      await Expense.update(seriesUpdates, {
-        where: {
-          [Op.or]: [
-            { id: templateId },
-            { recurringTemplateId: templateId },
-          ],
-          branchId,
-        },
-      });
-    }
-
-    const reloaded = await Expense.findByPk(expense.id, {
-      include: [{ model: ExpenseCategory, as: 'category' }],
-    });
-
-    const [enriched] = await enrichExpensesWithCreator(
-      [reloaded],
-      req.tenantDb,
-      req.user.organizationId
-    );
-
+    if (patch.title !== undefined) patch.title = patch.title.trim();
+    if (patch.amount !== undefined) patch.amount = parseFloat(patch.amount);
+    if (patch.vendorName !== undefined) patch.vendorName = patch.vendorName ? patch.vendorName.trim() : null;
+    if (patch.notes !== undefined) patch.notes = patch.notes ? patch.notes.trim() : null;
+    const outcome = await require('../services/approval.service').perform({
+      tenantDb: req.tenantDb, organizationId: req.user.organizationId || req.tenantDb.organizationId,
+      userId: req.user.id || req.user.sub, branchId, grants: req.grants, req,
+    }, 'expenses.delete', { operation: 'update', branchId, expenseId, patch, updateSeries: ['true', '1', true].includes(req.query.updateSeries) });
+    if (outcome.status === 'PENDING') return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id, summary: outcome.request.summary }, 'Sent for approval.', 202);
+    const reloaded = await req.tenantDb.models.Expense.findByPk(expense.id, { include: [{ model: req.tenantDb.models.ExpenseCategory, as: 'category' }] });
+    const [enriched] = await enrichExpensesWithCreator([reloaded], req.tenantDb, req.user.organizationId);
     return sendSuccess(res, enriched, 'Expense updated successfully');
   } catch (err) {
     next(err);
@@ -534,42 +470,13 @@ const updateExpense = async (req, res, next) => {
 const deleteExpense = async (req, res, next) => {
   try {
     const { branchId, expenseId } = req.params;
-    const hasAccess = await hasExpenseAccess(req, branchId, 'expenses.delete');
-    if (!hasAccess) {
-      throw createError('Access denied: Deleting expenses is host and admin only.', 403);
-    }
-
-    const { deleteSeries = false } = req.query;
-    const { Expense } = req.tenantDb.models;
-
-    const expense = await Expense.findOne({
-      where: { id: expenseId, branchId },
-    });
-
-    if (!expense) {
-      throw createError('Expense not found', 404);
-    }
-
-    const shouldDeleteSeries =
-      deleteSeries === true ||
-      deleteSeries === 'true' ||
-      deleteSeries === '1';
-
-    if (shouldDeleteSeries && (expense.isRecurring || expense.recurringTemplateId)) {
-      const templateId = expense.recurringTemplateId || expense.id;
-      await Expense.destroy({
-        where: {
-          [Op.or]: [
-            { id: templateId },
-            { recurringTemplateId: templateId },
-          ],
-          branchId,
-        },
-      });
-    } else {
-      await expense.destroy();
-    }
-
+    const expense = await req.tenantDb.models.Expense.findOne({ where: { id: expenseId, branchId } });
+    if (!expense) throw createError('Expense not found', 404);
+    const outcome = await require('../services/approval.service').perform({
+      tenantDb: req.tenantDb, organizationId: req.user.organizationId || req.tenantDb.organizationId,
+      userId: req.user.id || req.user.sub, branchId, grants: req.grants, req,
+    }, 'expenses.delete', { operation: 'delete', branchId, expenseId, deleteSeries: ['true', '1', true].includes(req.query.deleteSeries) });
+    if (outcome.status === 'PENDING') return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id, summary: outcome.request.summary }, 'Sent for approval.', 202);
     return sendSuccess(res, null, 'Expense deleted successfully');
   } catch (err) {
     next(err);
