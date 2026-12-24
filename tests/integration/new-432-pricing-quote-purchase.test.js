@@ -515,3 +515,53 @@ test('quote lost at consume time creates no contactless user or subscription', a
   expect(await User.count({ where: { fullName: name, contactless: true } })).toBe(0);
   expect(await context.tenant2Db.models.MemberSubscription.count({ where: { userId: { [require('sequelize').Op.in]: await User.findAll({ where: { fullName: name }, attributes: ['id'], raw: true }).then((rows) => rows.map((row) => row.id)) } } })).toBe(0);
 });
+
+test('failed enrollment after claiming a quote rolls back every record and leaves the quote reusable', async () => {
+  const name = `Quote rollback ${Date.now()}`;
+  const phone = '+923001234569';
+  const actorId = personas.otherTenantOwner.user.id;
+  const quote = await pricing.quoteFirstPayment(null, {
+    planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
+    pricingOptionId: option.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
+    newMember: { fullName: name, phone }, actorId,
+  });
+  const subscriptionModel = context.tenant2Db.models.MemberSubscription;
+  const create = jest.spyOn(subscriptionModel, 'create').mockRejectedValueOnce(new Error('injected after quote claim'));
+  const { User } = require('../../src/models/platform');
+  const findOrCreate = User.findOrCreate.bind(User);
+  let attemptedUserId = null;
+  const createUser = jest.spyOn(User, 'findOrCreate').mockImplementation(async (...args) => {
+    const result = await findOrCreate(...args);
+    attemptedUserId = result[0].id;
+    return result;
+  });
+  const input = {
+    noContact: true, fullName: name, phone, planId: plan.id, branchId: context.branch2.id,
+    pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: quote.quoteId,
+  };
+  const actor = { id: actorId, role: 'GYM_HOST', canVerify: true };
+  try {
+    await expect(require('../../src/services/gym.service').enrollMember(
+      context.tenant2Db, context.tenant2.id, input, actor,
+    )).rejects.toThrow('injected after quote claim');
+  } finally {
+    create.mockRestore();
+    createUser.mockRestore();
+  }
+
+  const users = await User.findAll({ where: { fullName: name, contactless: true }, attributes: ['id'], raw: true });
+  expect(attemptedUserId).toBeTruthy();
+  expect(users).toHaveLength(0);
+  for (const modelName of ['MemberProfile', 'MemberSubscription', 'Payment', 'Invoice']) {
+    expect(await context.tenant2Db.models[modelName].count({ where: { userId: attemptedUserId } })).toBe(0);
+  }
+  const unconsumed = await context.tenant2Db.models.MembershipPriceQuote.findOne({ where: { quoteId: quote.quoteId, consumedAt: null } });
+  expect(unconsumed).toBeTruthy();
+
+  const retried = await require('../../src/services/gym.service').enrollMember(
+    context.tenant2Db, context.tenant2.id, input, actor,
+  );
+  expect(retried.userCreated).toBe(true);
+  expect(retried.subscription).toBeTruthy();
+  expect(await context.tenant2Db.models.MembershipPriceQuote.count({ where: { quoteId: quote.quoteId, consumedAt: { [require('sequelize').Op.ne]: null } } })).toBe(1);
+});

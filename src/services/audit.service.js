@@ -43,7 +43,7 @@ const record = async (ctx, entry) => {
       afterState: entry.after || null,
       ip: req ? (req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64) : null,
       userAgent: req ? String(req.headers['user-agent'] || '').slice(0, 255) : null,
-    });
+    }, { transaction: ctx.transaction || null });
   } catch (err) {
     console.warn('[Audit] failed to record', entry.action, '-', err.message);
     return null;
