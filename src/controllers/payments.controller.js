@@ -2,7 +2,7 @@ const paymentService = require('../services/payment.service');
 const accessService = require('../services/access.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 
-const { hasBranchAccess } = require('../utils/branchAccess.utils');
+const { hasBranchAccess, branchIdsWithPermission } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields } = require('../utils/pii.utils');
 
 const parseWaiveJoiningFee = require('../services/joining-fee-waiver.service').parseFlag;
@@ -372,13 +372,24 @@ const listInvoices = async (req, res, next) => {
     // question rather than the legacy GYM_HOST/BRANCH_MANAGER role string, so
     // a role_assignments-based team member sees the branch's invoices instead
     // of being quietly treated as a traveler and shown only their own.
+    const permittedBranchIds = branchId ? null : await branchIdsWithPermission(req, 'invoices.view');
     const isHost = branchId
       ? await hasBranchAccess(req, branchId, 'invoices.view')
-      : (req.user.role === 'GYM_HOST' || req.user.isHost === true);
+      : (permittedBranchIds === null || permittedBranchIds.length > 0);
+    const genderScopes = {};
+    if (!branchId && isHost && Array.isArray(permittedBranchIds)) {
+      for (const permittedBranchId of permittedBranchIds) {
+        genderScopes[permittedBranchId] = (await accessService.resolve(
+          req.tenantDb, req.user.organizationId || req.tenantDb.organizationId,
+          req.user.id || req.user.sub, permittedBranchId
+        )).genderScope;
+      }
+    }
 
     const result = await paymentService.listInvoices(req.tenantDb, req.user.id, isHost, {
       userId: userId || null,
       branchId: branchId || null,
+      branchIds: branchId ? null : permittedBranchIds,
       status: status || null,
       from: from || null,
       to: to || null,
@@ -386,11 +397,14 @@ const listInvoices = async (req, res, next) => {
       limit,
       offset,
       genderScope: branchId ? (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope : 'BOTH',
+      genderScopes,
     });
 
+    const piiBranches = branchId ? null : await branchIdsWithPermission(req, 'members.pii.view');
     const pii = branchId
       ? await hasBranchAccess(req, branchId, 'members.pii.view')
-      : Boolean(req.user?.role === 'GYM_HOST' || req.grants?.isOwner || req.grants?.has?.('members.pii.view'));
+      : (permittedBranchIds === null || (Array.isArray(permittedBranchIds) && permittedBranchIds.length > 0
+        && (piiBranches === null || permittedBranchIds.every((id) => piiBranches.includes(id)))));
     const data = { invoices: result.invoices };
     return sendSuccess(res, pii ? data : stripPrivateContactFields(data), 'OK', 200, result.pagination);
   } catch (err) {
