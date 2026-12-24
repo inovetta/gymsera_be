@@ -339,4 +339,24 @@ describe('NEW-434 invitation agreement', () => {
     expect(createMember).not.toHaveBeenCalled();
     createMember.mockRestore();
   });
+
+  test('remove locks family, member, then invitation', async () => {
+    const lockTrace = [];
+    const family = { id: 'family-1', primaryUserId: 'payer-1', status: 'PENDING', paymentId: null, branchId: 'branch-1', familyPlanId: 'plan-1' };
+    const member = { id: 'member-2', familySubscriptionId: family.id, state: 'INVITED', update: jest.fn(async function (values) { Object.assign(this, values); }) };
+    const invitation = { id: 'invite-1', familySubscriptionId: family.id, familyMemberId: member.id, status: 'INVITED', recipientUserId: 'invitee-1', invitedByUserId: 'payer-1', update: jest.fn(async function (values) { Object.assign(this, values); }) };
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async (options) => { if (options.lock) lockTrace.push('family'); return family; }) },
+      FamilyMember: { findOne: jest.fn(async (options) => { if (options.lock) lockTrace.push('member'); return member; }) },
+      FamilyInvitation: { findOne: jest.fn(async (options) => { if (options.lock) lockTrace.push('invitation'); return invitation; }) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      Branch: { findByPk: jest.fn(async () => ({ businessId: 'business-1' })) },
+      FamilyMembershipPlan: { findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+
+    await expect(familyInvitations.remove(request(models), family.id, invitation.id)).resolves.toEqual({ state: 'REMOVED' });
+    expect(lockTrace).toEqual(['family', 'member', 'invitation']);
+  });
 });

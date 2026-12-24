@@ -460,10 +460,14 @@ async function decide(req, invitationId, decision) {
 async function remove(req, familyId, invitationId) {
   const userId = idOf(req.user);
   const result = await req.tenantDb.sequelize.transaction(async (transaction) => {
+    const invitationHint = await req.tenantDb.models.FamilyInvitation.findOne({
+      where: { id: invitationId, familySubscriptionId: familyId }, order: [['id', 'ASC']], transaction,
+    });
+    if (!invitationHint) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId, primaryUserId: userId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     if (!family || !canManageInvitations(family)) throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
-    const invitation = await req.tenantDb.models.FamilyInvitation.findOne({ where: { id: invitationId, familySubscriptionId: family.id }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
-    const member = invitation && await req.tenantDb.models.FamilyMember.findOne({ where: { id: invitation.familyMemberId, familySubscriptionId: family.id }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+    const member = await req.tenantDb.models.FamilyMember.findOne({ where: { id: invitationHint.familyMemberId, familySubscriptionId: family.id }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+    const invitation = member && await req.tenantDb.models.FamilyInvitation.findOne({ where: { id: invitationId, familySubscriptionId: family.id, familyMemberId: member.id }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     if (!invitation || !member || invitation.status !== 'INVITED' || member.state !== 'INVITED') throw createError('Family invitation not found.', 404, 'family_invitation_not_found');
     const now = new Date();
     await invitation.update({ status: 'REMOVED', revokedAt: now }, { transaction });

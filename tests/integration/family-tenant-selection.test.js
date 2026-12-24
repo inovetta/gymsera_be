@@ -202,6 +202,28 @@ describe('family tenant routing index', () => {
     expect([['ACCEPTED', 'ACCEPTED'], ['EXPIRED', 'EXPIRED']]).toContainEqual([finalInvitation.status, finalMember.state]);
   });
 
+  test('serializes concurrent invitation removal and acceptance with family-first locks', async () => {
+    const concurrentPayer = await createUser({ email: `family-remove-race-payer-${Date.now()}@test.invalid`, fullName: 'Family Remove Race Payer' });
+    const concurrentRecipient = await createUser({ email: `family-remove-race-recipient-${Date.now()}@test.invalid`, fullName: 'Family Remove Race Recipient' });
+    const created = await createDraft(concurrentPayer, familyPlan1, ctx.branch1);
+    const invited = await request(server).post(`/api/v1/me/families/${created.body.data.familyId}/invitations`)
+      .set('Authorization', auth(concurrentPayer)).set('X-Organization-Id', ctx.tenant1.id)
+      .send({ slotNumber: 2, email: concurrentRecipient.email, relationship: 'CHILD' });
+    expect(invited.status).toBe(202);
+
+    const [removed, accepted] = await Promise.all([
+      request(server).delete(`/api/v1/me/families/${created.body.data.familyId}/invitations/${invited.body.data.invitationId}`)
+        .set('Authorization', auth(concurrentPayer)),
+      request(server).post(`/api/v1/me/family-invitations/${invited.body.data.invitationId}/accept`)
+        .set('Authorization', auth(concurrentRecipient)),
+    ]);
+    expect([removed.status, accepted.status].sort()).toEqual([200, 404]);
+
+    const finalInvitation = await ctx.tenant1Db.models.FamilyInvitation.findByPk(invited.body.data.invitationId);
+    const finalMember = await ctx.tenant1Db.models.FamilyMember.findByPk(finalInvitation.familyMemberId);
+    expect([['ACCEPTED', 'ACCEPTED'], ['REMOVED', 'REMOVED']]).toContainEqual([finalInvitation.status, finalMember.state]);
+  });
+
   test('parallel invitation list calls expire once and send one notification', async () => {
     const recipientForExpiry = await createUser({ email: `family-expiry-race-${Date.now()}@test.invalid`, fullName: 'Expiry Race Recipient' });
     const payerForExpiry = await createUser({ email: `family-expiry-payer-${Date.now()}@test.invalid`, fullName: 'Expiry Race Payer' });
