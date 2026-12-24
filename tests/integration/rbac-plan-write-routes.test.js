@@ -1,7 +1,7 @@
 const { setupTestDatabases, teardownTestDatabases } = require('../harness');
 const { setupPersonas, asPersona } = require('../harness/personas');
 const { personaManager } = require('../harness/personas');
-const { createUser, createRoleAssignment } = require('../harness/factories');
+const { createUser, createRoleAssignment, createBranch } = require('../harness/factories');
 const { signToken } = require('../../src/utils/jwt.utils');
 const { stopTestServer } = require('../harness/test-server');
 
@@ -108,5 +108,17 @@ describe('RBAC plan write routes', () => {
     expect(response.status).toBe(200);
     expect(response.body.data.plan.id).toBe(planId);
     expect((await dbHarness.tenant1.models.MembershipPlan.findByPk(planId)).description).toBe('owner edit');
+  });
+
+  test('Branch Manager cannot manage pricing options on a plan in another branch', async () => {
+    const otherBranch = await createBranch(dbHarness.tenant1, businessId, { name: 'Other pricing branch' });
+    const otherPlan = await dbHarness.tenant1.models.MembershipPlan.create({
+      businessId, branchId: otherBranch.id, name: 'Other branch plan', price: 2500,
+      durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE',
+    });
+    const response = await asPersona('manager').post(`/membership-plans/host/${otherPlan.id}/pricing-options`, {
+      label: 'Other branch option', durationUnit: 'MONTH', durationValue: 1, membershipType: 'INDIVIDUAL', price: 2500, currency: 'PKR',
+    });
+    expect(response.status).toBe(403);
   });
 });

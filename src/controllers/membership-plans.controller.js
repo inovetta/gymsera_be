@@ -235,6 +235,17 @@ const attachOptionAudience = async (req, option) => {
 const ensureOptionPlanScope = async (req, write = false) => {
   const plan = await req.tenantDb.models.MembershipPlan.findByPk(req.params.planId);
   if (!plan) throw require('../utils/response.utils').createError('Not found', 404, 'not_found');
+  if (write && !(await hasAllBranches(req))) {
+    const grants = await accessService.resolve(
+      req.tenantDb,
+      req.user.organizationId || req.tenantDb.organizationId,
+      req.user.id || req.user.sub,
+      plan.branchId || null
+    );
+    if (!grants.has('plans.pricing.manage')) {
+      throw require('../utils/response.utils').createError('You do not have permission to manage pricing here', 403);
+    }
+  }
   await assertPlanAudienceScope(req, plan, write ? plan.audience : null);
   return plan;
 };
