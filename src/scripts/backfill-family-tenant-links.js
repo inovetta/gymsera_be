@@ -1,10 +1,35 @@
 #!/usr/bin/env node
+require('dotenv').config();
 const { Op } = require('sequelize');
 const { Tenant } = require('../models/platform');
 const TenantDbManager = require('../database/TenantDbManager');
 const { rememberMany } = require('../services/family-tenant-link.service');
 
 const BATCH_SIZE = 500;
+
+const safeErrorMessage = (error, env = process.env) => {
+  const message = typeof error?.message === 'string' && error.message.trim()
+    ? error.message.replace(/[\r\n\t]+/g, ' ').trim()
+    : 'Unknown error';
+  const sensitiveValues = Object.entries(env)
+    .filter(([name, value]) => value !== undefined && value !== null && String(value) !== ''
+      && /(?:DB|DATABASE|MYSQL|CONNECTION|URL|SECRET|KEY|TOKEN|PASSWORD|PASS)/i.test(name))
+    .map(([, value]) => String(value))
+    .sort((a, b) => b.length - a.length);
+  let safeMessage = message
+    .replace(/\b(?:mysql|mariadb|postgres(?:ql)?):\/\/[^\s'"<>]+/gi, '[database connection redacted]')
+    .replace(/\b(user\s+)'[^']+'@'[^']+'/gi, '$1[database account redacted]')
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}\b/g, '[database endpoint redacted]')
+    .replace(/\b(?:localhost|[a-z0-9_.-]+):\d{1,5}\b/gi, '[database endpoint redacted]')
+    .replace(/\b(password|passwd|pwd|secret|token)\s*([:=])\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1$2[redacted]');
+  for (const value of sensitiveValues) safeMessage = safeMessage.split(value).join('[redacted]');
+  return safeMessage.slice(0, 1000);
+};
+const formatFailureOutput = (error, apply = false, env = process.env) => JSON.stringify({
+  mode: apply ? 'APPLY' : 'DRY_RUN',
+  failed: true,
+  message: safeErrorMessage(error, env),
+});
 
 const commitEntries = async (entries, apply, counts) => {
   if (!entries.length) return;
@@ -111,8 +136,8 @@ if (require.main === module) {
       console.log(JSON.stringify({ mode: apply ? 'APPLY' : 'DRY_RUN', ...counts }));
       if (counts.tenantErrors > 0) process.exitCode = 2;
     })
-    .catch(() => {
-      console.error(JSON.stringify({ mode: apply ? 'APPLY' : 'DRY_RUN', failed: true }));
+    .catch((error) => {
+      console.error(formatFailureOutput(error, apply));
       process.exitCode = 2;
     })
     .finally(async () => {
@@ -121,4 +146,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { BATCH_SIZE, backfillFamilyTenantLinks };
+module.exports = { BATCH_SIZE, backfillFamilyTenantLinks, formatFailureOutput, safeErrorMessage };

@@ -18,6 +18,7 @@
  * push answer, Phase 1 correction 2); every other call without the right token gets 401.
  * Runbook: docs/runbooks/devices.md "Token enforce".
  */
+require('dotenv').config();
 const { QueryTypes } = require('sequelize');
 const { sequelize: platformDb } = require('../database/platform');
 const { getDeviceConfig } = require('../config/devices.config');

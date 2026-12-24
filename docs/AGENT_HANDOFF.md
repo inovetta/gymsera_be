@@ -15,6 +15,24 @@ next agent won't know it.
 
 <!-- The active agent overwrites this whole section at every checkpoint. Keep it short and exact. -->
 
+| Field | Value |
+|---|---|
+| Last updated | 2026-12-24 (backfill family tenant links environment fix) |
+| Updated by | Codex (GPT-6) |
+| Current prompt | Fix `fix/backfill-family-links-env` from `origin/main` `53054f40`; keep dotenv ahead of database imports in database scripts and safely report backfill failures. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | Backfill CLI environment bootstrap and safe error reporting. |
+| Step within issue | Verified the backfill imported models before dotenv; audit also found `audit-branch-limits.js`, `debug-branch.js`, and `device-token-mode.js` missing early dotenv. Added bootstrap calls and a safe message sanitizer plus regression coverage. Next: focused MySQL 5.7 tests and lint, then commit, push and confirm with `git ls-remote`. |
+
+| Field | Value |
+|---|---|
+| Last updated | 2026-12-24 (family tenant-link backfill environment fix) |
+| Updated by | Codex (GPT-6) |
+| Current prompt | `fix/backfill-family-links-env` from `origin/main` `53054f40`: load dotenv before DB imports in database scripts and print sanitized backfill failure messages. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | Family backfill CLI environment bootstrap and safe error output. |
+| Step within issue | Audited 43 DB-touching scripts; four lacked dotenv before database imports and now load it first. Backfill failures print a sanitized `message` field only; dry-run remains default and `--apply` is still the write switch. Regression passes 4/4; focused real MySQL family and tenant migration suites pass 12/12 (64 tests); lint 0 errors / 238 warnings. Next: commit and push, confirm with `git ls-remote`, then await hosted CI. |
+
 ### Family (NEW-434) handoff snapshot
 | Field | Value |
 |---|---|
@@ -1017,3 +1035,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 281 | 2026-12-24 | Codex (functions.exec + GPT-6) | Waiver concurrency and batch rollback | Verify/collect use row-locked current amounts; batch waiver and collection are one transaction; audit write errors map to 500 `joining_fee_waiver_audit_failed` with rollback. Real-DB tests cover waiver-before-verify and verify-before-waiver, successful and failing batches, and thrown audit writes. Mutations 1–4 each failed their targeted tests as intended. Focused set 7 suites / 49 tests passed; changed-file ESLint 0 errors / 8 warnings. | all full serial shards pass; final documentation and push | no |
 | 282 | 2026-12-24 | Codex (functions.exec + GPT-6) | Waiver strict flag, online refusal, concurrency and atomicity | Corrected the contract audit error to 500. Full Node 20 MySQL 5.7 shards pass serially: shard 1 178/1,578 (1,266.751s), shard 2 178/1,512 (911s), shard 3 177/2,228 (1,243.176s). Mutation checks 1–4 each fail targeted tests as expected; focused tests 7/49; changed-file ESLint 0 errors / 8 warnings. Pushed safety slice; owned container removed. | hosted CI confirmation; no merge/deploy | no |
 | 283 | 2026-12-24 | Codex (functions.exec + GPT-6) | Waiver gateway field audit | Shared predicate allows only CASH/BANK_TRANSFER and rejects non-empty `provider`, `gatewayName`, `providerReference`, `gatewayTransactionId`, active `providerStatus`, or non-staff `source`; action availability calls the exact same helper. Regression covers each marker, unknown method/source, and clean cash/bank; batch row lock uses `ORDER BY id`. Focused 2/13 pass; changed-file lint 0 errors / 2 warnings; all six marker mutations killed. Full Node 20 serial shards passed: 1/3 178/1,578 (1,658.428s), 2/3 178/1,512 (1,123.606s), 3/3 177/2,228 (1,453.418s). Pushed `9973fc07`; owned container removed. | hosted CI confirmation; no merge/deploy | no |
+| 284 | 2026-12-24 | Codex (functions.exec + GPT-6) | Backfill family tenant links environment bootstrap | Started from `origin/main` `53054f40` on `fix/backfill-family-links-env`. Audited 43 database-touching scripts and found/fixed four that lacked dotenv before database imports. Backfill error JSON now includes a sanitized message only, with configured DB values, connection strings/endpoints and stack text excluded; dry-run remains default. Regression 4/4; focused MySQL 5.7 family/tenant migration suites 12/12 (64 tests); lint 0 errors / 238 warnings. | commit and push, confirm remote; hosted CI pending | no |

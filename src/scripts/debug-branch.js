@@ -1,9 +1,10 @@
+require('dotenv').config();
+process.env.NODE_ENV = 'development';
 const TenantDbManager = require('../database/TenantDbManager');
 const { Tenant } = require('../models/platform');
 const { connect: connectPlatform } = require('../database/platform');
 
 async function main() {
-  process.env.NODE_ENV = 'development';
   await connectPlatform();
   const organizationId = '8a4b6e17-69ff-4fb8-bfb6-160ad8ae31f7';
   const tenant = await Tenant.findOne({ where: { id: organizationId } });
