@@ -1927,22 +1927,10 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const tenantShort = String(organizationId || 'tenant').replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'tenant';
   const storedEmail = contactless ? `m-${tenantShort}-${memberId}@no-contact.gymsera.invalid` : String(email).trim().toLowerCase();
 
-  // Find or create platform user. Contactless accounts have an explicit flag;
-  // no behavior depends on recognizing the reserved address.
-  const [user, userCreated] = await User.findOrCreate({
-    where: { email: storedEmail },
-    defaults: {
-      id: memberId,
-      fullName: fullName || storedEmail.split('@')[0],
-      phone: phone || null,
-      status: 'ACTIVE',
-      isVerified: true,
-      role: 'MEMBER',
-      contactless,
-      loginDisabled: contactless,
-      claimedAt: null,
-    },
-  });
+  // Resolve identity without creating it. All business preflight checks below
+  // use this id; a contactless platform user is created only after they pass.
+  const existingPlatformUser = await User.findOne({ where: { email: storedEmail } });
+  const targetUserId = existingPlatformUser?.id || memberId;
 
   const branch = await tenantDb.models.Branch.findOne({ where: { id: branchId } });
   if (!branch) throw createError('Branch not found', 404);
@@ -1969,13 +1957,13 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
 
   const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
   if (!plan) throw createError('Plan not found or inactive', 404);
-  await require('./membership-audience.service').assertAudience(tenantDb.models, plan, user.id, { staffManaged: true, gymGender: normalizedGymGender });
+  await require('./membership-audience.service').assertAudience(tenantDb.models, plan, targetUserId, { staffManaged: true, gymGender: normalizedGymGender });
   let pricingOption = null; let boundPricingQuote = null;
   if (pricingOptionId || quoteId) {
     pricingOption = pricingOptionId && await tenantDb.models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
     boundPricingQuote = quoteId && await tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId, branchId, membershipPlanId: plan.id, pricingOptionId, membershipType, consumedAt: null, expiresAt: { [Op.gt]: new Date() } } });
     const intendedIdentityHash = require('crypto').createHash('sha256').update([email || '', phone || '', String(fullName || '').trim().toLowerCase()].map((v) => String(v).trim().toLowerCase()).join('|')).digest('hex');
-    const quoteForThisMember = boundPricingQuote && ((boundPricingQuote.userId === user.id && boundPricingQuote.memberId === user.id) || (boundPricingQuote.userId === enrollerId && !boundPricingQuote.memberId && boundPricingQuote.pricingSnapshot?.staffCreated === true && boundPricingQuote.pricingSnapshot?.intendedMemberHash === intendedIdentityHash));
+    const quoteForThisMember = boundPricingQuote && ((boundPricingQuote.userId === targetUserId && boundPricingQuote.memberId === targetUserId) || (boundPricingQuote.userId === enrollerId && !boundPricingQuote.memberId && boundPricingQuote.pricingSnapshot?.staffCreated === true && boundPricingQuote.pricingSnapshot?.intendedMemberHash === intendedIdentityHash));
     if (!pricingOption || !boundPricingQuote || !quoteForThisMember) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
   }
 
@@ -1995,7 +1983,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const priced = await require('./subscription.service').priceFirstPayment(
     tenantDb.models,
     plan,
-    user.id,
+    targetUserId,
     branchId,
     { waiveJoiningFee }
   );
@@ -2017,7 +2005,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const previousPeriod = startDate && startDate < today
     ? (await MemberSubscription.findAll({
       where: {
-        userId: user.id,
+        userId: targetUserId,
         branchId,
         endDate: { [Op.ne]: null },
       },
@@ -2030,13 +2018,32 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   }
 
   const existing = await MemberSubscription.findOne({
-    where: { userId: user.id, branchId, status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.PENDING] },
+    where: { userId: targetUserId, branchId, status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.PENDING] },
     order: [['createdAt', 'DESC']],
   });
 
   if (startDate && existing?.endDate && startDate < String(existing.endDate).slice(0, 10)) {
     throw createError('The start date overlaps the member’s previous period', 422, 'start_date_overlaps_previous_period');
   }
+
+  // Find or create the platform user only after the quote, audience, dates,
+  // price, referral and existing-membership checks have all passed.
+  const [user, userCreated] = existingPlatformUser
+    ? [existingPlatformUser, false]
+    : await User.findOrCreate({
+      where: { email: storedEmail },
+      defaults: {
+        id: memberId,
+        fullName: fullName || storedEmail.split('@')[0],
+        phone: phone || null,
+        status: 'ACTIVE',
+        isVerified: true,
+        role: 'MEMBER',
+        contactless,
+        loginDisabled: contactless,
+        claimedAt: null,
+      },
+    });
 
   if (existing) {
     if (existing.status === SubscriptionStatus.ACTIVE && existing.endDate && existing.endDate < today) {

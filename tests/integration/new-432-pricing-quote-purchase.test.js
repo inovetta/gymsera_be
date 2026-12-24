@@ -237,3 +237,23 @@ test('plan list and detail use account gender when tenant profile disagrees', as
   await expect(service.getPublic(women.id, context.listing2.id, member.id)).resolves.toMatchObject({ plan: { id: women.id } });
   await expect(service.getPublic(men.id, context.listing2.id, member.id)).rejects.toMatchObject({ statusCode: 404, code: 'not_found' });
 });
+
+
+test('stale contactless quote does not create a platform user or subscription', async () => {
+  const name = `Quote mismatch ${Date.now()}`;
+  const actorId = personas.otherTenantOwner.user.id;
+  const quote = await pricing.quoteFirstPayment(null, {
+    planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
+    pricingOptionId: option.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
+    newMember: { fullName: name }, actorId,
+  });
+  const { User } = require('../../src/models/platform');
+  await expect(require('../../src/services/gym.service').enrollMember(
+    context.tenant2Db, context.tenant2.id,
+    { noContact: true, fullName: name, phone: '+923001234567', planId: plan.id, branchId: context.branch2.id,
+      pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: quote.quoteId },
+    { id: actorId, role: 'GYM_HOST', canVerify: true },
+  )).rejects.toMatchObject({ statusCode: 409, code: 'stale_quote' });
+  expect(await User.count({ where: { fullName: name, contactless: true } })).toBe(0);
+  expect(await context.tenant2Db.models.MemberSubscription.count({ where: { userId: { [require('sequelize').Op.in]: await User.findAll({ where: { fullName: name }, attributes: ['id'], raw: true }).then((rows) => rows.map((row) => row.id)) } } })).toBe(0);
+});
