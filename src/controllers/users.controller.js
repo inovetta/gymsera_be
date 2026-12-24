@@ -12,13 +12,14 @@ const grantsAtBranch = async (req, branchId) => (await hasAllBranches(req))
 
 const memberBranch = async (req, targetUserId, requestedBranchId = null) => {
   const { Branch, MemberSubscription } = req.tenantDb.models;
-  if (requestedBranchId) {
-    const branch = await Branch.findOne({ where: { id: requestedBranchId, status: 'ACTIVE' } });
+  const selectedBranchId = requestedBranchId || req.branchId || req.user?.branchId || null;
+  if (selectedBranchId) {
+    const branch = await Branch.findOne({ where: { id: selectedBranchId, status: 'ACTIVE' } });
     if (!branch) throw createError('Branch not found', 404);
-    if (targetUserId && !await MemberSubscription.findOne({ where: { userId: targetUserId, branchId: requestedBranchId } })) {
+    if (targetUserId && !await MemberSubscription.findOne({ where: { userId: targetUserId, branchId: selectedBranchId } })) {
       throw createError('User is not a member of this branch', 404);
     }
-    return requestedBranchId;
+    return selectedBranchId;
   }
   if (targetUserId) {
     const subscriptions = await MemberSubscription.findAll({ where: { userId: targetUserId }, attributes: ['branchId'], order: [['branchId', 'ASC']] });
@@ -27,9 +28,11 @@ const memberBranch = async (req, targetUserId, requestedBranchId = null) => {
     }
     throw createError('User is not a member of an accessible branch', 404);
   }
-  const branch = await Branch.findOne({ where: { status: 'ACTIVE' }, order: [['id', 'ASC']], attributes: ['id'] });
-  if (!branch) throw createError('An active branch is required', 400);
-  return branch.id;
+  const branches = await Branch.findAll({ where: { status: 'ACTIVE' }, order: [['id', 'ASC']], attributes: ['id'] });
+  for (const branch of branches) {
+    if (await hasBranchAccess(req, branch.id, 'members.create')) return branch.id;
+  }
+  throw createError('You do not have permission to create members at an active branch', 403, 'permission_denied');
 };
 
 const memberAction = async (req, actionKey, payload) => {

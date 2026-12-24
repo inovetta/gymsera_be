@@ -1,19 +1,25 @@
 const { setupTestDatabases, teardownTestDatabases } = require('../harness');
 const { setupPersonas, asPersona } = require('../harness/personas');
-const { createUser } = require('../harness/factories');
+const { createUser, createBranch, createRoleAssignment } = require('../harness/factories');
 const { stopTestServer } = require('../harness/test-server');
+const { signToken } = require('../../src/utils/jwt.utils');
+const { personaManager } = require('../harness/personas');
 
 describe('user creation and profile permissions', () => {
   let db;
   let branchId;
   let planId;
   let target;
+  let branchB;
+  let organizationId;
 
   beforeAll(async () => {
     db = await setupTestDatabases();
-    await setupPersonas(db);
+    const personas = await setupPersonas(db);
+    organizationId = personas.owner.organizationId;
     const branch = await db.tenant1.models.Branch.findOne();
     branchId = branch.id;
+    branchB = await createBranch(db.tenant1, branch.businessId, { name: 'Profile branch B' });
     const plan = await db.tenant1.models.MembershipPlan.create({
       businessId: branch.businessId,
       branchId,
@@ -48,6 +54,30 @@ describe('user creation and profile permissions', () => {
     });
     expect(response.status).toBe(202);
     expect(response.body.data.status).toBe('PENDING');
+  });
+
+  test('A branch-scoped Front Desk without a request branch uses its assigned branch', async () => {
+    const user = await createUser({ role: 'BRANCH_MANAGER', email: 'profile-desk-b@test.invalid', fullName: 'Desk B' });
+    await createRoleAssignment(db.tenant1, {
+      userId: user.id,
+      roleKey: 'FRONT_DESK',
+      scopeType: 'BRANCH',
+      scopeId: branchB.id,
+      branchIds: [branchB.id],
+      organizationId,
+    });
+    personaManager.personas.frontDeskB = {
+      user,
+      organizationId,
+      token: signToken({ sub: user.id, id: user.id, email: user.email, role: 'BRANCH_MANAGER', isVerified: true, organizationId }),
+    };
+    const response = await asPersona('frontDeskB').post('/users', {
+      fullName: 'Requested member B',
+      email: 'rbac-create-request-b@test.invalid',
+    });
+    expect(response.status).toBe(202);
+    const request = await db.tenant1.models.ApprovalRequest.findOne({ where: { requestedBy: user.id }, order: [['createdAt', 'DESC']] });
+    expect(request.branchId).toBe(branchB.id);
   });
 
   test('Trainer cannot create a member account', async () => {
