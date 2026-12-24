@@ -33,6 +33,15 @@ register({
   validate: async (ctx, payload) => {
     const sub = await requireSubscription(ctx, payload);
     assertAtBranch(ctx.branchId, sub.branchId, 'That subscription');
+    if (payload.startDate) {
+      const branch = await ctx.tenantDb.models.Branch.findByPk(sub.branchId, { attributes: ['id', 'timezone'] });
+      const today = require('../ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+      const isRequestTier = !ctx.approvalId && ctx.grants?.tierFor?.('subscriptions.create') === 'REQUEST';
+      if (payload.startDate < today && !isRequestTier
+        && !ctx.grants?.isOwner && !ctx.grants?.has?.('subscriptions.set_start_date')) {
+        throw createError('You do not have permission to set a past membership start date.', 403, 'permission_denied');
+      }
+    }
     if (payload.familySubscriptionId) {
       if (!payload.quoteId) throw createError('A family renewal quote is required', 400, 'quote_required');
       await require('../family-renewal.service').validateActionRequest(ctx, payload, sub);

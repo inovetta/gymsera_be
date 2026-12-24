@@ -367,6 +367,30 @@ test('approval execution requires the approver to hold subscriptions.set_start_d
   }, payload)).resolves.toBeUndefined();
 });
 
+test('renewal approval checks past-start-date permission on the approver', async () => {
+  const user = await createUser({ role: 'MEMBER', email: `new432-renew-approval-date-${Date.now()}@gymsera.test`, fullName: 'Renewal Approval Date Member' });
+  const enrolled = await require('../../src/services/gym.service').enrollMember(
+    context.tenant2Db, context.tenant2.id,
+    { email: user.email, fullName: user.fullName, planId: plan.id, branchId: context.branch2.id },
+    { id: personas.otherTenantOwner.user.id, role: 'GYM_HOST', canVerify: true },
+  );
+  const startDate = require('../../src/utils/business-date.utils').addDays(
+    require('../../src/services/ledger.service').computeBusinessDate(new Date(), context.branch2.timezone), -1,
+  );
+  const payload = { branchId: context.branch2.id, memberUserId: user.id, subscriptionId: enrolled.subscription.id, startDate, reason: 'Correcting a delayed enrollment' };
+  const command = require('../../src/services/commands').getOrThrow('subscriptions.create');
+  const manager = await createUser({ role: 'BRANCH_MANAGER', email: `new432-renew-approver-${Date.now()}@gymsera.test`, fullName: 'Renewal Approver Manager' });
+  await createRoleAssignment(context.tenant2Db, {
+    userId: manager.id, roleKey: 'BRANCH_MANAGER', scopeType: 'BRANCH', scopeId: context.branch2.id,
+    branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id },
+  });
+  const managerGrants = await require('../../src/services/access.service').resolve(context.tenant2Db, context.tenant2.id, manager.id, context.branch2.id);
+  await expect(command.validate({ tenantDb: context.tenant2Db, organizationId: context.tenant2.id, userId: manager.id, branchId: context.branch2.id, grants: managerGrants, approvalId: 'renewal-approval-test' }, payload))
+    .rejects.toMatchObject({ statusCode: 403, code: 'permission_denied' });
+  await expect(command.validate({ tenantDb: context.tenant2Db, organizationId: context.tenant2.id, userId: personas.otherTenantOwner.user.id, branchId: context.branch2.id, grants: require('../../src/services/access.service').ownerGrants(), approvalId: 'renewal-approval-test' }, payload))
+    .resolves.toBeUndefined();
+});
+
 test('owner and organization admin have the default past-start-date permission', async () => {
   const access = require('../../src/services/access.service');
   expect(access.ownerGrants().has('subscriptions.set_start_date')).toBe(true);
@@ -377,6 +401,39 @@ test('owner and organization admin have the default past-start-date permission',
   });
   const grants = await access.resolve(context.tenant2Db, context.tenant2.id, admin.id, context.branch2.id);
   expect(grants.has('subscriptions.set_start_date')).toBe(true);
+});
+
+test('POST /subscriptions/staff enforces past-start-date permission at the target branch', async () => {
+  const today = require('../../src/services/ledger.service').computeBusinessDate(new Date(), context.branch2.timezone);
+  const startDate = require('../../src/utils/business-date.utils').addDays(today, -1);
+  const bodyFor = async (label) => {
+    const user = await createUser({ role: 'MEMBER', email: `new432-staff-start-${label}-${Date.now()}@gymsera.test`, fullName: `Staff start ${label}` });
+    return { userId: user.id, planId: plan.id, branchId: context.branch2.id, startDate, reason: 'Delayed enrollment correction' };
+  };
+  const ownerCreated = await asPersona('otherTenantOwner').post('/subscriptions/staff').send(await bodyFor('owner'));
+  expect(ownerCreated.status).toBe(201);
+
+  const admin = await createUser({ role: 'BRANCH_MANAGER', email: `new432-staff-start-admin-${Date.now()}@gymsera.test`, fullName: 'Start Date Org Admin' });
+  await createRoleAssignment(context.tenant2Db, {
+    userId: admin.id, roleKey: 'ORGANIZATION_ADMIN', scopeType: 'ORGANIZATION', scopeId: context.listing2.id,
+    branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id },
+  });
+  const tokenFor = (user, role) => signToken({ sub: user.id, id: user.id, email: user.email, role, isVerified: true, organizationId: context.tenant2.id, branchId: context.branch2.id });
+  const orgAdmin = asPersona('anonymous', { Authorization: `Bearer ${tokenFor(admin, 'BRANCH_MANAGER')}`, 'X-Organization-Id': context.tenant2.id });
+  const adminCreated = await orgAdmin.post('/subscriptions/staff').send(await bodyFor('org-admin'));
+  expect(adminCreated.status).toBe(201);
+
+  for (const roleKey of ['BRANCH_MANAGER', 'FRONT_DESK']) {
+    const staff = await createUser({ role: 'BRANCH_MANAGER', email: `new432-staff-start-${roleKey}-${Date.now()}@gymsera.test`, fullName: `Start Date ${roleKey}` });
+    await createRoleAssignment(context.tenant2Db, {
+      userId: staff.id, roleKey, scopeType: 'BRANCH', scopeId: context.branch2.id,
+      branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id },
+    });
+    const response = await asPersona('anonymous', { Authorization: `Bearer ${tokenFor(staff, 'BRANCH_MANAGER')}`, 'X-Organization-Id': context.tenant2.id })
+      .post('/subscriptions/staff').send(await bodyFor(roleKey));
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe('permission_denied');
+  }
 });
 
 test('enrollment and approval command require an auditable reason for every joining-fee waiver', async () => {

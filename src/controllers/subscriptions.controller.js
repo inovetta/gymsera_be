@@ -445,6 +445,13 @@ const staffApplyLifecycle = (operation) => async (req, res, next) => {
     const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'userId', 'membershipPlanId', 'branchId'] });
     if (!sub) throw createError('Subscription not found', 404, 'not_found');
     const { planId = null, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, startDate = null, reason = null } = req.body || {};
+    if (operation === 'RENEW' && startDate) {
+      const branch = await req.tenantDb.models.Branch.findByPk(sub.branchId, { attributes: ['id', 'timezone'] });
+      const today = require('../services/ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+      if (startDate < today && !(await hasBranchAccess(req, sub.branchId, 'subscriptions.set_start_date'))) {
+        throw createError('You do not have permission to set a past membership start date.', 403, 'permission_denied');
+      }
+    }
     const option = pricingOptionId && await req.tenantDb.models.MembershipPricingOption.findByPk(pricingOptionId, { attributes: ['membershipPlanId'] });
     const targetPlanId = planId || option?.membershipPlanId || sub.membershipPlanId;
     const plan = await req.tenantDb.models.MembershipPlan.findByPk(targetPlanId, { attributes: ['id', 'branchId', 'audience'] });
@@ -476,7 +483,7 @@ const upgradeSubscription = async (req, res, next) => {
 // ── POST /subscriptions/staff ─────────────────────────────────────────────────
 const createStaffSubscription = async (req, res, next) => {
   try {
-    const { userId, planId, branchId, startDate, notes, paymentMethod, waiveJoiningFee, pricingOptionId, membershipType, quoteId } = req.body;
+    const { userId, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee, pricingOptionId, membershipType, quoteId } = req.body;
     const { User } = require('../models/platform');
     const gymService = require('../services/gym.service');
     const { createError } = require('../utils/response.utils');
@@ -484,6 +491,13 @@ const createStaffSubscription = async (req, res, next) => {
     // NEW-366: this enrols a member, so it takes what the other enrolment routes take.
     if (!(await hasBranchAccess(req, branchId, 'members.create'))) {
       throw createError('You do not have permission to add members at this branch', 403, 'permission_denied');
+    }
+    if (startDate) {
+      const branch = await req.tenantDb.models.Branch.findByPk(branchId, { attributes: ['id', 'timezone'] });
+      const today = require('../services/ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+      if (startDate < today && !(await hasBranchAccess(req, branchId, 'subscriptions.set_start_date'))) {
+        throw createError('You do not have permission to set a past membership start date.', 403, 'permission_denied');
+      }
     }
     const plan = await req.tenantDb.models.MembershipPlan.findByPk(planId, { attributes: ['id', 'branchId', 'audience'] });
     if (!plan) throw createError('Not found', 404, 'not_found');
@@ -505,6 +519,7 @@ const createStaffSubscription = async (req, res, next) => {
         planId,
         branchId,
         startDate,
+        reason,
         notes,
         paymentMethod,
         waiveJoiningFee,
