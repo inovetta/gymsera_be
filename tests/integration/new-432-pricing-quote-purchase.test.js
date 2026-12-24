@@ -402,3 +402,56 @@ test('enrollment and approval command require an auditable reason for every join
   }, { noContact: true, fullName: `${name} approval`, branchId: context.branch2.id, planId: plan.id, waiveJoiningFee: true }))
     .rejects.toMatchObject({ statusCode: 422, code: 'joining_fee_waiver_reason_required' });
 });
+
+test('Front Desk renewal approval applies the quoted option and keeps stale requests pending', async () => {
+  const frontDeskUser = await createUser({ role: 'BRANCH_MANAGER', email: `new432-renew-desk-${Date.now()}@gymsera.test`, fullName: 'Renewal Front Desk' });
+  await createRoleAssignment(context.tenant2Db, {
+    userId: frontDeskUser.id, roleKey: 'FRONT_DESK', scopeType: 'BRANCH', scopeId: context.branch2.id,
+    branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id },
+  });
+  const frontDeskToken = signToken({ sub: frontDeskUser.id, id: frontDeskUser.id, email: frontDeskUser.email, role: 'BRANCH_MANAGER', isVerified: true, organizationId: context.tenant2.id, branchId: context.branch2.id });
+  const frontDesk = asPersona('anonymous', { Authorization: `Bearer ${frontDeskToken}`, 'X-Organization-Id': context.tenant2.id });
+  const user = await createUser({ role: 'MEMBER', email: `new432-option-renew-${Date.now()}@gymsera.test`, fullName: 'Option Renewal Member' });
+  const enrolled = await require('../../src/services/gym.service').enrollMember(
+    context.tenant2Db, context.tenant2.id,
+    { email: user.email, fullName: user.fullName, planId: plan.id, branchId: context.branch2.id },
+    { id: personas.otherTenantOwner.user.id, role: 'GYM_HOST', canVerify: true },
+  );
+  const sub = enrolled.subscription;
+  const yesterday = require('../../src/utils/business-date.utils').addDays(
+    require('../../src/services/ledger.service').computeBusinessDate(new Date(), context.branch2.timezone), -1,
+  );
+  await sub.update({ status: 'EXPIRED', endDate: yesterday });
+  const quarterly = await context.tenant2Db.models.MembershipPricingOption.create({
+    membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 3,
+    membershipType: 'INDIVIDUAL', label: 'Approval quarterly', price: '5100.00', status: 'ACTIVE',
+  });
+  const getQuote = () => asPersona('otherTenantOwner').post(`/host/subscriptions/${sub.id}/renew-quote`).send({
+    pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL',
+  });
+  const submit = (quoteId) => frontDesk.post('/actions/subscriptions.create').send({
+    branchId: context.branch2.id,
+    payload: { branchId: context.branch2.id, memberUserId: user.id, subscriptionId: sub.id, planId: plan.id,
+      pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL', quoteId },
+  });
+  const expiredQuote = await getQuote();
+  expect(expiredQuote.status).toBe(200);
+  const staleRequest = await submit(expiredQuote.body.data.quoteId);
+  expect(staleRequest.status).toBe(202);
+  await context.tenant2Db.models.MembershipPriceQuote.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { quoteId: expiredQuote.body.data.quoteId } });
+  const staleApproval = await asPersona('otherTenantOwner').post(`/approvals/${staleRequest.body.data.requestId}/approve`).send({});
+  expect(staleApproval.status).toBe(409);
+  expect(staleApproval.body.code).toBe('stale_quote');
+  const pending = await context.tenant2Db.models.ApprovalRequest.findByPk(staleRequest.body.data.requestId);
+  expect(pending.status).toBe('PENDING');
+
+  const freshQuote = await getQuote();
+  expect(freshQuote.status).toBe(200);
+  const request = await submit(freshQuote.body.data.quoteId);
+  expect(request.status).toBe(202);
+  const approved = await asPersona('otherTenantOwner').post(`/approvals/${request.body.data.requestId}/approve`).send({});
+  expect(approved.status).toBe(200);
+  await sub.reload();
+  expect(sub.pricingOptionId).toBe(quarterly.id);
+  expect(String(sub.endDate).slice(0, 10)).toBe(freshQuote.body.data.period.endDate);
+});

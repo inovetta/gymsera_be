@@ -1067,3 +1067,9 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - Red test showed direct contactless enrollment waived the fee without a reason and created the member; approval command likewise accepted a missing reason. Added service/command/quote assertions for the coded error. Existing successful quote/enrollment test still checks the audit reason is retained.
 - Focused pricing/enrollment suite: 1 suite / 12 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 3 existing warnings in `gym.service.js`.
 - Next: commit/push item 5, then add item 6's failing renewal approval test.
+
+### Enrollment contract follow-up — item 6 (2026-12-24)
+- `subscriptions.create` approval command now accepts and validates the renewal quote binding (`pricingOptionId`, `membershipType`, `quoteId`) and forwards all three to `subscriptionService.renew`. Approved renewals consume the quote atomically and apply the quoted option duration to the subscription.
+- Red regression proved an expired quote submitted before approval was ignored: approval returned 200 instead of 409. The test now submits while valid, expires before approval, and verifies 409 `stale_quote` plus request status restored to `PENDING`; a fresh 3-month quote then approves and applies its period/option.
+- Focused pricing/enrollment suite: 1 suite / 13 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 6 existing warnings in `subscription.service.js`.
+- Next: commit/push item 6, then inspect discovery plan audiences for item 7.

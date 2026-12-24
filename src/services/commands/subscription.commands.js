@@ -40,6 +40,27 @@ register({
     }
     // NEW-369: refused when asked, not only when it would run.
     require('../subscription.service').assertNotAwaitingFirstPayment(sub);
+    const renewalFields = ['pricingOptionId', 'membershipType', 'quoteId'];
+    if (renewalFields.some((field) => Object.prototype.hasOwnProperty.call(payload, field))) {
+      const option = payload.pricingOptionId && await ctx.tenantDb.models.MembershipPricingOption.findOne({ where: {
+        id: payload.pricingOptionId,
+        membershipPlanId: payload.planId || sub.membershipPlanId,
+        membershipType: payload.membershipType,
+        status: 'ACTIVE',
+      } });
+      const quote = payload.quoteId && await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: {
+        quoteId: payload.quoteId,
+        userId: sub.userId,
+        branchId: sub.branchId,
+        membershipPlanId: payload.planId || sub.membershipPlanId,
+        pricingOptionId: payload.pricingOptionId,
+        membershipType: payload.membershipType,
+        consumedAt: null,
+      } });
+      if (!option || !quote || new Date(quote.expiresAt) <= new Date() || quote.pricingSnapshot?.operation !== 'RENEW') {
+        throw createError('This quote expired or no longer matches the current renewal. Request a new quote.', 409, 'stale_quote');
+      }
+    }
   },
   execute: async (ctx, payload) => {
     if (payload.familySubscriptionId) {
@@ -59,7 +80,13 @@ register({
     // free period; collection activates it and applies the dates exactly once.
     // NEW-40: a host-approved staff renewal is an immediate entitlement change.
     // Member self-renewal remains payment-gated in subscription.service.js.
-    return subscriptionService.renew(payload.memberUserId, payload.subscriptionId, payload.planId || null, payload.startDate || null, { approvedByHost: true, reason: payload.reason || null });
+    return subscriptionService.renew(payload.memberUserId, payload.subscriptionId, payload.planId || null, payload.startDate || null, {
+      approvedByHost: true,
+      reason: payload.reason || null,
+      pricingOptionId: payload.pricingOptionId || null,
+      membershipType: payload.membershipType || 'INDIVIDUAL',
+      quoteId: payload.quoteId || null,
+    });
   },
 });
 

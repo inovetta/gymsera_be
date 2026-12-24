@@ -1118,7 +1118,23 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
 
   if (approvedByHost) {
     if (customStartDate) await validateRenewalStartDate(models, sub, customStartDate, reason);
-    return applyRenewal(models, sub.id, plan.id, customStartDate, null, reason);
+    const durationOverride = renewalOption ? {
+      durationUnit: renewalOption.durationUnit,
+      durationValue: renewalOption.durationValue,
+      pricingOptionId: renewalOption.id,
+      membershipType,
+    } : null;
+    if (renewalQuote) {
+      return MemberSubscription.sequelize.transaction(async (transaction) => {
+        const [claimed] = await models.MembershipPriceQuote.update({ consumedAt: new Date() }, {
+          where: { quoteId: renewalQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } },
+          transaction,
+        });
+        if (claimed !== 1) throw createError('This quote expired or no longer matches the current renewal. Request a new quote.', 409, 'stale_quote');
+        return applyRenewal(models, sub.id, plan.id, customStartDate, transaction, reason, durationOverride);
+      });
+    }
+    return applyRenewal(models, sub.id, plan.id, customStartDate, null, reason, durationOverride);
   }
 
   const openPayment = await Payment.findOne({ where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES } });
