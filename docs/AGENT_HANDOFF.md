@@ -1043,3 +1043,9 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - Fix: defer `User.findOrCreate` until branch/plan/audience, quote, date, price, referral-binding, and membership checks pass. The stale-contactless-quote regression now confirms no user or subscription row is created.
 - Test: `tests/integration/new-432-pricing-quote-purchase.test.js`, focused suite 1/1 suite and 4/4 tests passed on Node 20/MySQL 5.7 (`--maxWorkers=2`). Changed-file ESLint: 0 errors; 3 existing warnings in `gym.service.js`.
 - At this checkpoint the slice is ready for commit and push; do not start item 2 until its own failing test is added.
+
+### Enrollment contract follow-up — item 2 (2026-12-24)
+- Staff quote identity mismatch now returns 409 `quote_member_mismatch` with a plain generic message; expired/missing quote and changed option price/duration remain 409 `stale_quote`. The response shape is unchanged.
+- Regression first failed because the identity mismatch was classified as `stale_quote`; added a separate changed-option-price check to preserve the price-staleness contract. The expired-quote no-create test now uses an expired matching-identity quote.
+- Focused `tests/integration/new-432-pricing-quote-purchase.test.js`: 1 suite / 6 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 3 existing warnings in `gym.service.js`.
+- Next: commit and push item 2, then add item 3's failing staff-quote start-date test.

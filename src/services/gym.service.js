@@ -1962,9 +1962,26 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   if (pricingOptionId || quoteId) {
     pricingOption = pricingOptionId && await tenantDb.models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
     boundPricingQuote = quoteId && await tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId, branchId, membershipPlanId: plan.id, pricingOptionId, membershipType, consumedAt: null, expiresAt: { [Op.gt]: new Date() } } });
-    const intendedIdentityHash = require('crypto').createHash('sha256').update([email || '', phone || '', String(fullName || '').trim().toLowerCase()].map((v) => String(v).trim().toLowerCase()).join('|')).digest('hex');
-    const quoteForThisMember = boundPricingQuote && ((boundPricingQuote.userId === targetUserId && boundPricingQuote.memberId === targetUserId) || (boundPricingQuote.userId === enrollerId && !boundPricingQuote.memberId && boundPricingQuote.pricingSnapshot?.staffCreated === true && boundPricingQuote.pricingSnapshot?.intendedMemberHash === intendedIdentityHash));
-    if (!pricingOption || !boundPricingQuote || !quoteForThisMember) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    if (!pricingOption || !boundPricingQuote) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    const staffIdentityQuote = boundPricingQuote.userId === enrollerId
+      && !boundPricingQuote.memberId
+      && boundPricingQuote.pricingSnapshot?.staffCreated === true;
+    if (staffIdentityQuote) {
+      const intendedIdentityHash = require('crypto').createHash('sha256').update([email || '', phone || '', String(fullName || '').trim().toLowerCase()].map((v) => String(v).trim().toLowerCase()).join('|')).digest('hex');
+      if (boundPricingQuote.pricingSnapshot?.intendedMemberHash !== intendedIdentityHash) {
+        throw createError('This quote was prepared for a different member. Request a new quote.', 409, 'quote_member_mismatch');
+      }
+    } else if (boundPricingQuote.userId !== targetUserId || boundPricingQuote.memberId !== targetUserId) {
+      throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    }
+    const quotedOption = boundPricingQuote.pricingSnapshot?.option;
+    if (!quotedOption
+      || require('../utils/money.utils').toMinorUnits(pricingOption.price) !== require('../utils/money.utils').toMinorUnits(quotedOption.price)
+      || pricingOption.durationUnit !== quotedOption.durationUnit
+      || Number(pricingOption.durationValue) !== Number(quotedOption.durationValue)
+      || pricingOption.membershipType !== quotedOption.membershipType) {
+      throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    }
   }
 
   // GLB-01: "today" is the branch's today, not the server's.

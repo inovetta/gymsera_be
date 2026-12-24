@@ -245,8 +245,9 @@ test('stale contactless quote does not create a platform user or subscription', 
   const quote = await pricing.quoteFirstPayment(null, {
     planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
     pricingOptionId: option.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
-    newMember: { fullName: name }, actorId,
+    newMember: { fullName: name, phone: '+923001234567' }, actorId,
   });
+  await context.tenant2Db.models.MembershipPriceQuote.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { quoteId: quote.quoteId } });
   const { User } = require('../../src/models/platform');
   await expect(require('../../src/services/gym.service').enrollMember(
     context.tenant2Db, context.tenant2.id,
@@ -256,4 +257,41 @@ test('stale contactless quote does not create a platform user or subscription', 
   )).rejects.toMatchObject({ statusCode: 409, code: 'stale_quote' });
   expect(await User.count({ where: { fullName: name, contactless: true } })).toBe(0);
   expect(await context.tenant2Db.models.MemberSubscription.count({ where: { userId: { [require('sequelize').Op.in]: await User.findAll({ where: { fullName: name }, attributes: ['id'], raw: true }).then((rows) => rows.map((row) => row.id)) } } })).toBe(0);
+});
+
+test('contactless quote bound to a different member returns quote_member_mismatch', async () => {
+  const actorId = personas.otherTenantOwner.user.id;
+  const quoteName = `Quoted identity ${Date.now()}`;
+  const quote = await pricing.quoteFirstPayment(null, {
+    planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
+    pricingOptionId: option.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
+    newMember: { fullName: quoteName }, actorId,
+  });
+  await expect(require('../../src/services/gym.service').enrollMember(
+    context.tenant2Db, context.tenant2.id,
+    { noContact: true, fullName: `${quoteName} Changed`, planId: plan.id, branchId: context.branch2.id,
+      pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: quote.quoteId },
+    { id: actorId, role: 'GYM_HOST', canVerify: true },
+  )).rejects.toMatchObject({ statusCode: 409, code: 'quote_member_mismatch' });
+});
+
+test('changed option price keeps the enrollment quote error as stale_quote', async () => {
+  const actorId = personas.otherTenantOwner.user.id;
+  const name = `Quoted price ${Date.now()}`;
+  const changingOption = await context.tenant2Db.models.MembershipPricingOption.create({
+    membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 1,
+    membershipType: 'INDIVIDUAL', label: 'Changing price', price: '1800.00', status: 'ACTIVE',
+  });
+  const quote = await pricing.quoteFirstPayment(null, {
+    planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
+    pricingOptionId: changingOption.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
+    newMember: { fullName: name }, actorId,
+  });
+  await changingOption.update({ price: '1900.00' });
+  await expect(require('../../src/services/gym.service').enrollMember(
+    context.tenant2Db, context.tenant2.id,
+    { noContact: true, fullName: name, planId: plan.id, branchId: context.branch2.id,
+      pricingOptionId: changingOption.id, membershipType: 'INDIVIDUAL', quoteId: quote.quoteId },
+    { id: actorId, role: 'GYM_HOST', canVerify: true },
+  )).rejects.toMatchObject({ statusCode: 409, code: 'stale_quote' });
 });
