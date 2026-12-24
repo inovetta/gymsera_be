@@ -14,6 +14,7 @@ const { body, param } = require('express-validator');
 const validate = require('../middleware/validate');
 const authenticate = require('../middleware/authenticate');
 const authorize = require('../middleware/authorize');
+const tenantContext = require('../middleware/tenantContext');
 const ctrl = require('../controllers/device.controller');
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -96,7 +97,7 @@ adminRouter.delete(
 // ─────────────────────────────────────────────────────────────────────────────
 const hostRouter = Router();
 
-hostRouter.use(authenticate, authorize('GYM_HOST', 'BRANCH_MANAGER'));
+hostRouter.use(authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'));
 
 // List own devices
 hostRouter.get('/', ctrl.myDevices);

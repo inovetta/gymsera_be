@@ -1,5 +1,16 @@
 const deviceService = require('../services/device.service');
-const { sendSuccess, parsePagination } = require('../utils/response.utils');
+const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
+const { hasBranchAccess, branchIdsWithPermission } = require('../utils/branchAccess.utils');
+
+const requireHostDevice = async (req, permissionKey) => {
+  const organizationId = req.tenantDb?.organizationId || req.user.organizationId;
+  const result = await deviceService.getDevice(req.params.id, organizationId);
+  if (!result.device.branchId || !(await hasBranchAccess(req, result.device.branchId, permissionKey))) {
+    // Match a missing device for a branch outside the caller's assignment.
+    throw createError('Device not found', 404);
+  }
+  return result.device;
+};
 
 // ── Admin: list all devices (platform-wide) ───────────────────────────────────
 const listDevices = async (req, res, next) => {
@@ -88,7 +99,9 @@ const removeDeviceMember = async (req, res, next) => {
 // ── Host: list own devices summary ────────────────────────────────────────────
 const myDevices = async (req, res, next) => {
   try {
-    const result = await deviceService.getTenantDeviceSummary(req.user.organizationId);
+    const branchIds = await branchIdsWithPermission(req, 'devices.view');
+    const organizationId = req.tenantDb?.organizationId || req.user.organizationId;
+    const result = await deviceService.getTenantDeviceSummary(organizationId, branchIds);
     return sendSuccess(res, result, 'Devices retrieved');
   } catch (err) {
     next(err);
@@ -99,8 +112,11 @@ const myDevices = async (req, res, next) => {
 const hostCreateDevice = async (req, res, next) => {
   try {
     const { branchId, serialNumber, name, model, ipAddress } = req.body;
+    if (!branchId || !(await hasBranchAccess(req, branchId, 'devices.manage'))) {
+      throw createError('You do not have permission to manage devices at this branch', 403, 'permission_denied');
+    }
     const result = await deviceService.createDevice({
-      organizationId: req.user.organizationId,
+      organizationId: req.tenantDb?.organizationId || req.user.organizationId,
       branchId,
       serialNumber,
       name,
@@ -116,7 +132,8 @@ const hostCreateDevice = async (req, res, next) => {
 // ── Host: update device ───────────────────────────────────────────────────────
 const hostUpdateDevice = async (req, res, next) => {
   try {
-    const result = await deviceService.updateDevice(req.params.id, req.user.organizationId, req.body);
+    await requireHostDevice(req, 'devices.manage');
+    const result = await deviceService.updateDevice(req.params.id, req.tenantDb?.organizationId || req.user.organizationId, req.body);
     return sendSuccess(res, result, 'Device updated');
   } catch (err) {
     next(err);
@@ -126,7 +143,8 @@ const hostUpdateDevice = async (req, res, next) => {
 // ── Host: delete device ───────────────────────────────────────────────────────
 const hostDeleteDevice = async (req, res, next) => {
   try {
-    await deviceService.deleteDevice(req.params.id, req.user.organizationId);
+    await requireHostDevice(req, 'devices.manage');
+    await deviceService.deleteDevice(req.params.id, req.tenantDb?.organizationId || req.user.organizationId);
     return sendSuccess(res, null, 'Device deleted');
   } catch (err) {
     next(err);
@@ -136,7 +154,8 @@ const hostDeleteDevice = async (req, res, next) => {
 // ── Host: list device members ─────────────────────────────────────────────────
 const hostListDeviceMembers = async (req, res, next) => {
   try {
-    const result = await deviceService.listDeviceMembers(req.params.id, req.user.organizationId);
+    await requireHostDevice(req, 'devices.view');
+    const result = await deviceService.listDeviceMembers(req.params.id, req.tenantDb?.organizationId || req.user.organizationId);
     return sendSuccess(res, result, 'Device members retrieved');
   } catch (err) {
     next(err);
@@ -146,8 +165,9 @@ const hostListDeviceMembers = async (req, res, next) => {
 // ── Host: add member PIN mapping ──────────────────────────────────────────────
 const hostAddDeviceMember = async (req, res, next) => {
   try {
+    await requireHostDevice(req, 'devices.push');
     const { userId, zkPin, label } = req.body;
-    const result = await deviceService.addDeviceMember(req.params.id, req.user.organizationId, {
+    const result = await deviceService.addDeviceMember(req.params.id, req.tenantDb?.organizationId || req.user.organizationId, {
       userId,
       zkPin: parseInt(zkPin),
       label,
@@ -161,7 +181,8 @@ const hostAddDeviceMember = async (req, res, next) => {
 // ── Host: remove member PIN mapping ──────────────────────────────────────────
 const hostRemoveDeviceMember = async (req, res, next) => {
   try {
-    await deviceService.removeDeviceMember(req.params.id, req.params.memberId, req.user.organizationId);
+    await requireHostDevice(req, 'devices.push');
+    await deviceService.removeDeviceMember(req.params.id, req.params.memberId, req.tenantDb?.organizationId || req.user.organizationId);
     return sendSuccess(res, null, 'Member PIN mapping removed');
   } catch (err) {
     next(err);
