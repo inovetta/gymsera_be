@@ -1,7 +1,7 @@
 const userService = require('../services/user.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const storageService = require('../services/storage.service');
-const { hasBranchAccess, canViewMemberPii, hasAllBranches } = require('../utils/branchAccess.utils');
+const { hasBranchAccess, canViewMemberPii, hasAllBranches, branchIdsWithPermission } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields, redactContactless } = require('../utils/pii.utils');
 const accessService = require('../services/access.service');
 const genderScope = require('../services/member-gender-scope.service');
@@ -44,6 +44,35 @@ const memberAction = async (req, actionKey, payload) => {
     req,
   }, actionKey, { ...payload, branchId });
   return { branchId, outcome };
+};
+
+const accountStatementScope = async (req, targetUserId) => {
+  if (targetUserId === (req.user.id || req.user.sub) || await hasAllBranches(req)) {
+    return { paymentBranchIds: null, subscriptionBranchIds: null };
+  }
+  const scopedBranches = async (permissionKey) => {
+    const branchIds = await branchIdsWithPermission(req, permissionKey);
+    if (branchIds === null) return null;
+    const allowed = [];
+    for (const branchId of branchIds) {
+      const grants = await accessService.resolve(
+        req.tenantDb,
+        req.tenantDb.organizationId || req.user.organizationId,
+        req.user.id || req.user.sub,
+        branchId,
+      );
+      // `payments.view` can be OWN for Front Desk. That scope is valid for
+      // their own account, but cannot expose another member's statement.
+      if (grants.scopeFor(permissionKey) !== 'OWN') allowed.push(branchId);
+    }
+    return allowed;
+  };
+  const paymentBranchIds = await scopedBranches('payments.view');
+  const subscriptionBranchIds = await scopedBranches('subscriptions.view');
+  if (paymentBranchIds !== null && paymentBranchIds.length === 0) {
+    throw createError('You do not have permission to view payments for this member', 403, 'permission_denied');
+  }
+  return { paymentBranchIds, subscriptionBranchIds };
 };
 
 const mayViewPii = (req) => canViewMemberPii(req, req.query?.branchId || null);
@@ -282,11 +311,12 @@ const accountStatement = async (req, res, next) => {
     await assertUserInTenant(req, req.params.id);
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const { from, to } = req.query;
+    const scope = await accountStatementScope(req, req.params.id);
 
     const result = await userService.getAccountStatement(
       req.params.id,
       req.tenantDb || null,
-      { page, limit, offset, from, to }
+      { page, limit, offset, from, to, ...scope }
     );
     return sendSuccess(res, result, 'Account statement retrieved');
   } catch (err) {
@@ -300,11 +330,12 @@ const accountStatementExport = async (req, res, next) => {
     await assertUserInTenant(req, req.params.id);
     const { from, to } = req.query;
     const { page, limit, offset } = parsePagination({ page: 1, limit: 1000 }, 1000, 1000);
+    const scope = await accountStatementScope(req, req.params.id);
 
     const { subscriptions, payments } = await userService.getAccountStatement(
       req.params.id,
       req.tenantDb || null,
-      { page, limit, offset, from, to }
+      { page, limit, offset, from, to, ...scope }
     );
 
     const PDFDocument = require('pdfkit');
