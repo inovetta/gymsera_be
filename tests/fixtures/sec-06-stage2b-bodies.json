@@ -692,6 +692,7 @@
    "method": "POST",
    "path": "/api/v1/users",
    "allowed": [
+    "branchId",
     "dateOfBirth",
     "email",
     "fullName",
@@ -702,6 +703,7 @@
     "role"
    ],
    "clientKeys": [
+    "branchId",
     "dateOfBirth",
     "email",
     "fullName",

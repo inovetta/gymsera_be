@@ -201,11 +201,12 @@ const ROUTES = [
     wrote: async (l) => dbHarness.tenant1.models.Expense.count({ where: { branchId: branches[l].id } }),
   },
   {
-    name: 'PATCH expenses/:id', key: 'expenses.delete', ok: 200,
+    name: 'PATCH expenses/:id', key: 'expenses.delete', ok: 200, managerOk: 202,
     call: (t, l) => authed(request(app).patch(`${base(l)}/expenses/${expenseIds[l]}`), t).send({ title: 'Renamed' }),
+    wrote: async (l) => (await dbHarness.tenant1.models.Expense.findByPk(expenseIds[l])).title,
   },
   {
-    name: 'DELETE expenses/:id', key: 'expenses.delete', ok: 200,
+    name: 'DELETE expenses/:id', key: 'expenses.delete', ok: 200, managerOk: 202,
     call: (t, l) => authed(request(app).delete(`${base(l)}/expenses/${expenseIds[l]}`), t),
     wrote: async (l) => dbHarness.tenant1.models.Expense.count({ where: { branchId: branches[l].id } }),
   },
@@ -214,12 +215,12 @@ const ROUTES = [
 describe.each(ROUTES)('NEW-52: $name', (route) => {
   test.each(LETTERS)('manager of three branches works at branch %s', async (letter) => {
     const res = await route.call(managerThree.token, letter);
-    expect(res.status).toBe(route.ok);
+    expect(res.status).toBe(route.managerOk || route.ok);
   });
 
   test('manager of one works at their own branch (positive control)', async () => {
     const res = await route.call(managerOne.token, 'a');
-    expect(res.status).toBe(route.ok);
+    expect(res.status).toBe(route.managerOk || route.ok);
   });
 
   test.each(['b', 'c'])('manager of one gets 403 at branch %s and nothing changes', async (letter) => {

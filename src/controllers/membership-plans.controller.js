@@ -217,7 +217,9 @@ const uploadPoster = async (req, res, next) => {
     const storageService = require('../services/storage.service');
     const posterUrl = await storageService.uploadImage(req.file.buffer, req.file.mimetype, 'plans/posters', `plan-${existing.id}-${Date.now()}`);
     const outcome = await performPlanAction(req, 'plans.update', { planId: existing.id, operation: 'posterUrl', posterUrl }, existing.branchId);
-    return sendPlanAction(res, outcome, 'Poster updated');
+    if (outcome.status === 'PENDING') return sendPlanAction(res, outcome, 'Poster updated');
+    // Preserve the legacy direct-upload response: clients read data.posterUrl.
+    return sendSuccess(res, outcome.result, 'Poster updated');
   } catch (err) {
     next(err);
   }

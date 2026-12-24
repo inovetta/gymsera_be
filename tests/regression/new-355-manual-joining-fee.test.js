@@ -108,6 +108,7 @@ describe('NEW-355: one-time / permissioned joining fee on manual add', () => {
       branchId: team.branchA.id,
       paymentMethod: 'CASH',
       waiveJoiningFee: true,
+      reason: 'Owner approved the joining fee waiver.',
     });
     expect(res.status).toBe(201);
     expect(res.body.data).toMatchObject({

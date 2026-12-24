@@ -189,8 +189,11 @@ describe('BUG-05: personas on the hide route', () => {
     expectRefused(await asPersona('owner').post(`/membership-plans/${only.id}/public`).send({}));
   });
 
-  test('manager of that branch: 422 (same rule for staff)', async () => {
-    expectRefused(await asPersona('manager').post(`/membership-plans/${only.id}/public`).send({}));
+  test('manager of that branch: request tier queues the hide without changing the plan', async () => {
+    const res = await asPersona('manager').post(`/membership-plans/${only.id}/public`).send({});
+    expect(res.status).toBe(202);
+    expect(res.body.data.status).toBe('PENDING');
+    expect((await reload(only)).isPublic).toBe(true);
   });
 
   test('member naming this gym: 404 from tenantContext (not a member; existence not revealed)', async () => {
