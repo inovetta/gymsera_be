@@ -539,6 +539,43 @@ describe('family tenant routing index', () => {
     findSpy.mockRestore();
   });
 
+  test('refuses 25 and 100 linked gyms before resolving or connecting any tenant databases', async () => {
+    const { UserFamilyTenantLink } = require('../../src/models/platform');
+    const tenantLinks = require('../../src/services/family-tenant-link.service');
+    const TenantDbManager = require('../../src/database/TenantDbManager');
+    const linkLookup = jest.spyOn(UserFamilyTenantLink, 'findAll');
+    const getConnection = jest.spyOn(TenantDbManager, 'getConnection').mockResolvedValue({ models: {} });
+    try {
+      for (const linkedGymCount of [25, 100]) {
+        const user = await createUser({ email: `family-many-gyms-${linkedGymCount}-${Date.now()}@test.invalid`, fullName: 'Many Gyms User' });
+        const tenants = [];
+        for (let index = 0; index < linkedGymCount; index += 1) {
+          tenants.push(await createTenant({
+            ownerUserId: user.id,
+            organizationCode: `FAM-${linkedGymCount}-${index}-${Date.now()}`,
+          }));
+        }
+        await tenantLinks.rememberMany(tenants.map((tenant) => ({ userId: user.id, organizationId: tenant.id })));
+        getConnection.mockClear();
+
+        const response = await request(server).get('/api/v1/me/families').set('Authorization', auth(user));
+        expect(response.status).toBe(503);
+        expect(response.body.code).toBe('family_tenant_limit_exceeded');
+        expect(response.body.error.code).toBe('family_tenant_limit_exceeded');
+        expect(getConnection).not.toHaveBeenCalled();
+
+        const lookup = linkLookup.mock.calls.find(([options]) => options.where.userId === user.id)?.[0];
+        expect(lookup).toMatchObject({
+          limit: 21,
+          order: [['createdAt', 'DESC'], ['organizationId', 'ASC']],
+        });
+      }
+    } finally {
+      linkLookup.mockRestore();
+      getConnection.mockRestore();
+    }
+  });
+
   test('headerless lists enforce the global page window and disclose skipped gyms', async () => {
     const { UserFamilyTenantLink } = require('../../src/models/platform');
     const missingOrg = '99999999-9999-4999-8999-999999999992';

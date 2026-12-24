@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const { createError } = require('../utils/response.utils');
 const { UserFamilyTenantLink } = require('../models/platform');
 
-const LIST_TENANT_CAP = 100;
+const LIST_TENANT_CAP = 20;
 
 const rememberMany = async (entries) => {
   const valuesByKey = new Map();
