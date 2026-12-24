@@ -320,3 +320,61 @@ test('staff first-payment quote returns the requested period for a past startDat
     endDate: require('../../src/utils/business-date.utils').addPlanDuration(startDate, 'MONTHLY', 1),
   });
 });
+
+test('branch manager cannot directly enroll a member with a past startDate', async () => {
+  const staff = await createUser({ role: 'BRANCH_MANAGER', email: `new432-date-permission-${Date.now()}@gymsera.test`, fullName: 'Date Permission Manager' });
+  await createRoleAssignment(context.tenant2Db, {
+    userId: staff.id, roleKey: 'BRANCH_MANAGER', scopeType: 'BRANCH', scopeId: context.branch2.id,
+    branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id },
+  });
+  const token = signToken({ sub: staff.id, id: staff.id, email: staff.email, role: 'BRANCH_MANAGER', isVerified: true, organizationId: context.tenant2.id, branchId: context.branch2.id });
+  const today = require('../../src/services/ledger.service').computeBusinessDate(new Date(), context.branch2.timezone);
+  const startDate = require('../../src/utils/business-date.utils').addDays(today, -1);
+  const response = await asPersona('anonymous', { Authorization: `Bearer ${token}`, 'X-Organization-Id': context.tenant2.id })
+    .post(`/host/branches/${context.branch2.id}/members`).send({
+      email: `past-date-member-${Date.now()}@gymsera.test`, fullName: 'Past Date Member', planId: plan.id,
+      startDate, reason: 'Approved correction after a delayed intake',
+    });
+  expect(response.status).toBe(403);
+  expect(response.body.code).toBe('permission_denied');
+});
+
+test('approval execution requires the approver to hold subscriptions.set_start_date', async () => {
+  const staff = await createUser({ role: 'BRANCH_MANAGER', email: `new432-approval-date-${Date.now()}@gymsera.test`, fullName: 'Date Approver Manager' });
+  await createRoleAssignment(context.tenant2Db, {
+    userId: staff.id, roleKey: 'BRANCH_MANAGER', scopeType: 'BRANCH', scopeId: context.branch2.id,
+    branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id },
+  });
+  const grants = await require('../../src/services/access.service').resolve(context.tenant2Db, context.tenant2.id, staff.id, context.branch2.id);
+  const today = require('../../src/services/ledger.service').computeBusinessDate(new Date(), context.branch2.timezone);
+  const payload = {
+    noContact: true, fullName: 'Approval Date Member', branchId: context.branch2.id, planId: plan.id,
+    startDate: require('../../src/utils/business-date.utils').addDays(today, -1),
+    reason: 'Approved correction after a delayed intake',
+  };
+  const command = require('../../src/services/commands').getOrThrow('members.create');
+  await expect(command.validate({
+    tenantDb: context.tenant2Db, organizationId: context.tenant2.id, userId: staff.id,
+    branchId: context.branch2.id, grants,
+  }, payload)).rejects.toMatchObject({ statusCode: 403, code: 'permission_denied' });
+  await expect(command.validate({
+    tenantDb: context.tenant2Db, organizationId: context.tenant2.id, userId: staff.id,
+    branchId: context.branch2.id, grants, approvalId: 'approval-test', requestedBy: staff.id,
+  }, payload)).rejects.toMatchObject({ statusCode: 403, code: 'permission_denied' });
+  await expect(command.validate({
+    tenantDb: context.tenant2Db, organizationId: context.tenant2.id, userId: personas.otherTenantOwner.user.id,
+    branchId: context.branch2.id, grants: require('../../src/services/access.service').ownerGrants(), approvalId: 'approval-test',
+  }, payload)).resolves.toBeUndefined();
+});
+
+test('owner and organization admin have the default past-start-date permission', async () => {
+  const access = require('../../src/services/access.service');
+  expect(access.ownerGrants().has('subscriptions.set_start_date')).toBe(true);
+  const admin = await createUser({ role: 'BRANCH_MANAGER', email: `new432-org-date-${Date.now()}@gymsera.test`, fullName: 'Date Org Admin' });
+  await createRoleAssignment(context.tenant2Db, {
+    userId: admin.id, roleKey: 'ORGANIZATION_ADMIN', scopeType: 'ORGANIZATION', scopeId: context.listing2.id,
+    branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id },
+  });
+  const grants = await access.resolve(context.tenant2Db, context.tenant2.id, admin.id, context.branch2.id);
+  expect(grants.has('subscriptions.set_start_date')).toBe(true);
+});

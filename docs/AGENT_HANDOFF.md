@@ -1055,3 +1055,9 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - Regression first demonstrated the endpoint returned 200 and ignored the supplied past date. Added coverage for required reason (422 `reason_required`) and returned period with a valid reason.
 - Focused quote/purchase suite: 1 suite / 8 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 6 existing warnings in `subscription.service.js`.
 - Next: commit/push item 3, then add item 4's failing permission test.
+
+### Enrollment contract follow-up — item 4 (2026-12-24)
+- Past-start-date enrollment now requires `subscriptions.set_start_date` at the branch. The direct host/app enrollment controller checks the requester; the `members.create` command checks direct execution and rechecks the approver at approval execution. Front Desk request-tier submissions are not blocked before review. Missing permission returns 403 `permission_denied`.
+- Red tests reproduced both gaps: a Branch Manager's direct enrollment returned 201, and approval-command validation resolved for a Branch Manager without the permission. Both now reject. Added checks that Owner and Organization Admin get the permission by default.
+- Focused pricing/enrollment integration suite: 1 suite / 11 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 7 existing warnings in `host.controller.js`.
+- Next: commit/push item 4, then add item 5's failing waiver-reason tests.

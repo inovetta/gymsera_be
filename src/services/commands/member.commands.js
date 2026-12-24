@@ -90,6 +90,15 @@ register({
     if (!ctx.branchId) {
       throw createError('A branch is required to enrol a member', 400);
     }
+    if (payload.startDate) {
+      const branch = await ctx.tenantDb.models.Branch.findByPk(payload.branchId || ctx.branchId, { attributes: ['id', 'timezone'] });
+      const today = require('../ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+      const isRequestTier = !ctx.approvalId && ctx.grants?.tierFor?.('members.create') === 'REQUEST';
+      if (payload.startDate < today && !isRequestTier
+        && !ctx.grants?.isOwner && !ctx.grants?.has?.('subscriptions.set_start_date')) {
+        throw createError('You do not have permission to set a past membership start date.', 403, 'permission_denied');
+      }
+    }
     if (!payload.planId) {
       throw createError('A membership plan is required', 400);
     }
