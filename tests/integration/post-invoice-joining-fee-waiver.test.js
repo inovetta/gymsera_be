@@ -189,16 +189,22 @@ test('waiver flag must be a JSON boolean on preview, payment action, and batch c
 test('gateway-backed payments are refused with joining_fee_waiver_not_allowed_online', async () => {
   const fixture = await quotedRequest('gateway-refusal');
   const waiverService = require('../../src/services/joining-fee-waiver.service');
+  const cleanGatewayFields = {
+    method: 'CASH', gatewayName: null, gatewayTransactionId: null,
+    provider: null, providerReference: null, providerStatus: null, source: 'STAFF',
+  };
   const forbiddenCases = [
     { method: 'ONLINE' },
     { method: 'CARD' },
-    { method: 'CASH', providerReference: 'provider-session' },
-    { method: 'BANK_TRANSFER', gatewayTransactionId: 'intent-reference' },
-    { method: 'CASH', providerStatus: 'PROCESSING' },
-    { method: 'CASH', source: 'PROVIDER' },
+    { provider: 'STRIPE' },
+    { gatewayName: 'Stripe Checkout' },
+    { providerReference: 'provider-session' },
+    { gatewayTransactionId: 'intent-reference' },
+    { providerStatus: 'OPEN' },
+    { source: 'PROVIDER' },
   ];
   for (const [index, fields] of forbiddenCases.entries()) {
-    await fixture.payment.update({ ...fields, status: 'PENDING' });
+    await fixture.payment.update({ ...cleanGatewayFields, ...fields, status: 'PENDING' });
     if (index === 0) {
       const preview = await asPersona('otherTenantOwner').post(`/subscriptions/staff/${fixture.subscription.id}/collection-preview`)
         .send({ waiveJoiningFee: true, reason });
@@ -208,10 +214,17 @@ test('gateway-backed payments are refused with joining_fee_waiver_not_allowed_on
       expect(preview.body.error.code).toBe('joining_fee_waiver_not_allowed_online');
       expect(collect.body.error.code).toBe('joining_fee_waiver_not_allowed_online');
     }
+    const allowed = await require('../../src/services/subscription-action.service').allowedActionsFor({
+      tenantDb: context.tenant2Db,
+      subscription: fixture.subscription,
+      payment: fixture.payment,
+      permissions: { waiveJoiningFee: true },
+    });
+    expect(allowed.waiveJoiningFee).toEqual({ allowed: false, reason: 'joining_fee_waiver_not_allowed_online' });
     await expect(waiverService.apply(context.tenant2Db, fixture.payment.id, personas.otherTenantOwner.user.id, reason))
       .rejects.toMatchObject({ statusCode: 422, code: 'joining_fee_waiver_not_allowed_online' });
   }
-  await fixture.payment.update({ method: 'CASH', providerReference: null, gatewayTransactionId: null, providerStatus: null, source: 'STAFF' });
+  await fixture.payment.update({ ...cleanGatewayFields });
   const preview = await asPersona('otherTenantOwner').post(`/subscriptions/staff/${fixture.subscription.id}/collection-preview`)
     .send({ waiveJoiningFee: true, reason });
   expect(preview.status).toBe(200);
@@ -222,6 +235,24 @@ test('gateway-backed payments are refused with joining_fee_waiver_not_allowed_on
     permissions: { waiveJoiningFee: true },
   });
   expect(allowed.waiveJoiningFee).toEqual({ allowed: true });
+  const cashAmount = Number(fixture.payment.amount);
+  await waiverService.apply(context.tenant2Db, fixture.payment.id, personas.otherTenantOwner.user.id, reason);
+  await fixture.payment.reload();
+  expect(Number(fixture.payment.amount)).toBe(cashAmount - 250);
+
+  const bankFixture = await quotedRequest('gateway-refusal-clean-bank');
+  await bankFixture.payment.update({ ...cleanGatewayFields, method: 'BANK_TRANSFER' });
+  const bankAllowed = await require('../../src/services/subscription-action.service').allowedActionsFor({
+    tenantDb: context.tenant2Db,
+    subscription: bankFixture.subscription,
+    payment: bankFixture.payment,
+    permissions: { waiveJoiningFee: true },
+  });
+  expect(bankAllowed.waiveJoiningFee).toEqual({ allowed: true });
+  const bankAmount = Number(bankFixture.payment.amount);
+  await waiverService.apply(context.tenant2Db, bankFixture.payment.id, personas.otherTenantOwner.user.id, reason);
+  await bankFixture.payment.reload();
+  expect(Number(bankFixture.payment.amount)).toBe(bankAmount - 250);
 });
 
 test('batch waiver and collection succeed together and roll back the entire batch on one gateway payment', async () => {

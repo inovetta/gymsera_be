@@ -3,6 +3,10 @@ const { createError } = require('../utils/response.utils');
 
 const ACTION = 'payments.waive_joining_fee';
 const ONLINE_REFUSAL = 'joining_fee_waiver_not_allowed_online';
+const OFFLINE_METHODS = new Set(['CASH', 'BANK_TRANSFER']);
+
+const isEmptyText = (value) => value == null || (typeof value === 'string' && value.trim() === '');
+const hasUnexpectedValue = (value) => !isEmptyText(value);
 
 const parseFlag = (body = {}) => {
   if (!Object.prototype.hasOwnProperty.call(body, 'waiveJoiningFee')) return false;
@@ -14,13 +18,27 @@ const parseFlag = (body = {}) => {
 };
 
 const isOnlinePayment = (payment) => {
-  if (!payment) return false;
+  // Fail closed: only known offline methods with no gateway metadata are eligible.
+  if (!payment) return true;
   const method = String(payment.method || '').toUpperCase();
-  const onlineMethod = ['ONLINE', 'CARD', 'WALLET', 'POS', 'TEST'].includes(method);
-  const hasProviderReference = [payment.providerReference, payment.gatewayTransactionId].some((value) => typeof value === 'string' && value.trim().length > 0);
-  const providerStatus = String(payment.providerStatus || '').trim().toUpperCase();
-  const hasActiveProviderStatus = providerStatus !== '' && !['NONE', 'CANCELLED'].includes(providerStatus);
-  return onlineMethod || hasProviderReference || hasActiveProviderStatus || String(payment.source || '').toUpperCase() === 'PROVIDER';
+  if (!OFFLINE_METHODS.has(method)) return true;
+
+  // These are every gateway marker on the tenant Payment model. A non-empty
+  // provider or gateway name is enough to refuse, even if method says CASH.
+  if ([payment.provider, payment.gatewayName, payment.providerReference, payment.gatewayTransactionId]
+    .some(hasUnexpectedValue)) return true;
+
+  const providerStatus = isEmptyText(payment.providerStatus)
+    ? ''
+    : (typeof payment.providerStatus === 'string' ? payment.providerStatus.trim().toUpperCase() : null);
+  if (providerStatus !== '' && !['NONE', 'CANCELLED'].includes(providerStatus)) return true;
+
+  // STAFF is the ordinary offline source; PROVIDER and unknown source values
+  // cannot be waived. Null/empty is tolerated for legacy/manual rows.
+  const source = isEmptyText(payment.source)
+    ? ''
+    : (typeof payment.source === 'string' ? payment.source.trim().toUpperCase() : null);
+  return source !== '' && source !== 'STAFF';
 };
 
 const assertNotOnlinePayment = (payment) => {
@@ -162,4 +180,4 @@ const apply = async (tenantDb, paymentId, actorUserId, reason, actorRoleKey = 'H
   return options.transaction ? applyInTransaction(options.transaction) : tenantDb.sequelize.transaction(applyInTransaction);
 };
 
-module.exports = { ACTION, ONLINE_REFUSAL, parseFlag, isOnlinePayment, assertNotOnlinePayment, validateReason, adjustedLines, effectiveQuotedLines, apply, adjustmentForPayment, recordQuote };
+module.exports = { ACTION, ONLINE_REFUSAL, OFFLINE_METHODS, parseFlag, isOnlinePayment, assertNotOnlinePayment, validateReason, adjustedLines, effectiveQuotedLines, apply, adjustmentForPayment, recordQuote };

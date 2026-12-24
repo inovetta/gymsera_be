@@ -51,7 +51,7 @@ describe('NEW-425 action parity', () => {
       FamilySubscription: { findOne: jest.fn().mockResolvedValue(family ? { id: 'f', status: 'PENDING' } : null) },
     } });
     const subscription = { id: 'sub', branchId: 'branch', status: 'PENDING', membershipPlanId: 'plan', userId: 'user' };
-    const payment = { id: 'pay', paymentFor: 'MEMBERSHIP', status: 'PENDING', amount: 130 };
+    const payment = { id: 'pay', paymentFor: 'MEMBERSHIP', method: 'CASH', status: 'PENDING', amount: 130, source: 'STAFF' };
     const permissions = { waiveJoiningFee: true };
     const allowed = await allowedActionsFor({ tenantDb: makeTenant(), subscription, payment, permissions });
     expect(allowed.waiveJoiningFee).toEqual({ allowed: true });
@@ -68,10 +68,14 @@ describe('NEW-425 action parity', () => {
     for (const onlinePayment of [
       { ...payment, method: 'ONLINE' },
       { ...payment, method: 'CARD' },
+      { ...payment, method: 'CASH', provider: 'STRIPE' },
+      { ...payment, method: 'CASH', gatewayName: 'Stripe Checkout' },
       { ...payment, method: 'CASH', providerReference: 'gateway-ref' },
-      { ...payment, method: 'BANK_TRANSFER', gatewayTransactionId: 'session-ref' },
-      { ...payment, method: 'CASH', providerStatus: 'PROCESSING' },
+      { ...payment, method: 'CASH', gatewayTransactionId: 'session-ref' },
+      { ...payment, method: 'CASH', providerStatus: 'OPEN' },
       { ...payment, method: 'CASH', source: 'PROVIDER' },
+      { ...payment, method: 'UNKNOWN_METHOD' },
+      { ...payment, method: 'CASH', source: 'UNKNOWN_SOURCE' },
     ]) {
       const online = await allowedActionsFor({ tenantDb: makeTenant(), subscription, payment: onlinePayment, permissions });
       expect(online.waiveJoiningFee).toEqual({ allowed: false, reason: 'joining_fee_waiver_not_allowed_online' });

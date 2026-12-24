@@ -1854,6 +1854,8 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
   try {
     const payments = await Payment.findAll({
       where: { id: paymentIds, status: PaymentStatus.PENDING },
+      // Stable lock ordering reduces deadlocks when overlapping batches run concurrently.
+      order: [['id', 'ASC']],
       transaction,
       lock: transaction.LOCK.UPDATE,
     });
