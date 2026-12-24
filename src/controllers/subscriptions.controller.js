@@ -290,10 +290,22 @@ const collectionPreview = async (req, res, next) => {
 // ── POST /subscriptions/preview — dry-run calculation ─────────────────────────
 const preview = async (req, res, next) => {
   try {
-    if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, req.body.branchId || req.branchId, 'payments.waive_joining_fee'))) {
+    const plan = await req.tenantDb.models.MembershipPlan.findOne({
+      where: { id: req.body.planId, status: 'ACTIVE' },
+      attributes: ['id', 'branchId'],
+    });
+    if (!plan) throw createError('Plan not found or inactive', 404);
+    if (plan.branchId && req.body.branchId && plan.branchId !== req.body.branchId) {
+      throw createError('Plan not found or inactive', 404);
+    }
+    const branchId = plan.branchId || req.body.branchId || req.branchId;
+    if (!branchId || !(await hasBranchAccess(req, branchId, 'members.create'))) {
+      throw createError('You do not have permission to preview enrollment here', 403, 'permission_denied');
+    }
+    if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
-    const result = await subscriptionService.previewSubscription(req.tenantDb, { branchId: req.branchId, ...req.body });
+    const result = await subscriptionService.previewSubscription(req.tenantDb, { ...req.body, branchId });
     return sendSuccess(res, result, 'Preview calculated');
   } catch (err) {
     next(err);
