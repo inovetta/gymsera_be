@@ -37,6 +37,15 @@ register({
   },
 
   validate: async (ctx, payload) => {
+    if (payload?.accountOnly === true) {
+      if (!ctx.branchId) throw createError('A branch is required to create a member account', 400);
+      const branch = await ctx.tenantDb.models.Branch.findOne({ where: { id: ctx.branchId, status: 'ACTIVE' } });
+      if (!branch) throw createError('That branch no longer exists or is inactive', 409);
+      if (!payload.fullName || (!payload.email && !payload.phone && payload.noContact !== true)) {
+        throw createError('A member needs a name and an email address or phone number', 422, 'validation_failed');
+      }
+      return;
+    }
     if (payload?.familyMemberReplaceQuoteId) {
       const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberReplaceQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
       const familyId = quote?.pricingSnapshot?.familyId;
@@ -125,6 +134,9 @@ register({
   },
 
   execute: async (ctx, payload) => {
+    if (payload.accountOnly === true) {
+      return require('../user.service').createMember(payload, ctx.tenantDb);
+    }
     if (payload.familyMemberReplaceQuoteId) {
       const quote = await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: payload.familyMemberReplaceQuoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
       const familyId = quote?.pricingSnapshot?.familyId;
@@ -257,7 +269,16 @@ register({
     if (!ctx.branchId) {
       throw createError('A branch is required to edit a member', 400);
     }
-    const hasAnyField = ['fullName', 'email', 'phone', 'notes'].some((k) => payload[k] !== undefined);
+    if (payload.contactClaim === true) {
+      const member = await ctx.tenantDb.models.MemberSubscription.findOne({ where: { userId: payload.memberUserId, branchId: ctx.branchId } });
+      if (!member) throw createError('That member is not part of this branch', 404);
+      if (!payload.email) throw createError('An email address is required', 422, 'validation_failed');
+      return;
+    }
+    const hasAnyField = [
+      'fullName', 'email', 'phone', 'notes', 'gender', 'dateOfBirth', 'heightCm', 'weightKg',
+      'fitnessGoal', 'medicalNotes', 'emergencyContactName', 'emergencyContactPhone',
+    ].some((k) => payload[k] !== undefined);
     if (!hasAnyField) {
       throw createError('Nothing to update', 400);
     }
@@ -270,12 +291,31 @@ register({
   },
 
   execute: async (ctx, payload) => {
+    if (payload.contactClaim === true) {
+      return require('../contactless-member.service').issue({
+        tenantDb: ctx.tenantDb,
+        organizationId: ctx.organizationId,
+        memberUserId: payload.memberUserId,
+        email: payload.email,
+        delivery: payload.delivery,
+        actorId: ctx.approvalId ? ctx.requestedBy : ctx.userId,
+      });
+    }
     const gymService = require('../gym.service');
-    return gymService.updateMemberProfile(ctx.tenantDb, payload.memberUserId, {
+    const user = await gymService.updateMemberProfile(ctx.tenantDb, payload.memberUserId, {
       fullName: payload.fullName,
       email: payload.email,
       phone: payload.phone,
-      notes: payload.notes,
+      notes: payload.notes ?? payload.medicalNotes,
     });
+    const profile = Object.fromEntries([
+      'gender', 'dateOfBirth', 'heightCm', 'weightKg', 'fitnessGoal', 'emergencyContactName', 'emergencyContactPhone',
+    ].filter((key) => payload[key] !== undefined).map((key) => [key, payload[key]]));
+    if (Object.keys(profile).length) {
+      const { MemberProfile } = ctx.tenantDb.models;
+      const [row] = await MemberProfile.findOrCreate({ where: { userId: payload.memberUserId }, defaults: { userId: payload.memberUserId } });
+      await row.update(profile);
+    }
+    return require('../user.service').getUserById(user.id, ctx.tenantDb);
   },
 });

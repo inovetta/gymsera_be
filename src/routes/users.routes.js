@@ -181,7 +181,7 @@ router.post(
   usersController.adminResetPassword
 );
 
-router.post('/:id/contact', authorize(...managerRoles), validate.allowBody(['email', 'delivery']), usersController.addContact);
+router.post('/:id/contact', authorize(...managerRoles), validate.allowBody(['email', 'delivery', 'branchId']), usersController.addContact);
 
 /**
  * @swagger

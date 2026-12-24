@@ -19,6 +19,7 @@ const userValidators = {
 
   /** POST /users — staff creates member */
   createMember: [
+    body('branchId').optional({ nullable: true }).isUUID().withMessage('branchId must be a valid UUID'),
     body('fullName')
       .trim()
       .notEmpty().withMessage('Full name is required')
@@ -44,6 +45,7 @@ const userValidators = {
   /** PUT /users/:id */
   update: [
     param('id').isUUID().withMessage('Invalid user ID'),
+    body('branchId').optional({ nullable: true }).isUUID().withMessage('branchId must be a valid UUID'),
     body('fullName')
       .optional().trim().isLength({ max: 100 }),
     body('email')

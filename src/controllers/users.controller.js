@@ -1,10 +1,50 @@
 const userService = require('../services/user.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const storageService = require('../services/storage.service');
-const { hasBranchAccess, canViewMemberPii } = require('../utils/branchAccess.utils');
+const { hasBranchAccess, canViewMemberPii, hasAllBranches } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields, redactContactless } = require('../utils/pii.utils');
 const accessService = require('../services/access.service');
 const genderScope = require('../services/member-gender-scope.service');
+
+const grantsAtBranch = async (req, branchId) => (await hasAllBranches(req))
+  ? accessService.ownerGrants()
+  : accessService.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, branchId);
+
+const memberBranch = async (req, targetUserId, requestedBranchId = null) => {
+  const { Branch, MemberSubscription } = req.tenantDb.models;
+  if (requestedBranchId) {
+    const branch = await Branch.findOne({ where: { id: requestedBranchId, status: 'ACTIVE' } });
+    if (!branch) throw createError('Branch not found', 404);
+    if (targetUserId && !await MemberSubscription.findOne({ where: { userId: targetUserId, branchId: requestedBranchId } })) {
+      throw createError('User is not a member of this branch', 404);
+    }
+    return requestedBranchId;
+  }
+  if (targetUserId) {
+    const subscriptions = await MemberSubscription.findAll({ where: { userId: targetUserId }, attributes: ['branchId'], order: [['branchId', 'ASC']] });
+    for (const row of subscriptions) {
+      if (row.branchId && await hasBranchAccess(req, row.branchId, 'members.update')) return row.branchId;
+    }
+    throw createError('User is not a member of an accessible branch', 404);
+  }
+  const branch = await Branch.findOne({ where: { status: 'ACTIVE' }, order: [['id', 'ASC']], attributes: ['id'] });
+  if (!branch) throw createError('An active branch is required', 400);
+  return branch.id;
+};
+
+const memberAction = async (req, actionKey, payload) => {
+  const branchId = await memberBranch(req, payload.memberUserId || null, payload.branchId || null);
+  const grants = await grantsAtBranch(req, branchId);
+  const outcome = await require('../services/approval.service').perform({
+    tenantDb: req.tenantDb,
+    organizationId: req.tenantDb.organizationId || req.user.organizationId,
+    userId: req.user.id || req.user.sub,
+    branchId,
+    grants,
+    req,
+  }, actionKey, { ...payload, branchId });
+  return { branchId, outcome };
+};
 
 const mayViewPii = (req) => canViewMemberPii(req, req.query?.branchId || null);
 
@@ -156,8 +196,11 @@ const getById = async (req, res, next) => {
 // ── POST /users — staff creates member ────────────────────────────────────────
 const create = async (req, res, next) => {
   try {
-    const user = await userService.createMember(req.body, req.tenantDb || null);
-    return sendSuccess(res, redactContactless({ user }), 'Member account created', 201);
+    const { outcome } = await memberAction(req, 'members.create', { ...req.body, accountOnly: true });
+    if (outcome.status === 'PENDING') {
+      return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id, summary: outcome.request.summary }, 'Member creation sent for approval', 202);
+    }
+    return sendSuccess(res, redactContactless({ user: outcome.result }), 'Member account created', 201);
   } catch (err) {
     next(err);
   }
@@ -166,15 +209,11 @@ const create = async (req, res, next) => {
 const addContact = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
-    const result = await require('../services/contactless-member.service').issue({
-      tenantDb: req.tenantDb,
-      organizationId: req.tenantDb.organizationId || req.user.organizationId,
-      memberUserId: req.params.id,
-      email: req.body.email,
-      delivery: req.body.delivery,
-      actorId: req.user.id || req.user.sub,
-    });
-    return sendSuccess(res, result, 'Contact claim issued');
+    const { outcome } = await memberAction(req, 'members.update', { ...req.body, memberUserId: req.params.id, contactClaim: true });
+    if (outcome.status === 'PENDING') {
+      return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id, summary: outcome.request.summary }, 'Contact claim sent for approval', 202);
+    }
+    return sendSuccess(res, outcome.result, 'Contact claim issued');
   } catch (err) { next(err); }
 };
 
@@ -182,8 +221,11 @@ const addContact = async (req, res, next) => {
 const update = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
-    const user = await userService.updateUser(req.params.id, req.body, req.tenantDb || null, req.user);
-    return sendSuccess(res, { user }, 'User updated');
+    const { outcome } = await memberAction(req, 'members.update', { ...req.body, memberUserId: req.params.id, accountProfile: true });
+    if (outcome.status === 'PENDING') {
+      return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id, summary: outcome.request.summary }, 'Profile update sent for approval', 202);
+    }
+    return sendSuccess(res, { user: outcome.result }, 'User updated');
   } catch (err) {
     next(err);
   }
@@ -215,6 +257,11 @@ const adminResetPassword = async (req, res, next) => {
 const uploadProfileImage = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
+    const branchId = await memberBranch(req, req.params.id, req.query.branchId || null);
+    const grants = await grantsAtBranch(req, branchId);
+    if (grants.tierFor('members.update') !== 'DIRECT') {
+      throw createError('Profile image uploads require direct member update permission at this branch', 403, 'permission_denied');
+    }
     if (!req.file) {
       const err = new Error('Image file is required');
       err.statusCode = 422;

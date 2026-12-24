@@ -1053,3 +1053,5 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 ## RBAC follow-up checkpoint (2026-12-24)
 
 - Item 3 (subscription preview): reproduced Trainer access to `POST /subscriptions/preview` (200 before fix). Preview now loads the target plan first, binds permission to its branch (or the requested branch for business-wide plans), requires `members.create`, and preserves request-tier preview access. Regression: Trainer 403 and Front Desk 200. Focused isolated MySQL 5.7 test passes 2/2. Commit/push pending. Next: finish items 1, 2 and 4, then commit/push item 3 with its test and this checkpoint.
+
+- Item 1 (user creation and profiles): account creation now calls the `members.create` approval command; profile edits and contact-claim issuance call `members.update` at the target subscription branch. Profile-image upload requires the direct tier before storage because a binary file cannot be safely serialized into the approval request. Regression covers Front Desk create/contact requests, Branch Manager direct profile edit, and Trainer refusals. Isolated MySQL 5.7 test passes 6/6. Commit/push pending. Next: account statements.
