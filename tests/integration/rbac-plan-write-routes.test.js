@@ -132,6 +132,13 @@ describe('RBAC plan write routes', () => {
     expect(response.status).toBe(201);
   });
 
+  test('expense category list uses expenses.view rather than the role shim', async () => {
+    const allowed = await asPersona('frontDesk').get('/host/expense-categories');
+    const denied = await asPersona('trainer').get('/host/expense-categories');
+    expect(allowed.status).toBe(200);
+    expect(denied.status).toBe(403);
+  });
+
   const expenseFixture = async (title) => {
     await require('../../src/services/expense-category.service').ensureDefaultCategories(dbHarness.tenant1);
     const category = await dbHarness.tenant1.models.ExpenseCategory.findOne({ where: { isSystem: true } });

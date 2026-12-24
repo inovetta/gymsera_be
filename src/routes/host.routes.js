@@ -84,7 +84,7 @@ router.get('/payout-account', authenticate, tenantContext.forTeamRoutes, can('pa
 router.put('/payout-account', authenticate, payoutAccountOwnerOnly, tenantContext.forTeamRoutes, can('payouts.bank.manage', { orgWide: true }), validate.allowBody(PAYOUT_ACCOUNT_BODY), payoutsController.savePayoutAccount);
 
 // Expense Categories
-router.get('/expense-categories', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), expensesController.listExpenseCategories);
+router.get('/expense-categories', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can.atAnyBranch('expenses.view'), expensesController.listExpenseCategories);
 router.post('/expense-categories', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can.atAnyBranch('expenses.category.manage'), validate.allowBody(['name']), expensesController.createExpenseCategory);
 
 // Branch Expenses
