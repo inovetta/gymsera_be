@@ -18,8 +18,8 @@ const validUntil = (() => {
   return date.toISOString().slice(0, 10);
 })();
 
-const makeReq = ({ callerId = 'member-1', memberState = 'ACCEPTED', subscriptionStatus = 'ACTIVE', consent = null, grants = { has: () => true } } = {}) => {
-  const family = { id: 'family-1', primaryUserId: 'member-1', branchId: 'branch-1' };
+const makeReq = ({ callerId = 'member-1', memberState = 'ACTIVE', subscriptionStatus = 'ACTIVE', consent = null, grants = { has: () => true } } = {}) => {
+  const family = { id: 'family-1', primaryUserId: 'member-1', branchId: 'branch-1', status: 'ACTIVE' };
   const member = { id: 'family-member-2', familySubscriptionId: family.id, branchId: family.branchId, slotNumber: 2, state: memberState, userId: 'member-2', memberSubscriptionId: 'subscription-2' };
   const subscription = { id: 'subscription-2', userId: 'member-2', branchId: family.branchId, membershipPlanId: 'plan-1', status: subscriptionStatus, endDate: validUntil };
   const models = {
@@ -61,6 +61,12 @@ describe('NEW-434 per-member rotating QR and print card', () => {
   test('refuses inactive subscriptions and does not issue a token', async () => {
     const req = makeReq({ callerId: 'member-2', subscriptionStatus: 'FROZEN' });
     await expect(familyQr.getMemberQr(req, 'family-1', 'family-member-2')).rejects.toMatchObject({ statusCode: 409, code: 'qr_member_inactive' });
+    expect(qrUtils.generateAttendanceQrToken).not.toHaveBeenCalled();
+  });
+
+  test.each(['DECLINED', 'REMOVED', 'REPLACED', 'EXPIRED'])('stale %s roster rows cannot use an old QR link', async (memberState) => {
+    const req = makeReq({ callerId: 'member-2', memberState });
+    await expect(familyQr.getMemberQr(req, 'family-1', 'family-member-2')).rejects.toMatchObject({ statusCode: 404, code: 'family_member_not_found' });
     expect(qrUtils.generateAttendanceQrToken).not.toHaveBeenCalled();
   });
 

@@ -21,15 +21,14 @@ describe('NEW-434 family list and payer draft reads', () => {
     const allFamilies = familyRows();
     const models = {
       FamilySubscription: {
-        findAll: jest.fn(async ({ where }) => allFamilies.filter((family) => where.id[require('sequelize').Op.in].includes(family.id))),
-        findAndCountAll: jest.fn(async ({ where, limit, offset }) => {
+        findAll: jest.fn(async ({ where, limit, offset = 0 }) => {
           const ors = where[require('sequelize').Op.or];
           const ownerId = ors.find((clause) => clause.primaryUserId)?.primaryUserId;
           const memberClause = ors.find((clause) => clause.id);
           const memberIds = memberClause?.id[require('sequelize').Op.in] || [];
           const matching = allFamilies.filter((family) => family.primaryUserId === ownerId || memberIds.includes(family.id))
             .sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt) || left.id.localeCompare(right.id));
-          return { count: matching.length, rows: matching.slice(offset, offset + limit) };
+          return matching.slice(offset, offset + limit);
         }),
       },
       FamilyInvitation: { findAll: jest.fn(async () => []) },
@@ -45,9 +44,12 @@ describe('NEW-434 family list and payer draft reads', () => {
         { id: 'branch-1', branchName: 'Downtown', businessId: 'business-1' },
         { id: 'branch-2', branchName: 'North Branch', businessId: 'business-2' },
       ]) },
-      FamilyMember: { findAll: jest.fn(async ({ where }) => where.userId ? ownRows : allFamilies
-        .filter((family) => where.familySubscriptionId[require('sequelize').Op.in].includes(family.id))
-        .map((family) => ({ familySubscriptionId: family.id, state: family.id === 'draft-1' ? 'INVITED' : 'ACTIVE' }))) },
+      FamilyMember: {
+        findAll: jest.fn(async ({ where }) => where.userId ? ownRows.filter((row) => where.state[require('sequelize').Op.in].includes(row.state)) : allFamilies
+          .filter((family) => where.familySubscriptionId[require('sequelize').Op.in].includes(family.id))
+          .map((family) => ({ familySubscriptionId: family.id, memberCount: 1 }))),
+        count: jest.fn(async ({ where }) => where.userId ? ownRows.length : allFamilies.length),
+      },
       MemberSubscription: { findAll: jest.fn(async ({ where }) => where.id[require('sequelize').Op.in]
         .filter((id) => subscriptionStatuses[id]).map((id) => ({ id, status: subscriptionStatuses[id] }))) },
       sequelize: { transaction: jest.fn() },
@@ -72,25 +74,22 @@ describe('NEW-434 family list and payer draft reads', () => {
       isDraft: true, role: 'PAYER', memberCount: 1, myFamilyMemberId: 'payer-draft-row',
       allowedActions: { qr: { allowed: false, reasonCode: 'member_not_active' } },
     });
-    expect(models.FamilySubscription.findAndCountAll).toHaveBeenCalledWith(expect.objectContaining({ limit: 20, offset: 0 }));
+    expect(models.FamilySubscription.findAll).toHaveBeenCalledWith(expect.objectContaining({ limit: 21, offset: 0 }));
     expect(JSON.stringify(result)).not.toContain('sam.private@example.test');
     expect(JSON.stringify(result)).not.toContain('payer-1');
   });
 
-  test('accepted member sees only their own enrolled and ended family rows', async () => {
+  test('accepted member sees only current eligible family rows', async () => {
     const models = createModels([
       { id: 'member-own-row', familySubscriptionId: 'member-family', state: 'ACTIVE', memberSubscriptionId: 'member-sub-active' },
       { id: 'member-ended-row', familySubscriptionId: 'cancelled-member-family', state: 'REMOVED', memberSubscriptionId: 'member-sub-ended' },
     ], { 'member-sub-active': 'ACTIVE', 'member-sub-ended': 'CANCELLED' });
     const result = await familyInvitations.listFamilies(reqFor(models, 'member-1'), { page: 1, limit: 20, offset: 0 });
-    expect(result.families.map((family) => family.familyId)).toEqual(['member-family', 'cancelled-member-family']);
+    expect(result.families.map((family) => family.familyId)).toEqual(['member-family']);
     expect(result.families.every((family) => family.role === 'MEMBER' && family.isDraft === false)).toBe(true);
     expect(result.families[0]).toMatchObject({
       planName: 'Family Silver', branchName: 'North Branch', primaryName: 'Taylor N.', myFamilyMemberId: 'member-own-row',
       allowedActions: { qr: { allowed: true, reasonCode: null } },
-    });
-    expect(result.families[1]).toMatchObject({
-      myFamilyMemberId: 'member-ended-row', allowedActions: { qr: { allowed: false, reasonCode: 'member_not_active' } },
     });
     expect(JSON.stringify(result)).not.toContain('another-member-row-id');
     expect(JSON.stringify(result)).not.toContain('payer-2');
@@ -99,7 +98,7 @@ describe('NEW-434 family list and payer draft reads', () => {
 
   test('frozen member subscription cannot advertise QR access', async () => {
     const models = createModels([
-      { id: 'member-frozen-row', familySubscriptionId: 'member-family', state: 'FROZEN', memberSubscriptionId: 'member-sub-frozen' },
+      { id: 'member-frozen-row', familySubscriptionId: 'member-family', state: 'ACTIVE', memberSubscriptionId: 'member-sub-frozen' },
     ], { 'member-sub-frozen': 'FROZEN' });
     const result = await familyInvitations.listFamilies(reqFor(models, 'member-1'), { page: 1, limit: 20, offset: 0 });
     expect(result.families).toHaveLength(1);
@@ -118,7 +117,7 @@ describe('NEW-434 family list and payer draft reads', () => {
   });
 
   test('family list controller returns the standard pagination envelope', async () => {
-    const listSpy = jest.spyOn(familyInvitations, 'listFamilies').mockResolvedValue({ families: [{ familyId: 'family-1' }], total: 7 });
+    const listSpy = jest.spyOn(familyInvitations, 'listFamilies').mockResolvedValue({ families: [{ familyId: 'family-1' }], total: 7, page: 2, limit: 3, cursorMode: false });
     const res = {
       req: { originalUrl: '/api/v1/me/families?page=2&limit=3' },
       status: jest.fn(function setStatus() { return this; }),
@@ -137,17 +136,40 @@ describe('NEW-434 family list and payer draft reads', () => {
       FamilySubscription: { findOne: jest.fn(async () => family) },
       FamilyInvitation: { findOne: jest.fn(async () => ({ id: 'invite-1' })), findAll: jest.fn(async () => []) },
       FamilyMembershipPlan: { findOne: jest.fn(async () => ({ name: 'Family Gold', pricingOptionId: 'option-1' })) },
-      FamilyMember: { findAll: jest.fn(async () => [{ id: 'slot-2', slotNumber: 2, state: 'INVITED', relationship: 'SPOUSE', userId: 'private-user-id', memberSubscriptionId: null }]) },
+      Branch: { findByPk: jest.fn(async () => ({ id: 'branch-1', businessId: 'business-1' })) },
+      FamilyMember: {
+        findOne: jest.fn(async () => ({ id: 'slot-2', slotNumber: 2, state: 'ACCEPTED', relationship: 'SPOUSE', userId: 'member-2', memberSubscriptionId: null })),
+        findAll: jest.fn(async () => [{ id: 'slot-2', slotNumber: 2, state: 'INVITED', relationship: 'SPOUSE', userId: 'private-user-id', memberSubscriptionId: null }]),
+        count: jest.fn(async () => 2),
+      },
       sequelize: { transaction: jest.fn() },
     };
-    const result = await familyInvitations.getFamily(reqFor(models), 'draft-1');
-    expect(result.family).toMatchObject({ id: 'draft-1', state: 'PENDING', planName: 'Family Gold', pricingOptionId: 'option-1', memberCount: 1 });
-    expect(result.members[0]).toMatchObject({
-      familyMemberId: 'slot-2', slotNumber: 2, state: 'INVITED', relationship: 'SPOUSE', invitationId: 'invite-1',
-      displayName: 'Sam Member', emailMasked: 's***@example.test',
-    });
+    const result = await familyInvitations.getFamily(reqFor(models, 'member-2'), 'draft-1');
+    expect(result.family).toMatchObject({ id: 'draft-1', state: 'PENDING', planName: 'Family Gold', pricingOptionId: 'option-1', memberCount: 2 });
+    expect(result.members[0]).toMatchObject({ familyMemberId: 'slot-2', slotNumber: 2, state: 'ACCEPTED', relationship: 'SPOUSE' });
+    expect(result.members[0]).not.toHaveProperty('invitationId');
+    expect(result.members[0]).not.toHaveProperty('displayName');
+    expect(result.members[0]).not.toHaveProperty('emailMasked');
+    expect(result.family.primaryName).toBe('Sam M.');
+    expect(result.family).not.toHaveProperty('paymentId');
+    expect(result.family).not.toHaveProperty('invoiceId');
     expect(JSON.stringify(result)).not.toContain('private-user-id');
     expect(JSON.stringify(result)).not.toContain('sam.private@example.test');
-    expect(result.members[0].allowedActions.invite).toEqual({ allowed: false, reasonCode: 'slot_unavailable' });
+    expect(result.members[0].allowedActions.invite).toEqual({ allowed: false, reasonCode: 'member_not_owned' });
+  });
+
+  test('multi-gym family listing fetches each exact top window and separates paging from partial results', async () => {
+    const models = createModels();
+    models.FamilySubscription.findAll = jest.fn(async () => []);
+    const tenantDb = { models, sequelize: models.sequelize, organizationId: 'org-1' };
+    const result = await familyInvitations.listFamilies({ ...reqFor(models), familyTenantDbs: [tenantDb, { ...tenantDb, organizationId: 'org-2' }] }, { page: 1, limit: 20, offset: 0 });
+    expect(models.FamilySubscription.findAll).toHaveBeenCalledTimes(4);
+    expect(models.FamilySubscription.findAll.mock.calls.map(([args]) => args.limit).sort((a, b) => a - b)).toEqual([21, 21, 201, 201]);
+    const ownRosterCalls = models.FamilyMember.findAll.mock.calls.filter(([args]) => args.where.userId);
+    expect(ownRosterCalls.map(([args]) => args.limit)).toEqual([201, 201]);
+    expect(result.total).toBe(0);
+    expect(result.partial).toBe(false);
+    expect(result.hasMore).toBe(false);
+    expect(result.families).toHaveLength(0);
   });
 });

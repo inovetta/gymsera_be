@@ -193,6 +193,8 @@ describe('SEC-16: source guard', () => {
     // Identifiers are destructured only from the frozen MEMBER_ID_COLUMNS list in this service;
     // request input, database values, and configuration never select a table or column.
     { file: 'src/services/contactless-member.service.js', fragment: '${table}', reason: 'table and column are selected only from the hard-coded MEMBER_ID_COLUMNS allowlist in the same file' },
+    { file: 'src/services/family-invitation.service.js', fragment: '${invitationListSql}', reason: 'static eligibility joins and predicates declared in the same service; no request value is interpolated' },
+    { file: 'src/services/family-invitation.service.js', fragment: '${cursorSql}', reason: 'fixed SQL predicate branches selected from the validated cursor and server-resolved organization ID' },
   ];
 
   const rawSqlWithInterpolation = () => {

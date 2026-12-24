@@ -3,17 +3,26 @@ const { createError } = require('../utils/response.utils');
 
 const familyForSubscription = async (models, subscriptionId, transaction = null) => {
   if (!models.FamilyMember || !models.FamilySubscription || !subscriptionId) return null;
-  const member = await models.FamilyMember.findOne({
+  // Read the relationship first without a row lock, then always lock family before member.
+  const memberHint = await models.FamilyMember.findOne({
     where: { memberSubscriptionId: subscriptionId, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
+    order: [['id', 'ASC']],
+    ...(transaction ? { transaction } : {}),
+  });
+  if (!memberHint) return null;
+  const family = await models.FamilySubscription.findOne({
+    where: { id: memberHint.familySubscriptionId },
+    order: [['id', 'ASC']],
+    ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
+  });
+  if (!family) return null;
+  const member = await models.FamilyMember.findOne({
+    where: { id: memberHint.id, memberSubscriptionId: subscriptionId, familySubscriptionId: family.id,
+      state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
     order: [['id', 'ASC']],
     ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
   });
   if (!member) return null;
-  const family = await models.FamilySubscription.findOne({
-    where: { id: member.familySubscriptionId },
-    order: [['id', 'ASC']],
-    ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
-  });
   return family ? { family, member } : null;
 };
 
@@ -185,13 +194,16 @@ const cancelRefundedGroup = async (tenantDb, primarySubscriptionId, { transactio
 };
 
 const refreshFamilyStateForSubscription = async (tenantDb, subscriptionId, transaction = null) => {
+  if (!transaction && typeof tenantDb.sequelize?.transaction === 'function') {
+    return tenantDb.sequelize.transaction((ownedTransaction) => refreshFamilyStateForSubscription(tenantDb, subscriptionId, ownedTransaction));
+  }
   const match = await familyForSubscription(tenantDb.models, subscriptionId, transaction);
   if (!match || match.family.status === 'PENDING' || match.family.status === 'CANCELLED') return match?.family || null;
   const { FamilyMember, MemberSubscription } = tenantDb.models;
   const members = await FamilyMember.findAll({
     where: { familySubscriptionId: match.family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
     order: [['slotNumber', 'ASC'], ['id', 'ASC']],
-    ...(transaction ? { transaction } : {}),
+    ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
   });
   const ids = members.map((row) => row.memberSubscriptionId).filter(Boolean);
   const subscriptions = ids.length ? await MemberSubscription.findAll({
@@ -205,6 +217,19 @@ const refreshFamilyStateForSubscription = async (tenantDb, subscriptionId, trans
   else if (statuses.includes('ACTIVE') || statuses.includes('PENDING')) state = 'ACTIVE';
   const changed = state !== match.family.status;
   if (changed) await match.family.update({ status: state }, transaction ? { transaction } : undefined);
+  if (state === 'EXPIRED') {
+    const updateOptions = transaction ? { transaction } : {};
+    if (tenantDb.models.FamilyInvitation?.update) {
+      await tenantDb.models.FamilyInvitation.update({ status: 'EXPIRED' }, {
+        where: { familySubscriptionId: match.family.id, status: 'INVITED' }, ...updateOptions,
+      });
+    }
+    if (FamilyMember.update) {
+      await FamilyMember.update({ state: 'EXPIRED' }, {
+        where: { familySubscriptionId: match.family.id, state: 'INVITED' }, ...updateOptions,
+      });
+    }
+  }
   if (changed && state === 'EXPIRED' && transaction && typeof transaction.afterCommit === 'function') {
     transaction.afterCommit(() => require('./family-notifications.service').notifyFamilyEvent(tenantDb, match.family.id, 'family_expired'));
   } else if (changed && state === 'EXPIRED' && !transaction) {

@@ -13,9 +13,34 @@
  *   2. Sync platform UserGymMembership index
  *   3. Find expiring-soon member subscriptions → queue SUBSCRIPTION_EXPIRING_SOON email
  */
-const { Op } = require('sequelize');
+const { Op, QueryTypes } = require('sequelize');
 const { likeStartsWith } = require('../utils/sql-like');
 const TenantDbManager       = require('../database/TenantDbManager');
+
+const recoverStaleExpiredFamilySubscriptions = async (tenantDb, refresh = null) => {
+  const staleRows = await tenantDb.sequelize.query(
+    `SELECT DISTINCT ms.id
+       FROM member_subscriptions AS ms
+       INNER JOIN family_members AS fm ON fm.member_subscription_id = ms.id
+       INNER JOIN family_subscriptions AS fs ON fs.id = fm.family_subscription_id
+      WHERE ms.status = 'EXPIRED'
+        AND fm.state NOT IN ('REMOVED', 'REPLACED')
+        AND fs.status IN ('ACTIVE', 'FROZEN')
+      ORDER BY ms.id ASC
+      LIMIT 500`,
+    { type: QueryTypes.SELECT },
+  );
+  const refreshFamily = refresh || ((subscriptionId) => require('../services/family-lifecycle.service')
+    .refreshFamilyStateForSubscription(tenantDb, subscriptionId));
+  for (const stale of staleRows) {
+    try {
+      await refreshFamily(stale.id);
+    } catch (error) {
+      console.warn(`[Cron] Could not refresh expired family state for tenant ${tenantDb.organizationId || 'unknown'}; next run will retry.`);
+    }
+  }
+  return staleRows.length;
+};
 const { sequelize: platformSequelize } = require('../database/platform');
 const { UserGymMembership, User, Tenant, TenantSubscription, GymListing, PlatformPackage } = require('../models/platform');
 const notificationsService = require('../services/notifications.service');
@@ -76,6 +101,8 @@ const _processTenant = async (organizationId, tenantDb) => {
 
   for (const [tz, branchIds] of tzToBranchIds.entries()) {
     const todayInTz = computeBusinessDate(new Date(), tz);
+    // Retry family refreshes left stale after a previous run changed member rows to EXPIRED.
+    await recoverStaleExpiredFamilySubscriptions(tenantDb);
     const branchCondition = branchIds.includes(null)
       ? { [Op.or]: [{ branchId: { [Op.in]: branchIds.filter(Boolean) } }, { branchId: null }] }
       : { branchId: { [Op.in]: branchIds } };
@@ -102,7 +129,11 @@ const _processTenant = async (organizationId, tenantDb) => {
         { where: { subscriptionId: { [Op.in]: subIds } } }
       );
       for (const sub of overdueSubs) {
-        await require('../services/family-lifecycle.service').refreshFamilyStateForSubscription(tenantDb, sub.id);
+        try {
+          await require('../services/family-lifecycle.service').refreshFamilyStateForSubscription(tenantDb, sub.id);
+        } catch (error) {
+          console.warn(`[Cron] Family state refresh failed for an expired subscription in tenant ${organizationId}; next run will retry.`);
+        }
       }
       console.log(`[Cron] Tenant ${organizationId} (${tz}): expired ${subIds.length} subscription(s)`);
     }
@@ -588,4 +619,9 @@ const runExpiryCheck = async () => {
   }
 };
 
-module.exports = { runExpiryCheck, EXPIRY_CRON, reconcileCapacityForAllTenants: _reconcileCapacityForAllTenants };
+module.exports = {
+  runExpiryCheck,
+  EXPIRY_CRON,
+  reconcileCapacityForAllTenants: _reconcileCapacityForAllTenants,
+  recoverStaleExpiredFamilySubscriptions,
+};

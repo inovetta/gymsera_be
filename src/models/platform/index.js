@@ -49,6 +49,7 @@ const AreaAlias = require('./AreaAlias.model')(sequelize);
 const MemberContactClaim = require('./MemberContactClaim.model')(sequelize);
 const UserGenderChange = require('./UserGenderChange.model')(sequelize);
 const UserGenderSync = require('./UserGenderSync.model')(sequelize);
+const UserFamilyTenantLink = require('./UserFamilyTenantLink.model')(sequelize);
 
 // ── Associations ──────────────────────────────────────────────────────────────
 
@@ -268,4 +269,5 @@ module.exports = {
   MemberContactClaim,
   UserGenderChange,
   UserGenderSync,
+  UserFamilyTenantLink,
 };

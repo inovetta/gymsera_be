@@ -193,6 +193,10 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey, collectionMeth
   if (!['CASH', 'CARD', 'BANK_TRANSFER', 'ONLINE', 'POS'].includes(collectionMethod)) throw createError('Invalid family collection method.', 422, 'validation_failed');
   const key = String(idempotencyKey || '').trim();
   if (key.length < 8 || key.length > 128) throw createError('A valid idempotencyKey is required.', 400, 'validation_failed');
+  const ownedFamily = await models.FamilySubscription.findOne({ where: { id: familyId, primaryUserId }, attributes: ['id'] });
+  if (ownedFamily) await require('./family-tenant-link.service').rememberFamilyRoster({
+    tenantDb: req.tenantDb, organizationId: req.organizationId || req.tenantDb.organizationId, familyId: ownedFamily.id,
+  });
   const result = await req.tenantDb.sequelize.transaction(async (transaction) => {
     const family = await models.FamilySubscription.findOne({ where: { id: familyId, primaryUserId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     if (!family) throw createError('Family not found.', 404, 'family_not_found');
@@ -306,11 +310,17 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey, collectionMeth
     return { replay: false, family, primary, payment, invoice, subscriptionRows, businessId: branch.businessId };
   });
 
+  const linkRows = result.replay
+    ? (result.subscriptions || []).map((subscription) => ({ userId: subscription.userId, organizationId: req.tenantDb.organizationId, familyId: result.family.id }))
+    : result.subscriptionRows.map(({ subscription }) => ({ userId: subscription.userId, organizationId: req.tenantDb.organizationId, familyId: result.family.id }));
+  await require('./family-tenant-link.service').rememberMany(linkRows);
+  const responseBranch = await models.Branch.findByPk(result.family.branchId, { attributes: ['id', 'businessId'] });
+  const familyResponse = { ...result.family.get({ plain: true }), organizationId: req.tenantDb.organizationId, businessId: responseBranch?.businessId || result.businessId || null, branchId: result.family.branchId };
   if (result.replay) {
     if (!result.payment || !result.invoice || !result.primary) throw createError('Family checkout could not be replayed.', 409, 'stale_quote');
     const invoice = { ...result.invoice.get({ plain: true }), lines: await models.InvoiceLine.findAll({ where: { invoiceId: result.invoice.id }, order: [['id', 'ASC']] }) };
     return {
-      family: result.family, primarySubscription: result.primary, subscription: result.primary, qrCode: result.primary.qrCode,
+      family: familyResponse, primarySubscription: result.primary, subscription: result.primary, qrCode: result.primary.qrCode,
       subscriptions: result.subscriptions.map((subscription) => ({ familyMemberId: null, memberSubscriptionId: subscription.id, userId: subscription.userId, status: subscription.status, qrReady: Boolean(subscription.qrCode) })),
       payment: result.payment, invoice,
       ...(result.payment.method === 'BANK_TRANSFER' ? { bankInstructions: require('../config/billing.config').getBankTransferInstructions(result.payment.currency) } : {}),
@@ -321,13 +331,13 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey, collectionMeth
   const listing = result.businessId ? await GymListing.findByPk(result.businessId, { attributes: ['id', 'name', 'organizationId'] }) : null;
   if (listing && listing.organizationId === req.tenantDb.organizationId) {
     for (const { member, subscription } of result.subscriptionRows) {
-      await UserGymMembership.create({ userId: subscription.userId, organizationId: req.tenantDb.organizationId, businessId: result.listing.id, branchId: result.family.branchId, subscriptionId: subscription.id, businessName: result.listing.name, planName: (await models.MembershipPlan.findByPk(subscription.membershipPlanId, { attributes: ['name'] }))?.name || 'Family membership', startDate: subscription.startDate, endDate: subscription.endDate, status: 'PENDING' });
-      await require('./notifications.service').createNotification({ userId: subscription.userId, role: 'traveler', type: 'family_payment_pending', title: 'Family membership payment pending', message: 'The family membership is waiting for payment verification.', deepLink: '/traveler/subscriptions', metadata: { event: 'family_payment_pending', familyId: result.family.id, familyMemberId: member.id, memberSubscriptionId: subscription.id, paymentId: result.payment.id, occurredAt: new Date().toISOString() } }).catch(() => {});
+      await UserGymMembership.create({ userId: subscription.userId, organizationId: req.tenantDb.organizationId, businessId: listing.id, branchId: result.family.branchId, subscriptionId: subscription.id, businessName: listing.name, planName: (await models.MembershipPlan.findByPk(subscription.membershipPlanId, { attributes: ['name'] }))?.name || 'Family membership', startDate: subscription.startDate, endDate: subscription.endDate, status: 'PENDING' });
+      await require('./notifications.service').createNotification({ userId: subscription.userId, role: 'traveler', type: 'family_payment_pending', title: 'Family membership payment pending', message: 'The family membership is waiting for payment verification.', deepLink: `/traveler/families/${result.family.id}?businessId=${encodeURIComponent(listing.id)}&branchId=${encodeURIComponent(result.family.branchId)}`, metadata: { event: 'family_payment_pending', familyId: result.family.id, familyMemberId: member.id, memberSubscriptionId: subscription.id, paymentId: result.payment.id, organizationId: req.tenantDb.organizationId, businessId: listing.id, branchId: result.family.branchId, occurredAt: new Date().toISOString() } }).catch(() => {});
     }
   }
   const invoice = { ...result.invoice.get({ plain: true }), lines: await models.InvoiceLine.findAll({ where: { invoiceId: result.invoice.id }, order: [['id', 'ASC']] }) };
   return {
-    family: result.family,
+    family: familyResponse,
     primarySubscription: result.primary,
     subscription: result.primary,
     qrCode: result.primary.qrCode,

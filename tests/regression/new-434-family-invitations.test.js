@@ -2,6 +2,7 @@ const familyInvitations = require('../../src/services/family-invitation.service'
 const familyPurchase = require('../../src/services/family-purchase.service');
 
 jest.mock('../../src/models/platform', () => ({
+  UserFamilyTenantLink: { bulkCreate: jest.fn(async () => []) },
   User: {
     findOne: jest.fn(),
     findByPk: jest.fn(),
@@ -30,6 +31,98 @@ const request = (models, user = { id: 'payer-1', fullName: 'Payer One' }) => ({
 
 beforeEach(() => jest.clearAllMocks());
 
+describe('NEW-434 signed family list cursors', () => {
+  const { encodeFamilyListCursor, decodeFamilyListCursor } = familyInvitations.__test;
+  const row = {
+    createdAt: '2026-12-01T12:00:00.000Z',
+    organizationId: '11111111-1111-4111-8111-111111111111',
+    id: '22222222-2222-4222-8222-222222222222',
+  };
+  const scope = { userId: 'user-1', listType: 'families', now: 1_800_000_000_000 };
+
+  beforeAll(() => { process.env.JWT_SECRET = 'new434-cursor-test-secret-do-not-use-in-production'; });
+
+  test('accepts a valid signed cursor and rejects tampering, truncation, user/list replay and expiry with 422', () => {
+    const cursor = encodeFamilyListCursor(row, scope);
+    expect(decodeFamilyListCursor(cursor, scope)).toMatchObject({
+      organizationId: row.organizationId,
+      id: row.id,
+      createdAt: new Date(row.createdAt),
+    });
+    const [payload, signature] = cursor.split('.');
+    const tampered = `${payload}.${signature.slice(0, -1)}${signature.endsWith('A') ? 'B' : 'A'}`;
+    for (const invalid of [
+      tampered,
+      cursor.slice(0, -5),
+    ]) {
+      expect(() => decodeFamilyListCursor(invalid, scope)).toThrow(expect.objectContaining({
+        statusCode: 422, code: 'family_cursor_invalid',
+      }));
+    }
+    expect(() => decodeFamilyListCursor(cursor, { ...scope, userId: 'user-2' })).toThrow(expect.objectContaining({
+      statusCode: 422, code: 'family_cursor_invalid',
+    }));
+    expect(() => decodeFamilyListCursor(cursor, { ...scope, listType: 'invitations' })).toThrow(expect.objectContaining({
+      statusCode: 422, code: 'family_cursor_invalid',
+    }));
+    expect(() => decodeFamilyListCursor(cursor, { ...scope, now: scope.now + 15 * 60 * 1000 + 1 })).toThrow(expect.objectContaining({
+      statusCode: 422, code: 'family_cursor_invalid',
+    }));
+  });
+
+  test('returns family_cursor_invalid in the standard error response body for an invalid cursor', async () => {
+    for (const cursor of ['malformed-cursor', '', '   ']) {
+      const req = { headers: {}, user: { id: scope.userId }, query: { cursor }, familyTenantDbs: [] };
+      const error = await familyInvitations.listFamilies(req).then(() => null, (caught) => caught);
+      const res = { req, locals: {}, status: jest.fn(() => res), json: jest.fn() };
+      require('../../src/middleware/errorHandler')(error, req, res, jest.fn());
+
+      expect(res.status).toHaveBeenCalledWith(422);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+        success: false,
+        code: 'family_cursor_invalid',
+        error: expect.objectContaining({ code: 'family_cursor_invalid' }),
+      }));
+    }
+  });
+
+  test('an absent cursor returns the first page', async () => {
+    const req = { headers: {}, user: { id: scope.userId }, query: {}, familyTenantDbs: [] };
+    await expect(familyInvitations.listFamilies(req)).resolves.toMatchObject({
+      families: [], page: 1, hasMore: false, nextCursor: null, cursorMode: false,
+    });
+  });
+
+  test('caps tenant fan-out for both family lists at 20 gyms', async () => {
+    const req = { user: { id: 'user-1' }, query: {}, familyTenantDbs: Array.from({ length: 21 }, () => ({})) };
+    await expect(familyInvitations.listFamilies(req)).rejects.toMatchObject({
+      statusCode: 503, code: 'family_tenant_limit_exceeded',
+    });
+    await expect(familyInvitations.listInvitations(req)).rejects.toMatchObject({
+      statusCode: 503, code: 'family_tenant_limit_exceeded',
+    });
+  });
+});
+
+describe('NEW-434 conditional invitation expiration', () => {
+  test('does not update the member or record an event when the conditional invitation update changes zero rows', async () => {
+    const now = new Date('2026-12-24T12:00:00.000Z');
+    const invitation = { id: 'invitation-1', status: 'INVITED', expiresAt: new Date(now.getTime() - 1), invitedByUserId: 'inviter-1', familySubscriptionId: 'family-1' };
+    const member = { id: 'member-1', update: jest.fn() };
+    const tenantDb = { models: {
+      FamilyInvitation: { update: jest.fn(async () => [0]) },
+      FamilyRosterEvent: { create: jest.fn() },
+    } };
+
+    await expect(familyInvitations.__test.expireInvitation(tenantDb, invitation, member, now, {})).resolves.toBe(false);
+    expect(tenantDb.models.FamilyInvitation.update).toHaveBeenCalledWith({ status: 'EXPIRED' }, expect.objectContaining({
+      where: expect.objectContaining({ id: invitation.id, status: 'INVITED', expiresAt: expect.any(Object) }),
+    }));
+    expect(member.update).not.toHaveBeenCalled();
+    expect(tenantDb.models.FamilyRosterEvent.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('NEW-434 invitation agreement', () => {
   test('rejects relationship values outside the family relationship enum with 422', async () => {
     await expect(familyInvitations.invite(request({}), 'family-1', {
@@ -46,9 +139,25 @@ describe('NEW-434 invitation agreement', () => {
     const family = { id: 'family-1', status: 'PENDING' };
     const models = {
       FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', pricingOptionId: 'option-1' })) },
-      FamilySubscription: { create: jest.fn(async () => family) },
+      FamilySubscription: { findOne: jest.fn(async () => null), create: jest.fn(async () => family) },
       FamilyMember: { create: jest.fn(async () => primary) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      Branch: { findOne: jest.fn(async () => ({ id: 'branch-1', businessId: 'business-1' })) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+
+    await expect(familyInvitations.createDraft(request(models), { familyPlanId: 'plan-1', branchId: 'branch-1' }))
+      .resolves.toEqual({ familyId: 'family-1', state: 'PENDING', businessId: 'business-1', branchId: 'branch-1', primaryMember: { familyMemberId: 'member-primary', slotNumber: 1, state: 'ACCEPTED' } });
+    expect(models.FamilySubscription.create).toHaveBeenCalledWith(expect.objectContaining({ primaryUserId: 'payer-1', status: 'PENDING' }), { transaction: tx });
+  });
+
+  test('limits the caller to one unpaid family draft per branch', async () => {
+    const models = {
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', pricingOptionId: 'option-1' })) },
+      FamilySubscription: { findOne: jest.fn(async () => ({ id: 'existing-family' })), create: jest.fn() },
       Branch: { findOne: jest.fn(async () => ({ id: 'branch-1' })) },
       MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
       MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
@@ -57,8 +166,8 @@ describe('NEW-434 invitation agreement', () => {
     mockTransaction(models.sequelize);
 
     await expect(familyInvitations.createDraft(request(models), { familyPlanId: 'plan-1', branchId: 'branch-1' }))
-      .resolves.toEqual({ familyId: 'family-1', state: 'PENDING', primaryMember: { familyMemberId: 'member-primary', slotNumber: 1, state: 'ACCEPTED' } });
-    expect(models.FamilySubscription.create).toHaveBeenCalledWith(expect.objectContaining({ primaryUserId: 'payer-1', status: 'PENDING' }), { transaction: tx });
+      .rejects.toMatchObject({ statusCode: 409, code: 'family_draft_already_exists' });
+    expect(models.FamilySubscription.create).not.toHaveBeenCalled();
   });
 
   test('blocks an invite when an existing membership overlaps', async () => {
@@ -82,6 +191,7 @@ describe('NEW-434 invitation agreement', () => {
     const models = {
       FamilySubscription: { findOne: jest.fn(async () => family) },
       FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4 })), findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      Branch: { findByPk: jest.fn(async () => ({ businessId: 'business-1' })) },
       FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => member) },
       FamilyInvitation: { create: jest.fn(async () => invitation) },
       MemberSubscription: { findOne: jest.fn(async () => null) },
@@ -108,6 +218,7 @@ describe('NEW-434 invitation agreement', () => {
       FamilyMember: { findOne: jest.fn(async () => member) },
       FamilySubscription: { findOne: jest.fn(async () => family) },
       FamilyMembershipPlan: { findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      Branch: { findByPk: jest.fn(async () => ({ businessId: 'business-1' })) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
       sequelize: { transaction: jest.fn() },
     };
@@ -131,6 +242,7 @@ describe('NEW-434 invitation agreement', () => {
       FamilyMember: { findOne: jest.fn(async () => member) },
       FamilySubscription: { findOne: jest.fn(async () => family) },
       FamilyMembershipPlan: { findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      Branch: { findByPk: jest.fn(async () => ({ businessId: 'business-1' })) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
       sequelize: { transaction: jest.fn() },
     };
@@ -235,5 +347,25 @@ describe('NEW-434 invitation agreement', () => {
       .rejects.toMatchObject({ statusCode: 422, code: 'consent_required' });
     expect(createMember).not.toHaveBeenCalled();
     createMember.mockRestore();
+  });
+
+  test('remove locks family, member, then invitation', async () => {
+    const lockTrace = [];
+    const family = { id: 'family-1', primaryUserId: 'payer-1', status: 'PENDING', paymentId: null, branchId: 'branch-1', familyPlanId: 'plan-1' };
+    const member = { id: 'member-2', familySubscriptionId: family.id, state: 'INVITED', update: jest.fn(async function (values) { Object.assign(this, values); }) };
+    const invitation = { id: 'invite-1', familySubscriptionId: family.id, familyMemberId: member.id, status: 'INVITED', recipientUserId: 'invitee-1', invitedByUserId: 'payer-1', update: jest.fn(async function (values) { Object.assign(this, values); }) };
+    const models = {
+      FamilySubscription: { findOne: jest.fn(async (options) => { if (options.lock) lockTrace.push('family'); return family; }) },
+      FamilyMember: { findOne: jest.fn(async (options) => { if (options.lock) lockTrace.push('member'); return member; }) },
+      FamilyInvitation: { findOne: jest.fn(async (options) => { if (options.lock) lockTrace.push('invitation'); return invitation; }) },
+      FamilyRosterEvent: { create: jest.fn(async () => ({})) },
+      Branch: { findByPk: jest.fn(async () => ({ businessId: 'business-1' })) },
+      FamilyMembershipPlan: { findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      sequelize: { transaction: jest.fn() },
+    };
+    mockTransaction(models.sequelize);
+
+    await expect(familyInvitations.remove(request(models), family.id, invitation.id)).resolves.toEqual({ state: 'REMOVED' });
+    expect(lockTrace).toEqual(['family', 'member', 'invitation']);
   });
 });

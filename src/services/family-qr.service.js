@@ -1,4 +1,5 @@
 const { createError } = require('../utils/response.utils');
+const familyAccess = require('./family-member-access.service');
 
 const findFamilyMember = async (tenantDb, familyId, familyMemberId) => {
   const family = await tenantDb.models.FamilySubscription.findOne({ where: { id: familyId }, order: [['id', 'ASC']] });
@@ -12,6 +13,9 @@ const getMemberQr = async (req, familyId, familyMemberId) => {
   const { FamilyMemberConsent, MemberSubscription } = req.tenantDb.models;
   const callerId = req.user.id || req.user.sub;
   const { family, member } = await findFamilyMember(req.tenantDb, familyId, familyMemberId);
+  if (!familyAccess.memberCanUseQr(family, member) && !(family.status === 'ACTIVE' && member.state === 'DESK_CONSENTED')) {
+    throw createError('This family member is no longer eligible for QR access.', 404, 'family_member_not_found');
+  }
   const memberUserId = member.userId || member.contactlessMemberId;
   const isOwnMember = String(memberUserId) === String(callerId);
   let delegatedDeskAccess = false;
@@ -61,6 +65,7 @@ const getMemberQr = async (req, familyId, familyMemberId) => {
 const getPrintCard = async (req, familyId, familyMemberId) => {
   const { MemberSubscription, Branch, MembershipPlan } = req.tenantDb.models;
   const { family, member } = await findFamilyMember(req.tenantDb, familyId, familyMemberId);
+  if (!familyAccess.memberCanUseQr(family, member)) throw createError('This family member is no longer eligible for a card.', 404, 'family_member_not_found');
   const memberUserId = member.userId || member.contactlessMemberId;
   const subscription = member.memberSubscriptionId && await MemberSubscription.findOne({
     where: { id: member.memberSubscriptionId, userId: memberUserId, branchId: family.branchId }, order: [['id', 'ASC']],

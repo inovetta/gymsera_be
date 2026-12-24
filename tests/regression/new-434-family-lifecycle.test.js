@@ -39,6 +39,23 @@ const setup = ({ filled = 2, minimum = 2 } = {}) => {
 };
 
 describe('NEW-434 family linked subscription lifecycle', () => {
+  test('locks family before member when resolving a subscription relationship', async () => {
+    const ctx = setup();
+    const lockTrace = [];
+    ctx.tenantDb.models.FamilyMember.findOne.mockImplementation(async (options) => {
+      lockTrace.push(['member', Boolean(options.lock)]);
+      return ctx.members[0];
+    });
+    ctx.tenantDb.models.FamilySubscription.findOne.mockImplementation(async (options) => {
+      lockTrace.push(['family', Boolean(options.lock)]);
+      return ctx.family;
+    });
+
+    await familyLifecycle.familyForSubscription(ctx.tenantDb.models, 'sub-1', ctx.transaction);
+
+    expect(lockTrace).toEqual([['member', false], ['family', true], ['member', true]]);
+  });
+
   test('family remains active while one linked member remains active', async () => {
     const ctx = setup();
     ctx.family.status = 'ACTIVE';
@@ -64,11 +81,15 @@ describe('NEW-434 family linked subscription lifecycle', () => {
   test('family expires when every linked subscription is expired or cancelled', async () => {
     const ctx = setup();
     ctx.family.status = 'ACTIVE';
+    ctx.tenantDb.models.FamilyInvitation = { update: jest.fn(async () => [1]) };
+    ctx.tenantDb.models.FamilyMember.update = jest.fn(async () => [1]);
     ctx.tenantDb.models.MemberSubscription.findAll = jest.fn(async () => [
       { id: 'sub-1', status: 'EXPIRED' }, { id: 'sub-2', status: 'CANCELLED' },
     ]);
     await familyLifecycle.refreshFamilyStateForSubscription(ctx.tenantDb, 'sub-1');
     expect(ctx.family.status).toBe('EXPIRED');
+    expect(ctx.tenantDb.models.FamilyInvitation.update).toHaveBeenCalledWith({ status: 'EXPIRED' }, expect.objectContaining({ where: { familySubscriptionId: ctx.family.id, status: 'INVITED' } }));
+    expect(ctx.tenantDb.models.FamilyMember.update).toHaveBeenCalledWith({ state: 'EXPIRED' }, expect.objectContaining({ where: { familySubscriptionId: ctx.family.id, state: 'INVITED' } }));
   });
 
   test('activates primary and additional member subscriptions in the same transaction', async () => {

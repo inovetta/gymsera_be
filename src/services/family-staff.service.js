@@ -1,4 +1,5 @@
 const { createError } = require('../utils/response.utils');
+const crypto = require('crypto');
 
 const quote = async (req, input = {}) => {
   const { FamilySubscription, FamilyMember, FamilyMembershipPlan, Branch } = req.tenantDb.models;
@@ -21,12 +22,19 @@ const quote = async (req, input = {}) => {
     const { User } = require('../models/platform');
     const primary = await User.findByPk(input.primaryMemberId, { attributes: ['id', 'status', 'contactless', 'loginDisabled'] });
     if (!primary || primary.status !== 'ACTIVE' || primary.contactless || primary.loginDisabled) throw createError('Primary member account is unavailable.', 404, 'family_primary_member_not_found');
+    const familyId = crypto.randomUUID();
+    await require('./family-tenant-link.service').remember({
+      userId: primary.id, organizationId: req.organizationId || req.tenantDb.organizationId, familyId,
+    });
     family = await req.tenantDb.sequelize.transaction(async (transaction) => {
-      const created = await FamilySubscription.create({ branchId, familyPlanId: plan.id, primaryUserId: primary.id, payerUserId: primary.id, status: 'PENDING', priceSnapshot: {}, createdBy: req.user.id || req.user.sub, updatedBy: req.user.id || req.user.sub }, { transaction });
+      const created = await FamilySubscription.create({ id: familyId, branchId, familyPlanId: plan.id, primaryUserId: primary.id, payerUserId: primary.id, status: 'PENDING', priceSnapshot: {}, createdBy: req.user.id || req.user.sub, updatedBy: req.user.id || req.user.sub }, { transaction });
       await FamilyMember.create({ familySubscriptionId: created.id, branchId, slotNumber: 1, userId: primary.id, relationship: 'PRIMARY', state: 'ACCEPTED', acceptedAt: new Date(), createdBy: req.user.id || req.user.sub, updatedBy: req.user.id || req.user.sub }, { transaction });
       return created;
     });
   }
+  await require('./family-tenant-link.service').rememberFamilyRoster({
+    tenantDb: req.tenantDb, organizationId: req.organizationId || req.tenantDb.organizationId, familyId: family.id,
+  });
   if (input.members !== undefined && !Array.isArray(input.members)) throw createError('members must be an array.', 422, 'validation_failed');
   const seenSlots = new Set();
   for (const member of input.members || []) {
