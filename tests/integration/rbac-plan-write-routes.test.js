@@ -121,4 +121,14 @@ describe('RBAC plan write routes', () => {
     });
     expect(response.status).toBe(403);
   });
+
+  test('Front Desk cannot create an expense category without expenses.category.manage', async () => {
+    const response = await asPersona('frontDesk').post('/host/expense-categories', { name: `Unauthorized category ${Date.now()}` });
+    expect(response.status).toBe(403);
+  });
+
+  test('Branch Manager can create an expense category with expenses.category.manage', async () => {
+    const response = await asPersona('manager').post('/host/expense-categories', { name: `Authorized category ${Date.now()}` });
+    expect(response.status).toBe(201);
+  });
 });
