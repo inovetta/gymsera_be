@@ -429,10 +429,10 @@ test('Front Desk renewal approval applies the quoted option and keeps stale requ
   const getQuote = () => asPersona('otherTenantOwner').post(`/host/subscriptions/${sub.id}/renew-quote`).send({
     pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL',
   });
-  const submit = (quoteId) => frontDesk.post('/actions/subscriptions.create').send({
+  const submit = (quoteId, selectedPricingOptionId = quarterly.id) => frontDesk.post('/actions/subscriptions.create').send({
     branchId: context.branch2.id,
     payload: { branchId: context.branch2.id, memberUserId: user.id, subscriptionId: sub.id, planId: plan.id,
-      pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL', quoteId },
+      pricingOptionId: selectedPricingOptionId, membershipType: 'INDIVIDUAL', quoteId },
   });
   const expiredQuote = await getQuote();
   expect(expiredQuote.status).toBe(200);
@@ -444,6 +444,7 @@ test('Front Desk renewal approval applies the quoted option and keeps stale requ
   expect(staleApproval.body.code).toBe('stale_quote');
   const pending = await context.tenant2Db.models.ApprovalRequest.findByPk(staleRequest.body.data.requestId);
   expect(pending.status).toBe('PENDING');
+  await pending.update({ status: 'REJECTED' });
 
   const freshQuote = await getQuote();
   expect(freshQuote.status).toBe(200);
@@ -454,6 +455,24 @@ test('Front Desk renewal approval applies the quoted option and keeps stale requ
   await sub.reload();
   expect(sub.pricingOptionId).toBe(quarterly.id);
   expect(String(sub.endDate).slice(0, 10)).toBe(freshQuote.body.data.period.endDate);
+
+  for (const durationValue of [1, 12]) {
+    const optionForDuration = durationValue === 1 ? option : await context.tenant2Db.models.MembershipPricingOption.create({
+      membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue,
+      membershipType: 'INDIVIDUAL', label: `Approval ${durationValue} month`, price: '18000.00', status: 'ACTIVE',
+    });
+    const durationQuote = await asPersona('otherTenantOwner').post(`/host/subscriptions/${sub.id}/renew-quote`).send({
+      pricingOptionId: optionForDuration.id, membershipType: 'INDIVIDUAL',
+    });
+    expect(durationQuote.status).toBe(200);
+    const durationRequest = await submit(durationQuote.body.data.quoteId, optionForDuration.id);
+    expect(durationRequest.status).toBe(202);
+    const durationApproval = await asPersona('otherTenantOwner').post(`/approvals/${durationRequest.body.data.requestId}/approve`).send({});
+    expect(durationApproval.status).toBe(200);
+    await sub.reload();
+    expect(sub.pricingOptionId).toBe(optionForDuration.id);
+    expect(String(sub.endDate).slice(0, 10)).toBe(durationQuote.body.data.period.endDate);
+  }
 });
 
 test('business and branch discovery include each membership plan audience', async () => {

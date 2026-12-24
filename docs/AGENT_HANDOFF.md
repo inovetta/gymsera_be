@@ -1086,3 +1086,7 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - NEW-127 fresh-approval provisioning suite was attempted but is not verified: this environment lacks `TENANT_DB_ADMIN_PASS`, and provisioning refuses to use an implicit fallback. No credential or config file was opened or changed.
 - A combined multi-suite run failed because suites reset the same shared local platform DB concurrently; separate suite runs above passed. Changed-source/test ESLint: 0 errors, 28 existing warnings; `git diff --check` clean.
 - Next: commit/push this test-fixture-only follow-up, verify branch tip on origin, then remove owned MySQL 5.7 container.
+
+### Renewal option coverage completion (2026-12-24)
+- Extended the Front Desk approval renewal integration regression to exercise 1-, 3-, and 12-month pricing options. It also keeps the stale-quote case: the request is made while valid, expires before approval, returns `stale_quote`, and stays `PENDING`.
+- Focused NEW-432 suite: 1 suite / 14 tests passed after the extension, Node 20/MySQL 5.7 with `--maxWorkers=2`. Test-file ESLint: 0 errors/warnings. The owned replacement MySQL container must be removed after this follow-up push is confirmed.
