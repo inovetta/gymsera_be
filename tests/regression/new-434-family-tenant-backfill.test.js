@@ -1,13 +1,55 @@
+const fs = require('fs');
+const path = require('path');
+
 jest.mock('../../src/models/platform', () => ({ Tenant: { findAll: jest.fn() } }));
 jest.mock('../../src/database/TenantDbManager', () => ({ getConnection: jest.fn(), releaseAll: jest.fn() }));
 jest.mock('../../src/services/family-tenant-link.service', () => ({ rememberMany: jest.fn(async (entries) => entries.length) }));
 
 const TenantDbManager = require('../../src/database/TenantDbManager');
 const links = require('../../src/services/family-tenant-link.service');
-const { backfillFamilyTenantLinks, BATCH_SIZE } = require('../../src/scripts/backfill-family-tenant-links');
+const { backfillFamilyTenantLinks, BATCH_SIZE, formatFailureOutput } = require('../../src/scripts/backfill-family-tenant-links');
 
 describe('NEW-434 family tenant link backfill', () => {
   beforeEach(() => jest.clearAllMocks());
+
+  test('loads dotenv before importing database modules in database CLI scripts', () => {
+    const scripts = [
+      'backfill-family-tenant-links.js',
+      'audit-branch-limits.js',
+      'debug-branch.js',
+      'device-token-mode.js',
+    ];
+    for (const script of scripts) {
+      const source = fs.readFileSync(path.join(__dirname, '../../src/scripts', script), 'utf8');
+      const envLoad = source.indexOf("require('dotenv').config();");
+      const firstDatabaseImport = source.search(/require\(['"](?:sequelize|\.\.\/models\/platform|\.\.\/database\/platform|\.\.\/database\/TenantDbManager)['"]\)/);
+      expect(envLoad).toBeGreaterThanOrEqual(0);
+      expect(firstDatabaseImport).toBeGreaterThan(envLoad);
+    }
+  });
+
+  test('failure message is useful but excludes environment values, credentials and stack traces', () => {
+    const env = {
+      PLATFORM_DB_USER: 'synthetic-db-user',
+      PLATFORM_DB_PASS: 'synthetic-db-password',
+      PLATFORM_DB_HOST: 'synthetic-db-host.invalid',
+      PLATFORM_DB_NAME: 'synthetic-db-name',
+    };
+    const error = new Error(`connect ECONNREFUSED 127.0.0.1:3306; Access denied for user '${env.PLATFORM_DB_USER}'@'localhost' (password=${env.PLATFORM_DB_PASS}); mysql://${env.PLATFORM_DB_USER}:${env.PLATFORM_DB_PASS}@${env.PLATFORM_DB_HOST}/${env.PLATFORM_DB_NAME}`);
+    error.stack = `${error.message}\nstack-only-secret-marker`;
+    const output = JSON.parse(formatFailureOutput(error, false, env));
+    const message = output.message;
+
+    expect(output).toMatchObject({ mode: 'DRY_RUN', failed: true });
+    expect(message).toContain('Access denied');
+    expect(message).not.toContain('127.0.0.1:3306');
+    expect(message).not.toContain(env.PLATFORM_DB_USER);
+    expect(message).not.toContain(env.PLATFORM_DB_PASS);
+    expect(message).not.toContain(env.PLATFORM_DB_HOST);
+    expect(message).not.toContain(env.PLATFORM_DB_NAME);
+    expect(JSON.stringify(output)).not.toContain('mysql://');
+    expect(JSON.stringify(output)).not.toContain('stack-only-secret-marker');
+  });
 
   test('dry-run keyset-pages each source table with a fixed batch and writes no links', async () => {
     const family = { id: 'family-1', primaryUserId: 'payer-1' };

@@ -5204,6 +5204,8 @@ Issue → Root cause → Pattern reused → Fix → Regression test → Result:
 - **Result:** Phase 5 API implementation and mobile/CMS/web contract are available on both feature aliases; non-partner self-service now matches the 200 empty-response contract. No merge, deploy, or shared-database migration.
 
 
+| Family tenant link backfill CLI environment bootstrap | IN PROGRESS | `src/scripts/backfill-family-tenant-links.js` imported Sequelize models and `TenantDbManager` before loading `.env`, so database configuration initialized without the server environment. Three other DB scripts had the same missing bootstrap: `audit-branch-limits.js`, `debug-branch.js`, and `device-token-mode.js`. | Existing migration CLI pattern: call `require('dotenv').config()` before importing platform models or database managers. | Added early dotenv loading to the four affected scripts and sanitized backfill failure output to the message only, redacting configured DB values, connection strings/endpoints, and stack text. | `tests/regression/new-434-family-tenant-backfill.test.js`: bootstrap-order and safe-error regressions, plus existing dry-run/apply coverage; focused family/migration suites 12/12 (64 tests). `npm run lint:src`: 0 errors / 238 warnings. | `5a68f128` pushed; hosted CI pending | no |
+
 ## 14. Remaining risks and open decisions
 
 > **Decisions recorded 2026-09-26.** The owner delegated these to the architect (Claude Code) and they are now **final for agents**. Agents apply them and do **not** stop to ask about them again. The owner may override any row at any time by editing it.

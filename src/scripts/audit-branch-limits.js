@@ -1,3 +1,4 @@
+require('dotenv').config();
 const TenantDbManager = require('../database/TenantDbManager');
 const { Tenant } = require('../models/platform');
 const subscriptionQuotaService = require('../services/subscription-quota.service');
