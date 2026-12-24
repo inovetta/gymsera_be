@@ -2044,6 +2044,16 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     throw createError('The start date overlaps the member’s previous period', 422, 'start_date_overlaps_previous_period');
   }
 
+  // Claim the quote before creating a contactless platform user. A concurrent
+  // enrollment that already consumed it must fail with no identity or tenant
+  // subscription left behind.
+  if (boundPricingQuote) {
+    const [claimed] = await tenantDb.models.MembershipPriceQuote.update({ userId: targetUserId, memberId: targetUserId, consumedAt: new Date() }, {
+      where: { quoteId: boundPricingQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } },
+    });
+    if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+  }
+
   // Find or create the platform user only after the quote, audience, dates,
   // price, referral and existing-membership checks have all passed.
   const [user, userCreated] = existingPlatformUser
@@ -2192,20 +2202,10 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     ? PaymentStatus.STAFF_COLLECTED
     : (verifiesPayment ? PaymentStatus.COMPLETED : PaymentStatus.PENDING);
 
-  if (boundPricingQuote && !boundReferral) {
-    const [claimed] = await tenantDb.models.MembershipPriceQuote.update({ userId: user.id, memberId: user.id, consumedAt: new Date() }, {
-      where: { quoteId: boundPricingQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } },
-    });
-    if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
-  }
   let reservedDeskReferral = null;
   if (boundReferral) {
     try {
       reservedDeskReferral = await tenantDb.sequelize.transaction(async (transaction) => {
-      const [claimed] = await tenantDb.models.MembershipPriceQuote.update({ userId: user.id, memberId: user.id, consumedAt: new Date() }, {
-        where: { quoteId: boundPricingQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } }, transaction,
-      });
-      if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
       const partner = await tenantDb.models.ReferralPartner.findByPk(boundReferral.partnerId, { transaction, lock: transaction.LOCK.UPDATE });
       const invitation = await tenantDb.models.ReferralInvitation.findByPk(boundReferral.invitationId, { transaction, lock: transaction.LOCK.UPDATE });
       if (!partner || partner.status !== 'ACTIVE' || !invitation || invitation.source !== 'DESK' || invitation.status !== 'PENDING' || new Date(invitation.expiresAt) <= new Date()) {

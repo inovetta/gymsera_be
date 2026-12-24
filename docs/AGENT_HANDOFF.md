@@ -1090,3 +1090,9 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 ### Renewal option coverage completion (2026-12-24)
 - Extended the Front Desk approval renewal integration regression to exercise 1-, 3-, and 12-month pricing options. It also keeps the stale-quote case: the request is made while valid, expires before approval, returns `stale_quote`, and stays `PENDING`.
 - Focused NEW-432 suite: 1 suite / 14 tests passed after the extension, Node 20/MySQL 5.7 with `--maxWorkers=2`. Test-file ESLint: 0 errors/warnings. The owned replacement MySQL container must be removed after this follow-up push is confirmed.
+
+### Enrollment quote consume-race hardening (2026-12-24)
+- Added a deterministic test where the quote passes lookup but its conditional consume affects zero rows. Before the fix, it failed with one new contactless platform user left behind.
+- The quote is now conditionally claimed before platform-user creation; stale/consumed/expired claims return 409 `stale_quote` before either user or subscription rows are created. Removed the later post-subscription claim to avoid a stale quote failure after writes.
+- Focused NEW-432 suite: 1 suite / 15 tests passed, including 1-, 3-, and 12-month approval renewals; Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 3 existing warnings in `gym.service.js`.
+- Next: commit and push this item-1 race follow-up, confirm the remote SHA, then remove the owned MySQL container.

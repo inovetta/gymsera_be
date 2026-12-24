@@ -489,3 +489,29 @@ test('business and branch discovery include each membership plan audience', asyn
     }
   }
 });
+
+test('quote lost at consume time creates no contactless user or subscription', async () => {
+  const name = `Quote consume race ${Date.now()}`;
+  const phone = '+923001234567';
+  const actorId = personas.otherTenantOwner.user.id;
+  const quote = await pricing.quoteFirstPayment(null, {
+    planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
+    pricingOptionId: option.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
+    newMember: { fullName: name, phone }, actorId,
+  });
+  const quoteModel = context.tenant2Db.models.MembershipPriceQuote;
+  const update = jest.spyOn(quoteModel, 'update').mockResolvedValue([0]);
+  try {
+    await expect(require('../../src/services/gym.service').enrollMember(
+      context.tenant2Db, context.tenant2.id,
+      { noContact: true, fullName: name, phone, planId: plan.id, branchId: context.branch2.id,
+        pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: quote.quoteId },
+      { id: actorId, role: 'GYM_HOST', canVerify: true },
+    )).rejects.toMatchObject({ statusCode: 409, code: 'stale_quote' });
+  } finally {
+    update.mockRestore();
+  }
+  const { User } = require('../../src/models/platform');
+  expect(await User.count({ where: { fullName: name, contactless: true } })).toBe(0);
+  expect(await context.tenant2Db.models.MemberSubscription.count({ where: { userId: { [require('sequelize').Op.in]: await User.findAll({ where: { fullName: name }, attributes: ['id'], raw: true }).then((rows) => rows.map((row) => row.id)) } } })).toBe(0);
+});
