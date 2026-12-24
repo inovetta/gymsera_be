@@ -234,7 +234,7 @@ const assertPlanBookableAt = (plan, branch) => {
  * BUG-34 / NEW-150: what POST /subscriptions will charge this traveller, so the order
  * screen shows the server's price (no platform fee, R-74; no promo code) instead of its own.
  */
-const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricingOptionId = null, membershipType = 'INDIVIDUAL', referralInvitationId = null, referralPartnerId = null, referralReason = null, tenantDb: suppliedTenantDb = null, concession = null, actorId = null, req = null, newMember = null, waiveJoiningFee = false, waiverReason = null }) => {
+const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricingOptionId = null, membershipType = 'INDIVIDUAL', startDate = null, reason = null, referralInvitationId = null, referralPartnerId = null, referralReason = null, tenantDb: suppliedTenantDb = null, concession = null, actorId = null, req = null, newMember = null, waiveJoiningFee = false, waiverReason = null }) => {
   assertIndividualCheckout(membershipType);
   const resolved = suppliedTenantDb ? { tenantDb: suppliedTenantDb, models: suppliedTenantDb.models } : await _resolveTenant(businessId);
   const { models, tenantDb } = resolved;
@@ -288,9 +288,21 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
       maxDiscountMinor: option.maxDiscountAmount == null ? null : toMinorUnits(option.maxDiscountAmount),
     });
     if (priced.joiningFeeWaived) quote.lines.push({ type: 'JOINING_FEE', description: 'Joining fee (waived)', quantity: 1, unitAmount: toMajorUnitsNumber(toMinorUnits(plan.joiningFee || 0)), amount: 0, waived: true });
-    const startDate = require('./ledger.service').computeBusinessDate(new Date(), branch.timezone);
+    const today = require('./ledger.service').computeBusinessDate(new Date(), branch.timezone);
+    const requestedStartDate = startDate ? String(startDate) : today;
+    const canonicalStartDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedStartDate)
+      ? new Date(`${requestedStartDate}T00:00:00.000Z`).toISOString().slice(0, 10)
+      : null;
+    if (canonicalStartDate !== requestedStartDate) throw createError('startDate must be an ISO date (YYYY-MM-DD)', 422, 'validation_failed');
+    if (requestedStartDate < today) {
+      const { addDays } = require('../utils/business-date.utils');
+      if (!reason || String(reason).trim().length < 10) throw createError('A reason of at least 10 characters is required for a custom start date', 422, 'reason_required');
+      if (requestedStartDate < addDays(today, -30)) throw createError('The start date is more than 30 days old', 422, 'start_date_too_old');
+    }
     const durationType = { DAY: 'DAILY', WEEK: 'WEEKLY', MONTH: 'MONTHLY', YEAR: 'YEARLY' }[option.durationUnit];
-    const period = { startDate, endDate: _calcEndDate(startDate, durationType, option.durationValue) };
+    const periodEndDate = _calcEndDate(requestedStartDate, durationType, option.durationValue);
+    if (requestedStartDate < today && periodEndDate < today) throw createError('The resulting period has already ended', 422, 'period_already_ended');
+    const period = { startDate: requestedStartDate, endDate: periodEndDate };
     const quoteId = require('crypto').randomUUID();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     const intendedMemberHash = newMember ? require('crypto').createHash('sha256').update([newMember.email || '', newMember.phone || '', String(newMember.fullName || '').trim().toLowerCase()].map((v) => String(v).trim().toLowerCase()).join('|')).digest('hex') : null;

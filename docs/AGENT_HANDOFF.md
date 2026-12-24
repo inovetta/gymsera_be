@@ -1049,3 +1049,9 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - Regression first failed because the identity mismatch was classified as `stale_quote`; added a separate changed-option-price check to preserve the price-staleness contract. The expired-quote no-create test now uses an expired matching-identity quote.
 - Focused `tests/integration/new-432-pricing-quote-purchase.test.js`: 1 suite / 6 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 3 existing warnings in `gym.service.js`.
 - Next: commit and push item 2, then add item 3's failing staff-quote start-date test.
+
+### Enrollment contract follow-up — item 3 (2026-12-24)
+- Staff `POST /host/subscriptions/quote` now accepts optional `startDate` plus `reason`; quote response `period.startDate/endDate` uses the requested branch-local period. Past dates use the existing 10-character reason rule and existing too-old/ended-period errors. Omitted startDate keeps branch-local today.
+- Regression first demonstrated the endpoint returned 200 and ignored the supplied past date. Added coverage for required reason (422 `reason_required`) and returned period with a valid reason.
+- Focused quote/purchase suite: 1 suite / 8 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 6 existing warnings in `subscription.service.js`.
+- Next: commit/push item 3, then add item 4's failing permission test.

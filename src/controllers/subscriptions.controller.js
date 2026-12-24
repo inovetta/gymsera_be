@@ -526,7 +526,7 @@ const createStaffSubscription = async (req, res, next) => {
 
 const staffFirstPaymentQuote = async (req, res, next) => {
   try {
-    const { memberId = null, newMember = null, planId, branchId, pricingOptionId, membershipType = 'INDIVIDUAL', concession = null, waiveJoiningFee = false, reason = null, referralPartnerId = null, referralReason = null } = req.body || {};
+    const { memberId = null, newMember = null, planId, branchId, pricingOptionId, membershipType = 'INDIVIDUAL', concession = null, startDate = null, waiveJoiningFee = false, reason = null, referralPartnerId = null, referralReason = null } = req.body || {};
     if (Boolean(memberId) === Boolean(newMember) || !branchId || !planId || !pricingOptionId) throw createError('Provide exactly one of memberId or newMember, plus branchId, planId, and pricingOptionId.', 400, 'validation_failed');
     if (!(await hasBranchAccess(req, branchId, 'members.create'))) throw createError('You do not have permission to add members at this branch', 403, 'permission_denied');
     if (Boolean(referralPartnerId) !== Boolean(referralReason)) throw createError('referralPartnerId and referralReason must be provided together.', 400, 'validation_failed');
@@ -557,7 +557,7 @@ const staffFirstPaymentQuote = async (req, res, next) => {
     const plan = await req.tenantDb.models.MembershipPlan.findByPk(planId, { attributes: ['id', 'branchId', 'audience'] });
     if (!plan) throw createError('Not found', 404, 'not_found');
     await assertStaffCanUsePlanAudience({ ...req, subscriptionBranchId: branchId }, plan, true);
-    const quote = await subscriptionService.quoteFirstPayment(memberUserId, { planId, branchId, pricingOptionId, membershipType, tenantDb: req.tenantDb, concession, actorId: req.user.id, req, newMember, waiveJoiningFee, waiverReason: reason, referralPartnerId, referralReason });
+    const quote = await subscriptionService.quoteFirstPayment(memberUserId, { planId, branchId, pricingOptionId, membershipType, startDate, reason, tenantDb: req.tenantDb, concession, actorId: req.user.id, req, newMember, waiveJoiningFee, waiverReason: reason, referralPartnerId, referralReason });
     return sendSuccess(res, quote, 'Membership price quoted');
   } catch (err) { next(err); }
 };

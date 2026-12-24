@@ -295,3 +295,28 @@ test('changed option price keeps the enrollment quote error as stale_quote', asy
     { id: actorId, role: 'GYM_HOST', canVerify: true },
   )).rejects.toMatchObject({ statusCode: 409, code: 'stale_quote' });
 });
+
+test('staff first-payment quote accepts a past startDate and requires its reason', async () => {
+  const today = require('../../src/services/ledger.service').computeBusinessDate(new Date(), context.branch2.timezone);
+  const startDate = require('../../src/utils/business-date.utils').addDays(today, -1);
+  const response = await asPersona('otherTenantOwner').post('/host/subscriptions/quote').send({
+    newMember: { fullName: `Dated quote ${Date.now()}` }, planId: plan.id, branchId: context.branch2.id,
+    pricingOptionId: option.id, membershipType: 'INDIVIDUAL', startDate,
+  });
+  expect(response.status).toBe(422);
+  expect(response.body.code).toBe('reason_required');
+});
+
+test('staff first-payment quote returns the requested period for a past startDate with reason', async () => {
+  const today = require('../../src/services/ledger.service').computeBusinessDate(new Date(), context.branch2.timezone);
+  const startDate = require('../../src/utils/business-date.utils').addDays(today, -1);
+  const response = await asPersona('otherTenantOwner').post('/host/subscriptions/quote').send({
+    newMember: { fullName: `Dated quote valid ${Date.now()}` }, planId: plan.id, branchId: context.branch2.id,
+    pricingOptionId: option.id, membershipType: 'INDIVIDUAL', startDate, reason: 'Correcting a delayed enrollment',
+  });
+  expect(response.status).toBe(200);
+  expect(response.body.data.period).toMatchObject({
+    startDate,
+    endDate: require('../../src/utils/business-date.utils').addPlanDuration(startDate, 'MONTHLY', 1),
+  });
+});
