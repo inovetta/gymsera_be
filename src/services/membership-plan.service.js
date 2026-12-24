@@ -642,6 +642,17 @@ const updatePoster = async (tenantDb, planId, file) => {
   return withCurrency(tenantDb, await plan.reload());
 };
 
+const setPosterUrl = async (tenantDb, planId, posterUrl) => {
+  const { MembershipPlan } = tenantDb.models;
+  const gym = await _getGym(tenantDb.models);
+  const plan = await MembershipPlan.findOne({ where: { id: planId, businessId: gym.id } });
+  if (!plan) throw createError('Plan not found', 404);
+  const previous = plan.posterUrl;
+  await plan.update({ posterUrl });
+  if (previous && previous !== posterUrl) await require('./storage.service').deleteImage(previous);
+  return withCurrency(tenantDb, await plan.reload());
+};
+
 // ── Host: set a plan as the featured ("Starting from") plan ──────────────────
 // Unfeatures all other plans for this gym, then features the requested one.
 // Calling this on an already-featured plan unfeatures it (toggle behaviour).
@@ -681,6 +692,7 @@ module.exports = {
   listPublic, getPublic, listForHost,
   createPlan, updatePlan, deletePlan,
   toggleStatus, togglePublic, setFeatured, updatePoster,
+  setPosterUrl,
   // Exported so other services (gym.service.js#deleteBranch/restoreBranch)
   // can re-sync minPrice after an operation that changes which plans are
   // active, without duplicating this logic.
