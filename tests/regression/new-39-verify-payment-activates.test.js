@@ -86,7 +86,8 @@ describe('NEW-39: verifyPayment completes the whole member checkout', () => {
     });
 
     const verified = await paymentService.verifyPayment(
-      ctx.tenant1Db, payment.id, personas.owner.user.id, null, true
+      ctx.tenant1Db, payment.id, personas.owner.user.id, null, true,
+      { reason: 'Approved joining fee waiver after member review' }
     );
     expect(String(verified.amount)).toBe('3000.10');
 

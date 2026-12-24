@@ -15,6 +15,7 @@ next agent won't know it.
 
 <!-- The active agent overwrites this whole section at every checkpoint. Keep it short and exact. -->
 
+### Family (NEW-434) handoff snapshot
 | Field | Value |
 |---|---|
 | Last updated | 2026-12-24 (NEW-434 review follow-up complete) |
@@ -23,6 +24,16 @@ next agent won't know it.
 | Prompt status | `DONE` |
 | Issue in progress | none |
 | Step within issue | Pre-connection tenant cap: query at most 21 ordered routing links (20 allowed plus overflow marker) and return existing 503 `family_tenant_limit_exceeded` before tenant lookup/connection. Users with 25 and 100 links get zero tenant connection calls; cap-after-connect mutation was killed. Pushed `ee058bc710f51fdfa51438f457c30c2dd2a57a5b`. Removal lock order is family → member → invitation; lock trace and concurrent remove-vs-accept pass, and other family mutation paths were reviewed. Pushed `3c202e3da222bf6e7d59e65d7dc41db6955e74bb`. Supplied empty/whitespace cursors return standard-body 422 `family_cursor_invalid`; absent cursor starts page one. Pushed `82ed5b3bb4bd215642ac6d17c54f2c36b1d1bca6`. Lint: 0 errors / 238 warnings. Focused MySQL 5.7: 6 suites / 51 tests. Serial shards: 179/1,549; 179/1,546; 178/2,245 with `zkteco-p4-push-load` exceeding its 5-second threshold at 5,599 ms. It passed alone on this branch and clean `origin/main` `491d16cc` (1/1 each), so verdict is timing under load. The temporary MySQL 5.7 container `codex-family-tenant-cap-mysql57-3392` used a 7 GiB cap with Redis disabled. |
+
+### Joining-fee waiver handoff snapshot
+| Field | Value |
+|---|---|
+| Last updated | 2026-12-24 (joining-fee waiver fail-closed field audit) |
+| Updated by | Codex (GPT-6) |
+| Current prompt | Post-invoice joining-fee waiver, branch `fix/waive-joining-fee-on-quoted-request`, based on `origin/main` `491d16cc`. |
+| Prompt status | `DONE` |
+| Issue in progress | none |
+| Step within issue | A3 gateway-field blocker fixed and pushed in `9973fc07` (see row 270). Only CASH/BANK_TRANSFER with no gateway identifiers are eligible; the full serial Node 20 shards passed. Owned MySQL 5.7 container was removed after verification. Hosted CI remains the authority for the pushed commit. |
 
 ## 2. Done in the current prompt (checklist)
 
@@ -77,6 +88,8 @@ next agent won't know it.
 - [ ] Push `feat/new-436-guest-services`; no PR, merge, or deployment.
 
 **NEW-433 Phase 3 services:** merged to main in PR #280; migration 041 remains the service migration and the services implementation/guard tests are now part of main.
+
+**Post-invoice joining-fee waiver:** implementation is complete in worktree `/private/tmp/gymsera-waive-joining-fee` on `fix/waive-joining-fee-on-quoted-request`, forked directly from `origin/main` `491d16cc`. No migration is required. Original pricing snapshots stay immutable; invoice and payment amounts, invoice lines, and append-only quote/collect/verify audit entries stay aligned. Strict boolean validation and gateway refusal are in `f1026b8a`; row-locked amount refresh, atomic batch waiver/collection and audit rollback are in `70923dd2`; fail-closed gateway field coverage and ordered batch locks are in `9973fc07`. Eligible methods are only CASH/BANK_TRANSFER. Provider/gateway identifiers must be empty; `providerStatus` may be empty/NONE/CANCELLED and `source` may be empty/STAFF. Focused tests passed 2 suites / 13; each of six field-specific mutations was caught; changed-file ESLint 0 errors / 2 warnings. Full serial shards passed: 1/3 178 suites / 1,578 tests (1,658.428s), 2/3 178 / 1,512 (1,123.606s), 3/3 177 / 2,228 (1,453.418s). Owned container removed; hosted CI pending.
 
 **NEW-434 Phase 4 family membership:** migration 042 and family implementation are retained with NEW-433 services and NEW-435 referrals. The 041/042/043 baseline and feature/conflicted-file tests pass locally; lint and gitleaks pass. Merge `40ce0e4d` is pushed to both aliases.
 
@@ -999,3 +1012,8 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - [x] `npm run lint:src`: 0 errors / 238 warnings. Focused real MySQL 5.7 checks: 6 suites / 51 tests passed.
 - [x] Serial shards: 1/3 = 179 suites / 1,549 tests; 2/3 = 179 / 1,546; 3/3 = 178 / 2,245 plus one known ZKTeco push timing failure. Reruns alone on this branch and clean main both passed 1/1; verdict timing under load.
 - [x] All three fix commits are confirmed on origin at `82ed5b3bb4bd215642ac6d17c54f2c36b1d1bca6`.
+| 279 | 2026-12-23 | Codex (functions.exec + GPT-6) | Post-invoice joining-fee waiver | Fresh branch from `origin/main` `491d16cc`; added atomic invoice/payment adjustment, immutable original quote plus audit adjustment, preview overlay, and state-aware action availability. Focused final tests passed 7 suites / 43 tests; mutation check passed; changed-file ESLint 0 errors / 8 warnings. Full shard 1: 178 suites / 1,578 tests passed (1,726s); shard 2: 178 / 1,512 passed (1,236s); shard 3 first run failed the unrelated ZKTeco load threshold plus two existing-contract assertions that were fixed; rerun was interrupted by local MySQL exit 137. Implementation commit `a2d966dd` pushed; temporary container removed. | wait for hosted CI; no merge/deploy | no |
+| 280 | 2026-12-24 | Codex (functions.exec + GPT-6) | Strict waiver flag and online payment refusal | `waiveJoiningFee` is now a strict JSON boolean on collection preview, payment action, and batch collection; the same parsed value drives permission checks and service calls. Strings/numbers return 422 `validation_failed`. Gateway-backed payment refusal is 422 `joining_fee_waiver_not_allowed_online`; allowedActions returns the same reason. Added route tests for true/string/number variants with a verifier lacking waiver permission and gateway-method/reference/status cases. Focused tests: 2 suites / 9 tests passed; changed-file ESLint 0 errors / 8 warnings. | stale amount and batch/audit transaction safety | no |
+| 281 | 2026-12-24 | Codex (functions.exec + GPT-6) | Waiver concurrency and batch rollback | Verify/collect use row-locked current amounts; batch waiver and collection are one transaction; audit write errors map to 500 `joining_fee_waiver_audit_failed` with rollback. Real-DB tests cover waiver-before-verify and verify-before-waiver, successful and failing batches, and thrown audit writes. Mutations 1–4 each failed their targeted tests as intended. Focused set 7 suites / 49 tests passed; changed-file ESLint 0 errors / 8 warnings. | all full serial shards pass; final documentation and push | no |
+| 282 | 2026-12-24 | Codex (functions.exec + GPT-6) | Waiver strict flag, online refusal, concurrency and atomicity | Corrected the contract audit error to 500. Full Node 20 MySQL 5.7 shards pass serially: shard 1 178/1,578 (1,266.751s), shard 2 178/1,512 (911s), shard 3 177/2,228 (1,243.176s). Mutation checks 1–4 each fail targeted tests as expected; focused tests 7/49; changed-file ESLint 0 errors / 8 warnings. Pushed safety slice; owned container removed. | hosted CI confirmation; no merge/deploy | no |
+| 283 | 2026-12-24 | Codex (functions.exec + GPT-6) | Waiver gateway field audit | Shared predicate allows only CASH/BANK_TRANSFER and rejects non-empty `provider`, `gatewayName`, `providerReference`, `gatewayTransactionId`, active `providerStatus`, or non-staff `source`; action availability calls the exact same helper. Regression covers each marker, unknown method/source, and clean cash/bank; batch row lock uses `ORDER BY id`. Focused 2/13 pass; changed-file lint 0 errors / 2 warnings; all six marker mutations killed. Full Node 20 serial shards passed: 1/3 178/1,578 (1,658.428s), 2/3 178/1,512 (1,123.606s), 3/3 177/2,228 (1,453.418s). Pushed `9973fc07`; owned container removed. | hosted CI confirmation; no merge/deploy | no |

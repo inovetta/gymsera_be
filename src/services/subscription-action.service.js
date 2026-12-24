@@ -32,6 +32,24 @@ const allowedActionsFor = async ({ tenantDb, subscription, payment, permissions 
   const canViewGender = permissions.genderView === true;
   const canEditGender = permissions.genderManage === true;
   const collectionState = state.pending || state.verifiable;
+  let waiverEligible = false;
+  let waiverReason = 'invalid_state';
+  if (canWaive && state.pending && !cancelled && subscription.id && payment?.paymentFor === 'MEMBERSHIP') {
+    const { MembershipPlan, MembershipPricingSnapshot } = tenantDb.models;
+    const plan = await MembershipPlan.findByPk(subscription.membershipPlanId, { attributes: ['joiningFee', 'price', 'securityFee'] });
+    const snapshot = MembershipPricingSnapshot && payment.id
+      ? await MembershipPricingSnapshot.findOne({ where: { paymentId: payment.id }, attributes: ['lines', 'membershipType'] }) : null;
+    const familyLink = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, subscription.id);
+    if (familyLink || String(snapshot?.membershipType || subscription.membershipType || '').toUpperCase() === 'FAMILY') waiverReason = 'family_quote_required';
+    else if (require('./joining-fee-waiver.service').isOnlinePayment(payment)) waiverReason = 'joining_fee_waiver_not_allowed_online';
+    else {
+      const joiningLine = snapshot?.lines?.find((line) => line.type === 'JOINING_FEE' && Number(line.amount) > 0);
+      const unquotedIncluded = Math.max(0, Number(payment.amount || 0) - Number(plan?.price || 0) - Number(plan?.securityFee || 0));
+      waiverEligible = Number(plan?.joiningFee || 0) > 0 && (joiningLine ? Number(joiningLine.amount) > 0 : unquotedIncluded > 0);
+      waiverReason = waiverEligible ? undefined : 'joining_fee_not_owed';
+    }
+  } else if (!canWaive) waiverReason = 'permission_denied';
+  else if (state.collected) waiverReason = 'already_collected';
   const collectionUnavailableReason = !state.pending && state.verifiable
     ? 'already_collected'
     : (!collectionState ? 'invalid_state' : undefined);
@@ -47,7 +65,7 @@ const allowedActionsFor = async ({ tenantDb, subscription, payment, permissions 
     reject: action(collectionState && !cancelled && canVerify, !canVerify ? 'permission_denied' : (!collectionState ? 'invalid_state' : undefined)),
     activateWithoutPayment: action(pending && canActivate && !cancelled, !canActivate ? 'permission_denied' : (!pending || cancelled ? 'invalid_state' : undefined)),
     cancel: action(!cancelled && canCancel, !canCancel ? 'permission_denied' : (cancelled ? 'invalid_state' : undefined)),
-    waiveJoiningFee: action(collectionState && canWaive && !cancelled, !canWaive ? 'permission_denied' : (!collectionState || cancelled ? 'invalid_state' : undefined)),
+    waiveJoiningFee: action(waiverEligible, waiverReason),
     setStartDate: {
       ...action(pending && canSetStart && !cancelled, !canSetStart ? 'permission_denied' : (!pending || cancelled ? 'invalid_state' : undefined)),
       minStartDate: addDays(businessToday, -30),

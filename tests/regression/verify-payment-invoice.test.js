@@ -29,6 +29,7 @@ describe('paymentService.verifyPayment — invoice backfill', () => {
       reload: jest.fn().mockImplementation(function () {
         return Promise.resolve(this);
       }),
+      get: jest.fn().mockImplementation(function () { return { ...this }; }),
     };
 
     const subscriptionRow = {
@@ -42,6 +43,7 @@ describe('paymentService.verifyPayment — invoice backfill', () => {
 
     return {
       organizationId: 'tenant-1',
+      sequelize: { transaction: jest.fn(async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } })) },
       models: {
         Payment: { findByPk: jest.fn().mockResolvedValue(paymentRow) },
         // Zero rows updated — the exact scenario that used to leave a

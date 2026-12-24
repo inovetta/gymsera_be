@@ -1462,11 +1462,14 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
       canReject: unverified && permissions.verify !== false,
     };
   };
-  const paymentsWithFlags = enrichedPayments.map((payment) => {
+  const paymentsWithFlags = await Promise.all(enrichedPayments.map(async (payment) => {
     const snapshot = snapshotByPayment.get(payment.id);
     const pending = String(payment.status || '').toUpperCase() === 'PENDING';
-    return { ...payment, ...(pending && snapshot ? { quotedTotal: toMajorUnitsNumber(toMinorUnits(payment.amount)), quotedLines: snapshot.lines } : {}), ...paymentFlags(payment) };
-  });
+    const quotedLines = pending && snapshot
+      ? await require('./joining-fee-waiver.service').effectiveQuotedLines(tenantDb, payment.id, snapshot.lines)
+      : null;
+    return { ...payment, ...(pending && snapshot ? { quotedTotal: toMajorUnitsNumber(toMinorUnits(payment.amount)), quotedLines } : {}), ...paymentFlags(payment) };
+  }));
   const subscriptionFlags = (() => {
     const flags = paymentFlags(paymentsWithFlags[0] || { status: null });
     delete flags.status;
@@ -1540,7 +1543,8 @@ const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, bra
 
 // NEW-425: quote the exact amount and period for an existing membership
 // collection. The request's amount is never used as a pricing input.
-const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = false, startDate = null, reason = null } = {}) => {
+const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = false, startDate = null, reason = null, actorId = null, actorRole = 'HOST' } = {}) => {
+  if (waiveJoiningFee) require('./joining-fee-waiver.service').validateReason(reason);
   const { MemberSubscription, MembershipPlan, Branch, Payment } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId);
   if (!sub) throw createError('Subscription not found', 404);
@@ -1555,9 +1559,43 @@ const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = f
   if (!recordedPayment) recordedPayment = Payment && await Payment.findOne({ where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP' }, order: [['createdAt', 'DESC']] });
   const pendingPricingSnapshot = recordedPayment?.status === 'PENDING' && recordedPayment.id
     ? await tenantDb.models.MembershipPricingSnapshot.findOne({ where: { paymentId: recordedPayment.id } }) : null;
+  if (waiveJoiningFee && recordedPayment) {
+    if (recordedPayment.status !== 'PENDING') throw createError('A joining fee cannot be waived after payment is collected.', 409, 'payment_already_collected');
+    require('./joining-fee-waiver.service').assertNotOnlinePayment(recordedPayment);
+  }
   if (pendingPricingSnapshot) {
-    const quotedTotal = toMajorUnitsNumber(toMinorUnits(recordedPayment.amount));
-    return { quotedTotal, quotedLines: pendingPricingSnapshot.lines, total: quotedTotal, currency: recordedPayment.currency || branch?.currency || 'PKR', startDate: dates?.startDate || sub.startDate, endDate: dates?.endDate || sub.endDate };
+    let quotedTotalMinor = toMinorUnits(recordedPayment.amount);
+    let quotedLines = pendingPricingSnapshot.lines || [];
+    let waivedAmount = 0;
+    if (waiveJoiningFee) {
+      const waiver = require('./joining-fee-waiver.service');
+      const cleanReason = waiver.validateReason(reason);
+      let originalQuotedMinor = toMinorUnits(recordedPayment.amount);
+      const familyLink = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, sub.id);
+      if (familyLink || String(pendingPricingSnapshot.membershipType || '').toUpperCase() === 'FAMILY') {
+        throw createError('Family joining fees must be waived in the family quote before payment.', 409, 'family_quote_required');
+      }
+      const prior = await waiver.adjustmentForPayment(tenantDb, recordedPayment.id);
+      if (prior) {
+        quotedLines = prior.afterState?.adjustedLines || quotedLines;
+        originalQuotedMinor = toMinorUnits(prior.afterState?.originalAmount ?? originalQuotedMinor);
+        quotedTotalMinor = toMinorUnits(prior.afterState?.finalAmount ?? recordedPayment.amount);
+        waivedAmount = Number(prior.afterState?.waivedAmount || 0);
+      } else {
+        const joining = quotedLines.find((line) => line.type === 'JOINING_FEE' && toMinorUnits(line.amount) > 0);
+        const waivedMinor = Math.min(toMinorUnits(plan.joiningFee || 0), toMinorUnits(joining?.amount || 0));
+        if (waivedMinor <= 0) throw createError('This membership does not owe a joining fee.', 409, 'joining_fee_not_owed');
+        waivedAmount = toMajorUnitsNumber(waivedMinor);
+        quotedTotalMinor -= waivedMinor;
+        quotedLines = waiver.adjustedLines(quotedLines, waivedMinor);
+      }
+      if (actorId) await waiver.recordQuote(tenantDb, {
+        paymentId: recordedPayment.id, actorUserId: actorId, actorRoleKey: actorRole, branchId: sub.branchId,
+        originalAmount: toMajorUnitsNumber(originalQuotedMinor), finalAmount: toMajorUnitsNumber(quotedTotalMinor), waivedAmount, reason: cleanReason,
+      });
+    }
+    const quotedTotal = toMajorUnitsNumber(quotedTotalMinor);
+    return { quotedTotal, quotedLines, total: quotedTotal, ...(waiveJoiningFee ? { waivedAmount, joiningFeeWaived: waivedAmount > 0 } : {}), currency: recordedPayment.currency || branch?.currency || 'PKR', startDate: dates?.startDate || sub.startDate, endDate: dates?.endDate || sub.endDate };
   }
   // A PENDING row is only a payment intent and has not recorded a collection.
   // It must still be repriced for the requested waiver. Once staff has
@@ -1583,12 +1621,30 @@ const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = f
     };
   }
   const priced = await priceFirstPayment(tenantDb.models, plan, sub.userId, sub.branchId, { waiveJoiningFee });
+  if (waiveJoiningFee) {
+    if (priced.waivedJoiningMinor <= 0) throw createError('This membership does not owe a joining fee.', 409, 'joining_fee_not_owed');
+    const familyLink = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, sub.id);
+    if (familyLink) throw createError('Family joining fees must be waived in the family quote before payment.', 409, 'family_quote_required');
+    if (actorId && priced.waivedJoiningMinor > 0) await require('./joining-fee-waiver.service').recordQuote(tenantDb, {
+      subscriptionId: sub.id, actorUserId: actorId, actorRoleKey: actorRole, branchId: sub.branchId,
+      originalAmount: toMajorUnitsNumber(priced.totalAmountMinor + priced.waivedJoiningMinor), finalAmount: toMajorUnitsNumber(priced.totalAmountMinor),
+      waivedAmount: toMajorUnitsNumber(priced.waivedJoiningMinor), reason,
+    });
+  }
+  const quotedLines = [
+    { type: 'MEMBERSHIP', description: plan.name, quantity: 1, unitAmount: toMajorUnitsNumber(priced.subtotalMinor), amount: toMajorUnitsNumber(priced.subtotalMinor) },
+    ...(priced.waivedJoiningMinor > 0
+      ? [{ type: 'JOINING_FEE', description: 'Joining fee (waived)', quantity: 1, unitAmount: toMajorUnitsNumber(priced.waivedJoiningMinor), amount: 0, waived: true, originalAmount: toMajorUnitsNumber(priced.waivedJoiningMinor) }]
+      : (priced.joiningMinor > 0 ? [{ type: 'JOINING_FEE', description: 'Joining fee', quantity: 1, unitAmount: toMajorUnitsNumber(priced.joiningMinor), amount: toMajorUnitsNumber(priced.joiningMinor) }] : [])),
+    ...(priced.securityMinor > 0 ? [{ type: 'SECURITY_DEPOSIT', description: 'Security deposit', quantity: 1, unitAmount: toMajorUnitsNumber(priced.securityMinor), amount: toMajorUnitsNumber(priced.securityMinor) }] : []),
+  ];
   return {
     planAmount: toMajorUnitsNumber(priced.subtotalMinor),
     joiningFee: toMajorUnitsNumber(priced.joiningMinor),
     securityFee: toMajorUnitsNumber(priced.securityMinor),
     waivedAmount: toMajorUnitsNumber(priced.waivedJoiningMinor || 0),
     total: toMajorUnitsNumber(priced.totalAmountMinor),
+    ...(waiveJoiningFee ? { quotedTotal: toMajorUnitsNumber(priced.totalAmountMinor), quotedLines, waivedAmount: toMajorUnitsNumber(priced.waivedJoiningMinor), joiningFeeWaived: priced.waivedJoiningMinor > 0 } : {}),
     startDate: dates?.startDate || sub.startDate,
     endDate: dates?.endDate || sub.endDate,
     currency: branch?.currency || 'PKR',

@@ -36,8 +36,9 @@ describe('NEW-426 gym-managed member gender contract', () => {
 
   test('validates before payment mutation and preserves explicit later-action updates', () => {
     const paymentService = fs.readFileSync(path.join(__dirname, '../../src/services/payment.service.js'), 'utf8');
-    expect(paymentService).toMatch(/invalid_gender/);
-    expect(paymentService.indexOf('invalid_gender')).toBeLessThan(paymentService.indexOf('payment.update({\n      status: PaymentStatus.STAFF_COLLECTED'));
+    const actionService = paymentService.slice(paymentService.indexOf('const verifyOrRejectPayment ='));
+    expect(actionService).toMatch(/invalid_gender/);
+    expect(actionService.indexOf('invalid_gender')).toBeLessThan(actionService.indexOf('await lockedPayment.update(collectedValues'));
     expect(paymentService).toMatch(/if \(gymGender === undefined\) return/);
     expect(paymentService).toMatch(/updateMemberGymGender/);
   });

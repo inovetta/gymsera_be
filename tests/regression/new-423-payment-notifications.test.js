@@ -26,6 +26,7 @@ const build = ({ notificationFailure = false } = {}) => {
     notes: null,
     update: jest.fn(async (values) => Object.assign(payment, values)),
     reload: jest.fn(async () => payment),
+    get: jest.fn(() => ({ ...payment })),
   };
   const MemberSubscription = { findByPk: jest.fn().mockResolvedValue({ membershipPlanId: 'plan-1' }) };
   const MembershipPlan = { findByPk: jest.fn().mockResolvedValue({ name: 'Standard' }) };
@@ -39,6 +40,7 @@ const build = ({ notificationFailure = false } = {}) => {
   return {
     tenantDb: {
       organizationId: 'tenant-1',
+      sequelize: { transaction: jest.fn(async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } })) },
       models: {
         Payment: { findByPk: jest.fn().mockResolvedValue(payment) },
         Invoice: { update: jest.fn().mockResolvedValue([1]) },
@@ -97,9 +99,11 @@ describe('NEW-423 payment action notifications', () => {
       source: 'STAFF',
       update: jest.fn(async (values) => Object.assign(payment, values)),
       reload: jest.fn(async () => payment),
+      get: jest.fn(() => ({ ...payment })),
     };
     const tenantDb = {
       organizationId: 'tenant-1',
+      sequelize: { transaction: jest.fn(async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } })) },
       models: {
         Payment: { findByPk: jest.fn().mockResolvedValue(payment) },
         Branch: { findByPk: jest.fn().mockResolvedValue({ id: 'branch-1', status: 'ACTIVE', timezone: 'Asia/Karachi' }) },
