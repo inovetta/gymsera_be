@@ -16,8 +16,8 @@ const { QueryTypes } = require('sequelize');
 const select = (db, sql, replacements, transaction) =>
   db.sequelize.query(sql, { replacements: utc(replacements), type: QueryTypes.SELECT, transaction });
 
-async function identityOf(db, memberId) {
-  const [row] = await select(db, 'SELECT member_id, pin, card_no, retired_at FROM member_device_identity WHERE member_id = ?', [memberId]);
+async function identityOf(db, memberId, transaction = null) {
+  const [row] = await select(db, 'SELECT member_id, pin, card_no, retired_at FROM member_device_identity WHERE member_id = ?', [memberId], transaction);
   return row || null;
 }
 
@@ -28,18 +28,19 @@ async function identitiesOf(db, memberIds) {
 }
 
 /** The member's PIN, allocated on first use; a retired one is taken back (same person, same PIN). */
-async function ensurePin(db, memberId) {
-  const existing = await identityOf(db, memberId);
+async function ensurePin(db, memberId, transaction = null) {
+  const existing = await identityOf(db, memberId, transaction);
   if (existing) {
     if (existing.retired_at) {
       await db.sequelize.query('UPDATE member_device_identity SET retired_at = NULL, updated_at = ? WHERE member_id = ?', {
         replacements: utc([new Date(), memberId]),
+        transaction,
       });
     }
     return Number(existing.pin);
   }
   // One locked read-modify-write on the single sequence row: two processes never get the same PIN.
-  const pin = await db.sequelize.transaction(async (transaction) => {
+  const allocatePin = async (transaction) => {
     const [seq] = await select(db, 'SELECT next_pin FROM device_pin_sequence WHERE id = 1 FOR UPDATE', [], transaction);
     let next = seq ? Number(seq.next_pin) : 1001;
     if (!seq) await db.sequelize.query('INSERT INTO device_pin_sequence (id, next_pin) VALUES (1, 1001)', { transaction });
@@ -51,17 +52,18 @@ async function ensurePin(db, memberId) {
     }
     await db.sequelize.query('UPDATE device_pin_sequence SET next_pin = ? WHERE id = 1', { replacements: utc([next + 1]), transaction });
     return next;
-  });
+  };
+  const pin = transaction ? await allocatePin(transaction) : await db.sequelize.transaction(allocatePin);
   const now = new Date();
   try {
     await db.sequelize.query(
       'INSERT INTO member_device_identity (member_id, pin, card_no, retired_at, created_at, updated_at) VALUES (?, ?, NULL, NULL, ?, ?)',
-      { replacements: utc([memberId, pin, now, now]) }
+      { replacements: utc([memberId, pin, now, now]), transaction }
     );
     return pin;
   } catch (err) {
     // Another process gave this member a PIN first: use that one (this one stays unused).
-    const again = await identityOf(db, memberId);
+    const again = await identityOf(db, memberId, transaction);
     if (again) return Number(again.pin);
     throw err;
   }

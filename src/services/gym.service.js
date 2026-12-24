@@ -2246,7 +2246,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
 
   let devicePin = null;
   if (contactless) {
-    devicePin = await require('./devices/device-identity.service').ensurePin(tenantDb, user.id);
+    devicePin = await require('./devices/device-identity.service').ensurePin(tenantDb, user.id, transaction);
   }
 
   if (priced.joiningFeeWaived) {
