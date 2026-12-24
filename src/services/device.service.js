@@ -162,9 +162,11 @@ const removeDeviceMember = async (deviceId, memberId, organizationId = null) => 
 };
 
 // ── getTenantDeviceSummary ────────────────────────────────────────────────────
-const getTenantDeviceSummary = async (organizationId) => {
+const getTenantDeviceSummary = async (organizationId, branchIds = null) => {
+  const where = { organizationId };
+  if (branchIds !== null) where.branchId = { [require('sequelize').Op.in]: branchIds };
   const devices = await Device.findAll({
-    where: { organizationId },
+    where,
     attributes: ['id', 'serialNumber', 'name', 'model', 'status', 'lastSeenAt', 'branchId'],
     order: [['name', 'ASC']],
   });

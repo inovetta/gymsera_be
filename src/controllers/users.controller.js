@@ -1,10 +1,82 @@
 const userService = require('../services/user.service');
 const { sendSuccess, parsePagination, createError } = require('../utils/response.utils');
 const storageService = require('../services/storage.service');
-const { hasBranchAccess, canViewMemberPii } = require('../utils/branchAccess.utils');
+const { hasBranchAccess, canViewMemberPii, hasAllBranches, branchIdsWithPermission } = require('../utils/branchAccess.utils');
 const { stripPrivateContactFields, redactContactless } = require('../utils/pii.utils');
 const accessService = require('../services/access.service');
 const genderScope = require('../services/member-gender-scope.service');
+
+const grantsAtBranch = async (req, branchId) => (await hasAllBranches(req))
+  ? accessService.ownerGrants()
+  : accessService.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, branchId);
+
+const memberBranch = async (req, targetUserId, requestedBranchId = null) => {
+  const { Branch, MemberSubscription } = req.tenantDb.models;
+  const selectedBranchId = requestedBranchId || req.branchId || req.user?.branchId || null;
+  if (selectedBranchId) {
+    const branch = await Branch.findOne({ where: { id: selectedBranchId, status: 'ACTIVE' } });
+    if (!branch) throw createError('Branch not found', 404);
+    if (targetUserId && !await MemberSubscription.findOne({ where: { userId: targetUserId, branchId: selectedBranchId } })) {
+      throw createError('User is not a member of this branch', 404);
+    }
+    return selectedBranchId;
+  }
+  if (targetUserId) {
+    const subscriptions = await MemberSubscription.findAll({ where: { userId: targetUserId }, attributes: ['branchId'], order: [['branchId', 'ASC']] });
+    for (const row of subscriptions) {
+      if (row.branchId && await hasBranchAccess(req, row.branchId, 'members.update')) return row.branchId;
+    }
+    throw createError('User is not a member of an accessible branch', 404);
+  }
+  const branches = await Branch.findAll({ where: { status: 'ACTIVE' }, order: [['id', 'ASC']], attributes: ['id'] });
+  for (const branch of branches) {
+    if (await hasBranchAccess(req, branch.id, 'members.create')) return branch.id;
+  }
+  throw createError('You do not have permission to create members at an active branch', 403, 'permission_denied');
+};
+
+const memberAction = async (req, actionKey, payload) => {
+  const branchId = await memberBranch(req, payload.memberUserId || null, payload.branchId || null);
+  const grants = await grantsAtBranch(req, branchId);
+  const outcome = await require('../services/approval.service').perform({
+    tenantDb: req.tenantDb,
+    organizationId: req.tenantDb.organizationId || req.user.organizationId,
+    userId: req.user.id || req.user.sub,
+    branchId,
+    grants,
+    req,
+  }, actionKey, { ...payload, branchId });
+  return { branchId, outcome };
+};
+
+const accountStatementScope = async (req, targetUserId) => {
+  if (targetUserId === (req.user.id || req.user.sub) || await hasAllBranches(req)) {
+    return { paymentBranchIds: null, subscriptionBranchIds: null };
+  }
+  const scopedBranches = async (permissionKey) => {
+    const branchIds = await branchIdsWithPermission(req, permissionKey);
+    if (branchIds === null) return null;
+    const allowed = [];
+    for (const branchId of branchIds) {
+      const grants = await accessService.resolve(
+        req.tenantDb,
+        req.tenantDb.organizationId || req.user.organizationId,
+        req.user.id || req.user.sub,
+        branchId,
+      );
+      // `payments.view` can be OWN for Front Desk. That scope is valid for
+      // their own account, but cannot expose another member's statement.
+      if (grants.scopeFor(permissionKey) !== 'OWN') allowed.push(branchId);
+    }
+    return allowed;
+  };
+  const paymentBranchIds = await scopedBranches('payments.view');
+  const subscriptionBranchIds = await scopedBranches('subscriptions.view');
+  if (paymentBranchIds !== null && paymentBranchIds.length === 0) {
+    throw createError('You do not have permission to view payments for this member', 403, 'permission_denied');
+  }
+  return { paymentBranchIds, subscriptionBranchIds };
+};
 
 const mayViewPii = (req) => canViewMemberPii(req, req.query?.branchId || null);
 
@@ -156,8 +228,11 @@ const getById = async (req, res, next) => {
 // ── POST /users — staff creates member ────────────────────────────────────────
 const create = async (req, res, next) => {
   try {
-    const user = await userService.createMember(req.body, req.tenantDb || null);
-    return sendSuccess(res, redactContactless({ user }), 'Member account created', 201);
+    const { outcome } = await memberAction(req, 'members.create', { ...req.body, accountOnly: true });
+    if (outcome.status === 'PENDING') {
+      return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id, summary: outcome.request.summary }, 'Member creation sent for approval', 202);
+    }
+    return sendSuccess(res, redactContactless({ user: outcome.result }), 'Member account created', 201);
   } catch (err) {
     next(err);
   }
@@ -166,15 +241,11 @@ const create = async (req, res, next) => {
 const addContact = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
-    const result = await require('../services/contactless-member.service').issue({
-      tenantDb: req.tenantDb,
-      organizationId: req.tenantDb.organizationId || req.user.organizationId,
-      memberUserId: req.params.id,
-      email: req.body.email,
-      delivery: req.body.delivery,
-      actorId: req.user.id || req.user.sub,
-    });
-    return sendSuccess(res, result, 'Contact claim issued');
+    const { outcome } = await memberAction(req, 'members.update', { ...req.body, memberUserId: req.params.id, contactClaim: true });
+    if (outcome.status === 'PENDING') {
+      return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id, summary: outcome.request.summary }, 'Contact claim sent for approval', 202);
+    }
+    return sendSuccess(res, outcome.result, 'Contact claim issued');
   } catch (err) { next(err); }
 };
 
@@ -182,8 +253,11 @@ const addContact = async (req, res, next) => {
 const update = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
-    const user = await userService.updateUser(req.params.id, req.body, req.tenantDb || null, req.user);
-    return sendSuccess(res, { user }, 'User updated');
+    const { outcome } = await memberAction(req, 'members.update', { ...req.body, memberUserId: req.params.id, accountProfile: true });
+    if (outcome.status === 'PENDING') {
+      return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id, summary: outcome.request.summary }, 'Profile update sent for approval', 202);
+    }
+    return sendSuccess(res, { user: outcome.result }, 'User updated');
   } catch (err) {
     next(err);
   }
@@ -215,6 +289,11 @@ const adminResetPassword = async (req, res, next) => {
 const uploadProfileImage = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
+    const branchId = await memberBranch(req, req.params.id, req.query.branchId || null);
+    const grants = await grantsAtBranch(req, branchId);
+    if (grants.tierFor('members.update') !== 'DIRECT') {
+      throw createError('Profile image uploads require direct member update permission at this branch', 403, 'permission_denied');
+    }
     if (!req.file) {
       const err = new Error('Image file is required');
       err.statusCode = 422;
@@ -235,11 +314,12 @@ const accountStatement = async (req, res, next) => {
     await assertUserInTenant(req, req.params.id);
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const { from, to } = req.query;
+    const scope = await accountStatementScope(req, req.params.id);
 
     const result = await userService.getAccountStatement(
       req.params.id,
       req.tenantDb || null,
-      { page, limit, offset, from, to }
+      { page, limit, offset, from, to, ...scope }
     );
     return sendSuccess(res, result, 'Account statement retrieved');
   } catch (err) {
@@ -253,11 +333,12 @@ const accountStatementExport = async (req, res, next) => {
     await assertUserInTenant(req, req.params.id);
     const { from, to } = req.query;
     const { page, limit, offset } = parsePagination({ page: 1, limit: 1000 }, 1000, 1000);
+    const scope = await accountStatementScope(req, req.params.id);
 
     const { subscriptions, payments } = await userService.getAccountStatement(
       req.params.id,
       req.tenantDb || null,
-      { page, limit, offset, from, to }
+      { page, limit, offset, from, to, ...scope }
     );
 
     const PDFDocument = require('pdfkit');

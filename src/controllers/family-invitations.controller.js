@@ -123,7 +123,7 @@ const addDeskMember = async (req, res, next) => {
     const grants = owner
       ? require('../services/access.service').ownerGrants()
       : await require('../services/access.service').resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
-    if (!grants.has('members.create.direct')) return next(require('../utils/response.utils').createError('Direct member creation permission is required; submit a members.create action request instead.', 403, 'permission_denied'));
+    if (!grants.has('family.manage') || !grants.has('members.create.direct')) return next(require('../utils/response.utils').createError('Family management and direct member creation permissions are required.', 403, 'permission_denied'));
     req.grants = grants;
     const data = await familyInvitations.addDeskMember(req, family.id, { ...req.body, branchId: family.branchId }, req.user.id || req.user.sub);
     return sendSuccess(res, data, 'Family member added with desk consent', 201);

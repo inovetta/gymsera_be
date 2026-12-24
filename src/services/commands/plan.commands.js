@@ -42,3 +42,41 @@ register({
     });
   },
 });
+
+const planForWrite = async (ctx, payload) => {
+  const plan = await ctx.tenantDb.models.MembershipPlan.findByPk(payload.planId);
+  if (!plan) throw createError('Plan not found', 404, 'not_found');
+  return plan;
+};
+
+const executePlanWrite = async (ctx, payload) => {
+  const service = require('../membership-plan.service');
+  const id = payload.planId;
+  switch (payload.operation) {
+    case 'update': return service.updatePlan(ctx.tenantDb, id, { ...payload.patch, actorId: ctx.userId });
+    case 'status': return service.toggleStatus(ctx.tenantDb, id);
+    case 'public': return service.togglePublic(ctx.tenantDb, id);
+    case 'featured': return service.setFeatured(ctx.tenantDb, id);
+    case 'posterUrl': return service.setPosterUrl(ctx.tenantDb, id, payload.posterUrl);
+    default: throw createError('Unknown plan operation', 422, 'validation_failed');
+  }
+};
+
+for (const actionKey of ['plans.update', 'plans.price.update']) {
+  register({
+    actionKey,
+    summarize: (payload) => `Edit plan ${payload.planId}`,
+    validate: async (ctx, payload) => {
+      if (!payload?.planId || !payload.operation) throw createError('A plan and operation are required', 400);
+      await planForWrite(ctx, payload);
+    },
+    execute: executePlanWrite,
+  });
+}
+
+register({
+  actionKey: 'plans.archive',
+  summarize: (payload) => `Archive plan ${payload.planId}`,
+  validate: async (ctx, payload) => { await planForWrite(ctx, payload); },
+  execute: (ctx, payload) => require('../membership-plan.service').deletePlan(ctx.tenantDb, payload.planId),
+});

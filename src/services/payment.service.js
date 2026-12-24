@@ -2005,7 +2005,7 @@ const listInvoices = async (
   tenantDb,
   requestingUserId,
   isHost,
-  { userId, branchId, status, from, to, page, limit, offset, genderScope = 'BOTH' }
+  { userId, branchId, branchIds = null, status, from, to, page, limit, offset, genderScope = 'BOTH', genderScopes = {} }
 ) => {
   const { Invoice } = tenantDb.models;
   const where = {};
@@ -2022,6 +2022,7 @@ const listInvoices = async (
   // organization's billing. The full-organization view stays available by
   // simply omitting branchId, which is what an ORG-scoped caller does.
   if (branchId) where.branchId = branchId;
+  else if (isHost && Array.isArray(branchIds)) where.branchId = { [Op.in]: branchIds };
 
   if (status) where.status = status;
 
@@ -2040,6 +2041,22 @@ const listInvoices = async (
   if (branchId && genderScope !== 'BOTH') {
     const visibleIds = await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, branchId, genderScope);
     rows = rows.filter((invoice) => visibleIds.has(invoice.userId));
+    count = rows.length;
+    rows = rows.slice(offset, offset + limit);
+  } else if (isHost && Array.isArray(branchIds)) {
+    const visibleByBranch = new Map();
+    for (const branch of new Set(rows.map((row) => row.branchId))) {
+      const scope = genderScopes[branch] || 'BOTH';
+      if (scope !== 'BOTH') {
+        visibleByBranch.set(branch, await require('./member-gender-scope.service').visibleMemberIdsForBranch(tenantDb, branch, scope));
+      }
+    }
+    const scopedRows = [];
+    for (const row of rows) {
+      const visibleIds = visibleByBranch.get(row.branchId);
+      if (!visibleIds || visibleIds.has(row.userId)) scopedRows.push(row);
+    }
+    rows = scopedRows;
     count = rows.length;
     rows = rows.slice(offset, offset + limit);
   }
