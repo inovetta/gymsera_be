@@ -455,3 +455,18 @@ test('Front Desk renewal approval applies the quoted option and keeps stale requ
   expect(sub.pricingOptionId).toBe(quarterly.id);
   expect(String(sub.endDate).slice(0, 10)).toBe(freshQuote.body.data.period.endDate);
 });
+
+test('business and branch discovery include each membership plan audience', async () => {
+  const audiencePlans = await Promise.all(['EVERYONE', 'WOMEN', 'MEN'].map((audience) => context.tenant2Db.models.MembershipPlan.create({
+    businessId: context.listing2.id, branchId: context.branch2.id, name: `Audience ${audience} ${Date.now()}`,
+    price: '1000.00', durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE', isPublic: true, audience,
+  })));
+  const business = await asPersona('anonymous').get(`/discovery/businesses/${context.listing2.id}`);
+  const branch = await asPersona('anonymous').get(`/discovery/branches/${context.branch2.id}`);
+  for (const response of [business, branch]) {
+    expect(response.status).toBe(200);
+    for (const planRow of audiencePlans) {
+      expect(response.body.data.membershipPlans.find((item) => item.id === planRow.id)?.audience).toBe(planRow.audience);
+    }
+  }
+});

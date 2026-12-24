@@ -1073,3 +1073,9 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - Red regression proved an expired quote submitted before approval was ignored: approval returned 200 instead of 409. The test now submits while valid, expires before approval, and verifies 409 `stale_quote` plus request status restored to `PENDING`; a fresh 3-month quote then approves and applies its period/option.
 - Focused pricing/enrollment suite: 1 suite / 13 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 6 existing warnings in `subscription.service.js`.
 - Next: commit/push item 6, then inspect discovery plan audiences for item 7.
+
+### Enrollment contract follow-up — item 7 (2026-12-24)
+- Verified both discovery detail responses were missing plan audience: the shared business plan query omitted the `audience` projection, and branch detail derives its plans from that response. Added the field additively, with no other plan fields changed.
+- Red regression confirmed `/discovery/businesses/:id` returned audience `undefined`; new test verifies EVERYONE, WOMEN and MEN on both business and branch detail.
+- Focused pricing/discovery/enrollment suite: 1 suite / 14 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 12 existing warnings in `discovery.service.js`.
+- Next: commit/push item 7, then run the existing enrollment, approval and waiver suites requested for final verification.

@@ -518,7 +518,7 @@ const getGym = async (id, userId = null) => {
       [membershipPlans, branches] = await Promise.all([
         MembershipPlan.findAll({
           where: { businessId: listing.id, status: 'ACTIVE', isPublic: true },
-          attributes: ['id', 'businessId', 'name', 'description', 'durationType', 'durationValue', 'price', 'joiningFee', 'securityFee', 'isTrial', 'branchId', 'freezeLimitDays', 'visitLimit', 'isFeatured'],
+          attributes: ['id', 'businessId', 'name', 'description', 'durationType', 'durationValue', 'price', 'joiningFee', 'securityFee', 'isTrial', 'branchId', 'freezeLimitDays', 'visitLimit', 'isFeatured', 'audience'],
           order: [['price', 'ASC']],
         }),
         Branch.findAll({
