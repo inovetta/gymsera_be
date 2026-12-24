@@ -1079,3 +1079,10 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - Red regression confirmed `/discovery/businesses/:id` returned audience `undefined`; new test verifies EVERYONE, WOMEN and MEN on both business and branch detail.
 - Focused pricing/discovery/enrollment suite: 1 suite / 14 tests passed on Node 20/MySQL 5.7 with `--maxWorkers=2`. Changed-file ESLint: 0 errors; 12 existing warnings in `discovery.service.js`.
 - Next: commit/push item 7, then run the existing enrollment, approval and waiver suites requested for final verification.
+
+### Enrollment contract verification follow-up (2026-12-24)
+- Updated the NEW-360 waiver regression fixture with the now-required 10–500 character reason; its purpose remains permission/approval behavior, and missing-reason rejection is covered separately by NEW-432 tests. The first isolated run exposed this expected fixture gap (two permitted waiver cases returned 422); after fixture update all 8 tests passed.
+- Isolated Node 20/MySQL 5.7 suites passed: NEW-432 enrollment/quote 14/14; post-invoice waiver 10/10; NEW-45 enrollment 9/9; NEW-356 approval start date 7/7; NEW-360 waiver approvals 8/8; approval-collect 9/9; NEW-324 approval notifications 2/2; RBAC-04 approval rechecks 4/4. Jest used `--maxWorkers=2`; DB suites were run separately to avoid shared-harness reset collisions.
+- NEW-127 fresh-approval provisioning suite was attempted but is not verified: this environment lacks `TENANT_DB_ADMIN_PASS`, and provisioning refuses to use an implicit fallback. No credential or config file was opened or changed.
+- A combined multi-suite run failed because suites reset the same shared local platform DB concurrently; separate suite runs above passed. Changed-source/test ESLint: 0 errors, 28 existing warnings; `git diff --check` clean.
+- Next: commit/push this test-fixture-only follow-up, verify branch tip on origin, then remove owned MySQL 5.7 container.
