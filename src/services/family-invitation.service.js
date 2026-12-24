@@ -69,11 +69,12 @@ const parseFamilyListOptions = (req, { page, limit, offset, cursor, windowCode, 
   const requestedLimit = limit === undefined ? Number(query.limit || 20) : limit;
   const requestedOffset = offset === undefined ? (requestedPage - 1) * requestedLimit : offset;
   const rawCursor = cursor === undefined ? query.cursor : cursor;
+  const cursorSupplied = cursor !== undefined || Object.prototype.hasOwnProperty.call(query, 'cursor');
   if (!Number.isInteger(requestedPage) || requestedPage < 1 || !Number.isInteger(requestedLimit)
     || requestedLimit < 1 || requestedLimit > FAMILY_LIST_MAX_PAGE_SIZE || !Number.isInteger(requestedOffset) || requestedOffset < 0) {
     throw createError('Family list pagination is outside the supported range.', 422, windowCode);
   }
-  if (rawCursor !== undefined && rawCursor !== null && rawCursor !== '') {
+  if (cursorSupplied) {
     if (requestedPage > 1 || requestedOffset > 0 || Object.prototype.hasOwnProperty.call(query, 'offset')) throw invalidCursor();
     return { page: 1, limit: requestedLimit, offset: 0,
       cursor: decodeFamilyListCursor(rawCursor, { userId: idOf(req.user), listType }), cursorMode: true,

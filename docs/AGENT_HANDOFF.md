@@ -993,6 +993,6 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - [x] Proved the 20-tenant refusal occurred after 25 `getConnection` calls for a 25-link user.
 - [x] Moved the refusal into the routing-link lookup: query at most 21 rows, preserve deterministic ordering, and return the documented 503 before tenant database lookup/connection.
 - [x] Integration coverage for 25 and 100 links passes; cap-after-connection mutation is killed. Pushed as `ee058bc710f51fdfa51438f457c30c2dd2a57a5b`; lookup returns at most 21 links and rejects before Tenant lookup/connection.
-- [x] Reordered removal locks family → member → invitation; lock-trace and concurrent remove-vs-accept tests pass. Push follows.
-- [ ] Reject explicitly supplied empty/whitespace cursors with 422 `family_cursor_invalid`; assert standard response body while absent cursor returns first page.
+- [x] Reordered removal locks family → member → invitation; lock-trace and concurrent remove-vs-accept tests pass. Pushed as `3c202e3da222bf6e7d59e65d7dc41db6955e74bb` and confirmed with `git ls-remote`.
+- [x] Empty and whitespace-only supplied cursors return 422 `family_cursor_invalid` in the standard body; an absent cursor returns the first page. Focused invitation regression passed 18/18.
 - [ ] Lint, focused suites, serial full shards with sufficient memory, compare any failures on clean `origin/main`, then report and await cleanup confirmation.
