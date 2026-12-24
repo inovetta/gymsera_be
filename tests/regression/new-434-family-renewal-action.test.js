@@ -38,7 +38,23 @@ describe('NEW-434 family renewal action request', () => {
     await command.validate(ctx, payload);
     await command.execute(ctx, payload);
     expect(subscriptionService.assertNotAwaitingFirstPayment).toHaveBeenCalledWith(subscription);
-    expect(subscriptionService.renew).toHaveBeenCalledWith(subscription.userId, subscription.id, null, null, { approvedByHost: true, reason: null });
+    expect(subscriptionService.renew).toHaveBeenCalledWith(subscription.userId, subscription.id, null, null, {
+      approvedByHost: true, reason: null, pricingOptionId: null, membershipType: 'INDIVIDUAL', quoteId: null,
+    });
+    expect(familyRenewal.createPendingPayment).not.toHaveBeenCalled();
+  });
+
+  test('passes a quoted pricing option and custom period through to renewal', async () => {
+    const payload = {
+      subscriptionId: subscription.id, memberUserId: subscription.userId, planId: 'plan-1',
+      startDate: '2026-12-20', reason: 'Delayed enrollment correction',
+      pricingOptionId: 'option-3-month', membershipType: 'INDIVIDUAL', quoteId: 'renew-quote-1',
+    };
+    await command.execute(ctx, payload);
+    expect(subscriptionService.renew).toHaveBeenCalledWith(subscription.userId, subscription.id, 'plan-1', '2026-12-20', {
+      approvedByHost: true, reason: 'Delayed enrollment correction',
+      pricingOptionId: 'option-3-month', membershipType: 'INDIVIDUAL', quoteId: 'renew-quote-1',
+    });
     expect(familyRenewal.createPendingPayment).not.toHaveBeenCalled();
   });
 });
