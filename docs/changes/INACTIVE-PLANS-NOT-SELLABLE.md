@@ -10,7 +10,7 @@
 
 ## Staff plan list
 
-`GET /api/v1/membership-plans/host` defaults to saleable plans only. `includeInactive=true` includes inactive, non-archived plans for management. Archived plans are excluded either way. `includeInactive=false` is equivalent to the default; any other supplied value returns 422 `validation_failed`.
+`GET /api/v1/membership-plans/host` defaults to saleable plans only. `includeInactive=true` includes all non-archived plan statuses (including inactive and draft) for management. Archived plans are excluded either way. `includeInactive=false` is equivalent to the default; any other supplied value returns 422 `validation_failed`.
 
 The Plans management list in the app and CMS must send `includeInactive=true`. Any new-sale picker must omit `includeInactive` (or send `false`). Pricing-option summaries continue to expose active options only.
 
