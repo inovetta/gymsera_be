@@ -39,7 +39,7 @@ const validateRenewalStartDate = async (models, sub, requestedStartDate, reason 
     if (!reason || String(reason).trim().length < 10) throw createError('A reason of at least 10 characters is required for a custom start date', 422, 'reason_required');
     if (value < addDays(today, -30)) throw createError('The start date is more than 30 days old', 422, 'start_date_too_old');
   }
-  if (value > addDays(today, 30)) throw createError('A start date is more than 30 days in the future', 422, 'start_date_out_of_range');
+  require('../utils/business-date.utils').assertStartDateWithinWindow(value, today);
   if (sub.endDate && value < String(sub.endDate).slice(0, 10)) {
     throw createError('The start date overlaps the member’s previous period', 422, 'start_date_overlaps_previous_period');
   }
@@ -299,6 +299,7 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
       if (!reason || String(reason).trim().length < 10) throw createError('A reason of at least 10 characters is required for a custom start date', 422, 'reason_required');
       if (requestedStartDate < addDays(today, -30)) throw createError('The start date is more than 30 days old', 422, 'start_date_too_old');
     }
+    require('../utils/business-date.utils').assertStartDateWithinWindow(requestedStartDate, today);
     const durationType = { DAY: 'DAILY', WEEK: 'WEEKLY', MONTH: 'MONTHLY', YEAR: 'YEARLY' }[option.durationUnit];
     const periodEndDate = _calcEndDate(requestedStartDate, durationType, option.durationValue);
     if (requestedStartDate < today && periodEndDate < today) throw createError('The resulting period has already ended', 422, 'period_already_ended');
@@ -372,7 +373,7 @@ const datesOnApproval = async (models, sub, transaction = null, requestedStartDa
       throw createError('A reason of at least 10 characters is required for a custom start date', 422, 'reason_required');
     }
     if (requestedStartDate < addDays(today, -30)) throw createError('The start date is more than 30 days old', 422, 'start_date_too_old');
-    if (requestedStartDate > addDays(today, 30)) throw createError('A start date is more than 30 days in the future', 422, 'start_date_out_of_range');
+    require('../utils/business-date.utils').assertStartDateWithinWindow(requestedStartDate, today);
     const previous = await models.MemberSubscription.findOne({
       where: { userId: sub.userId, branchId: sub.branchId, id: { [Op.ne]: sub.id }, endDate: { [Op.ne]: null } },
       order: [['endDate', 'DESC']], attributes: ['endDate'], ...opts,
@@ -1545,10 +1546,15 @@ const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, bra
   const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
   if (!plan) throw createError('Plan not found or inactive', 404);
 
-  // GLB-01: "today" is the branch's today (the branch is optional on a preview; fall back to the default zone).
-  const branch = branchId ? await Branch.findByPk(branchId, { attributes: ['id', 'timezone'] }) : null;
+  // GLB-01: use the requested branch, or the plan's branch when omitted.
+  const previewBranchId = branchId || plan.branchId;
+  const branch = previewBranchId ? await Branch.findByPk(previewBranchId, { attributes: ['id', 'timezone'] }) : null;
   const start = startDate
     || require('./ledger.service').computeBusinessDate(new Date(), branch ? branch.timezone : undefined);
+  if (startDate) {
+    const today = require('./ledger.service').computeBusinessDate(new Date(), branch ? branch.timezone : undefined);
+    require('../utils/business-date.utils').assertStartDateWithinWindow(String(startDate), today);
+  }
   const endDate = _calcEndDate(start, plan.durationType, plan.durationValue);
 
   const priced = await priceFirstPayment(tenantDb.models, plan, userId || null, branchId || null, { waiveJoiningFee });

@@ -1988,6 +1988,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   // GLB-01: "today" is the branch's today, not the server's.
   const { computeBusinessDate } = require('./ledger.service');
   const today = computeBusinessDate(new Date(), branch.timezone);
+  require('../utils/business-date.utils').assertStartDateWithinWindow(startDate, today);
   if (startDate && startDate < today) {
     const { addDays, addPlanDuration } = require('../utils/business-date.utils');
     if (!reason || String(reason).trim().length < 10) throw createError('A reason of at least 10 characters is required for a custom start date', 422, 'reason_required');

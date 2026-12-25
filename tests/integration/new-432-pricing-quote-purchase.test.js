@@ -321,6 +321,57 @@ test('staff first-payment quote returns the requested period for a past startDat
   });
 });
 
+test('all first-payment and staff start-date paths accept today plus 30 and reject plus 31', async () => {
+  const { addDays } = require('../../src/utils/business-date.utils');
+  const today = require('../../src/services/ledger.service').computeBusinessDate(new Date(), context.branch2.timezone);
+  const plus30 = addDays(today, 30);
+  const plus31 = addDays(today, 31);
+  const staffQuote = (startDate) => asPersona('otherTenantOwner').post('/host/subscriptions/quote').send({
+    newMember: { fullName: `Window quote ${Date.now()}` }, planId: plan.id,
+    branchId: context.branch2.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL', startDate,
+  });
+  expect((await staffQuote(plus30)).status).toBe(200);
+  const rejectedQuote = await staffQuote(plus31);
+  expect(rejectedQuote.status).toBe(422);
+  expect(rejectedQuote.body.code).toBe('start_date_out_of_range');
+
+  const preview = require('../../src/services/subscription.service').previewSubscription;
+  await expect(preview(context.tenant2Db, { planId: plan.id, branchId: context.branch2.id, startDate: plus30 })).resolves.toMatchObject({ startDate: plus30 });
+  await expect(preview(context.tenant2Db, { planId: plan.id, branchId: context.branch2.id, startDate: plus31 }))
+    .rejects.toMatchObject({ statusCode: 422, code: 'start_date_out_of_range' });
+
+  const renewCheck = require('../../src/services/subscription.service').validateRenewalStartDate;
+  const renewalSub = { id: 'window-renewal', userId: member.id, branchId: context.branch2.id, membershipPlanId: plan.id, endDate: today };
+  await expect(renewCheck(context.tenant2Db.models, renewalSub, plus30)).resolves.toMatchObject({ startDate: plus30 });
+  await expect(renewCheck(context.tenant2Db.models, renewalSub, plus31)).rejects.toMatchObject({ statusCode: 422, code: 'start_date_out_of_range' });
+  const approvalMember = await createUser({ role: 'MEMBER', email: `new432-window-approval-${Date.now()}@gymsera.test`, fullName: 'Window Approval Member' });
+  const approvalSub = { id: 'window-approval', userId: approvalMember.id, branchId: context.branch2.id, membershipPlanId: plan.id, status: 'PENDING' };
+  await expect(require('../../src/services/subscription.service').datesOnApproval(context.tenant2Db.models, approvalSub, null, plus30)).resolves.toMatchObject({ startDate: plus30 });
+  await expect(require('../../src/services/subscription.service').datesOnApproval(context.tenant2Db.models, approvalSub, null, plus31))
+    .rejects.toMatchObject({ statusCode: 422, code: 'start_date_out_of_range' });
+
+  const owner = asPersona('otherTenantOwner');
+  const cmsUser = await createUser({ role: 'MEMBER', email: `new432-window-cms-${Date.now()}@gymsera.test`, fullName: 'Window CMS Member' });
+  const cmsBody = (startDate) => ({ userId: cmsUser.id, planId: plan.id, branchId: context.branch2.id, startDate });
+  const cmsCreated = await owner.post('/subscriptions/staff').send(cmsBody(plus30));
+  expect(cmsCreated.status).toBe(201);
+  await context.tenant2Db.models.MemberSubscription.update({ status: 'PENDING' }, { where: { id: cmsCreated.body.data.subscription.id } });
+  const preview30 = await owner.post(`/subscriptions/staff/${cmsCreated.body.data.subscription.id}/collection-preview`).send({ startDate: plus30 });
+  expect(preview30.status).toBe(200);
+  const preview31 = await owner.post(`/subscriptions/staff/${cmsCreated.body.data.subscription.id}/collection-preview`).send({ startDate: plus31 });
+  expect(preview31.status).toBe(422);
+  expect(preview31.body.code).toBe('start_date_out_of_range');
+  const cmsTooFar = await owner.post('/subscriptions/staff').send(cmsBody(plus31));
+  expect(cmsTooFar.status).toBe(422);
+  expect(cmsTooFar.body.code).toBe('start_date_out_of_range');
+
+  const appBody = (startDate) => ({ noContact: true, fullName: `Window app ${Date.now()}`, planId: plan.id, startDate });
+  expect((await owner.post(`/host/branches/${context.branch2.id}/members`).send(appBody(plus30))).status).toBe(201);
+  const appTooFar = await owner.post(`/host/branches/${context.branch2.id}/members`).send(appBody(plus31));
+  expect(appTooFar.status).toBe(422);
+  expect(appTooFar.body.code).toBe('start_date_out_of_range');
+});
+
 test('branch manager cannot directly enroll a member with a past startDate', async () => {
   const staff = await createUser({ role: 'BRANCH_MANAGER', email: `new432-date-permission-${Date.now()}@gymsera.test`, fullName: 'Date Permission Manager' });
   await createRoleAssignment(context.tenant2Db, {

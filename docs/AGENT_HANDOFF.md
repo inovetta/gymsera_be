@@ -1174,3 +1174,7 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - The `family-tenant-selection.test.js` backfill case has a 30-second timeout under load: it passed alone on the merged branch in 38.274 s and timed out alone on clean `origin/main` in 52.625 s. Classify as an existing timing-sensitive test, not a merge regression.
 - An early shard-3 attempt briefly overlapped a focused test process and later the accumulated MySQL container was OOM-killed (exit 137). That attempt is invalid. The final shard-3 result above used a fresh MySQL 5.7 container without overlapping test processes.
 - No database migration, environment variable, or scheduled task was added by the combined branch. Push the merge and follow-up verification commit normally; after `git ls-remote` confirms the final head, remove owned test containers and the temporary clean-main worktree.
+
+## Enrollment contract fix round (2026-12-25)
+
+- Item 1 (start-date window): completed locally. Shared branch-local validation rejects dates later than today + 30 with `start_date_out_of_range`; first-payment staff quote, direct CMS/app enrollment, approval, renewal, plan preview and collection preview use it. +30/+31 integration coverage passes; focused NEW-432 suite passed 19/19 and changed-source lint had 0 errors (9 existing warnings). Commit/push pending. Next: item 2, inspect the UserGymMembership error behavior against origin/main, add structured detection and the read-only orphan counter script, then mutation checks and the remaining focused suites.
