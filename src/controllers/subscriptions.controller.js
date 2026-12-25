@@ -290,10 +290,22 @@ const collectionPreview = async (req, res, next) => {
 // ── POST /subscriptions/preview — dry-run calculation ─────────────────────────
 const preview = async (req, res, next) => {
   try {
-    if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, req.body.branchId || req.branchId, 'payments.waive_joining_fee'))) {
+    const plan = await req.tenantDb.models.MembershipPlan.findOne({
+      where: { id: req.body.planId, status: 'ACTIVE' },
+      attributes: ['id', 'branchId'],
+    });
+    if (!plan) throw createError('Plan not found or inactive', 404);
+    if (plan.branchId && req.body.branchId && plan.branchId !== req.body.branchId) {
+      throw createError('Plan not found or inactive', 404);
+    }
+    const branchId = plan.branchId || req.body.branchId || req.branchId;
+    if (!branchId || !(await hasBranchAccess(req, branchId, 'members.create'))) {
+      throw createError('You do not have permission to preview enrollment here', 403, 'permission_denied');
+    }
+    if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
-    const result = await subscriptionService.previewSubscription(req.tenantDb, { branchId: req.branchId, ...req.body });
+    const result = await subscriptionService.previewSubscription(req.tenantDb, { ...req.body, branchId });
     return sendSuccess(res, result, 'Preview calculated');
   } catch (err) {
     next(err);
@@ -445,6 +457,13 @@ const staffApplyLifecycle = (operation) => async (req, res, next) => {
     const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'userId', 'membershipPlanId', 'branchId'] });
     if (!sub) throw createError('Subscription not found', 404, 'not_found');
     const { planId = null, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, startDate = null, reason = null } = req.body || {};
+    if (operation === 'RENEW' && startDate) {
+      const branch = await req.tenantDb.models.Branch.findByPk(sub.branchId, { attributes: ['id', 'timezone'] });
+      const today = require('../services/ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+      if (startDate < today && !(await hasBranchAccess(req, sub.branchId, 'subscriptions.set_start_date'))) {
+        throw createError('You do not have permission to set a past membership start date.', 403, 'permission_denied');
+      }
+    }
     const option = pricingOptionId && await req.tenantDb.models.MembershipPricingOption.findByPk(pricingOptionId, { attributes: ['membershipPlanId'] });
     const targetPlanId = planId || option?.membershipPlanId || sub.membershipPlanId;
     const plan = await req.tenantDb.models.MembershipPlan.findByPk(targetPlanId, { attributes: ['id', 'branchId', 'audience'] });
@@ -476,7 +495,7 @@ const upgradeSubscription = async (req, res, next) => {
 // ── POST /subscriptions/staff ─────────────────────────────────────────────────
 const createStaffSubscription = async (req, res, next) => {
   try {
-    const { userId, planId, branchId, startDate, notes, paymentMethod, waiveJoiningFee, pricingOptionId, membershipType, quoteId } = req.body;
+    const { userId, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee, pricingOptionId, membershipType, quoteId } = req.body;
     const { User } = require('../models/platform');
     const gymService = require('../services/gym.service');
     const { createError } = require('../utils/response.utils');
@@ -484,6 +503,13 @@ const createStaffSubscription = async (req, res, next) => {
     // NEW-366: this enrols a member, so it takes what the other enrolment routes take.
     if (!(await hasBranchAccess(req, branchId, 'members.create'))) {
       throw createError('You do not have permission to add members at this branch', 403, 'permission_denied');
+    }
+    if (startDate) {
+      const branch = await req.tenantDb.models.Branch.findByPk(branchId, { attributes: ['id', 'timezone'] });
+      const today = require('../services/ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+      if (startDate < today && !(await hasBranchAccess(req, branchId, 'subscriptions.set_start_date'))) {
+        throw createError('You do not have permission to set a past membership start date.', 403, 'permission_denied');
+      }
     }
     const plan = await req.tenantDb.models.MembershipPlan.findByPk(planId, { attributes: ['id', 'branchId', 'audience'] });
     if (!plan) throw createError('Not found', 404, 'not_found');
@@ -505,6 +531,7 @@ const createStaffSubscription = async (req, res, next) => {
         planId,
         branchId,
         startDate,
+        reason,
         notes,
         paymentMethod,
         waiveJoiningFee,
@@ -526,7 +553,7 @@ const createStaffSubscription = async (req, res, next) => {
 
 const staffFirstPaymentQuote = async (req, res, next) => {
   try {
-    const { memberId = null, newMember = null, planId, branchId, pricingOptionId, membershipType = 'INDIVIDUAL', concession = null, waiveJoiningFee = false, reason = null, referralPartnerId = null, referralReason = null } = req.body || {};
+    const { memberId = null, newMember = null, planId, branchId, pricingOptionId, membershipType = 'INDIVIDUAL', concession = null, startDate = null, waiveJoiningFee = false, reason = null, referralPartnerId = null, referralReason = null } = req.body || {};
     if (Boolean(memberId) === Boolean(newMember) || !branchId || !planId || !pricingOptionId) throw createError('Provide exactly one of memberId or newMember, plus branchId, planId, and pricingOptionId.', 400, 'validation_failed');
     if (!(await hasBranchAccess(req, branchId, 'members.create'))) throw createError('You do not have permission to add members at this branch', 403, 'permission_denied');
     if (Boolean(referralPartnerId) !== Boolean(referralReason)) throw createError('referralPartnerId and referralReason must be provided together.', 400, 'validation_failed');
@@ -552,12 +579,12 @@ const staffFirstPaymentQuote = async (req, res, next) => {
     }
     if (waiveJoiningFee === true) {
       if (!(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
-      if (!String(reason || '').trim()) throw createError('A reason is required to waive the joining fee.', 422, 'reason_required');
+      require('../services/joining-fee-waiver.service').validateReason(reason);
     }
     const plan = await req.tenantDb.models.MembershipPlan.findByPk(planId, { attributes: ['id', 'branchId', 'audience'] });
     if (!plan) throw createError('Not found', 404, 'not_found');
     await assertStaffCanUsePlanAudience({ ...req, subscriptionBranchId: branchId }, plan, true);
-    const quote = await subscriptionService.quoteFirstPayment(memberUserId, { planId, branchId, pricingOptionId, membershipType, tenantDb: req.tenantDb, concession, actorId: req.user.id, req, newMember, waiveJoiningFee, waiverReason: reason, referralPartnerId, referralReason });
+    const quote = await subscriptionService.quoteFirstPayment(memberUserId, { planId, branchId, pricingOptionId, membershipType, startDate, reason, tenantDb: req.tenantDb, concession, actorId: req.user.id, req, newMember, waiveJoiningFee, waiverReason: reason, referralPartnerId, referralReason });
     return sendSuccess(res, quote, 'Membership price quoted');
   } catch (err) { next(err); }
 };

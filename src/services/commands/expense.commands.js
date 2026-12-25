@@ -57,3 +57,38 @@ register({
     });
   },
 });
+
+register({
+  actionKey: 'expenses.delete',
+  summarize: (payload) => `${payload.operation === 'update' ? 'Update' : 'Delete'} expense ${payload.expenseId}`,
+  validate: async (ctx, payload) => {
+    if (!payload?.branchId || !payload.expenseId || !['update', 'delete'].includes(payload.operation)) {
+      throw createError('An expense, branch and operation are required', 400);
+    }
+    const expense = await ctx.tenantDb.models.Expense.findOne({ where: { id: payload.expenseId, branchId: payload.branchId } });
+    if (!expense) throw createError('Expense not found', 404, 'not_found');
+    if (payload.operation === 'update' && (!payload.patch || !Object.keys(payload.patch).length)) {
+      throw createError('At least one expense field is required', 422, 'validation_failed');
+    }
+  },
+  execute: async (ctx, payload) => {
+    const { Expense } = ctx.tenantDb.models;
+    const expense = await Expense.findOne({ where: { id: payload.expenseId, branchId: payload.branchId } });
+    if (!expense) throw createError('Expense not found', 404, 'not_found');
+    if (payload.operation === 'delete') {
+      const templateId = expense.recurringTemplateId || expense.id;
+      if (payload.deleteSeries && (expense.isRecurring || expense.recurringTemplateId)) {
+        await Expense.destroy({ where: { [require('sequelize').Op.or]: [{ id: templateId }, { recurringTemplateId: templateId }], branchId: payload.branchId } });
+      } else await expense.destroy();
+      return { message: 'Expense deleted successfully' };
+    }
+    await expense.update(payload.patch);
+    if (payload.updateSeries) {
+      const templateId = expense.recurringTemplateId || expense.id;
+      const seriesFields = ['categoryId', 'title', 'amount', 'paymentMethod', 'vendorName'];
+      const seriesPatch = Object.fromEntries(seriesFields.filter((key) => payload.patch[key] !== undefined).map((key) => [key, payload.patch[key]]));
+      await Expense.update(seriesPatch, { where: { [require('sequelize').Op.or]: [{ id: templateId }, { recurringTemplateId: templateId }], branchId: payload.branchId } });
+    }
+    return expense.reload();
+  },
+});

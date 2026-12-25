@@ -489,6 +489,7 @@
    "method": "PUT",
    "path": "/api/v1/users/:p",
    "allowed": [
+    "branchId",
     "dateOfBirth",
     "email",
     "emergencyContactName",

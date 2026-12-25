@@ -196,7 +196,7 @@ router.delete(
   '/:id',
   authenticate,
   tenantContext,
-  authorize('GYM_HOST'),
+  authorize('GYM_HOST', 'BRANCH_MANAGER'),
   validate.strict(validators.deletePlan),
   controller.deletePlan
 );

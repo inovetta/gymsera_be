@@ -1910,6 +1910,7 @@ const searchMember = async (email) => {
  */
 const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee = false, gymGender, noContact = false, dateOfBirth, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null }, enroller = { role: 'GYM_HOST' }, collection = null) => {
   const { MemberSubscription, MembershipPlan, MemberProfile } = tenantDb.models;
+  const waiverReason = waiveJoiningFee ? require('./joining-fee-waiver.service').validateReason(reason) : null;
   const normalizedGymGender = normalizeGymGender(gymGender);
   const requestedPaymentMethod = collection?.collectionMethod || paymentMethod;
   if (requestedPaymentMethod === 'TEST' && process.env.NODE_ENV === 'production') {
@@ -1927,22 +1928,10 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const tenantShort = String(organizationId || 'tenant').replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'tenant';
   const storedEmail = contactless ? `m-${tenantShort}-${memberId}@no-contact.gymsera.invalid` : String(email).trim().toLowerCase();
 
-  // Find or create platform user. Contactless accounts have an explicit flag;
-  // no behavior depends on recognizing the reserved address.
-  const [user, userCreated] = await User.findOrCreate({
-    where: { email: storedEmail },
-    defaults: {
-      id: memberId,
-      fullName: fullName || storedEmail.split('@')[0],
-      phone: phone || null,
-      status: 'ACTIVE',
-      isVerified: true,
-      role: 'MEMBER',
-      contactless,
-      loginDisabled: contactless,
-      claimedAt: null,
-    },
-  });
+  // Resolve identity without creating it. All business preflight checks below
+  // use this id; a contactless platform user is created only after they pass.
+  const existingPlatformUser = await User.findOne({ where: { email: storedEmail } });
+  const targetUserId = existingPlatformUser?.id || memberId;
 
   const branch = await tenantDb.models.Branch.findOne({ where: { id: branchId } });
   if (!branch) throw createError('Branch not found', 404);
@@ -1969,19 +1958,37 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
 
   const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
   if (!plan) throw createError('Plan not found or inactive', 404);
-  await require('./membership-audience.service').assertAudience(tenantDb.models, plan, user.id, { staffManaged: true, gymGender: normalizedGymGender });
+  await require('./membership-audience.service').assertAudience(tenantDb.models, plan, targetUserId, { staffManaged: true, gymGender: normalizedGymGender });
   let pricingOption = null; let boundPricingQuote = null;
   if (pricingOptionId || quoteId) {
     pricingOption = pricingOptionId && await tenantDb.models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
     boundPricingQuote = quoteId && await tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId, branchId, membershipPlanId: plan.id, pricingOptionId, membershipType, consumedAt: null, expiresAt: { [Op.gt]: new Date() } } });
-    const intendedIdentityHash = require('crypto').createHash('sha256').update([email || '', phone || '', String(fullName || '').trim().toLowerCase()].map((v) => String(v).trim().toLowerCase()).join('|')).digest('hex');
-    const quoteForThisMember = boundPricingQuote && ((boundPricingQuote.userId === user.id && boundPricingQuote.memberId === user.id) || (boundPricingQuote.userId === enrollerId && !boundPricingQuote.memberId && boundPricingQuote.pricingSnapshot?.staffCreated === true && boundPricingQuote.pricingSnapshot?.intendedMemberHash === intendedIdentityHash));
-    if (!pricingOption || !boundPricingQuote || !quoteForThisMember) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    if (!pricingOption || !boundPricingQuote) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    const staffIdentityQuote = boundPricingQuote.userId === enrollerId
+      && !boundPricingQuote.memberId
+      && boundPricingQuote.pricingSnapshot?.staffCreated === true;
+    if (staffIdentityQuote) {
+      const intendedIdentityHash = require('crypto').createHash('sha256').update([email || '', phone || '', String(fullName || '').trim().toLowerCase()].map((v) => String(v).trim().toLowerCase()).join('|')).digest('hex');
+      if (boundPricingQuote.pricingSnapshot?.intendedMemberHash !== intendedIdentityHash) {
+        throw createError('This quote was prepared for a different member. Request a new quote.', 409, 'quote_member_mismatch');
+      }
+    } else if (boundPricingQuote.userId !== targetUserId || boundPricingQuote.memberId !== targetUserId) {
+      throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    }
+    const quotedOption = boundPricingQuote.pricingSnapshot?.option;
+    if (!quotedOption
+      || require('../utils/money.utils').toMinorUnits(pricingOption.price) !== require('../utils/money.utils').toMinorUnits(quotedOption.price)
+      || pricingOption.durationUnit !== quotedOption.durationUnit
+      || Number(pricingOption.durationValue) !== Number(quotedOption.durationValue)
+      || pricingOption.membershipType !== quotedOption.membershipType) {
+      throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    }
   }
 
   // GLB-01: "today" is the branch's today, not the server's.
   const { computeBusinessDate } = require('./ledger.service');
   const today = computeBusinessDate(new Date(), branch.timezone);
+  require('../utils/business-date.utils').assertStartDateWithinWindow(startDate, today);
   if (startDate && startDate < today) {
     const { addDays, addPlanDuration } = require('../utils/business-date.utils');
     if (!reason || String(reason).trim().length < 10) throw createError('A reason of at least 10 characters is required for a custom start date', 422, 'reason_required');
@@ -1995,7 +2002,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const priced = await require('./subscription.service').priceFirstPayment(
     tenantDb.models,
     plan,
-    user.id,
+    targetUserId,
     branchId,
     { waiveJoiningFee }
   );
@@ -2017,7 +2024,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const previousPeriod = startDate && startDate < today
     ? (await MemberSubscription.findAll({
       where: {
-        userId: user.id,
+        userId: targetUserId,
         branchId,
         endDate: { [Op.ne]: null },
       },
@@ -2030,7 +2037,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   }
 
   const existing = await MemberSubscription.findOne({
-    where: { userId: user.id, branchId, status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.PENDING] },
+    where: { userId: targetUserId, branchId, status: [SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN, SubscriptionStatus.PENDING] },
     order: [['createdAt', 'DESC']],
   });
 
@@ -2038,13 +2045,46 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     throw createError('The start date overlaps the member’s previous period', 422, 'start_date_overlaps_previous_period');
   }
 
+  // Claim the quote and create its tenant records in one tenant transaction.
+  // Platform users use a separate database and are cleaned up if this fails.
+  const transaction = await tenantDb.sequelize.transaction();
+  let createdPlatformUserId = null;
+  try {
+  if (boundPricingQuote) {
+    const [claimed] = await tenantDb.models.MembershipPriceQuote.update({ userId: targetUserId, memberId: targetUserId, consumedAt: new Date() }, {
+      where: { quoteId: boundPricingQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } },
+      transaction,
+    });
+    if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+  }
+
+  // Find or create the platform user only after the quote, audience, dates,
+  // price, referral and existing-membership checks have all passed.
+  const [user, userCreated] = existingPlatformUser
+    ? [existingPlatformUser, false]
+    : await User.findOrCreate({
+      where: { email: storedEmail },
+      defaults: {
+        id: memberId,
+        fullName: fullName || storedEmail.split('@')[0],
+        phone: phone || null,
+        status: 'ACTIVE',
+        isVerified: true,
+        role: 'MEMBER',
+        contactless,
+        loginDisabled: contactless,
+        claimedAt: null,
+      },
+    });
+  if (userCreated) createdPlatformUserId = user.id;
+
   if (existing) {
     if (existing.status === SubscriptionStatus.ACTIVE && existing.endDate && existing.endDate < today) {
       // Prior subscription has passed its end date, mark expired so new subscription can be enrolled
-      await existing.update({ status: SubscriptionStatus.EXPIRED });
+      await existing.update({ status: SubscriptionStatus.EXPIRED }, { transaction });
     } else if (existing.status === SubscriptionStatus.PENDING && enrollerRole === 'GYM_HOST') {
       // Pending subscription being enrolled by host: cancel previous pending record
-      await existing.update({ status: SubscriptionStatus.CANCELLED, cancelledAt: new Date() });
+      await existing.update({ status: SubscriptionStatus.CANCELLED, cancelledAt: new Date() }, { transaction });
     } else {
       throw createError(`Member already has an active subscription at this branch (valid until ${existing.endDate || 'active'}). Please use Renew or Change Plan instead.`, 409);
     }
@@ -2062,7 +2102,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const activatesMembership = (enrollerRole === 'GYM_HOST' && !preCollected) || preCollected;
   const qrCode = activatesMembership ? `GE-${crypto.randomBytes(20).toString('hex').toUpperCase()}` : null;
 
-  await MemberProfile.findOrCreate({ where: { userId: user.id }, defaults: { userId: user.id, dateOfBirth: dateOfBirth || null } });
+  await MemberProfile.findOrCreate({ where: { userId: user.id }, defaults: { userId: user.id, dateOfBirth: dateOfBirth || null }, transaction });
 
   const { resolveCreatorRole } = require('../utils/audit.utils');
   const creatorRole = await resolveCreatorRole(tenantDb, enrollerId, enrollerRole, branchId);
@@ -2093,10 +2133,10 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     newMemberRequest: false,
     gymGender: normalizedGymGender === undefined ? null : normalizedGymGender,
     activatedAt: activatesMembership ? new Date() : null,
-  });
+  }, { transaction });
 
   if (normalizedGymGender !== undefined && normalizedGymGender !== null) {
-    await require('./audit.service').record({ tenantDb, userId: enrollerId, roleKey: creatorRole, branchId }, {
+    await require('./audit.service').record({ tenantDb, userId: enrollerId, roleKey: creatorRole, branchId, transaction }, {
       action: 'members.gender.updated',
       branchId,
       targetType: 'member_subscription',
@@ -2104,49 +2144,6 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
       before: { gymGender: null },
       after: { gymGender: normalizedGymGender },
     });
-  }
-
-  // Create unified Host notification for staff action pending approval
-  if (!activatesMembership) {
-    try {
-      const { Tenant, User: PlatformUser } = require('../models/platform');
-      const notificationsService = require('./notifications.service');
-      const tenant = await Tenant.findByPk(organizationId);
-
-      const staffUser = enrollerId ? await PlatformUser.findByPk(enrollerId) : null;
-      const staffName = staffUser ? staffUser.fullName : 'Staff';
-
-      if (tenant && tenant.ownerUserId) {
-        await notificationsService.createNotification({
-          userId: tenant.ownerUserId,
-          role: 'host',
-          type: 'staff_action_pending',
-          title: 'Pending Staff Action',
-          message: `${staffName} requested to add member for ${user.fullName} at ${branch.branchName} — needs your approval.`,
-          deepLink: '/host/subscriptions',
-          metadataJson: { subscriptionId: subscription.id, branchId },
-        });
-      }
-    } catch (notifErr) {
-      console.warn('[Notification Error] Failed to create staff enrollment pending notification:', notifErr.message);
-    }
-  }
-
-  // Cross-tenant platform index
-  const gymListing = await GymListing.findOne({ where: { organizationId }, order: [['createdAt', 'ASC'], ['id', 'ASC']] });
-  if (gymListing) {
-    await UserGymMembership.create({
-      userId: user.id,
-      organizationId,
-      businessId: gymListing.id,
-      branchId,
-      subscriptionId: subscription.id,
-      businessName: gymListing.name,
-      planName: plan.name,
-      startDate: start,
-      endDate: end,
-      status: activatesMembership ? SubscriptionStatus.ACTIVE : SubscriptionStatus.PENDING,
-    }).catch(() => { }); // ignore duplicate
   }
 
   // Walk-in enrollment: create payment record.
@@ -2161,26 +2158,15 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
 
   const ledgerService = require('./ledger.service');
   const collectionDate = (preCollected && collection?.collectedAt) ? collection.collectedAt : new Date();
-  const businessDate = await ledgerService.stampBusinessDate(tenantDb, branchId, collectionDate);
+  const businessDate = await ledgerService.stampBusinessDate(tenantDb, branchId, collectionDate, { transaction });
 
   const paymentStatus = preCollected
     ? PaymentStatus.STAFF_COLLECTED
     : (verifiesPayment ? PaymentStatus.COMPLETED : PaymentStatus.PENDING);
 
-  if (boundPricingQuote && !boundReferral) {
-    const [claimed] = await tenantDb.models.MembershipPriceQuote.update({ userId: user.id, memberId: user.id, consumedAt: new Date() }, {
-      where: { quoteId: boundPricingQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } },
-    });
-    if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
-  }
   let reservedDeskReferral = null;
   if (boundReferral) {
     try {
-      reservedDeskReferral = await tenantDb.sequelize.transaction(async (transaction) => {
-      const [claimed] = await tenantDb.models.MembershipPriceQuote.update({ userId: user.id, memberId: user.id, consumedAt: new Date() }, {
-        where: { quoteId: boundPricingQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } }, transaction,
-      });
-      if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
       const partner = await tenantDb.models.ReferralPartner.findByPk(boundReferral.partnerId, { transaction, lock: transaction.LOCK.UPDATE });
       const invitation = await tenantDb.models.ReferralInvitation.findByPk(boundReferral.invitationId, { transaction, lock: transaction.LOCK.UPDATE });
       if (!partner || partner.status !== 'ACTIVE' || !invitation || invitation.source !== 'DESK' || invitation.status !== 'PENDING' || new Date(invitation.expiresAt) <= new Date()) {
@@ -2198,8 +2184,7 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
       invitation.status = 'RESERVED'; invitation.invitedUserId = user.id; invitation.reservedAt = new Date(); invitation.slotDate = today; invitation.expiresAt = boundPricingQuote.expiresAt;
       invitation.subscriptionId = subscription.id; await invitation.save({ transaction });
       await referralService.event(tenantDb.models, { businessId: invitation.businessId, branchId, partnerId: partner.id, invitationId: invitation.id, eventType: 'INVITATION_RESERVED', actorId: enrollerId, reason: invitation.reason }, transaction);
-        return invitation;
-      });
+        reservedDeskReferral = invitation;
     } catch (err) {
       if (err.name === 'SequelizeUniqueConstraintError') throw createError('This member is not eligible for a referral.', 409, 'referral_member_ineligible');
       throw err;
@@ -2230,15 +2215,14 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     ...(boundReferral ? { expiresAt: require('./payment.service').memberPaymentExpiresAt() } : {}),
     notes: preCollected ? 'Collected prior to member approval' : null,
     businessDate,
-  });
+  }, { transaction });
   if (reservedDeskReferral) {
-    await reservedDeskReferral.update({ paymentId: payment.id, expiresAt: payment.expiresAt || boundPricingQuote.expiresAt });
-    await require('./referral.service').notifyPartnerJoined(tenantDb.models, reservedDeskReferral.partnerId, reservedDeskReferral.id);
-    if (paymentStatus === PaymentStatus.COMPLETED) await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'CONFIRM', actorId: enrollerId });
+    await reservedDeskReferral.update({ paymentId: payment.id, expiresAt: payment.expiresAt || boundPricingQuote.expiresAt }, { transaction });
+    if (paymentStatus === PaymentStatus.COMPLETED) await require('./referral.service').transitionForPayment(tenantDb, payment, { action: 'CONFIRM', actorId: enrollerId, transaction });
   }
   if (activatesMembership || preCollected) ledgerService.notifyLedgerUpdated(organizationId, branchId, businessDate);
 
-  const invoiceNo = await getNextInvoiceNumber(tenantDb, branchId);
+  const invoiceNo = await getNextInvoiceNumber(tenantDb, branchId, transaction);
   const invoice = await Invoice.create({
     userId: user.id,
     invoiceNo,
@@ -2254,31 +2238,32 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     status: verifiesPayment ? InvoiceStatus.PAID : InvoiceStatus.ISSUED,
     createdBy: recordCreatedBy,
     createdByRole: recordCreatedByRole,
-  });
+  }, { transaction });
 
   if (boundPricingQuote) {
-    for (const line of boundPricingQuote.lines || []) await tenantDb.models.InvoiceLine.create({ invoiceId: invoice.id, type: line.type, description: line.description, quantity: line.quantity || 1, unitAmount: line.unitAmount, amount: line.amount, currency: boundPricingQuote.currency, snapshot: line });
-    await tenantDb.models.MembershipPricingSnapshot.create({ subscriptionId: subscription.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: boundPricingQuote.quoteId, pricingOptionId: pricingOption.id, membershipType, durationUnit: pricingOption.durationUnit, durationValue: pricingOption.durationValue, audience: plan.audience || 'EVERYONE', unitAmount: pricingOption.price, effectiveMonthly: boundPricingQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: Boolean(boundPricingQuote.pricingSnapshot.joiningFeeIncluded), lines: boundPricingQuote.lines, currency: boundPricingQuote.currency });
+    for (const line of boundPricingQuote.lines || []) await tenantDb.models.InvoiceLine.create({ invoiceId: invoice.id, type: line.type, description: line.description, quantity: line.quantity || 1, unitAmount: line.unitAmount, amount: line.amount, currency: boundPricingQuote.currency, snapshot: line }, { transaction });
+    await tenantDb.models.MembershipPricingSnapshot.create({ subscriptionId: subscription.id, paymentId: payment.id, invoiceId: invoice.id, quoteId: boundPricingQuote.quoteId, pricingOptionId: pricingOption.id, membershipType, durationUnit: pricingOption.durationUnit, durationValue: pricingOption.durationValue, audience: plan.audience || 'EVERYONE', unitAmount: pricingOption.price, effectiveMonthly: boundPricingQuote.pricingSnapshot.effectiveMonthly, joiningFeeIncluded: Boolean(boundPricingQuote.pricingSnapshot.joiningFeeIncluded), lines: boundPricingQuote.lines, currency: boundPricingQuote.currency }, { transaction });
   }
 
   let devicePin = null;
   if (contactless) {
-    devicePin = await require('./devices/device-identity.service').ensurePin(tenantDb, user.id);
+    devicePin = await require('./devices/device-identity.service').ensurePin(tenantDb, user.id, transaction);
   }
 
   if (priced.joiningFeeWaived) {
     await require('./audit.service').record(
-      { tenantDb, userId: enrollerId, roleKey: recordCreatedByRole, branchId },
+      { tenantDb, userId: enrollerId, roleKey: recordCreatedByRole, branchId, transaction },
       {
         action: 'payments.waive_joining_fee',
         targetType: 'Payment',
         targetId: payment.id,
-        after: { waivedAmount: fromMinorUnits(priced.waivedJoiningMinor), paymentAmount: totalAmount, reason: String(reason || boundPricingQuote?.pricingSnapshot?.waiverReason || '').trim() || 'Legacy client waiver' },
+        after: { waivedAmount: fromMinorUnits(priced.waivedJoiningMinor), paymentAmount: totalAmount, reason: waiverReason },
       }
     );
   }
 
-  return {
+  await transaction.commit();
+  const result = {
     user: contactless ? { ...user.toJSON(), email: null, noContact: true } : user,
     subscription,
     userCreated,
@@ -2293,6 +2278,49 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     duplicateWarning,
     ...(contactless ? { noContact: true, memberCode: `M-${String(devicePin).padStart(6, '0')}`, devicePin } : {}),
   };
+  const gymListing = await GymListing.findOne({ where: { organizationId }, order: [['createdAt', 'ASC'], ['id', 'ASC']] });
+  if (gymListing) {
+    try {
+      await UserGymMembership.create({
+        userId: user.id, organizationId, businessId: gymListing.id, branchId,
+        subscriptionId: subscription.id, businessName: gymListing.name, planName: plan.name,
+        startDate: start, endDate: end,
+        status: activatesMembership ? SubscriptionStatus.ACTIVE : SubscriptionStatus.PENDING,
+      });
+    } catch (err) {
+      // Preserve the post-commit enrollment result, but surface non-duplicate
+      // index failures. The read-only orphan audit can find missing links later.
+      if (err.name !== 'SequelizeUniqueConstraintError' && err.code !== 'ER_DUP_ENTRY') {
+        console.error(JSON.stringify({
+          event: 'enrollment_platform_membership_index_write_failed',
+          errorType: /^[A-Za-z][A-Za-z0-9]*$/.test(String(err.name || '')) ? err.name : 'Error',
+          errorCode: /^[A-Z0-9_]+$/.test(String(err.code || '')) ? err.code : null,
+        }));
+      }
+    }
+  }
+  if (!activatesMembership) {
+    try {
+      const { Tenant, User: PlatformUser } = require('../models/platform');
+      const tenant = await Tenant.findByPk(organizationId);
+      const staffUser = enrollerId ? await PlatformUser.findByPk(enrollerId) : null;
+      if (tenant?.ownerUserId) await require('./notifications.service').createNotification({
+        userId: tenant.ownerUserId, role: 'host', type: 'staff_action_pending', title: 'Pending Staff Action',
+        message: `${staffUser?.fullName || 'Staff'} requested to add member for ${user.fullName} at ${branch.branchName} — needs approval.`,
+        deepLink: '/host/subscriptions', metadataJson: { subscriptionId: subscription.id, branchId },
+      });
+    } catch (notifErr) {
+      console.warn('[Notification Error] Failed to create staff enrollment pending notification:', notifErr.message);
+    }
+  }
+  if (reservedDeskReferral) await require('./referral.service').notifyPartnerJoined(tenantDb.models, reservedDeskReferral.partnerId, reservedDeskReferral.id);
+  if (activatesMembership || preCollected) ledgerService.notifyLedgerUpdated(organizationId, branchId, businessDate);
+  return result;
+  } catch (err) {
+    if (!transaction.finished) await transaction.rollback().catch(() => {});
+    if (createdPlatformUserId) await User.destroy({ where: { id: createdPlatformUserId } }).catch(() => {});
+    throw err;
+  }
 };
 
 /**

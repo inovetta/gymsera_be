@@ -33,6 +33,15 @@ register({
   validate: async (ctx, payload) => {
     const sub = await requireSubscription(ctx, payload);
     assertAtBranch(ctx.branchId, sub.branchId, 'That subscription');
+    if (payload.startDate) {
+      const branch = await ctx.tenantDb.models.Branch.findByPk(sub.branchId, { attributes: ['id', 'timezone'] });
+      const today = require('../ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+      const isRequestTier = !ctx.approvalId && ctx.grants?.tierFor?.('subscriptions.create') === 'REQUEST';
+      if (payload.startDate < today && !isRequestTier
+        && !ctx.grants?.isOwner && !ctx.grants?.has?.('subscriptions.set_start_date')) {
+        throw createError('You do not have permission to set a past membership start date.', 403, 'permission_denied');
+      }
+    }
     if (payload.familySubscriptionId) {
       if (!payload.quoteId) throw createError('A family renewal quote is required', 400, 'quote_required');
       await require('../family-renewal.service').validateActionRequest(ctx, payload, sub);
@@ -40,6 +49,27 @@ register({
     }
     // NEW-369: refused when asked, not only when it would run.
     require('../subscription.service').assertNotAwaitingFirstPayment(sub);
+    const renewalFields = ['pricingOptionId', 'membershipType', 'quoteId'];
+    if (renewalFields.some((field) => Object.prototype.hasOwnProperty.call(payload, field))) {
+      const option = payload.pricingOptionId && await ctx.tenantDb.models.MembershipPricingOption.findOne({ where: {
+        id: payload.pricingOptionId,
+        membershipPlanId: payload.planId || sub.membershipPlanId,
+        membershipType: payload.membershipType,
+        status: 'ACTIVE',
+      } });
+      const quote = payload.quoteId && await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: {
+        quoteId: payload.quoteId,
+        userId: sub.userId,
+        branchId: sub.branchId,
+        membershipPlanId: payload.planId || sub.membershipPlanId,
+        pricingOptionId: payload.pricingOptionId,
+        membershipType: payload.membershipType,
+        consumedAt: null,
+      } });
+      if (!option || !quote || new Date(quote.expiresAt) <= new Date() || quote.pricingSnapshot?.operation !== 'RENEW') {
+        throw createError('This quote expired or no longer matches the current renewal. Request a new quote.', 409, 'stale_quote');
+      }
+    }
   },
   execute: async (ctx, payload) => {
     if (payload.familySubscriptionId) {
@@ -59,7 +89,13 @@ register({
     // free period; collection activates it and applies the dates exactly once.
     // NEW-40: a host-approved staff renewal is an immediate entitlement change.
     // Member self-renewal remains payment-gated in subscription.service.js.
-    return subscriptionService.renew(payload.memberUserId, payload.subscriptionId, payload.planId || null, payload.startDate || null, { approvedByHost: true, reason: payload.reason || null });
+    return subscriptionService.renew(payload.memberUserId, payload.subscriptionId, payload.planId || null, payload.startDate || null, {
+      approvedByHost: true,
+      reason: payload.reason || null,
+      pricingOptionId: payload.pricingOptionId || null,
+      membershipType: payload.membershipType || 'INDIVIDUAL',
+      quoteId: payload.quoteId || null,
+    });
   },
 });
 

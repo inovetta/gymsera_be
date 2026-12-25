@@ -1,6 +1,32 @@
 const membershipPlanService = require('../services/membership-plan.service');
 const { sendSuccess } = require('../utils/response.utils');
 const { resolveBranchScope } = require('../utils/branchAccess.utils');
+const accessService = require('../services/access.service');
+const approvalService = require('../services/approval.service');
+require('../services/commands');
+const { hasAllBranches } = require('../utils/branchAccess.utils');
+
+const performPlanAction = async (req, actionKey, payload, branchId) => {
+  const organizationId = req.user.organizationId || req.tenantDb.organizationId;
+  const grants = await hasAllBranches(req)
+    ? accessService.ownerGrants()
+    : await accessService.resolve(req.tenantDb, organizationId, req.user.id || req.user.sub, branchId || null);
+  return approvalService.perform({
+    tenantDb: req.tenantDb,
+    organizationId,
+    userId: req.user.id || req.user.sub,
+    branchId: branchId || null,
+    grants,
+    req,
+  }, actionKey, payload);
+};
+
+const sendPlanAction = (res, outcome, message, resultKey = 'plan') => {
+  if (outcome.status === 'PENDING') {
+    return sendSuccess(res, { status: 'PENDING', requestId: outcome.request.id, summary: outcome.request.summary }, 'Sent for approval.', 202);
+  }
+  return sendSuccess(res, { status: 'EXECUTED', [resultKey]: outcome.result }, message, 200);
+};
 
 const planAudienceScope = async (req, branchId = null) => {
   const access = require('../services/access.service');
@@ -105,8 +131,9 @@ const createPlan = async (req, res, next) => {
   try {
     const branchId = req.body.branchId || (await req.tenantDb.models.Branch.findOne({ where: { status: 'ACTIVE' }, order: [['createdAt', 'ASC']], attributes: ['id'] }))?.id;
     await assertPlanAudienceScope(req, { branchId: req.body.branchId || branchId, audience: req.body.audience || 'EVERYONE' }, req.body.audience || 'EVERYONE');
-    const plan = await membershipPlanService.createPlan(req.tenantDb, { ...req.body, actorId: req.user?.id });
-    return sendSuccess(res, { plan }, 'Plan created successfully', 201);
+    const outcome = await performPlanAction(req, 'plans.create', { ...req.body, branchId }, branchId);
+    if (outcome.status === 'PENDING') return sendPlanAction(res, outcome, 'Plan created successfully');
+    return sendSuccess(res, { plan: outcome.result }, 'Plan created successfully', 201);
   } catch (err) {
     next(err);
   }
@@ -118,8 +145,11 @@ const updatePlan = async (req, res, next) => {
     const existing = await req.tenantDb.models.MembershipPlan.findByPk(req.params.id);
     if (!existing) throw require('../utils/response.utils').createError('Not found', 404, 'not_found');
     await assertPlanAudienceScope(req, existing, req.body.audience === undefined ? existing.audience : req.body.audience);
-    const plan = await membershipPlanService.updatePlan(req.tenantDb, req.params.id, { ...req.body, actorId: req.user?.id });
-    return sendSuccess(res, { plan }, 'Plan updated successfully');
+    const hasPriceChange = ['price', 'joiningFee', 'securityFee'].some((key) => req.body[key] !== undefined);
+    const actionKey = hasPriceChange ? 'plans.price.update' : 'plans.update';
+    const outcome = await performPlanAction(req, actionKey, { planId: existing.id, operation: 'update', patch: req.body }, existing.branchId);
+    if (outcome.status === 'PENDING') return sendPlanAction(res, outcome, 'Plan updated successfully');
+    return sendSuccess(res, { plan: outcome.result }, 'Plan updated successfully');
   } catch (err) {
     next(err);
   }
@@ -128,9 +158,10 @@ const updatePlan = async (req, res, next) => {
 // ── DELETE /membership-plans/:id (GYM_HOST only) ─────────────────────────────
 const deletePlan = async (req, res, next) => {
   try {
-    await ensurePlanEditScope(req, req.params.id);
-    const result = await membershipPlanService.deletePlan(req.tenantDb, req.params.id);
-    return sendSuccess(res, result);
+    const existing = await ensurePlanEditScope(req, req.params.id);
+    const outcome = await performPlanAction(req, 'plans.archive', { planId: existing.id }, existing.branchId);
+    if (outcome.status === 'PENDING') return sendPlanAction(res, outcome, 'Plan archived successfully', 'result');
+    return sendSuccess(res, outcome.result);
   } catch (err) {
     next(err);
   }
@@ -139,9 +170,10 @@ const deletePlan = async (req, res, next) => {
 // ── POST /membership-plans/:id/status — toggle ACTIVE / INACTIVE ──────────────
 const toggleStatus = async (req, res, next) => {
   try {
-    await ensurePlanEditScope(req, req.params.id);
-    const plan = await membershipPlanService.toggleStatus(req.tenantDb, req.params.id);
-    return sendSuccess(res, { plan }, `Plan is now ${plan.status}`);
+    const existing = await ensurePlanEditScope(req, req.params.id);
+    const outcome = await performPlanAction(req, 'plans.update', { planId: existing.id, operation: 'status' }, existing.branchId);
+    if (outcome.status === 'PENDING') return sendPlanAction(res, outcome, 'Plan status updated');
+    return sendSuccess(res, { plan: outcome.result }, `Plan is now ${outcome.result.status}`);
   } catch (err) {
     next(err);
   }
@@ -150,10 +182,10 @@ const toggleStatus = async (req, res, next) => {
 // ── POST /membership-plans/:id/public — toggle traveller visibility ────────────
 const togglePublic = async (req, res, next) => {
   try {
-    await ensurePlanEditScope(req, req.params.id);
-    const plan = await membershipPlanService.togglePublic(req.tenantDb, req.params.id);
-    const msg = plan.isPublic ? 'Plan is now visible to travellers' : 'Plan is now hidden from travellers';
-    return sendSuccess(res, { plan, isPublic: plan.isPublic }, msg);
+    const existing = await ensurePlanEditScope(req, req.params.id);
+    const outcome = await performPlanAction(req, 'plans.update', { planId: existing.id, operation: 'public' }, existing.branchId);
+    if (outcome.status === 'PENDING') return sendPlanAction(res, outcome, 'Plan visibility updated');
+    return sendSuccess(res, { plan: outcome.result, isPublic: outcome.result.isPublic }, outcome.result.isPublic ? 'Plan is now visible to travellers' : 'Plan is now hidden from travellers');
   } catch (err) {
     next(err);
   }
@@ -162,12 +194,10 @@ const togglePublic = async (req, res, next) => {
 // ── POST /membership-plans/:id/featured — set as "Starting from" price plan ───
 const setFeatured = async (req, res, next) => {
   try {
-    await ensurePlanEditScope(req, req.params.id);
-    const plan = await membershipPlanService.setFeatured(req.tenantDb, req.params.id);
-    const msg = plan.isFeatured
-      ? 'Plan set as the featured "Starting from" price'
-      : 'Plan unfeatured — starting price reverts to cheapest public plan';
-    return sendSuccess(res, { plan, isFeatured: plan.isFeatured }, msg);
+    const existing = await ensurePlanEditScope(req, req.params.id);
+    const outcome = await performPlanAction(req, 'plans.update', { planId: existing.id, operation: 'featured' }, existing.branchId);
+    if (outcome.status === 'PENDING') return sendPlanAction(res, outcome, 'Plan featured status updated');
+    return sendSuccess(res, { plan: outcome.result, isFeatured: outcome.result.isFeatured }, outcome.result.isFeatured ? 'Plan set as the featured "Starting from" price' : 'Plan unfeatured — starting price reverts to cheapest public plan');
   } catch (err) {
     next(err);
   }
@@ -176,16 +206,20 @@ const setFeatured = async (req, res, next) => {
 // ── POST /membership-plans/:id/poster — upload plan poster ───────────────────
 const uploadPoster = async (req, res, next) => {
   try {
-    await ensurePlanEditScope(req, req.params.id);
+    const existing = await ensurePlanEditScope(req, req.params.id);
     if (!req.file) {
       const err = new Error('Image file is required');
       err.statusCode = 422;
       return next(err);
     }
 
-    // NEW-223: the service stores the image (it only saved a made-up path before).
-    const result = await membershipPlanService.updatePoster(req.tenantDb, req.params.id, req.file);
-    return sendSuccess(res, result, 'Poster updated');
+    // Store the uploaded public object first; approval only changes the plan URL.
+    const storageService = require('../services/storage.service');
+    const posterUrl = await storageService.uploadImage(req.file.buffer, req.file.mimetype, 'plans/posters', `plan-${existing.id}-${Date.now()}`);
+    const outcome = await performPlanAction(req, 'plans.update', { planId: existing.id, operation: 'posterUrl', posterUrl }, existing.branchId);
+    if (outcome.status === 'PENDING') return sendPlanAction(res, outcome, 'Poster updated');
+    // Preserve the legacy direct-upload response: clients read data.posterUrl.
+    return sendSuccess(res, outcome.result, 'Poster updated');
   } catch (err) {
     next(err);
   }
@@ -203,6 +237,17 @@ const attachOptionAudience = async (req, option) => {
 const ensureOptionPlanScope = async (req, write = false) => {
   const plan = await req.tenantDb.models.MembershipPlan.findByPk(req.params.planId);
   if (!plan) throw require('../utils/response.utils').createError('Not found', 404, 'not_found');
+  if (write && !(await hasAllBranches(req))) {
+    const grants = await accessService.resolve(
+      req.tenantDb,
+      req.user.organizationId || req.tenantDb.organizationId,
+      req.user.id || req.user.sub,
+      plan.branchId || null
+    );
+    if (!grants.has('plans.pricing.manage')) {
+      throw require('../utils/response.utils').createError('You do not have permission to manage pricing here', 403);
+    }
+  }
   await assertPlanAudienceScope(req, plan, write ? plan.audience : null);
   return plan;
 };

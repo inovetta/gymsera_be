@@ -1696,6 +1696,13 @@ const createBranchMember = async (req, res, next) => {
     if (!(await hasBranchAccess(req, branchId, 'members.create.direct'))) {
       throw createError('Direct member creation permission is required; submit an action request instead', 403, 'permission_denied');
     }
+    if (req.body.startDate) {
+      const branch = await req.tenantDb.models.Branch.findByPk(branchId, { attributes: ['id', 'timezone'] });
+      const today = require('../services/ledger.service').computeBusinessDate(new Date(), branch?.timezone);
+      if (req.body.startDate < today && !(await hasBranchAccess(req, branchId, 'subscriptions.set_start_date'))) {
+        throw createError('You do not have permission to set a past membership start date.', 403, 'permission_denied');
+      }
+    }
     if (req.body.waiveJoiningFee === true && !(await hasBranchAccess(req, branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }

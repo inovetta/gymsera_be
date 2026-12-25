@@ -146,7 +146,9 @@ describe('members.update command', () => {
   it('execute() forwards the editable fields to gymService.updateMemberProfile', async () => {
     jest.resetModules();
     const updateMemberProfile = jest.fn().mockResolvedValue({ id: 'u1', fullName: 'Ahmed Raza' });
+    const getUserById = jest.fn().mockResolvedValue({ id: 'u1', fullName: 'Ahmed Raza' });
     jest.doMock('../../src/services/gym.service', () => ({ updateMemberProfile }));
+    jest.doMock('../../src/services/user.service', () => ({ getUserById }));
     const freshCmd = require('../../src/services/commands').get('members.update');
 
     const ctx = { branchId: 'branch-1', tenantDb: {} };
@@ -157,7 +159,9 @@ describe('members.update command', () => {
       'u1',
       expect.objectContaining({ fullName: 'Ahmed Raza' })
     );
+    expect(getUserById).toHaveBeenCalledWith('u1', ctx.tenantDb);
     jest.dontMock('../../src/services/gym.service');
+    jest.dontMock('../../src/services/user.service');
   });
 });
 

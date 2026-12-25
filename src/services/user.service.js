@@ -329,7 +329,7 @@ const updateProfileImage = async (userId, imageUrl) => {
 /**
  * Account statement — subscriptions + payments for a user in a tenant DB.
  */
-const getAccountStatement = async (userId, tenantDb, { page, limit, offset, from, to }) => {
+const getAccountStatement = async (userId, tenantDb, { page, limit, offset, from, to, paymentBranchIds = null, subscriptionBranchIds = null }) => {
   if (!tenantDb) throw createError('Tenant context required for account statement', 400);
 
   const { MemberSubscription, Payment, MembershipPlan, Branch } = tenantDb.models;
@@ -342,6 +342,7 @@ const getAccountStatement = async (userId, tenantDb, { page, limit, offset, from
     MemberSubscription.findAll({
       where: {
         userId,
+        ...(subscriptionBranchIds !== null ? { branchId: { [Op.in]: subscriptionBranchIds } } : {}),
         ...(from || to ? { startDate: dateFilter } : {}),
       },
       include: [
@@ -355,6 +356,7 @@ const getAccountStatement = async (userId, tenantDb, { page, limit, offset, from
     Payment.findAll({
       where: {
         userId,
+        ...(paymentBranchIds !== null ? { branchId: { [Op.in]: paymentBranchIds } } : {}),
         ...(from || to ? { paidAt: dateFilter } : {}),
       },
       order: [['createdAt', 'DESC']],

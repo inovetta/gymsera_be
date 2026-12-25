@@ -30,7 +30,7 @@ router.post('/services/purchases/:purchaseId/sessions/restore', authenticate, te
 
 // NEW-432: staff lifecycle quotes resolve the subscription's real branch before
 // checking the matching command permission; body/query branch IDs cannot widen scope.
-router.post('/subscriptions/quote', authenticate, tenantContext, validate.strict([...subscriptionsValidators.pricingQuoteFields, ...subscriptionsValidators.referralAttachFields, ...subscriptionsValidators.manualJoiningFeeFields], { allow: ['memberId', 'newMember', 'planId', 'branchId', 'concession', 'referralPartnerId', 'referralReason'], stage: 2 }), require('../controllers/subscriptions.controller').staffFirstPaymentQuote);
+router.post('/subscriptions/quote', authenticate, tenantContext, validate.strict([...subscriptionsValidators.pricingQuoteFields, ...subscriptionsValidators.referralAttachFields, ...subscriptionsValidators.manualJoiningFeeFields], { allow: ['memberId', 'newMember', 'planId', 'branchId', 'startDate', 'reason', 'concession', 'referralPartnerId', 'referralReason'], stage: 2 }), require('../controllers/subscriptions.controller').staffFirstPaymentQuote);
 router.post('/subscriptions/:id/renew-quote', authenticate, tenantContext, canSubscriptionBranch('subscriptions.create'), validate.allowBody(['planId', 'pricingOptionId', 'membershipType']), require('../controllers/subscriptions.controller').staffRenewQuote);
 router.post('/subscriptions/:id/change-plan-quote', authenticate, tenantContext, canSubscriptionBranch('subscriptions.plan.change'), validate.allowBody(['planId', 'pricingOptionId', 'membershipType']), require('../controllers/subscriptions.controller').staffChangePlanQuote);
 router.post('/subscriptions/:id/upgrade-quote', authenticate, tenantContext, canSubscriptionBranch('subscriptions.plan.change'), validate.allowBody(['planId', 'pricingOptionId', 'membershipType']), require('../controllers/subscriptions.controller').staffUpgradeQuote);
@@ -84,16 +84,16 @@ router.get('/payout-account', authenticate, tenantContext.forTeamRoutes, can('pa
 router.put('/payout-account', authenticate, payoutAccountOwnerOnly, tenantContext.forTeamRoutes, can('payouts.bank.manage', { orgWide: true }), validate.allowBody(PAYOUT_ACCOUNT_BODY), payoutsController.savePayoutAccount);
 
 // Expense Categories
-router.get('/expense-categories', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), expensesController.listExpenseCategories);
-router.post('/expense-categories', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), validate.allowBody(['name']), expensesController.createExpenseCategory);
+router.get('/expense-categories', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can.atAnyBranch('expenses.view'), expensesController.listExpenseCategories);
+router.post('/expense-categories', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can.atAnyBranch('expenses.category.manage'), validate.allowBody(['name']), expensesController.createExpenseCategory);
 
 // Branch Expenses
 router.get('/branches/:branchId/expenses', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), expensesController.listExpenses);
 router.post('/branches/:branchId/expenses', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), validate.allowBody(['amount', 'categoryId', 'expenseDate', 'isRecurring', 'notes', 'paymentMethod', 'receiptUrl', 'recurrenceEndDate', 'recurrenceFrequency', 'title', 'vendorName']), expensesController.createExpense);
 router.get('/branches/:branchId/expenses/summary', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), expensesController.getExpenseSummary);
 router.get('/branches/:branchId/expenses/:expenseId', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), expensesController.getExpenseDetail);
-router.patch('/branches/:branchId/expenses/:expenseId', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), validate.allowBody(['amount', 'categoryId', 'expenseDate', 'isRecurring', 'notes', 'paymentMethod', 'receiptUrl', 'recurrenceEndDate', 'recurrenceFrequency', 'title', 'vendorName']), expensesController.updateExpense);
-router.delete('/branches/:branchId/expenses/:expenseId', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), validate.allowBody([]), expensesController.deleteExpense);
+router.patch('/branches/:branchId/expenses/:expenseId', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('expenses.delete', { branch: 'params.branchId' }), validate.allowBody(['amount', 'categoryId', 'expenseDate', 'isRecurring', 'notes', 'paymentMethod', 'receiptUrl', 'recurrenceEndDate', 'recurrenceFrequency', 'title', 'vendorName']), expensesController.updateExpense);
+router.delete('/branches/:branchId/expenses/:expenseId', authenticate, tenantContext, authorize('GYM_HOST', 'BRANCH_MANAGER'), can('expenses.delete', { branch: 'params.branchId' }), validate.allowBody([]), expensesController.deleteExpense);
 
 // Phase 7 P2: no authorize — the answer is the caller's own host status (NONE for a non-host).
 router.get('/status', authenticate, hostController.getHostStatus);

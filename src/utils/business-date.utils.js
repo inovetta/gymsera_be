@@ -8,6 +8,7 @@
  */
 
 const DEFAULT_TIMEZONE = 'Asia/Karachi';
+const { createError } = require('./response.utils');
 
 const _parts = (dateStr) => {
   const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
@@ -34,6 +35,13 @@ const addPlanDuration = (dateStr, durationType, durationValue) => {
 
 /** `dateStr` plus `days` calendar days. */
 const addDays = (dateStr, days) => addPlanDuration(dateStr, 'DAILY', days);
+
+/** Reject a start date beyond the shared 30-day branch-local scheduling window. */
+const assertStartDateWithinWindow = (dateStr, today) => {
+  if (dateStr && String(dateStr) > addDays(today, 30)) {
+    throw createError('A start date is more than 30 days in the future', 422, 'start_date_out_of_range');
+  }
+};
 
 /** First day of the month containing `dateStr`. */
 const monthStartOf = (dateStr) => `${String(dateStr).slice(0, 7)}-01`;
@@ -86,6 +94,7 @@ module.exports = {
   DEFAULT_TIMEZONE,
   addPlanDuration,
   addDays,
+  assertStartDateWithinWindow,
   monthStartOf,
   monthEndOf,
   startOfBusinessDay,

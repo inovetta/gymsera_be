@@ -128,7 +128,7 @@ describe('NEW-432 plan audience', () => {
     expect(source('services/membership-audience.service.js')).toMatch(/plan_audience_incompatible_with_gym_gender/);
     expect(source('services/subscription.service.js')).toMatch(/assertAudience\(models, plan, userId/);
     expect(source('services/attendance.service.js')).not.toMatch(/plan\.audience|membershipPlan\.audience/);
-    expect(source('services/gym.service.js')).toMatch(/assertAudience\(tenantDb\.models, plan, user\.id, \{ staffManaged: true, gymGender: normalizedGymGender \}\)/);
+    expect(source('services/gym.service.js')).toMatch(/assertAudience\(tenantDb\.models, plan, targetUserId, \{ staffManaged: true, gymGender: normalizedGymGender \}\)/);
     expect(source('services/effective-gender.service.js')).toMatch(/MemberSubscription\.findOne/);
     expect(source('services/membership-plan.service.js')).toMatch(/activeSubscriptionCount/);
     expect(source('database/tenant-schema-baseline.js')).toMatch(/40: async \(s\) => allAdded\(s, ADDS\[40\]\)/);

@@ -33,6 +33,7 @@ const addMemberPayload = (over = {}) => {
     planId: planA.id,
     paymentMethod: 'CASH',
     waiveJoiningFee: true,
+    reason: 'Approved waiver after reviewing the member request',
     ...over,
   };
 };
