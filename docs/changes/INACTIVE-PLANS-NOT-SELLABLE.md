@@ -10,9 +10,9 @@
 
 ## Staff plan list
 
-`GET /api/v1/membership-plans/host` defaults to saleable plans only. `includeInactive=true` includes all non-archived plan statuses (including inactive and draft) for management. Archived plans are excluded either way. `includeInactive=false` is equivalent to the default; any other supplied value returns 422 `validation_failed`.
+`GET /api/v1/membership-plans/host` defaults to saleable plans only (`status=ACTIVE` and `isDeactivated=false`). `includeInactive=true` includes both active and deactivated plans, but still excludes archived plans (`status=INACTIVE`). `includeInactive=false` is equivalent to the default; any other supplied value returns 422 `validation_failed`. The persisted `MembershipPlan.status` enum has only `ACTIVE` and `INACTIVE`; plans have no persisted `DRAFT` status. Pricing options have a separate `DRAFT` status and are not saleable.
 
-The Plans management list in the app and CMS must send `includeInactive=true`. Any new-sale picker must omit `includeInactive` (or send `false`). Pricing-option summaries continue to expose active options only.
+The Plans management list in the app and CMS must send `includeInactive=true`. Any new-sale picker must omit `includeInactive` (or send `false`). The Archive action (CMS Delete Plan and app delete/archive controls) sets plan `status=INACTIVE`; that archived plan is hidden in both list modes. Deactivate sets `isDeactivated=true` while leaving status ACTIVE; it appears only in management mode. Pricing-option summaries continue to expose active options only.
 
 ## Scope
 
@@ -22,4 +22,4 @@ Reads for existing subscriptions remain status-independent: subscription history
 
 ## Regression coverage
 
-`tests/integration/inactive-plans-not-sellable.test.js` covers picker versus management lists, public visibility, active and unavailable first-payment quotes, staff enrollment refusal, tenant isolation, renewal refusal after plan or option deactivation, and unchanged subscription history. Related approval, family, referral, pricing and discovery suites cover those connected paths.
+`tests/integration/inactive-plans-not-sellable.test.js` covers active, deactivated and archived plans in both staff-list modes, public visibility, active and unavailable first-payment quotes, staff enrollment refusal, tenant isolation, renewal refusal after plan or option deactivation, and unchanged subscription history. Renewal refusal uses 422 `plan_not_available` and tells staff to choose another plan or pricing option. Related approval, family, referral, pricing and discovery suites cover those connected paths.

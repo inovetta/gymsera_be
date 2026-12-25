@@ -240,7 +240,9 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
   const resolved = suppliedTenantDb ? { tenantDb: suppliedTenantDb, models: suppliedTenantDb.models } : await _resolveTenant(businessId);
   const { models, tenantDb } = resolved;
 
-  const plan = await planAvailability.getPlan(models, planId);
+  const plan = await models.MembershipPlan.findByPk(planId);
+  if (!plan) throw createError('Membership plan not found.', 404, 'plan_not_found');
+  planAvailability.assertPlanAvailable(plan);
   let gymGender = newMember?.gymGender || null;
   if (suppliedTenantDb && userId && !gymGender && models.MemberSubscription) {
     const existingMembership = await models.MemberSubscription.findOne({ where: { userId, branchId }, attributes: ['gymGender'], order: [['updatedAt', 'DESC']] });

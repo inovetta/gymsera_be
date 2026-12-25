@@ -48,8 +48,11 @@ describe('inactive and archived plans are not sellable', () => {
       membershipPlanId: saleablePlan.id, durationUnit: 'MONTH', durationValue: 1,
       membershipType: 'INDIVIDUAL', label: 'Saleable monthly', price: '2500.00', status: 'ACTIVE',
     });
-    inactivePlan = await makePlan('Inactive plan', { status: 'INACTIVE' });
-    archivedPlan = await makePlan('Archived plan', { isDeactivated: true });
+    inactivePlan = await makePlan('Inactive plan', { isDeactivated: true });
+    archivedPlan = await makePlan('Archived plan');
+    await require('../../src/services/membership-plan.service').deletePlan(ctx.tenant2Db, archivedPlan.id);
+    await archivedPlan.reload();
+    expect(archivedPlan.status).toBe('INACTIVE');
     inactiveOption = await ctx.tenant2Db.models.MembershipPricingOption.create({
       membershipPlanId: saleablePlan.id, durationUnit: 'WEEK', durationValue: 2,
       membershipType: 'INDIVIDUAL', label: 'Inactive option', price: '1200.00', status: 'INACTIVE',
@@ -62,7 +65,7 @@ describe('inactive and archived plans are not sellable', () => {
 
   afterAll(async () => { await teardownTestDatabases(); });
 
-  test('staff picker defaults to saleable plans; management can request inactive but never archived', async () => {
+  test('active plans appear in both lists, deactivated plans only in management, and archived plans in neither', async () => {
     const picker = await asPersona('otherTenantOwner').get(`/membership-plans/host?branchId=${ctx.branch2.id}`);
     expect(picker.status).toBe(200);
     const pickerIds = picker.body.data.plans.map((row) => row.id);
@@ -97,6 +100,9 @@ describe('inactive and archived plans are not sellable', () => {
   test('first-payment quote accepts an active plan and refuses inactive, archived, and unavailable options', async () => {
     const activeQuote = await subscriptionService.quoteFirstPayment(member.id, quoteArgs(saleablePlan.id, saleableOption.id));
     expect(activeQuote.pricingOptionId).toBe(saleableOption.id);
+
+    await expect(subscriptionService.quoteFirstPayment(member.id, quoteArgs('00000000-0000-4000-8000-000000000000')))
+      .rejects.toMatchObject({ statusCode: 404, code: 'plan_not_found' });
 
     for (const plan of [inactivePlan, archivedPlan]) {
       await expect(subscriptionService.quoteFirstPayment(member.id, quoteArgs(plan.id)))
@@ -138,7 +144,7 @@ describe('inactive and archived plans are not sellable', () => {
       branchId: ctx.branch1.id,
       pricingOptionId: saleableOption.id,
       membershipType: 'INDIVIDUAL',
-    })).rejects.toMatchObject({ statusCode: 422, code: 'plan_not_available' });
+    })).rejects.toMatchObject({ statusCode: 404, code: 'plan_not_found' });
   });
 
   test('a later plan deactivation blocks renewal without changing existing subscription history', async () => {
@@ -151,11 +157,18 @@ describe('inactive and archived plans are not sellable', () => {
     await expect(subscriptionService.quoteRenewal(member.id, created.subscription.id))
       .resolves.toMatchObject({ operation: 'RENEW', pricingOptionId: saleableOption.id });
 
+    await saleablePlan.update({ isDeactivated: true });
+    await expect(subscriptionService.quoteRenewal(member.id, created.subscription.id))
+      .rejects.toMatchObject({ statusCode: 422, code: 'plan_not_available' });
+    await expect(subscriptionService.renew(member.id, created.subscription.id))
+      .rejects.toMatchObject({ statusCode: 422, code: 'plan_not_available', message: expect.stringContaining('Choose another plan') });
+
+    await saleablePlan.update({ isDeactivated: false });
     await saleablePlan.update({ status: 'INACTIVE' });
     await expect(subscriptionService.quoteRenewal(member.id, created.subscription.id))
       .rejects.toMatchObject({ statusCode: 422, code: 'plan_not_available' });
     await expect(subscriptionService.renew(member.id, created.subscription.id))
-      .rejects.toMatchObject({ statusCode: 422, code: 'plan_not_available' });
+      .rejects.toMatchObject({ statusCode: 422, code: 'plan_not_available', message: expect.stringContaining('Choose another plan') });
 
     const persisted = await ctx.tenant2Db.models.MemberSubscription.findByPk(created.subscription.id);
     expect(persisted.status).toBe('ACTIVE');

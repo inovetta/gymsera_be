@@ -371,11 +371,11 @@ const listForHost = async (tenantDb, branchId, organizationId, branchIds, audien
   const activeBranches = await Branch.findAll({ where: { status: 'ACTIVE' }, attributes: ['id'] });
   const activeBranchIds = activeBranches.map((b) => b.id);
 
-  // The endpoint serves both pickers and management screens. Pickers default
-  // to saleable plans; management screens opt into inactive plans explicitly.
-  // Archived plans never appear in either view.
-  const where = { isDeactivated: false };
-  if (!includeInactive) where.status = 'ACTIVE';
+  // The endpoint serves both pickers and management screens. `status: INACTIVE`
+  // is the soft-archive state and never appears. Management can opt into
+  // deactivated (otherwise ACTIVE) plans with includeInactive=true.
+  const where = { status: 'ACTIVE' };
+  if (!includeInactive) where.isDeactivated = false;
   if (branchId) {
     where.branchId = {
       [Op.or]: [branchId, null],

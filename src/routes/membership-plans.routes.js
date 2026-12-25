@@ -72,10 +72,10 @@ router.post('/host/:planId/pricing-options/:optionId/archive', ...pricingManager
  *       - in: query
  *         name: includeInactive
  *         schema: { type: boolean, default: false }
- *         description: Set true for plan management screens to include all non-archived statuses, including inactive and draft. Archived plans are always excluded.
+ *         description: Set true for management screens to include deactivated plans. Soft-archived plans (status INACTIVE) are always excluded; MembershipPlan has no DRAFT status.
  *     responses:
  *       200:
- *         description: Active, non-archived plans by default; all non-archived statuses are included only when includeInactive=true.
+ *         description: Active, non-deactivated plans by default; active deactivated plans are included only when includeInactive=true. Soft-archived plans are always excluded.
  */
 router.get(
   '/host',

@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-25 (inactive plan saleability) |
+| Last updated | 2026-12-26 (inactive plan list semantics follow-up) |
 | Updated by | Codex (GPT-6) |
 | Current prompt | Inactive plans are not sellable, branch `fix/inactive-plans-not-sellable`, based on `origin/main` `7807645fad474f6ad461e92bddcf28bc4590a7b9`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | Finish the inactive/archive saleability audit and verify the fix. |
-| Step within issue | Shared plan and option availability validation and backward-compatible `includeInactive` list behavior are implemented. Commit `3fa2f0c51e0cbcdb1aa153a7dc4d30452724044f` is pushed and confirmed by `git ls-remote`; owned MySQL 5.7 container is removed. Focused affected suites pass and changed-file lint has 0 errors / 40 warnings. Next: monitor hosted CI and report any failure against this branch. |
+| Issue in progress | Finish the inactive/archive management-list follow-up and push the verified branch. |
+| Step within issue | Archive (`deletePlan`) writes `status=INACTIVE`; Deactivate writes `isDeactivated=true` while keeping `status=ACTIVE`. `listForHost` now defaults to ACTIVE/non-deactivated plans and `includeInactive=true` adds only ACTIVE/deactivated plans; archived status-INACTIVE plans never appear. The integration test verifies this using the real archive action, and legacy same-plan renewal refuses unavailable plans with a choose-another-plan message. Node 20.19.5, fresh MySQL 5.7 per shard, Redis disabled, CI command (`npm test -- --shard=N/3`, whose package script supplies `--runInBand`): shard 1 = 182 suites/1,569 passed, 1 suite/19 failed from the 30-second setup timeout in `auth-07-account-deletion-finalize`; that suite passes alone 19/19 in 8.946s. Shard 2 = 183/1,563 passed (1,215.739s). Shard 3 = 183/2,290 passed (1,654.675s). The 8 suites that timed out in an earlier overloaded shard-3 attempt all pass together alone (301/301). Focused inactive-plan integration 8/8; family fixtures 28/28; lint:src 0 errors / 238 warnings. Next: commit these changes, push normally to the feature branch, verify with `git ls-remote`, then remove owned temporary MySQL containers. |
 
 
 ### Family (NEW-434) handoff snapshot
@@ -154,6 +154,12 @@ next agent won't know it.
 - [ ] Owner: push, PRs, deploy, Sentry DSNs
 
 <!-- Copy the issue list of the current prompt here when you start it. Tick items as they are committed. -->
+
+**Inactive plan management-list follow-up (implementation done; push pending):**
+- [x] Defined plan status semantics from the model/actions: Archive uses `status=INACTIVE`; Deactivate uses `isDeactivated=true`; plan status has no DRAFT value (pricing options separately do).
+- [x] Corrected `listForHost` and the route/docs wording; integration test now uses the real archive service action, proves active/deactivated/archived list behavior, and checks same-plan legacy renewal rejection says to choose another plan. Focused suite: 8/8; `npm run lint:src`: 0 errors / 238 warnings.
+- [x] Ran the CI command serially with a fresh MySQL 5.7 database per shard (Node 20.19.5, Redis disabled): shard 1 182 suites/1,569 passed with one unrelated 30-second setup timeout (`auth-07-account-deletion-finalize`); isolated rerun passed 19/19. Shard 2 183/1,563 passed; shard 3 183/2,290 passed. An earlier shard-3 attempt under host load had 8 timed-out suites; all passed together in isolation (301/301).
+- [x] Focused inactive-plan integration 8/8, family compatibility fixtures 28/28, lint:src 0 errors / 238 warnings. Commit and push the feature branch normally, verify remote head, then remove owned temporary test containers.
 
 **Phase 7 Prompt P9: CMS and website parity (`fix/p9-cms-web-parity` in every repo; not pushed):**
 - [x] NEW-158 / R-84: photo check at CMS approval (be `e4a7a55`, CMS `6d212bf`)
@@ -1042,6 +1048,8 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 282 | 2026-12-24 | Codex (functions.exec + GPT-6) | Waiver strict flag, online refusal, concurrency and atomicity | Corrected the contract audit error to 500. Full Node 20 MySQL 5.7 shards pass serially: shard 1 178/1,578 (1,266.751s), shard 2 178/1,512 (911s), shard 3 177/2,228 (1,243.176s). Mutation checks 1–4 each fail targeted tests as expected; focused tests 7/49; changed-file ESLint 0 errors / 8 warnings. Pushed safety slice; owned container removed. | hosted CI confirmation; no merge/deploy | no |
 | 283 | 2026-12-24 | Codex (functions.exec + GPT-6) | Waiver gateway field audit | Shared predicate allows only CASH/BANK_TRANSFER and rejects non-empty `provider`, `gatewayName`, `providerReference`, `gatewayTransactionId`, active `providerStatus`, or non-staff `source`; action availability calls the exact same helper. Regression covers each marker, unknown method/source, and clean cash/bank; batch row lock uses `ORDER BY id`. Focused 2/13 pass; changed-file lint 0 errors / 2 warnings; all six marker mutations killed. Full Node 20 serial shards passed: 1/3 178/1,578 (1,658.428s), 2/3 178/1,512 (1,123.606s), 3/3 177/2,228 (1,453.418s). Pushed `9973fc07`; owned container removed. | hosted CI confirmation; no merge/deploy | no |
 | 284 | 2026-12-24 | Codex (functions.exec + GPT-6) | Backfill family tenant links environment bootstrap | Started from `origin/main` `53054f40` on `fix/backfill-family-links-env`. Audited 43 database-touching scripts and found/fixed four that lacked dotenv before database imports. Backfill error JSON now includes a sanitized message only, with configured DB values, connection strings/endpoints and stack text excluded; dry-run remains default. Regression 4/4; focused MySQL 5.7 family/tenant migration suites 12/12 (64 tests); lint 0 errors / 238 warnings. Commit `5a68f128` pushed and remotely confirmed. | hosted CI verification pending | no |
+| 285 | 2026-12-25 | Codex (functions.exec + GPT-6) | Inactive plan list semantics follow-up | Corrected host list semantics: default excludes deactivated plans, includeInactive includes active deactivated plans, archived status-INACTIVE stays hidden. Added real archive-action and legacy renewal message assertions; focused integration 8/8 and lint 0 errors / 238 warnings. Full clean MySQL shards still pending. | finish fresh-database full shard run, then commit/push and verify origin | no |
+| 286 | 2026-12-26 | Codex (functions.exec + GPT-6) | Inactive plan semantics and full-shard verification | Clarified the Archive/Deactivate distinction, corrected host list filtering, kept existing quote unknown-plan 404 behavior, and expanded tests to verify archived/inactive/active plans and legacy renewal refusal. CI-style serial fresh-MySQL shards: shard 1 182/183 suites, 1,569/1,588 tests, one account-deletion setup timeout (isolated 19/19 pass); shard 2 183/183, 1,563/1,563; shard 3 183/183, 2,290/2,290. Earlier overloaded shard-3 timeouts were isolated and passed 301/301. Lint:src 0 errors / 238 warnings. | commit/push and verify with git ls-remote; remove owned temporary containers after verification | no |
 
 ### Enrollment contract follow-up — item 1 (2026-12-24)
 - Branch `fix/enrollment-contract`, based on `origin/main` `e2b885da`.

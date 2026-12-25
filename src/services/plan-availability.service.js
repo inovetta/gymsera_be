@@ -1,7 +1,7 @@
 const { createError } = require('../utils/response.utils');
 
 const unavailable = () => createError(
-  'This membership plan or pricing option is not available for sale or renewal.',
+  'This membership plan or pricing option is not available for sale or renewal. Choose another plan or pricing option.',
   422,
   'plan_not_available'
 );

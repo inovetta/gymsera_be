@@ -143,8 +143,8 @@ describe('NEW-434 invitation agreement', () => {
       FamilyMember: { create: jest.fn(async () => primary) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
       Branch: { findOne: jest.fn(async () => ({ id: 'branch-1', businessId: 'business-1' })) },
-      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
-      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1', membershipType: 'FAMILY', status: 'ACTIVE' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', isDeactivated: false })) },
       sequelize: { transaction: jest.fn() },
     };
     mockTransaction(models.sequelize);
@@ -159,8 +159,8 @@ describe('NEW-434 invitation agreement', () => {
       FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', pricingOptionId: 'option-1' })) },
       FamilySubscription: { findOne: jest.fn(async () => ({ id: 'existing-family' })), create: jest.fn() },
       Branch: { findOne: jest.fn(async () => ({ id: 'branch-1' })) },
-      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
-      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1', membershipType: 'FAMILY', status: 'ACTIVE' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', isDeactivated: false })) },
       sequelize: { transaction: jest.fn() },
     };
     mockTransaction(models.sequelize);
@@ -190,13 +190,13 @@ describe('NEW-434 invitation agreement', () => {
     const family = { id: 'family-1', status: 'ACTIVE', branchId: 'branch-1', familyPlanId: 'plan-1', paymentId: 'payment-1', primaryUserId: 'payer-1', payerUserId: 'payer-1' };
     const models = {
       FamilySubscription: { findOne: jest.fn(async () => family) },
-      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4 })), findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4, pricingOptionId: 'option-1' })), findByPk: jest.fn(async () => ({ name: 'Family Plan' })) },
       Branch: { findByPk: jest.fn(async () => ({ businessId: 'business-1' })) },
       FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => member) },
       FamilyInvitation: { create: jest.fn(async () => invitation) },
       MemberSubscription: { findOne: jest.fn(async () => null) },
-      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
-      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1', membershipType: 'FAMILY', status: 'ACTIVE' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', isDeactivated: false })) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
       sequelize: { transaction: jest.fn() },
     };
@@ -260,8 +260,8 @@ describe('NEW-434 invitation agreement', () => {
       FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'ACTIVE', branchId: 'branch-1', familyPlanId: 'plan-1', paymentId: 'payment-1' })) },
       FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4, pricingOptionId: 'option-1' })) },
       FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => target) },
-      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
-      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1', membershipType: 'FAMILY', status: 'ACTIVE' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', isDeactivated: false })) },
       FamilyMemberConsent: { create: jest.fn(async () => ({ id: 'consent-1' })) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
       sequelize: { transaction: jest.fn() },
@@ -315,8 +315,8 @@ describe('NEW-434 invitation agreement', () => {
       FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', status: 'PENDING', paymentId: null, branchId: 'branch-1', familyPlanId: 'plan-1' })) },
       FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'plan-1', maxMembers: 4, pricingOptionId: 'option-1' })) },
       FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => target) },
-      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1' })) },
-      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1' })) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1', membershipType: 'FAMILY', status: 'ACTIVE' })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', isDeactivated: false })) },
       FamilyMemberConsent: { create: jest.fn(async () => ({ id: 'consent-1' })) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },
       sequelize: { transaction: jest.fn() },
