@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-25 (family roster allowed-actions verification started) |
+| Last updated | 2026-12-25 (family roster allowed-actions verification completed) |
 | Updated by | Codex (GPT-6) |
 | Current prompt | Verify family roster actions on `fix/family-roster-actions-verify`, based on `origin/main` `7807645f`. |
-| Prompt status | `IN PROGRESS` |
-| Issue in progress | NEW-434 family roster allowedActions versus route behavior. |
-| Step within issue | Fresh owned MySQL 5.7 run (Redis disabled, `--maxWorkers=2`) passes the real lifecycle/route matrix and action regressions: 2 suites / 5 tests. The Branch Manager creates the family plan; an invited member and desk-consented member are sold and activated by Owner-verified payment; Owner and Branch Manager exercise add, desk preparation, replace, remove, freeze, renew, cancel, refund quote and print-card routes. PENDING, ACTIVE, FROZEN and CANCELLED action assertions pass. Changed-file ESLint has 0 errors/warnings. Next: commit, push the feature branch, confirm its head with `git ls-remote`, then remove the owned MySQL container. |
+| Prompt status | `DONE` |
+| Issue in progress | none |
+| Step within issue | Commit `fcb112a6` is pushed to `fix/family-roster-actions-verify`; `git ls-remote` confirmed `fcb112a628f95e00e52e4b13dd42c038416cca5f`. Fresh owned MySQL 5.7 run (Redis disabled, `--maxWorkers=2`) passed the real lifecycle/route matrix and action regressions: 2 suites / 5 tests. The Branch Manager created the family plan; an invited member and desk-consented member were sold and activated by Owner-verified payment; Owner and Branch Manager exercised add, desk preparation, replace, remove, freeze, renew, cancel, refund quote and print-card routes. PENDING, ACTIVE, FROZEN and CANCELLED action assertions passed. Changed-file ESLint had 0 errors/warnings. Owned MySQL container was removed after remote confirmation. Next: owner review and hosted CI. |
 
 | Field | Value |
 |---|---|
@@ -1192,3 +1192,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - Harness state difference: the previous local runs reused the test databases. `sync({ force: true })` recreated model tables while preserving `schema_migrations`; a current recorded tenant migration 039 could therefore leave the recreated pricing table without its generated identity column/index. Fresh CI applied the full tenant chain and has `uq_pricing_options_active_identity`. The p017 platform schema skip appeared in both old and fresh logs and is unrelated. The old container is gone, so its physical index was not directly queried.
 - Jest shard listing found pricing-option-touching suites in shard 1: family-tenant-selection, new-433-service-public-list, new-434-family-checkout-atomicity, reactivate-tenant-migration, zkteco-new434-family-device, new-432-plan-audience, new-433-service-catalog, new-434-family-plan, new-434-family-renewal-action, new-434-family-renewal-quote, new-434-family-roster. Shard 2: new-427-restricted-staff-crawl, new-432-pricing-options-migration, new-434-family-desk-identity, new-434-family-lifecycle, new-434-family-members, new-434-family-sales, new-434-family-staff-quote, new-435-referral-contract. Full shards 1 and 2 were not rerun. Next action: wait for hosted CI on this pushed fixture-only commit.
 | 267 | 2026-12-25 | Codex (functions.exec + GPT-6) | NEW-434 family roster allowed-actions verification | Confirmed against `origin/main` that active add, replace, freeze direct-tier and refund-view gating are inconsistent with route behavior; created `fix/family-roster-actions-verify` from `origin/main` `7807645f`. Next: real Owner/Branch Manager lifecycle and route matrix integration coverage. | in progress | no |
+| 268 | 2026-12-25 | Codex (functions.exec + GPT-6) | NEW-434 family roster allowed-actions verification | Fixed action truthfulness and contactless desk-member sale guard; added Owner/Branch Manager lifecycle route integration and regression assertions. Focused MySQL 5.7 run passed 2 suites / 5 tests; changed-file ESLint clean. Commit `fcb112a6` pushed and confirmed with `git ls-remote`; owned database container removed after confirmation. | task complete | yes |
