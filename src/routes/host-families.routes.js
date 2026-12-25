@@ -8,6 +8,17 @@ const { createError } = require('../utils/response.utils');
 const branchAccess = require('../utils/branchAccess.utils');
 
 const router = Router();
+const familyBranchGrants = async (req, branchId) => {
+  if (await branchAccess.hasAllBranches(req)) return access.ownerGrants();
+  const grants = await access.resolve(
+    req.tenantDb,
+    req.tenantDb.organizationId || req.user.organizationId,
+    req.user.id || req.user.sub,
+    branchId,
+  );
+  if (!grants.keys().length) throw createError('Family not found.', 404, 'family_not_found');
+  return grants;
+};
 const staffQuoteAccess = async (req, _res, next) => {
   try {
     let branchId = req.body.branchId || req.branchId;
@@ -17,7 +28,7 @@ const staffQuoteAccess = async (req, _res, next) => {
       branchId = family.branchId;
     }
     if (!branchId) return next(createError('branchId is required.', 422, 'validation_failed'));
-    const grants = await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, branchId);
+    const grants = await familyBranchGrants(req, branchId);
     if (!grants.has('members.create')) return next(createError('Member creation permission is required.', 403, 'permission_denied'));
     req.grants = grants;
     req.branchId = branchId;
@@ -30,7 +41,7 @@ const staffCheckoutAccess = async (req, _res, next) => {
     const familyId = quote?.pricingSnapshot?.familyId;
     const family = familyId && await req.tenantDb.models.FamilySubscription.findOne({ where: { id: familyId }, order: [['id', 'ASC']] });
     if (!family) return next(createError('Family quote not found.', 404, 'family_quote_not_found'));
-    const grants = await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    const grants = await familyBranchGrants(req, family.branchId);
     if (!grants.has('members.create.direct')) return next(createError('Direct member creation permission is required.', 403, 'permission_denied'));
     if (req.body.paymentCollected === true && !grants.has('payments.record.direct')) return next(createError('Direct payment recording permission is required.', 403, 'permission_denied'));
     req.grants = grants;
@@ -42,10 +53,7 @@ const familyRenewalAccess = async (req, _res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
     if (!family) return next(createError('Family not found.', 404, 'family_not_found'));
-    const owner = await branchAccess.hasAllBranches(req);
-    const grants = owner
-      ? access.ownerGrants()
-      : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    const grants = await familyBranchGrants(req, family.branchId);
     if (!grants.has('subscriptions.create')) return next(createError('Subscription creation permission is required.', 403, 'permission_denied'));
     req.family = family;
     req.grants = grants;
@@ -62,10 +70,7 @@ const familyMemberReadAccess = async (req, _res, next) => {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
     const member = family && await req.tenantDb.models.FamilyMember.findOne({ where: { id: req.params.memberId, familySubscriptionId: family.id }, order: [['id', 'ASC']] });
     if (!family || !member || member.branchId !== family.branchId) return next(createError('Family member not found.', 404, 'family_member_not_found'));
-    const owner = await branchAccess.hasAllBranches(req);
-    const grants = owner
-      ? access.ownerGrants()
-      : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    const grants = await familyBranchGrants(req, family.branchId);
     if (!grants.has('family.view')) return next(createError('Family view permission is required.', 403, 'permission_denied'));
     await require('../services/member-gender-scope.service').assertInScope(req.tenantDb, {
       memberId: member.userId || member.contactlessMemberId, branchId: family.branchId, genderScope: grants.genderScope,
@@ -82,10 +87,7 @@ const familyMemberManageAccess = async (req, _res, next) => {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
     const member = family && await req.tenantDb.models.FamilyMember.findOne({ where: { id: req.params.memberId, familySubscriptionId: family.id, branchId: family.branchId }, order: [['id', 'ASC']] });
     if (!family || !member) return next(createError('Family member not found.', 404, 'family_member_not_found'));
-    const owner = await branchAccess.hasAllBranches(req);
-    const grants = owner
-      ? access.ownerGrants()
-      : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    const grants = await familyBranchGrants(req, family.branchId);
     if (!grants.has('family.manage')) return next(createError('Family management permission is required.', 403, 'permission_denied'));
     await require('../services/member-gender-scope.service').assertInScope(req.tenantDb, {
       memberId: member.userId || member.contactlessMemberId, branchId: family.branchId, genderScope: grants.genderScope,
@@ -102,10 +104,7 @@ const familyDeskIdentityAccess = async (req, _res, next) => {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
     const member = family && await req.tenantDb.models.FamilyMember.findOne({ where: { id: req.params.memberId, familySubscriptionId: family.id, branchId: family.branchId }, order: [['id', 'ASC']] });
     if (!family || !member) return next(createError('Family member not found.', 404, 'family_member_not_found'));
-    const owner = await branchAccess.hasAllBranches(req);
-    const grants = owner
-      ? access.ownerGrants()
-      : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    const grants = await familyBranchGrants(req, family.branchId);
     if (!grants.has('family.manage') || !grants.has('members.create.direct')) return next(createError('Family management and direct member creation permissions are required.', 403, 'permission_denied'));
     req.family = family;
     req.familyMember = member;
@@ -119,10 +118,7 @@ const familyMemberFreezeAccess = async (req, _res, next) => {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
     const member = family && await req.tenantDb.models.FamilyMember.findOne({ where: { id: req.params.memberId, familySubscriptionId: family.id, branchId: family.branchId }, order: [['id', 'ASC']] });
     if (!family || !member || !member.memberSubscriptionId) return next(createError('Family member subscription not found.', 404, 'family_member_not_found'));
-    const owner = await branchAccess.hasAllBranches(req);
-    const grants = owner
-      ? access.ownerGrants()
-      : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    const grants = await familyBranchGrants(req, family.branchId);
     if (!grants.has('subscriptions.pause.direct')) return next(createError('Direct subscription pause permission is required.', 403, 'permission_denied'));
     await require('../services/member-gender-scope.service').assertInScope(req.tenantDb, {
       memberId: member.userId || member.contactlessMemberId, branchId: family.branchId, genderScope: grants.genderScope,
@@ -138,10 +134,7 @@ const familyCancelAccess = async (req, _res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
     if (!family) return next(createError('Family not found.', 404, 'family_not_found'));
-    const owner = await branchAccess.hasAllBranches(req);
-    const grants = owner
-      ? access.ownerGrants()
-      : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    const grants = await familyBranchGrants(req, family.branchId);
     if (!grants.has('subscriptions.cancel')) return next(createError('Subscription cancellation permission is required.', 403, 'permission_denied'));
     req.family = family;
     req.grants = grants;
@@ -153,10 +146,7 @@ const familyRefundAccess = async (req, _res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
     if (!family) return next(createError('Family not found.', 404, 'family_not_found'));
-    const owner = await branchAccess.hasAllBranches(req);
-    const grants = owner
-      ? access.ownerGrants()
-      : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    const grants = await familyBranchGrants(req, family.branchId);
     if (!grants.has('payments.refund')) return next(createError('Refund permission is required.', 403, 'permission_denied'));
     const members = await req.tenantDb.models.FamilyMember.findAll({
       where: {
@@ -179,10 +169,7 @@ const familyMemberAddAccess = async (req, _res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
     if (!family) return next(createError('Family not found.', 404, 'family_not_found'));
-    const owner = await branchAccess.hasAllBranches(req);
-    const grants = owner
-      ? access.ownerGrants()
-      : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    const grants = await familyBranchGrants(req, family.branchId);
     if (!grants.has('family.manage') || !grants.has('members.create')) return next(createError('Family management and member creation permissions are required.', 403, 'permission_denied'));
     let slot;
     if (req.body.quoteId) {
@@ -206,10 +193,9 @@ const familyRosterListAccess = async (req, _res, next) => {
     const branchId = req.query.branchId || null;
     const owner = await branchAccess.hasAllBranches(req);
     let permitted = owner ? null : await branchAccess.branchIdsWithPermission(req, 'family.view');
-    if (branchId && permitted !== null && !permitted.includes(branchId)) return next(createError('Family view permission is required.', 403, 'permission_denied'));
     if (!branchId && permitted !== null && !permitted.length) return next(createError('Family view permission is required.', 403, 'permission_denied'));
     if (branchId) {
-      const grants = owner ? access.ownerGrants() : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, branchId);
+      const grants = await familyBranchGrants(req, branchId);
       if (!grants.has('family.view')) return next(createError('Family view permission is required.', 403, 'permission_denied'));
       req.grants = grants;
       req.branchId = branchId;

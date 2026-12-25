@@ -54,7 +54,7 @@ const perform = async (req, res, next) => {
 
     const actionPayload = req.body.payload || req.body;
     const isFamilyCheckout = actionKey === 'members.create' && Boolean(
-      actionPayload.familyQuoteId || actionPayload.familyMemberAddQuoteId || actionPayload.familyDraftId
+      actionPayload.familyQuoteId || actionPayload.familyMemberAddQuoteId || actionPayload.familyMemberReplaceQuoteId || actionPayload.familyDraftId
     );
     if (outcome.status === 'EXECUTED') {
       if (isFamilyCheckout) return sendSuccess(res, { status: 'EXECUTED', requestId: null, result: outcome.result }, 'Done', 200);

@@ -13,23 +13,28 @@ const readActions = (family, grants, member = null) => {
   const canCreateDirect = grants.has('members.create.direct');
   const canRefund = grants.has('payments.refund');
   const canView = grants.has('family.view');
+  const deskDetailsState = Boolean(member) && ['NEEDS_DESK_COMPLETION', 'DESK_CONSENTED'].includes(member.state);
   const renewalState = ['ACTIVE', 'FROZEN', 'EXPIRED'].includes(family.status);
   const canRenew = !member && renewalState && grants.has('subscriptions.create');
   const canFreeze = Boolean(member) && active && subActive && grants.has('subscriptions.pause.direct');
   const cancellableFamily = ['ACTIVE', 'FROZEN'].includes(family.status);
   const canCancel = !member && cancellableFamily && grants.has('subscriptions.cancel');
   const actions = {
-    invite: action((pending || active) && canManage && canCreateDirect, (pending || active) ? 'permission_denied' : 'family_not_manageable'),
+    invite: action(!member && (pending || active) && canManage && canCreateDirect,
+      member ? 'not_applicable' : ((pending || active) ? 'permission_denied' : 'family_not_manageable')),
+    completeDeskIdentity: action(Boolean(member) && (pending || active) && deskDetailsState && canManage && canCreateDirect,
+      !member ? 'not_applicable' : (!(pending || active) ? 'family_not_active' : (!deskDetailsState ? 'member_not_ready' : 'permission_denied'))),
     add: action(!member && active && canManage && canCreate, member ? 'not_applicable' : (!active ? (pending ? 'family_not_active' : 'family_not_manageable') : 'permission_denied')),
     remove: action(active && canManage && subActive && memberActive && member?.slotNumber !== 1, !active ? 'family_not_active' : (member?.slotNumber === 1 ? 'primary_member' : (!subActive || !memberActive ? 'member_not_active' : 'permission_denied'))),
     replace: action(Boolean(member) && active && canManage && canCreate && subActive && memberActive && member?.slotNumber !== 1,
       !active ? (pending ? 'family_not_active' : 'family_not_manageable') : (member?.slotNumber === 1 ? 'primary_member' : (!subActive || !memberActive ? 'member_not_active' : 'permission_denied'))),
-    freeze: action(canFreeze && memberActive, !active ? 'family_not_active' : (!subActive || !memberActive ? 'member_not_active' : (!grants.has('subscriptions.pause.direct') ? 'permission_denied' : 'not_applicable'))),
+    freeze: action(canFreeze && memberActive, !member ? 'not_applicable' : (!active ? 'family_not_active' : (!subActive || !memberActive ? 'member_not_active' : (!grants.has('subscriptions.pause.direct') ? 'permission_denied' : 'not_applicable')))),
     activate: action(pending && canCreate, pending ? 'permission_denied' : 'family_not_pending'),
     qr: action(false, 'not_applicable'),
     printCard: action(active && memberActive && Boolean(member?.memberSubscriptionId) && canView, !canView ? 'permission_denied' : (active ? 'member_not_active' : 'family_not_active')),
-    cancel: action(canCancel, !cancellableFamily ? 'cancel_not_available' : (!grants.has('subscriptions.cancel') ? 'permission_denied' : 'not_applicable')),
-    refund: action(Boolean(family.paymentId) && canRefund, !family.paymentId ? 'family_payment_not_created' : 'permission_denied'),
+    cancel: action(canCancel, member ? 'not_applicable' : (!cancellableFamily ? 'cancel_not_available' : (!grants.has('subscriptions.cancel') ? 'permission_denied' : 'not_applicable'))),
+    refund: action(!member && Boolean(family.paymentId) && canRefund,
+      member ? 'not_applicable' : (!family.paymentId ? 'family_payment_not_created' : 'permission_denied')),
     renew: action(canRenew, !renewalState ? 'renewal_not_available' : (!grants.has('subscriptions.create') ? 'permission_denied' : 'not_applicable')),
   };
   return actions;
@@ -41,6 +46,7 @@ const staffContext = async (req, family) => {
   const grants = owner
     ? access.ownerGrants()
     : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+  if (!owner && !grants.keys().length) throw createError('Family not found.', 404, 'family_not_found');
   if (!grants.has('family.view')) throw createError('Family view permission is required.', 403, 'permission_denied');
   return grants;
 };
@@ -67,7 +73,8 @@ const recordsFor = async (req, family, grants, { primaryUser = null } = {}) => {
   return visible;
 };
 
-const namesFor = async (ids) => {
+const namesFor = async (ids, grants) => {
+  if (!grants?.has('members.pii.view')) return new Map();
   const { User } = require('../models/platform');
   const unique = [...new Set(ids.filter(Boolean))];
   if (!unique.length) return new Map();
@@ -82,7 +89,7 @@ const familyShape = (family, plan, members, primaryName, grants) => ({
   planName: plan?.name || null,
   pricingOptionId: plan?.pricingOptionId || null,
   primaryUserId: family.primaryUserId,
-  primaryName: primaryName || null,
+  primaryName: grants.has('members.pii.view') ? (primaryName || null) : null,
   primarySubscriptionId: members.find((row) => row.member.slotNumber === 1)?.member.memberSubscriptionId || null,
   paymentId: family.paymentId,
   invoiceId: family.invoiceId,
@@ -95,7 +102,7 @@ const familyShape = (family, plan, members, primaryName, grants) => ({
 const memberShape = (row, name, family, grants) => ({
   familyMemberId: row.member.id,
   slotNumber: row.member.slotNumber,
-  displayName: name || null,
+  displayName: grants.has('members.pii.view') ? (name || null) : null,
   relationship: row.member.relationship,
   state: row.member.state,
   status: row.subscription?.status || null,
@@ -124,7 +131,7 @@ const list = async (req, { branchId = null, status = null, page = 1, limit = 20 
     if (!memberRows) continue;
     const [plan, names] = await Promise.all([
       req.tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId }, order: [['id', 'ASC']] }),
-      namesFor([family.primaryUserId]),
+      namesFor([family.primaryUserId], grants),
     ]);
     visibleFamilies.push(familyShape(family, plan, memberRows, names.get(family.primaryUserId), grants));
   }
@@ -141,7 +148,7 @@ const detail = async (req, familyId) => {
   const rows = await recordsFor(req, family, grants, { primaryUser: true });
   const [plan, names] = await Promise.all([
     req.tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId }, order: [['id', 'ASC']] }),
-    namesFor(rows.map((row) => row.userId)),
+    namesFor(rows.map((row) => row.userId), grants),
   ]);
   return {
     family: familyShape(family, plan, rows, names.get(family.primaryUserId), grants),
