@@ -17,7 +17,8 @@ const readActions = (family, grants, member = null) => {
   const renewalState = ['ACTIVE', 'FROZEN', 'EXPIRED'].includes(family.status);
   const canRenew = !member && renewalState && grants.has('subscriptions.create');
   const canFreeze = Boolean(member) && active && subActive && grants.has('subscriptions.pause.direct');
-  const cancellableFamily = ['ACTIVE', 'FROZEN'].includes(family.status);
+  const cancellableFamily = ['ACTIVE', 'FROZEN'].includes(family.status)
+    || (family.status === 'PENDING' && Boolean(family.paymentId));
   const canCancel = !member && cancellableFamily && grants.has('subscriptions.cancel');
   const actions = {
     invite: action(!member && (pending || active) && canManage && canCreateDirect,

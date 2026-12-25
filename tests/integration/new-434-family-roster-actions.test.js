@@ -54,6 +54,7 @@ describe('NEW-434 family roster actions over an activated family', () => {
     expect(pendingRead.body.data.family.state).toBe('PENDING');
     expect(pendingRead.body.data.family.allowedActions.invite).toEqual({ allowed: true, reasonCode: null });
     expect(pendingRead.body.data.family.allowedActions.add.allowed).toBe(false);
+    expect(pendingRead.body.data.family.allowedActions.cancel).toEqual({ allowed: false, reasonCode: 'cancel_not_available' });
     const reportQuery = `?branchId=${ctx.branch1.id}&groupBy=status`;
     const legacyReport = await personaManager.as('manager').get(`/reports/families${reportQuery}`);
     const cmsReport = await personaManager.as('manager').get(`/host/reports/families${reportQuery}`);
@@ -290,6 +291,42 @@ describe('NEW-434 family roster actions over an activated family', () => {
     expect(cancelledRead.body.data.family.allowedActions.renew.allowed).toBe(false);
     expect(cancelledRead.body.data.family.allowedActions.replace.allowed).toBe(false);
     expect(cancelledRead.body.data.members.every((row) => row.allowedActions.printCard.allowed === false)).toBe(true);
+  });
+
+  test('a paid PENDING family advertises staff cancellation when the cancel route accepts it', async () => {
+    const models = ctx.tenant1Db.models;
+    const now = Date.now();
+    const payer = await createUser({ role: 'MEMBER', email: `family-pending-cancel-${now}@gymsera.test`, fullName: 'Pending Family Payer' });
+    const familyPlan = await models.FamilyMembershipPlan.findOne({ where: { branchId: ctx.branch1.id, status: 'ACTIVE' }, order: [['id', 'ASC']] });
+    const plan = await models.MembershipPlan.findOne({ where: { branchId: ctx.branch1.id, status: 'ACTIVE' }, order: [['id', 'ASC']] });
+    expect(familyPlan).toBeTruthy();
+    expect(plan).toBeTruthy();
+    const subscription = await models.MemberSubscription.create({
+      userId: payer.id, membershipPlanId: plan.id, branchId: ctx.branch1.id, status: 'PENDING',
+      startDate: dateFromNow(0), endDate: dateFromNow(30),
+    });
+    const payment = await models.Payment.create({
+      userId: payer.id, branchId: ctx.branch1.id, paymentFor: 'MEMBERSHIP', referenceEntityId: subscription.id,
+      amount: '1000.00', currency: 'PKR', method: 'BANK_TRANSFER', status: 'PENDING', businessDate: dateFromNow(0),
+    });
+    const family = await models.FamilySubscription.create({
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id,
+      status: 'PENDING', paymentId: payment.id, priceSnapshot: {},
+    });
+    await models.FamilyMember.create({
+      familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 1, userId: payer.id,
+      memberSubscriptionId: subscription.id, relationship: 'PRIMARY', state: 'ACCEPTED',
+    });
+
+    const before = await personaManager.as('manager').get(`/host/families/${family.id}`);
+    expect(before.status).toBe(200);
+    expect(before.body.data.family.state).toBe('PENDING');
+    expect(before.body.data.family.allowedActions.cancel).toEqual({ allowed: true, reasonCode: null });
+    const cancel = await personaManager.as('manager').post(`/host/families/${family.id}/cancel`, {
+      reason: 'Cancel this unpaid pending family sale.',
+    });
+    expect([200, 202]).toContain(cancel.status);
+    expect(cancel.body.data.status).toMatch(/^(EXECUTED|PENDING)$/);
   });
 
   test('family roster routes hide out-of-branch families and keep 403 for missing permissions on a visible branch', async () => {
