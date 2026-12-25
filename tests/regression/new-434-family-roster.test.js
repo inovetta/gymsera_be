@@ -1,8 +1,8 @@
 let mockGenderScope = 'BOTH';
 let mockPermissions = [];
 jest.mock('../../src/services/access.service', () => ({
-  ownerGrants: jest.fn(() => ({ genderScope: 'BOTH', has: () => true })),
-  resolve: jest.fn(async () => ({ genderScope: mockGenderScope, has: (key) => mockPermissions.includes(key) })),
+  ownerGrants: jest.fn(() => ({ genderScope: 'BOTH', has: () => true, keys: () => ['*'] })),
+  resolve: jest.fn(async () => ({ genderScope: mockGenderScope, has: (key) => mockPermissions.includes(key), keys: () => mockPermissions })),
 }));
 jest.mock('../../src/utils/branchAccess.utils', () => ({ hasAllBranches: jest.fn(async () => false) }));
 jest.mock('../../src/services/member-gender-scope.service', () => ({
@@ -22,11 +22,11 @@ const family = { id: 'family', branchId: 'branch', familyPlanId: 'family-plan', 
 const primary = row({ id: 'fm-1', familySubscriptionId: family.id, branchId: family.branchId, slotNumber: 1, userId: 'male', relationship: 'PRIMARY', state: 'ACTIVE', memberSubscriptionId: 'sub-1' });
 const relative = row({ id: 'fm-2', familySubscriptionId: family.id, branchId: family.branchId, slotNumber: 2, userId: 'female', relationship: 'SIBLING', state: 'ACTIVE', memberSubscriptionId: 'sub-2' });
 
-const DEFAULT_PERMISSIONS = ['family.view', 'payments.view', 'payments.refund', 'subscriptions.pause', 'subscriptions.pause.direct', 'subscriptions.cancel', 'subscriptions.create', 'family.manage', 'members.create', 'members.create.direct'];
+const DEFAULT_PERMISSIONS = ['family.view', 'members.pii.view', 'payments.view', 'payments.refund', 'subscriptions.pause', 'subscriptions.pause.direct', 'subscriptions.cancel', 'subscriptions.create', 'family.manage', 'members.create', 'members.create.direct'];
 const makeReq = (genderScope = 'BOTH', permissions = DEFAULT_PERMISSIONS) => {
   mockGenderScope = genderScope;
   mockPermissions = permissions;
-  const grants = { genderScope, has: (key) => permissions.includes(key) };
+  const grants = { genderScope, has: (key) => permissions.includes(key), keys: () => permissions };
   return {
     grants, branchId: 'branch', permittedBranchIds: null, user: { id: 'staff' },
     tenantDb: { organizationId: 'org', models: {

@@ -18,7 +18,7 @@ describe('NEW-434 replacement quote', () => {
     const replacement = { id: 'family-member-new', familySubscriptionId: 'family-1', branchId: 'branch-1', slotNumber: 3, userId: 'replacement-user', relationship: 'SIBLING', state: 'ACCEPTED', memberSubscriptionId: null };
     const oldSubscription = { id: 'old-subscription', userId: 'old-user', branchId: 'branch-1', status: 'ACTIVE', membershipPlanId: 'membership-plan-1', pricingOptionId: 'family-option-1', startDate: '2026-01-01', endDate };
     const family = { id: 'family-1', branchId: 'branch-1', status: 'ACTIVE', familyPlanId: 'family-plan-1', primaryUserId: 'payer-1' };
-    const option = { id: 'family-option-1', membershipPlanId: 'membership-plan-1', durationUnit: 'MONTH', durationValue: 1, price: 5000, currency: 'PKR', get: () => ({ durationUnit: 'MONTH', durationValue: 1, price: 5000, currency: 'PKR' }) };
+    const option = { id: 'family-option-1', membershipPlanId: 'membership-plan-1', membershipType: 'FAMILY', status: 'ACTIVE', durationUnit: 'MONTH', durationValue: 1, price: 5000, currency: 'PKR', get: () => ({ durationUnit: 'MONTH', durationValue: 1, price: 5000, currency: 'PKR', membershipType: 'FAMILY', status: 'ACTIVE' }) };
     const quoteRows = [];
     const models = {
       FamilySubscription: { findOne: jest.fn(async () => family) },
@@ -28,9 +28,9 @@ describe('NEW-434 replacement quote', () => {
       },
       FamilyInvitation: { findOne: jest.fn(async () => ({ status: 'ACCEPTED' })) },
       MemberSubscription: { findOne: jest.fn(async ({ where }) => where.id ? oldSubscription : null) },
-      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'family-plan-1', pricingOptionId: option.id, updatedAt: new Date() })) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'family-plan-1', status: 'ACTIVE', pricingOptionId: option.id, updatedAt: new Date() })) },
       MembershipPricingOption: { findOne: jest.fn(async () => ({ ...option, get: option.get })) },
-      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1', updatedAt: new Date() })) },
+      MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', isDeactivated: false, updatedAt: new Date() })) },
       Branch: { findOne: jest.fn(async () => ({ id: 'branch-1', currency: 'PKR', timezone: 'Asia/Karachi' })) },
       MembershipPricingDiscountRule: { findAll: jest.fn(async () => []) },
       MembershipPriceQuote: { create: jest.fn(async (row) => quoteRows.push(row)) },

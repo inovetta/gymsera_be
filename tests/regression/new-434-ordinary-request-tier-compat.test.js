@@ -16,9 +16,11 @@ const dateFromNow = (days) => {
 };
 
 describe('NEW-434 preserves ordinary subscription request-tier payloads', () => {
-  const subscription = { id: 'sub-1', branchId: 'branch-1', status: 'ACTIVE' };
+  const subscription = { id: 'sub-1', branchId: 'branch-1', status: 'ACTIVE', membershipPlanId: 'plan-1', pricingOptionId: 'option-1' };
   const ctx = { branchId: 'branch-1', tenantDb: { models: {
     MemberSubscription: { findByPk: jest.fn(async () => subscription) },
+    MembershipPlan: { findByPk: jest.fn(async () => ({ id: 'plan-1', status: 'ACTIVE', isDeactivated: false })) },
+    MembershipPricingOption: { findOne: jest.fn(async () => ({ id: 'option-1', membershipPlanId: 'plan-1', membershipType: 'INDIVIDUAL', status: 'ACTIVE' })) },
   } } };
 
   beforeEach(() => jest.clearAllMocks());
