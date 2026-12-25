@@ -24,9 +24,9 @@ describe('Integration Test Harness & Factories', () => {
   });
 
   test('Real MySQL test databases initialized (Safety Rule R-19)', () => {
-    expect(dbHarness.platform.database).toBe('gymsera_test_platform');
-    expect(dbHarness.tenant1.database).toBe('gymsera_test_tenant_1');
-    expect(dbHarness.tenant2.database).toBe('gymsera_test_tenant_2');
+    expect(dbHarness.platform.database).toBe(require('../harness').PLATFORM_TEST_DB);
+    expect(dbHarness.tenant1.database).toBe(require('../harness').TENANT_1_TEST_DB);
+    expect(dbHarness.tenant2.database).toBe(require('../harness').TENANT_2_TEST_DB);
   });
 
   test('Factories create records across platform and tenant databases', async () => {

@@ -35,7 +35,7 @@ beforeAll(async () => {
   M = require('../../src/models/platform');
   ctx = personaManager.context;
   // As in production: a provisioned tenant has its database name (tenant-provisioning.service.js).
-  await M.Tenant.update({ dbName: 'gymsera_test_tenant_1' }, { where: { id: ctx.tenant1.id } });
+  await M.Tenant.update({ dbName: process.env.TENANT_TEST_DB_NAME_1 }, { where: { id: ctx.tenant1.id } });
   peshawar = await M.City.create({ name: 'Peshawar265sr', isActive: true });
   lahore = await M.City.create({ name: 'Lahore265sr', isActive: true });
   karachi = await M.City.create({ name: 'Karachi265sr', isActive: true });
