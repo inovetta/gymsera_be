@@ -6,7 +6,7 @@ const { stopTestServer } = require('../harness/test-server');
 const pricing = require('../../src/services/subscription.service');
 const { signToken } = require('../../src/utils/jwt.utils');
 
-let context; let plan; let option; let member; let personas;
+let context; let plan; let option; let quarterlyOption; let member; let personas;
 beforeAll(async () => {
   const h = await setupTestDatabases();
   personas = await setupPersonas(h);
@@ -15,6 +15,7 @@ beforeAll(async () => {
   member = await createUser({ role: 'MEMBER', email: `new432-${Date.now()}@gymsera.test`, fullName: 'Pricing Quote Member' });
   plan = await context.tenant2Db.models.MembershipPlan.create({ businessId: context.branch2.businessId, branchId: context.branch2.id, name: 'NEW-432 Quote Plan', price: '2500.00', joiningFee: '200.00', securityFee: '100.00', durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE', isPublic: true });
   option = await context.tenant2Db.models.MembershipPricingOption.create({ membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 1, membershipType: 'INDIVIDUAL', label: 'Monthly', price: '1999.99', status: 'ACTIVE' });
+  quarterlyOption = await context.tenant2Db.models.MembershipPricingOption.create({ membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 3, membershipType: 'INDIVIDUAL', label: 'Quarterly', price: '5100.00', status: 'ACTIVE' });
 });
 afterAll(async () => { await stopTestServer(); await teardownTestDatabases(); });
 test('purchase requires an owned unexpired quote and snapshots exact server lines', async () => {
@@ -50,7 +51,7 @@ test('purchase requires an owned unexpired quote and snapshots exact server line
 
   await created.subscription.update({ status: 'ACTIVE' });
   await created.payment.update({ status: 'COMPLETED' });
-  const quarterly = await context.tenant2Db.models.MembershipPricingOption.create({ membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 3, membershipType: 'INDIVIDUAL', label: 'Quarterly', price: '5100.00', status: 'ACTIVE' });
+  const quarterly = quarterlyOption;
   const staffRenewQuote = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/renew-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
   expect(staffRenewQuote.status).toBe(200);
   expect(staffRenewQuote.body.data).toMatchObject({ operation: 'RENEW', pricingOptionId: quarterly.id, lines: expect.any(Array), quoteId: expect.any(String) });
@@ -278,22 +279,24 @@ test('contactless quote bound to a different member returns quote_member_mismatc
 test('changed option price keeps the enrollment quote error as stale_quote', async () => {
   const actorId = personas.otherTenantOwner.user.id;
   const name = `Quoted price ${Date.now()}`;
-  const changingOption = await context.tenant2Db.models.MembershipPricingOption.create({
-    membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 1,
-    membershipType: 'INDIVIDUAL', label: 'Changing price', price: '1800.00', status: 'ACTIVE',
-  });
-  const quote = await pricing.quoteFirstPayment(null, {
-    planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
-    pricingOptionId: changingOption.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
-    newMember: { fullName: name }, actorId,
-  });
-  await changingOption.update({ price: '1900.00' });
-  await expect(require('../../src/services/gym.service').enrollMember(
-    context.tenant2Db, context.tenant2.id,
-    { noContact: true, fullName: name, planId: plan.id, branchId: context.branch2.id,
-      pricingOptionId: changingOption.id, membershipType: 'INDIVIDUAL', quoteId: quote.quoteId },
-    { id: actorId, role: 'GYM_HOST', canVerify: true },
-  )).rejects.toMatchObject({ statusCode: 409, code: 'stale_quote' });
+  const changingOption = option;
+  const originalPrice = changingOption.price;
+  try {
+    const quote = await pricing.quoteFirstPayment(null, {
+      planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
+      pricingOptionId: changingOption.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
+      newMember: { fullName: name }, actorId,
+    });
+    await changingOption.update({ price: '1900.00' });
+    await expect(require('../../src/services/gym.service').enrollMember(
+      context.tenant2Db, context.tenant2.id,
+      { noContact: true, fullName: name, planId: plan.id, branchId: context.branch2.id,
+        pricingOptionId: changingOption.id, membershipType: 'INDIVIDUAL', quoteId: quote.quoteId },
+      { id: actorId, role: 'GYM_HOST', canVerify: true },
+    )).rejects.toMatchObject({ statusCode: 409, code: 'stale_quote' });
+  } finally {
+    await changingOption.update({ price: originalPrice });
+  }
 });
 
 test('staff first-payment quote accepts a past startDate and requires its reason', async () => {
@@ -553,10 +556,7 @@ test('Front Desk renewal approval applies the quoted option and keeps stale requ
     require('../../src/services/ledger.service').computeBusinessDate(new Date(), context.branch2.timezone), -1,
   );
   await sub.update({ status: 'EXPIRED', endDate: yesterday });
-  const quarterly = await context.tenant2Db.models.MembershipPricingOption.create({
-    membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 3,
-    membershipType: 'INDIVIDUAL', label: 'Approval quarterly', price: '5100.00', status: 'ACTIVE',
-  });
+  const quarterly = quarterlyOption;
   const getQuote = () => asPersona('otherTenantOwner').post(`/host/subscriptions/${sub.id}/renew-quote`).send({
     pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL',
   });
