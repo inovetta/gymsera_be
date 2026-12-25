@@ -2280,12 +2280,24 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   };
   const gymListing = await GymListing.findOne({ where: { organizationId }, order: [['createdAt', 'ASC'], ['id', 'ASC']] });
   if (gymListing) {
-    await UserGymMembership.create({
-      userId: user.id, organizationId, businessId: gymListing.id, branchId,
-      subscriptionId: subscription.id, businessName: gymListing.name, planName: plan.name,
-      startDate: start, endDate: end,
-      status: activatesMembership ? SubscriptionStatus.ACTIVE : SubscriptionStatus.PENDING,
-    }).catch(() => {});
+    try {
+      await UserGymMembership.create({
+        userId: user.id, organizationId, businessId: gymListing.id, branchId,
+        subscriptionId: subscription.id, businessName: gymListing.name, planName: plan.name,
+        startDate: start, endDate: end,
+        status: activatesMembership ? SubscriptionStatus.ACTIVE : SubscriptionStatus.PENDING,
+      });
+    } catch (err) {
+      // Preserve the post-commit enrollment result, but surface non-duplicate
+      // index failures. The read-only orphan audit can find missing links later.
+      if (err.name !== 'SequelizeUniqueConstraintError' && err.code !== 'ER_DUP_ENTRY') {
+        console.error(JSON.stringify({
+          event: 'enrollment_platform_membership_index_write_failed',
+          errorType: /^[A-Za-z][A-Za-z0-9]*$/.test(String(err.name || '')) ? err.name : 'Error',
+          errorCode: /^[A-Z0-9_]+$/.test(String(err.code || '')) ? err.code : null,
+        }));
+      }
+    }
   }
   if (!activatesMembership) {
     try {

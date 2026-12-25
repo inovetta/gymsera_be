@@ -372,6 +372,29 @@ test('all first-payment and staff start-date paths accept today plus 30 and reje
   expect(appTooFar.body.code).toBe('start_date_out_of_range');
 });
 
+test('post-commit platform index failure is logged without PII while enrollment remains committed', async () => {
+  const { UserGymMembership } = require('../../src/models/platform');
+  const createSpy = jest.spyOn(UserGymMembership, 'create').mockRejectedValueOnce(new Error('simulated index outage'));
+  const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const result = await require('../../src/services/gym.service').enrollMember(
+      context.tenant2Db, context.tenant2.id,
+      { noContact: true, fullName: 'Private Contactless Audit Test', phone: '+923001234567', planId: plan.id, branchId: context.branch2.id },
+      { id: personas.otherTenantOwner.user.id, role: 'GYM_HOST', canVerify: true },
+    );
+    expect(result.subscription).toBeTruthy();
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    const logged = JSON.parse(errorSpy.mock.calls[0][0]);
+    expect(logged).toMatchObject({ event: 'enrollment_platform_membership_index_write_failed', errorType: 'Error', errorCode: null });
+    expect(JSON.stringify(logged)).not.toContain('Private Contactless Audit Test');
+    expect(JSON.stringify(logged)).not.toContain('+923001234567');
+  } finally {
+    createSpy.mockRestore();
+    errorSpy.mockRestore();
+  }
+});
+
 test('branch manager cannot directly enroll a member with a past startDate', async () => {
   const staff = await createUser({ role: 'BRANCH_MANAGER', email: `new432-date-permission-${Date.now()}@gymsera.test`, fullName: 'Date Permission Manager' });
   await createRoleAssignment(context.tenant2Db, {
