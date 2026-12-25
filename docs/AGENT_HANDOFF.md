@@ -17,21 +17,13 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-24 (backfill family tenant links environment fix) |
+| Last updated | 2026-12-25 (inactive plan saleability) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | Backfill family-link environment fix on `fix/backfill-family-links-env`, based on `origin/main` `53054f40`. Commit `5a68f128` is pushed and confirmed on origin. |
+| Current prompt | Inactive plans are not sellable, branch `fix/inactive-plans-not-sellable`, based on `origin/main` `7807645fad474f6ad461e92bddcf28bc4590a7b9`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | Hosted CI verification for the backfill CLI environment fix. |
-| Step within issue | Verified the backfill imported models before dotenv; audit also found `audit-branch-limits.js`, `debug-branch.js`, and `device-token-mode.js` missing early dotenv. Added bootstrap calls and a safe message sanitizer plus regression coverage. Focused MySQL 5.7 tests and lint passed; commit `5a68f128` was pushed and confirmed with `git ls-remote`. Next: check hosted CI. |
+| Issue in progress | Finish the inactive/archive saleability audit and verify the fix. |
+| Step within issue | Shared plan and option availability validation and the backward-compatible `includeInactive` list behavior are implemented. Focused pricing, family, command, referral and discovery suites pass individually; docs are being added. Next: run changed-file lint, review the complete diff, commit and push this feature branch, verify its SHA with `git ls-remote`, then remove the owned MySQL 5.7 container. |
 
-| Field | Value |
-|---|---|
-| Last updated | 2026-12-24 (family tenant-link backfill environment fix) |
-| Updated by | Codex (GPT-6) |
-| Current prompt | `fix/backfill-family-links-env` from `origin/main` `53054f40`: load dotenv before DB imports in database scripts and print sanitized backfill failure messages. |
-| Prompt status | `IN PROGRESS` |
-| Issue in progress | Family backfill CLI environment bootstrap and safe error output. |
-| Step within issue | Audited 43 DB-touching scripts; four lacked dotenv before database imports and now load it first. Backfill failures print a sanitized `message` field only; dry-run remains default and `--apply` is still the write switch. Regression passes 4/4; focused real MySQL family and tenant migration suites pass 12/12 (64 tests); lint 0 errors / 238 warnings. Next: commit and push, confirm with `git ls-remote`, then await hosted CI. |
 
 ### Family (NEW-434) handoff snapshot
 | Field | Value |
@@ -686,6 +678,14 @@ Changed files (all are this session's WIP; the `public/uploads/users/` folder in
 
 Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_contract`, branch `fix/new-424-contract`. Test-first contract commit `df9e201` and implementation are pushed to aliases. For CI #665, exact list keys and SEC-16 SQL review fixes are locally tested; 195 regression suites (2247 tests), focused NEW-424/NEW-427 tests, and lint pass. Current edits are not committed yet. Next: commit and push to `fix/`, `feat/`, and `feature/new-424-contract`; inspect all CI jobs. NEW-428 remains untouched.
 
+### Inactive plans not sellable (2026-12-25)
+
+- Audit and implementation are on `fix/inactive-plans-not-sellable`, created from `origin/main` `7807645fad474f6ad461e92bddcf28bc4590a7b9`. No merge, production access, or migration.
+- `GET /membership-plans/host` defaults to active/non-archived; `includeInactive=true` includes inactive rows for management but never archived rows. Shared availability service returns 422 `plan_not_available` on quote/enrollment/renewal and related family, approval, referral, change-plan and upgrade sale paths.
+- The isolated MySQL 5.7 container is `codex-inactive-plans-mysql57-3382` (Redis disabled). Keep it until the feature branch push is confirmed with `git ls-remote`, then remove it.
+- Individual focused suites passed: new saleability 8/8; NEW-432 quote/purchase 20/20; family checkout atomicity 4/4; family renewal atomicity 1/1; commands 29/29; pricing-option routes 14/14; family checkout guard 2/2; family renewal quote 4/4; family members 5/5; family lifecycle 12/12; family sales 1/1; family plan 4/4; family renewal action 6/6; referrals 7/7; traveller discovery 12/12; area/discovery 18/18; discovery snapshot 16/16. An earlier run with multiple database-backed files in parallel was invalid due to shared-harness collisions; all listed DB suites were rerun one at a time.
+- Next: changed-file lint and final diff review; then commit/push only this feature branch, verify with `git ls-remote`, and remove the container. Hosted CI is not yet verified.
+
 ## 4. Session log (append-only, newest at the bottom)
 
 | # | Date | Agent (tool + model) | Prompt | Issues finished | Ended because | Handoff clean? |
@@ -708,6 +708,7 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 241 | 2026-12-25 | Codex (functions.exec + GPT-6) | Enrollment contract fix round, item 3 | Updated two requested regression expectations without weakening them; NEW-432 and NEW-434 focused regressions pass 23/23. | commit and push item 3, verify origin, then reproduce NEW-358 on clean origin/main | no |
 | 242 | 2026-12-25 | Codex (functions.exec + GPT-6) | Enrollment atomicity follow-up | Device PIN allocation now accepts the enrollment transaction so PIN state rolls back with quote and enrollment writes. NEW-432 integration passes 18/18; changed-file ESLint 0 errors. | push follow-up, then record NEW-358 baseline comparison | no |
 | 243 | 2026-12-25 | Codex (functions.exec + GPT-6) | Enrollment contract fix round, item 4 | NEW-358 passed 2/2 on clean `origin/main` `e2b885da` and 2/2 on the feature branch with the same isolated MySQL 5.7/Node 20/Redis-off environment. Failure not reproduced; no code change. Requested enrollment, waiver, renewal, approval, family and discovery focused suites passed. | commit and push item 4 docs, then final test/result report; A2 merge remains deferred | no |
+| 244 | 2026-12-25 | Codex (functions.exec + GPT-6) | Inactive plans are not sellable | Added shared plan/option availability checks, `includeInactive` management-list behavior, archived filtering in discovery, and regression coverage for quotes, enrollment, renewal, family and related routes. Focused affected suites pass individually; changed-file lint has 0 errors / 40 warnings. MySQL 5.7 container `codex-inactive-plans-mysql57-3382` remains in use until remote SHA confirmation. | final review, commit/push feature branch, verify with `git ls-remote`, remove owned container | no |
 | 239 | 2026-12-17 | Codex (functions.exec + GPT-6) | NEW-433 pending and option notifications | Local commit `6079d5b` adds idempotent pending-purchase notices and host-owner option-change notices. Focused tests: 5 suites / 21 passed; complete requested selection 75 suites / 572 tests passed; CI hold. | in progress | no |
 | 240 | 2026-12-17 | Codex (functions.exec + GPT-6) | NEW-433 payment/cancellation invariant | Local commit `32d6a12` prevents cancellation from stranding PENDING/STAFF_COLLECTED SERVICE payments. Focused cancellation/crawl/route: 3 suites / 12 tests; complete requested selection 75 suites / 572 passed; CI hold. | in progress | no |
 | 241 | 2026-12-22 | Codex (functions.exec + GPT-6) | Account-level gender Release 1 | Added platform migration v40, canonical account gender and audit, membership-scoped tenant outbox, branch fallback, audience enforcement, account data rights, dry-run backfill/drift/worker scripts and runbook. Focused integration/regression: 3 suites / 44 tests pass; full test suite running on isolated MySQL 5.7 at port 3383. | in progress | no |

@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { Op, QueryTypes } = require('sequelize');
 const { createError } = require('../utils/response.utils');
+const planAvailability = require('./plan-availability.service');
 
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const idOf = (user) => user.id || user.sub;
@@ -174,9 +175,9 @@ async function createDraft(req, { familyPlanId, branchId } = {}) {
   const plan = await FamilyMembershipPlan.findOne({ where: { id: familyPlanId, branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
   if (!plan) throw createError('Family plan not found', 404, 'family_plan_not_found');
   const branch = await Branch.findOne({ where: { id: branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  const option = await req.tenantDb.models.MembershipPricingOption.findOne({ where: { id: plan.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  const membershipPlan = option && await req.tenantDb.models.MembershipPlan.findOne({ where: { id: option.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  if (!branch || !membershipPlan) throw createError('Family plan is unavailable at this branch.', 404, 'family_plan_not_found');
+  const option = await planAvailability.getPricingOption(req.tenantDb.models, plan.pricingOptionId);
+  const membershipPlan = await planAvailability.getPlan(req.tenantDb.models, option.membershipPlanId);
+  if (!branch) throw createError('Family plan is unavailable at this branch.', 404, 'family_plan_not_found');
   await require('./membership-audience.service').assertAudience(req.tenantDb.models, membershipPlan, userId);
   const tenantLinks = require('./family-tenant-link.service');
   const familyId = require('crypto').randomUUID();
@@ -217,7 +218,7 @@ async function createDraft(req, { familyPlanId, branchId } = {}) {
 }
 
 async function invite(req, familyId, { slotNumber, email, relationship } = {}) {
-  const { FamilySubscription, FamilyMembershipPlan, FamilyMember, FamilyInvitation, MembershipPlan, MembershipPricingOption, MemberSubscription } = req.tenantDb.models;
+  const { FamilySubscription, FamilyMembershipPlan, FamilyMember, FamilyInvitation, MemberSubscription } = req.tenantDb.models;
   const userId = idOf(req.user);
   const normalizedEmail = String(email || '').trim().toLowerCase();
   if (!Number.isInteger(Number(slotNumber)) || Number(slotNumber) < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || !RELATIONSHIPS.has(relationship)) {
@@ -243,9 +244,8 @@ async function invite(req, familyId, { slotNumber, email, relationship } = {}) {
     order: [['createdAt', 'DESC'], ['id', 'ASC']],
   });
   if (existing) throw createError('This member already has an overlapping membership at this branch.', 409, 'member_subscription_exists');
-  const pricingOption = await MembershipPricingOption.findOne({ where: { id: plan.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  const membershipPlan = pricingOption && await MembershipPlan.findOne({ where: { id: pricingOption.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  if (!membershipPlan) throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
+  const pricingOption = await planAvailability.getPricingOption(req.tenantDb.models, plan.pricingOptionId);
+  const membershipPlan = await planAvailability.getPlan(req.tenantDb.models, pricingOption.membershipPlanId);
   await require('./membership-audience.service').assertAudience(req.tenantDb.models, membershipPlan, account.id);
   const invitationId = require('crypto').randomUUID();
   await require('./family-tenant-link.service').rememberMany([
@@ -487,7 +487,7 @@ async function remove(req, familyId, invitationId) {
 }
 
 async function addDeskMember(req, familyId, payload, actorId = idOf(req.user)) {
-  const { FamilySubscription, FamilyMembershipPlan, FamilyMember, MembershipPricingOption, MembershipPlan } = req.tenantDb.models;
+  const { FamilySubscription, FamilyMembershipPlan, FamilyMember } = req.tenantDb.models;
   if (!payload?.deskConsent || payload.deskConsent.confirmed !== true) throw createError('In-person family desk consent is required.', 422, 'consent_required');
   const note = String(payload.deskConsent.note || '').trim();
   if (note.length < 10 || note.length > 500) throw createError('A desk consent note of at least 10 characters is required.', 422, 'desk_consent_note_required');
@@ -509,9 +509,9 @@ async function addDeskMember(req, familyId, payload, actorId = idOf(req.user)) {
   if (slot && !['DECLINED', 'EXPIRED', 'REMOVED', 'REPLACED', 'NEEDS_DESK_COMPLETION'].includes(slot.state)) {
     throw createError('This family slot is already occupied.', 409, 'family_slot_occupied');
   }
-  const option = await MembershipPricingOption.findOne({ where: { id: plan.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  const membershipPlan = option && await MembershipPlan.findOne({ where: { id: option.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  if (!membershipPlan) throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
+  const option = await planAvailability.getPricingOption(req.tenantDb.models, plan.pricingOptionId);
+  const membershipPlan = await planAvailability.getPlan(req.tenantDb.models, option.membershipPlanId);
+  if (option.membershipType !== 'FAMILY') throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
   const member = await require('./user.service').createMember({
     fullName,
     noContact: true,

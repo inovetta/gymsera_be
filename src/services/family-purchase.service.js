@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { createError } = require('../utils/response.utils');
 const { toMinorUnits, fromMinorUnits, toMajorUnitsNumber } = require('../utils/money.utils');
+const planAvailability = require('./plan-availability.service');
 
 const findPricingRule = (familyPlan, memberCount, option) => {
   const rules = Array.isArray(familyPlan.pricingRules) ? familyPlan.pricingRules : [];
@@ -80,9 +81,9 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   const branchId = family.branchId;
   const familyPlan = await models.FamilyMembershipPlan.findOne({ where: { id: familyPlanId, branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
   if (!familyPlan) throw createError('Family plan not found', 404, 'family_plan_not_found');
-  const option = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId || familyPlan.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  if (!option || option.id !== familyPlan.pricingOptionId) throw createError('An active FAMILY pricing option is required.', 422, 'family_pricing_option_required');
-  const plan = await models.MembershipPlan.findOne({ where: { id: option.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
+  const option = await planAvailability.getPricingOption(models, pricingOptionId || familyPlan.pricingOptionId);
+  if (option.membershipType !== 'FAMILY' || option.id !== familyPlan.pricingOptionId) throw createError('An active FAMILY pricing option is required.', 422, 'family_pricing_option_required');
+  const plan = await planAvailability.getPlan(models, option.membershipPlanId);
   const branch = await models.Branch.findOne({ where: { id: branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
   if (!plan || !branch || (plan.branchId && plan.branchId !== branch.id) || (!plan.branchId && plan.businessId !== branch.businessId)) {
     throw createError('Family plan is not available at this branch.', 404, 'family_plan_not_found');
@@ -228,10 +229,12 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey, collectionMeth
       throw error;
     }
     const familyPlan = await models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
-    const option = familyPlan && await models.MembershipPricingOption.findOne({ where: { id: familyPlan.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']], transaction });
-    const plan = option && await models.MembershipPlan.findOne({ where: { id: option.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction });
+    const option = familyPlan && await models.MembershipPricingOption.findByPk(familyPlan.pricingOptionId, { transaction });
+    const plan = option && await models.MembershipPlan.findByPk(option.membershipPlanId, { transaction });
+    if (option) planAvailability.assertPricingOptionAvailable(option);
+    if (plan) planAvailability.assertPlanAvailable(plan);
     const branch = await models.Branch.findOne({ where: { id: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction });
-    if (!familyPlan || !option || !plan || !branch || snapshot.familyPlanId !== familyPlan.id || !sameDate(snapshot.familyPlanUpdatedAt, familyPlan.updatedAt)
+    if (!familyPlan || !option || option.membershipType !== 'FAMILY' || !plan || !branch || snapshot.familyPlanId !== familyPlan.id || !sameDate(snapshot.familyPlanUpdatedAt, familyPlan.updatedAt)
       || !sameDate(snapshot.pricingOptionUpdatedAt, option.updatedAt) || !sameDate(snapshot.membershipPlanUpdatedAt, plan.updatedAt)) {
       throw createError('Family pricing changed since the quote was created.', 409, 'stale_quote');
     }

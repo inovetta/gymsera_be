@@ -61,7 +61,7 @@ router.post('/host/:planId/pricing-options/:optionId/archive', ...pricingManager
  * @swagger
  * /membership-plans/host:
  *   get:
- *     summary: List all plans for the authenticated host's gym
+ *     summary: List saleable plans for the authenticated host's gym
  *     tags: [MembershipPlans]
  *     security:
  *       - bearerAuth: []
@@ -69,9 +69,13 @@ router.post('/host/:planId/pricing-options/:optionId/archive', ...pricingManager
  *       - in: query
  *         name: branchId
  *         schema: { type: string, format: uuid }
+ *       - in: query
+ *         name: includeInactive
+ *         schema: { type: boolean, default: false }
+ *         description: Set true for plan management screens to include inactive plans. Archived plans are always excluded.
  *     responses:
  *       200:
- *         description: All plans (including inactive) for the host's gym
+ *         description: Active, non-archived plans by default; inactive, non-archived plans are included only when includeInactive=true.
  */
 router.get(
   '/host',

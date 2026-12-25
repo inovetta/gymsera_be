@@ -363,7 +363,7 @@ const _ensureTenantOnboardingPlans = async (tenantDb, organizationId) => {
 };
 
 // ── Host: list all active and inactive plans for the gym ──────────────────────
-const listForHost = async (tenantDb, branchId, organizationId, branchIds, audience = null) => {
+const listForHost = async (tenantDb, branchId, organizationId, branchIds, audience = null, { includeInactive = false } = {}) => {
   await _ensureSchema(tenantDb);
   await _ensureTenantOnboardingPlans(tenantDb, organizationId);
 
@@ -371,7 +371,11 @@ const listForHost = async (tenantDb, branchId, organizationId, branchIds, audien
   const activeBranches = await Branch.findAll({ where: { status: 'ACTIVE' }, attributes: ['id'] });
   const activeBranchIds = activeBranches.map((b) => b.id);
 
-  const where = {};
+  // The endpoint serves both pickers and management screens. Pickers default
+  // to saleable plans; management screens opt into inactive plans explicitly.
+  // Archived plans never appear in either view.
+  const where = { isDeactivated: false };
+  if (!includeInactive) where.status = 'ACTIVE';
   if (branchId) {
     where.branchId = {
       [Op.or]: [branchId, null],
@@ -809,8 +813,11 @@ const duplicatePricingOption = async (tenantDb, planId, optionId, input, actorId
 };
 const previewPricingOption = async (tenantDb, planId, optionId, branchId) => {
   const plan = await pricingPlan(tenantDb, planId);
-  const option = optionId ? await tenantDb.models.MembershipPricingOption.findOne({ where: { id: optionId, membershipPlanId: planId, status: 'ACTIVE' } }) : await tenantDb.models.MembershipPricingOption.findOne({ where: { membershipPlanId: planId, status: 'ACTIVE' }, order: [['price', 'ASC']] });
-  if (!option) throw createError(optionId ? 'This pricing option is not available for purchase.' : 'Pricing option not found.', 409, 'pricing_option_inactive');
+  require('./plan-availability.service').assertPlanAvailable(plan);
+  const option = optionId
+    ? await require('./plan-availability.service').getPricingOption(tenantDb.models, optionId)
+    : await tenantDb.models.MembershipPricingOption.findOne({ where: { membershipPlanId: planId, status: 'ACTIVE' }, order: [['price', 'ASC']] });
+  if (!option || option.membershipPlanId !== planId) throw createError(optionId ? 'This pricing option is not available for purchase.' : 'Pricing option not found.', 409, 'pricing_option_inactive');
   const branch = branchId ? await tenantDb.models.Branch.findByPk(branchId) : null;
   const rule = await tenantDb.models.MembershipPricingDiscountRule.findOne({ where: { pricingOptionId: option.id, status: 'ACTIVE' } });
   const result = require('./membership-pricing.service').calculateQuote({ option: { ...option.get({ plain: true }), currency: branch?.currency || 'PKR' }, joiningFeeMinor: require('../utils/money.utils').toMinorUnits(plan.joiningFee || 0), joiningFeeIncluded: Number(plan.joiningFee || 0) > 0, securityDepositMinor: require('../utils/money.utils').toMinorUnits(plan.securityFee || 0), discountCandidates: rule ? [{ eligibilityKind: 'OPTION_DURATION', kind: rule.kind, value: rule.value }] : [], maxDiscountMinor: option.maxDiscountAmount == null ? null : require('../utils/money.utils').toMinorUnits(option.maxDiscountAmount) });

@@ -100,7 +100,8 @@ describe('NEW-435 referral contract and access inventory', () => {
       ReferralInvitation: { findByPk: jest.fn().mockResolvedValue(invitation), findOne: jest.fn().mockResolvedValue(null) },
       ReferralPartner: { findByPk: jest.fn().mockResolvedValue(partner) },
       ReferralProgramme: { findOne: jest.fn().mockResolvedValue(programme) },
-      MembershipPricingOption: { findOne: jest.fn().mockResolvedValue({ id: optionId }) },
+      MembershipPricingOption: { findOne: jest.fn().mockResolvedValue({ id: optionId, membershipPlanId: 'plan-1', membershipType: 'INDIVIDUAL', status: 'ACTIVE' }) },
+      MembershipPlan: { findByPk: jest.fn().mockResolvedValue({ id: 'plan-1', status: 'ACTIVE', isDeactivated: false }) },
       MemberSubscription: { findOne: jest.fn().mockResolvedValue(null) },
     };
     try {

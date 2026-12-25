@@ -17,7 +17,7 @@ describe('members.create command', () => {
     tenantDb: {
       models: {
         MembershipPlan: {
-          findOne: jest.fn().mockResolvedValue(plan),
+          findByPk: jest.fn().mockResolvedValue(plan),
         },
       },
     },
@@ -43,16 +43,20 @@ describe('members.create command', () => {
     const ctx = fakeCtx({ id: 'p1', status: 'ACTIVE' });
     await cmd.validate(ctx, { email: 'a@b.com', planId: 'p1' });
 
-    expect(ctx.tenantDb.models.MembershipPlan.findOne).toHaveBeenCalledWith({
-      where: { id: 'p1', status: 'ACTIVE' },
-    });
+    expect(ctx.tenantDb.models.MembershipPlan.findByPk).toHaveBeenCalledWith('p1', {});
   });
 
   it('rejects when the plan lookup finds nothing (archived or wrong id)', async () => {
     const ctx = fakeCtx(null);
-    await expect(cmd.validate(ctx, { email: 'a@b.com', planId: 'gone' })).rejects.toThrow(
-      /no longer exists or is inactive/
-    );
+    await expect(cmd.validate(ctx, { email: 'a@b.com', planId: 'gone' })).rejects.toMatchObject({ statusCode: 422, code: 'plan_not_available' });
+  });
+
+  it.each([
+    [{ id: 'p1', status: 'INACTIVE', isDeactivated: false }],
+    [{ id: 'p1', status: 'ACTIVE', isDeactivated: true }],
+  ])('refuses a non-saleable plan during approval validation', async (plan) => {
+    const ctx = fakeCtx(plan);
+    await expect(cmd.validate(ctx, { email: 'a@b.com', planId: 'p1' })).rejects.toMatchObject({ statusCode: 422, code: 'plan_not_available' });
   });
 
   it('summarizes using the member name, falling back sensibly', () => {
