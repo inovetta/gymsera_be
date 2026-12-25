@@ -1,7 +1,8 @@
 let mockGenderScope = 'BOTH';
+let mockPermissions = [];
 jest.mock('../../src/services/access.service', () => ({
   ownerGrants: jest.fn(() => ({ genderScope: 'BOTH', has: () => true })),
-  resolve: jest.fn(async () => ({ genderScope: mockGenderScope, has: () => true })),
+  resolve: jest.fn(async () => ({ genderScope: mockGenderScope, has: (key) => mockPermissions.includes(key) })),
 }));
 jest.mock('../../src/utils/branchAccess.utils', () => ({ hasAllBranches: jest.fn(async () => false) }));
 jest.mock('../../src/services/member-gender-scope.service', () => ({
@@ -21,9 +22,11 @@ const family = { id: 'family', branchId: 'branch', familyPlanId: 'family-plan', 
 const primary = row({ id: 'fm-1', familySubscriptionId: family.id, branchId: family.branchId, slotNumber: 1, userId: 'male', relationship: 'PRIMARY', state: 'ACTIVE', memberSubscriptionId: 'sub-1' });
 const relative = row({ id: 'fm-2', familySubscriptionId: family.id, branchId: family.branchId, slotNumber: 2, userId: 'female', relationship: 'SIBLING', state: 'ACTIVE', memberSubscriptionId: 'sub-2' });
 
-const makeReq = (genderScope = 'BOTH') => {
+const DEFAULT_PERMISSIONS = ['family.view', 'payments.view', 'payments.refund', 'subscriptions.pause', 'subscriptions.pause.direct', 'subscriptions.cancel', 'subscriptions.create', 'family.manage', 'members.create', 'members.create.direct'];
+const makeReq = (genderScope = 'BOTH', permissions = DEFAULT_PERMISSIONS) => {
   mockGenderScope = genderScope;
-  const grants = { genderScope, has: (key) => ['family.view', 'payments.view', 'payments.refund', 'subscriptions.pause', 'subscriptions.cancel', 'subscriptions.create', 'family.manage', 'members.create'].includes(key) };
+  mockPermissions = permissions;
+  const grants = { genderScope, has: (key) => permissions.includes(key) };
   return {
     grants, branchId: 'branch', permittedBranchIds: null, user: { id: 'staff' },
     tenantDb: { organizationId: 'org', models: {
@@ -47,7 +50,33 @@ describe('NEW-434 staff family roster', () => {
     expect(result.family.allowedActions.cancel).toEqual({ allowed: true, reasonCode: null });
     expect(result.members[1].allowedActions.freeze).toEqual({ allowed: true, reasonCode: null });
     expect(result.members[1].allowedActions.remove).toEqual({ allowed: true, reasonCode: null });
+    expect(result.family.allowedActions.add).toEqual({ allowed: true, reasonCode: null });
+    expect(result.family.allowedActions.invite).toEqual({ allowed: true, reasonCode: null });
+    expect(result.family.allowedActions.refund).toEqual({ allowed: true, reasonCode: null });
+    expect(result.members[1].allowedActions.replace).toEqual({ allowed: true, reasonCode: null });
     expect(Object.values(result.members[0].allowedActions).every((value) => typeof value.allowed === 'boolean' && Object.hasOwn(value, 'reasonCode'))).toBe(true);
+  });
+
+  test('active family actions reflect route state and permission requirements', async () => {
+    const req = makeReq();
+    const result = await roster.detail(req, family.id);
+    const primary = result.members[0].allowedActions;
+    const relative = result.members[1].allowedActions;
+    expect(primary.replace).toEqual({ allowed: false, reasonCode: 'primary_member' });
+    expect(primary.freeze).toEqual({ allowed: true, reasonCode: null });
+    expect(relative.add).toEqual({ allowed: false, reasonCode: 'not_applicable' });
+    expect(relative.replace).toEqual({ allowed: true, reasonCode: null });
+    expect(result.family.allowedActions.refund).toEqual({ allowed: true, reasonCode: null });
+  });
+
+  test('separates direct desk/freeze tiers and does not require payment view for refund quote', async () => {
+    const permissions = ['family.view', 'family.manage', 'members.create', 'subscriptions.pause', 'payments.refund'];
+    const result = await roster.detail(makeReq('BOTH', permissions), family.id);
+    expect(result.family.allowedActions.add).toEqual({ allowed: true, reasonCode: null });
+    expect(result.family.allowedActions.invite).toEqual({ allowed: false, reasonCode: 'permission_denied' });
+    expect(result.family.allowedActions.refund).toEqual({ allowed: true, reasonCode: null });
+    expect(result.members[1].allowedActions.replace).toEqual({ allowed: true, reasonCode: null });
+    expect(result.members[1].allowedActions.freeze).toEqual({ allowed: false, reasonCode: 'permission_denied' });
   });
 
   test('filters restricted members and their counts; hides a family whose primary is out of scope', async () => {

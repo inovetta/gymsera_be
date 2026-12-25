@@ -7,26 +7,29 @@ const readActions = (family, grants, member = null) => {
   const pending = family.status === 'PENDING' && !family.paymentId;
   const active = family.status === 'ACTIVE';
   const subActive = member?.status === 'ACTIVE';
+  const memberActive = member?.state === 'ACTIVE';
   const canManage = grants.has('family.manage');
   const canCreate = grants.has('members.create');
+  const canCreateDirect = grants.has('members.create.direct');
   const canRefund = grants.has('payments.refund');
-  const canViewPayment = grants.has('payments.view');
   const canView = grants.has('family.view');
   const renewalState = ['ACTIVE', 'FROZEN', 'EXPIRED'].includes(family.status);
   const canRenew = !member && renewalState && grants.has('subscriptions.create');
-  const canFreeze = Boolean(member) && active && subActive && grants.has('subscriptions.pause');
-  const canCancel = !member && active && grants.has('subscriptions.cancel');
+  const canFreeze = Boolean(member) && active && subActive && grants.has('subscriptions.pause.direct');
+  const cancellableFamily = ['ACTIVE', 'FROZEN'].includes(family.status);
+  const canCancel = !member && cancellableFamily && grants.has('subscriptions.cancel');
   const actions = {
-    invite: action(pending && canManage, pending ? 'permission_denied' : 'family_not_pending'),
-    add: action(pending && canCreate, pending ? 'permission_denied' : 'family_not_pending'),
-    remove: action(active && canManage && subActive && member?.slotNumber !== 1, !active ? 'family_not_active' : (member?.slotNumber === 1 ? 'primary_member' : (!subActive ? 'member_not_active' : 'permission_denied'))),
-    replace: action(false, member?.slotNumber === 1 ? 'primary_member' : 'not_applicable'),
-    freeze: action(canFreeze, !active ? 'family_not_active' : (!subActive ? 'member_not_active' : (!grants.has('subscriptions.pause') ? 'permission_denied' : 'not_applicable'))),
+    invite: action((pending || active) && canManage && canCreateDirect, (pending || active) ? 'permission_denied' : 'family_not_manageable'),
+    add: action(!member && active && canManage && canCreate, member ? 'not_applicable' : (!active ? (pending ? 'family_not_active' : 'family_not_manageable') : 'permission_denied')),
+    remove: action(active && canManage && subActive && memberActive && member?.slotNumber !== 1, !active ? 'family_not_active' : (member?.slotNumber === 1 ? 'primary_member' : (!subActive || !memberActive ? 'member_not_active' : 'permission_denied'))),
+    replace: action(Boolean(member) && active && canManage && canCreate && subActive && memberActive && member?.slotNumber !== 1,
+      !active ? (pending ? 'family_not_active' : 'family_not_manageable') : (member?.slotNumber === 1 ? 'primary_member' : (!subActive || !memberActive ? 'member_not_active' : 'permission_denied'))),
+    freeze: action(canFreeze && memberActive, !active ? 'family_not_active' : (!subActive || !memberActive ? 'member_not_active' : (!grants.has('subscriptions.pause.direct') ? 'permission_denied' : 'not_applicable'))),
     activate: action(pending && canCreate, pending ? 'permission_denied' : 'family_not_pending'),
     qr: action(false, 'not_applicable'),
-    printCard: action(Boolean(member?.memberSubscriptionId) && canView, canView ? 'member_not_active' : 'permission_denied'),
-    cancel: action(canCancel, !active ? 'cancel_not_available' : (!grants.has('subscriptions.cancel') ? 'permission_denied' : 'not_applicable')),
-    refund: action(Boolean(family.paymentId) && canRefund && canViewPayment, !family.paymentId ? 'family_payment_not_created' : 'permission_denied'),
+    printCard: action(active && memberActive && Boolean(member?.memberSubscriptionId) && canView, !canView ? 'permission_denied' : (active ? 'member_not_active' : 'family_not_active')),
+    cancel: action(canCancel, !cancellableFamily ? 'cancel_not_available' : (!grants.has('subscriptions.cancel') ? 'permission_denied' : 'not_applicable')),
+    refund: action(Boolean(family.paymentId) && canRefund, !family.paymentId ? 'family_payment_not_created' : 'permission_denied'),
     renew: action(canRenew, !renewalState ? 'renewal_not_available' : (!grants.has('subscriptions.create') ? 'permission_denied' : 'not_applicable')),
   };
   return actions;

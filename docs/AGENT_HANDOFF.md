@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-24 (backfill family tenant links environment fix) |
+| Last updated | 2026-12-25 (family roster allowed-actions verification started) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | Backfill family-link environment fix on `fix/backfill-family-links-env`, based on `origin/main` `53054f40`. Commit `5a68f128` is pushed and confirmed on origin. |
+| Current prompt | Verify family roster actions on `fix/family-roster-actions-verify`, based on `origin/main` `7807645f`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | Hosted CI verification for the backfill CLI environment fix. |
-| Step within issue | Verified the backfill imported models before dotenv; audit also found `audit-branch-limits.js`, `debug-branch.js`, and `device-token-mode.js` missing early dotenv. Added bootstrap calls and a safe message sanitizer plus regression coverage. Focused MySQL 5.7 tests and lint passed; commit `5a68f128` was pushed and confirmed with `git ls-remote`. Next: check hosted CI. |
+| Issue in progress | NEW-434 family roster allowedActions versus route behavior. |
+| Step within issue | Fresh owned MySQL 5.7 run (Redis disabled, `--maxWorkers=2`) passes the real lifecycle/route matrix and action regressions: 2 suites / 5 tests. The Branch Manager creates the family plan; an invited member and desk-consented member are sold and activated by Owner-verified payment; Owner and Branch Manager exercise add, desk preparation, replace, remove, freeze, renew, cancel, refund quote and print-card routes. PENDING, ACTIVE, FROZEN and CANCELLED action assertions pass. Changed-file ESLint has 0 errors/warnings. Next: commit, push the feature branch, confirm its head with `git ls-remote`, then remove the owned MySQL container. |
 
 | Field | Value |
 |---|---|
@@ -1191,3 +1191,4 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 - Shard 3 was run using Node 20.20.2 and the CI command `npm test -- --shard=3/3` against a new container and empty test databases: 182 suites and 2,282 tests passed in 1,239.585 s. The 69 focused category runs were also repeated with the three test databases dropped before each file; 834/834 tests passed. `npm run lint:src`: 0 errors, 238 warnings.
 - Harness state difference: the previous local runs reused the test databases. `sync({ force: true })` recreated model tables while preserving `schema_migrations`; a current recorded tenant migration 039 could therefore leave the recreated pricing table without its generated identity column/index. Fresh CI applied the full tenant chain and has `uq_pricing_options_active_identity`. The p017 platform schema skip appeared in both old and fresh logs and is unrelated. The old container is gone, so its physical index was not directly queried.
 - Jest shard listing found pricing-option-touching suites in shard 1: family-tenant-selection, new-433-service-public-list, new-434-family-checkout-atomicity, reactivate-tenant-migration, zkteco-new434-family-device, new-432-plan-audience, new-433-service-catalog, new-434-family-plan, new-434-family-renewal-action, new-434-family-renewal-quote, new-434-family-roster. Shard 2: new-427-restricted-staff-crawl, new-432-pricing-options-migration, new-434-family-desk-identity, new-434-family-lifecycle, new-434-family-members, new-434-family-sales, new-434-family-staff-quote, new-435-referral-contract. Full shards 1 and 2 were not rerun. Next action: wait for hosted CI on this pushed fixture-only commit.
+| 267 | 2026-12-25 | Codex (functions.exec + GPT-6) | NEW-434 family roster allowed-actions verification | Confirmed against `origin/main` that active add, replace, freeze direct-tier and refund-view gating are inconsistent with route behavior; created `fix/family-roster-actions-verify` from `origin/main` `7807645f`. Next: real Owner/Branch Manager lifecycle and route matrix integration coverage. | in progress | no |

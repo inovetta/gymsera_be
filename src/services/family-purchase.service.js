@@ -107,7 +107,11 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
     }
     const account = await User.findByPk(person.userId, { attributes: ['id', 'fullName', 'contactless', 'loginDisabled', 'phone'] });
     const deskConsented = person.state === 'DESK_CONSENTED';
-    if (!account || account.loginDisabled || (account.contactless && (!deskConsented || account.phone))) throw createError('A family member account could not be verified.', 404, 'family_member_not_found');
+    if (!account
+      || (!account.contactless && account.loginDisabled)
+      || (account.contactless && (!deskConsented || account.phone || !account.loginDisabled))) {
+      throw createError('A family member account could not be verified.', 404, 'family_member_not_found');
+    }
     person.memberName = account.fullName;
     await require('./membership-audience.service').assertAudience(models, plan, person.userId);
     const existing = await models.MemberSubscription.findOne({ where: { userId: person.userId, branchId, status: { [Op.in]: ['PENDING', 'ACTIVE', 'FROZEN'] } }, order: [['createdAt', 'DESC'], ['id', 'ASC']] });
