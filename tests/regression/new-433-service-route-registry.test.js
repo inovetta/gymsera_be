@@ -50,7 +50,7 @@ describe('NEW-433 service route registry', () => {
   test('service subrouters have reviewed handler counts', () => {
     const count = (file) => (fs.readFileSync(path.join(routesDir, file), 'utf8').match(/router\.(?:get|post|put|patch|delete)\s*\(/g) || []).length;
     expect({ hostServices: count('host-services.routes.js'), services: count('services.routes.js'), me: count('me.routes.js'), reports: count('host-reports.routes.js') })
-      .toEqual({ hostServices: 13, services: 3, me: 42, reports: 1 });
+      .toEqual({ hostServices: 13, services: 3, me: 42, reports: 2 });
   });
 
   test('member service routes have explicit own-record visibility classifications', () => {

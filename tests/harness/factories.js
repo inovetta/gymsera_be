@@ -89,7 +89,11 @@ async function createTenant(overrides = {}) {
   const tenantPort = process.env.TENANT_DB_PORT || '3306';
   const tenantUser = process.env.TENANT_DB_USER || 'root';
   const tenantPass = process.env.TENANT_DB_PASS !== undefined ? process.env.TENANT_DB_PASS : '';
-  const tenantDbName = overrides.tenantDbName || 'gymsera_test_tenant_1';
+  const requestedTenantDbName = overrides.tenantDbName || 'gymsera_test_tenant_1';
+  const tenantDbName = requestedTenantDbName === 'gymsera_test_tenant_1'
+    ? (process.env.TENANT_TEST_DB_NAME_1 || requestedTenantDbName)
+    : (requestedTenantDbName === 'gymsera_test_tenant_2'
+      ? (process.env.TENANT_TEST_DB_NAME_2 || requestedTenantDbName) : requestedTenantDbName);
   const defaultConn = `mysql://${tenantUser}:${tenantPass}@${tenantHost}:${tenantPort}/${tenantDbName}`;
 
   const tenant = await Tenant.create({

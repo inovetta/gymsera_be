@@ -26,7 +26,7 @@ const registry = [
   'host.family-plans.list', 'host.family-plans.detail', 'host.family-plans.create', 'host.family-plans.update',
   'host.family.member.print-card', 'host.family.member.complete-desk-identity', 'host.family.member.freeze', 'host.family.cancel', 'host.family.refund-quote', 'host.family.report',
   'host.family.member.add-quote', 'host.family.member.add', 'host.family.member.remove-preview', 'host.family.member.remove', 'host.family.member.replace-preview', 'host.family.member.replace',
-  'host.family.roster.list', 'host.family.roster.detail', 'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove', 'me.family.quote', 'me.family.checkout',
+  'host.family.roster.list', 'host.family.roster.detail', 'host.family.payer-search', 'host.family.discard-draft', 'me.family.draft.create', 'me.family.invitation.create', 'me.family.invitation.remove', 'me.family.quote', 'me.family.checkout',
   'me.family-invitations.list', 'me.family-invitation.accept', 'me.family-invitation.decline', 'me.family.member.qr',
   'host.services.sessions.use', 'host.services.sessions.restore', 'host.services.purchases.list', 'host.services.purchases.detail', 'host.services.purchases.cancel',
 ];
@@ -119,6 +119,8 @@ registry.classification = Object.freeze({
   'host.family.member.replace': { kind: 'scoped', reason: 'Replacement apply locks the family and both linked member rows; verified payment switches subscriptions atomically, while refusal/expiry keeps the old active subscription and releases the pending replacement.' },
   'host.family.member.add-quote': { kind: 'scoped', reason: 'A member add quote is limited to an authorized family manager and creation tier at the stored branch, verifies the accepted or desk-consented slot, and applies member audience and NEW-427 scope checks.' },
   'host.family.member.add': { kind: 'scoped', reason: 'A member add apply reloads the quoted family slot and confines subscription, invoice and payment mutations to that family branch and member under NEW-427 scope.' },
+  'host.family.payer-search': { kind: 'scoped', permissionKey: 'members.create', scope: 'query.branchId + authoritative member subscriptions', tier: 'FLEX', reason: 'Searches only members subscribed at the requested branch and within caller gender scope; the response is a minimal payer selector DTO and display names are masked without members.pii.view.' },
+  'host.family.discard-draft': { kind: 'scoped', permissionKey: 'members.create', scope: 'family.branchId + every occupied roster member', tier: 'FLEX', reason: 'Discards only an unpaid pending family draft, cancels its invitations and releases occupied non-primary slots after branch and gender scope checks.' },
   'host.family.roster.list': { kind: 'scoped', reason: 'Family rows are visible only through an authorized branch; primary and member names/counts are built from members visible to the caller under NEW-427 scope.' },
   'host.family.roster.detail': { kind: 'scoped', reason: 'Family detail and every included member row are resolved at the stored branch and filtered through the authoritative NEW-427 member scope.' },
   'me.family.member.qr': { kind: 'not_applicable', reason: 'The authenticated member may fetch only their own subscription QR; the primary may fetch only a phone-less DESK_CONSENTED member QR after checking recorded consent and an active subscription.' },

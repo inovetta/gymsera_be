@@ -34,6 +34,16 @@ describe('NEW-427 member route registry guard', () => {
     });
   });
 
+  test('family payer search is branch and gender scoped and uses members.create', () => {
+    expect(registry).toContain('host.family.payer-search');
+    expect(registry.classification['host.family.payer-search']).toMatchObject({ kind: 'scoped', permissionKey: 'members.create', tier: 'FLEX' });
+  });
+
+  test('family draft discard is branch and gender scoped and uses the request-tier member creation grant', () => {
+    expect(registry).toContain('host.family.discard-draft');
+    expect(registry.classification['host.family.discard-draft']).toMatchObject({ kind: 'scoped', permissionKey: 'members.create', tier: 'FLEX' });
+  });
+
   test('authenticated contact confirmation is explicitly not a member listing surface', () => {
     expect(registry).toContain('auth.contact-claim');
     expect(registry.classification['auth.contact-claim']).toMatchObject({
@@ -58,7 +68,7 @@ describe('NEW-427 member route registry guard', () => {
       'host-family-plans.routes.js': [directRoutes('host-family-plans.routes.js'), 4],
       'family-invitations.routes.js': [directRoutes('family-invitations.routes.js'), 10],
       'family-checkout.routes.js': [directRoutes('family-checkout.routes.js'), 2],
-      'host-families.routes.js': [directRoutes('host-families.routes.js'), 18],
+      'host-families.routes.js': [directRoutes('host-families.routes.js'), 20],
       'me.routes.js': [directRoutes('me.routes.js'), 42],
       'auth.routes.js': [directRoutes('auth.routes.js'), 18],
     };

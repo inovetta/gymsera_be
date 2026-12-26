@@ -1,7 +1,7 @@
 jest.mock('../../src/services/family-invitation.service', () => ({ addDeskMember: jest.fn(async () => ({ familyMemberId: 'member-row' })) }));
 jest.mock('../../src/utils/branchAccess.utils', () => ({ hasAllBranches: jest.fn(async () => false) }));
 jest.mock('../../src/services/access.service', () => ({
-  resolve: jest.fn(async () => ({ has: (key) => key === 'members.create.direct' })),
+  resolve: jest.fn(async () => ({ has: (key) => key === 'members.create.direct', keys: () => ['members.create.direct'] })),
   ownerGrants: jest.fn(),
 }));
 
@@ -28,7 +28,7 @@ test('contactless family add requires family.manage as well as direct member cre
 });
 
 test('contactless family add proceeds when both permissions exist', async () => {
-  accessService.resolve.mockResolvedValueOnce({ has: () => true });
+  accessService.resolve.mockResolvedValueOnce({ has: () => true, keys: () => ['family.manage', 'members.create.direct'] });
   const req = {
     params: { familyId: 'family-1' }, body: {}, user: { id: 'staff-1', organizationId: 'org-1' },
     tenantDb: { organizationId: 'org-1', models: { FamilySubscription: { findOne: jest.fn(async () => ({ id: 'family-1', branchId: 'branch-1' })) } } },

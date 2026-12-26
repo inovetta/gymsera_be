@@ -105,6 +105,8 @@ const routeDefinitions = {
   'host.family.member.remove': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/remove`, body: { reason: 'Scope crawl removal attempt.', idempotencyKey: `scope-${uuid()}` }, detail: true }),
   'host.family.member.replace-preview': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/replace-preview`, body: { replacement: { identityType: 'EXISTING_USER', email: m.unset.user.email }, relationship: 'SIBLING' }, detail: true }),
   'host.family.member.replace': (_b, m) => ({ method: 'post', path: `/host/families/${m.familyId}/members/${m.out.id === m.female.id ? m.familyMemberId : m.familyPrimaryMemberId}/replace`, body: { quoteId: uuid(), reason: 'Scope crawl replacement attempt.', idempotencyKey: `scope-${uuid()}` }, detail: true }),
+  'host.family.payer-search': (b) => ({ method: 'get', path: `/host/families/staff/payer-search?branchId=${b.id}&q=Crawl` }),
+  'host.family.discard-draft': (_b, m) => ({ method: 'post', path: `/host/families/staff/${m.familyId}/discard-draft`, body: {}, detail: true }),
   'host.family.roster.list': (b) => ({ method: 'get', path: `/host/families?branchId=${b.id}` }),
   'host.family.roster.detail': (_b, m) => ({ method: 'get', path: `/host/families/${m.familyId}` }),
   'me.family.member.qr': (_b, m) => ({ method: 'get', path: `/me/families/${m.familyId}/members/${m.familyMemberId}/qr`, detail: true }),
@@ -331,6 +333,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
             .toEqual({ status: 400, code: 'claim_code_invalid' });
         }
         if (descriptor(branch, view).detail) {
+          if (key === 'host.family.discard-draft') expect(response.body.error.code).toBe('family_not_found');
           if (response.status !== 404) throw new Error(`${staffName} ${key} should be 404 but got ${response.status}: ${JSON.stringify(response.body)}`);
         } else if (response.status >= 200 && response.status < 300) {
           expectHidden(response.body, out, { staffName, routeKey: key });

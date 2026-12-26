@@ -475,7 +475,7 @@ describe('FLOW-02: a tenant app user with no server-wide privileges', () => {
       await expect(asApp.query(`SELECT COUNT(*) AS n FROM \`${process.env.PLATFORM_DB_NAME}\`.tenants`)).rejects.toMatchObject({
         code: expect.stringMatching(/ER_TABLEACCESS_DENIED_ERROR|ER_DBACCESS_DENIED_ERROR/),
       });
-      await expect(asApp.query('SELECT COUNT(*) AS n FROM `gymsera_test_tenant_1`.branches')).rejects.toMatchObject({
+      await expect(asApp.query(`SELECT COUNT(*) AS n FROM \`${process.env.TENANT_TEST_DB_NAME_1}\`.branches`)).rejects.toMatchObject({
         code: expect.stringMatching(/ER_TABLEACCESS_DENIED_ERROR|ER_DBACCESS_DENIED_ERROR/),
       });
     } finally {

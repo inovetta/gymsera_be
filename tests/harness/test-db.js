@@ -49,7 +49,18 @@ Object.assign(process.env, {
   SMTP_PASS: 'test-only-not-a-real-password',
   SMTP_FROM: 'GymsEra Test <noreply@gymsera.test>',
 });
-process.env.PLATFORM_DB_NAME = process.env.PLATFORM_TEST_DB_NAME || 'gymsera_test_platform';
+// Jest workers each run suites that rebuild their test schemas. Give each worker
+// its own R-19 test databases so concurrent setup never drops another worker's tables.
+const testWorkerSuffix = process.env.JEST_WORKER_ID ? `_worker_${process.env.JEST_WORKER_ID}` : '';
+const testRunId = process.env.TEST_DB_RUN_ID || '';
+if (testRunId && !/^[a-zA-Z0-9_]+$/.test(testRunId)) {
+  throw new Error('TEST_DB_RUN_ID may contain only letters, digits, and underscores.');
+}
+const testRunSuffix = testRunId ? `_${testRunId}` : '';
+const testDatabaseSuffix = `${testRunSuffix}${testWorkerSuffix}`;
+process.env.PLATFORM_DB_NAME = `${process.env.PLATFORM_TEST_DB_NAME || 'gymsera_test_platform'}${testDatabaseSuffix}`;
+process.env.TENANT_TEST_DB_NAME_1 = `gymsera_test_tenant_1${testDatabaseSuffix}`;
+process.env.TENANT_TEST_DB_NAME_2 = `gymsera_test_tenant_2${testDatabaseSuffix}`;
 process.env.REDIS_HOST = process.env.REDIS_HOST || '127.0.0.1';
 process.env.REDIS_PORT = process.env.REDIS_PORT || '6379';
 
@@ -65,8 +76,8 @@ process.env.PLATFORM_DB_PORT = testPort;
 process.env.TENANT_DB_PORT = testPort;
 
 const PLATFORM_TEST_DB = process.env.PLATFORM_DB_NAME;
-const TENANT_1_TEST_DB = 'gymsera_test_tenant_1';
-const TENANT_2_TEST_DB = 'gymsera_test_tenant_2';
+const TENANT_1_TEST_DB = process.env.TENANT_TEST_DB_NAME_1;
+const TENANT_2_TEST_DB = process.env.TENANT_TEST_DB_NAME_2;
 
 const dbHost = process.env.PLATFORM_TEST_DB_HOST || process.env.PLATFORM_DB_HOST || process.env.MYSQL_HOST || 'localhost';
 const dbPort = parseInt(testPort);
@@ -159,7 +170,7 @@ async function createTestDatabases() {
 
   try {
     await conn.query('GRANT ALL PRIVILEGES ON `gymsera_test_%`.* TO \'gymsera_tenant\'@\'%\'; FLUSH PRIVILEGES;');
-  } catch (_) {
+  } catch {
     // Non-fatal if gymsera_tenant user does not exist or running without grant perms
   }
 }
@@ -340,7 +351,9 @@ async function createMixedCollationTenantDb(customDbName = 'gymsera_test_mixed_c
 
   try {
     await conn.query(`GRANT ALL PRIVILEGES ON \`${customDbName}\`.* TO 'gymsera_tenant'@'%' IDENTIFIED BY 'tenant_pass'; FLUSH PRIVILEGES;`);
-  } catch (_) {}
+  } catch {
+    // Granting this optional tenant user is not required when the root connection owns test setup.
+  }
 
   const connUrl = `mysql://${tenantUser}:${tenantPass}@${tenantHost}:${tenantPort}/${customDbName}`;
   const seq = new Sequelize(connUrl, {

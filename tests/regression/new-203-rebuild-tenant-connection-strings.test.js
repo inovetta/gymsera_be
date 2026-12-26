@@ -19,7 +19,7 @@ const { encrypt, decrypt } = require('../../src/utils/crypto.utils');
 const { Tenant } = require('../../src/models/platform');
 const tool = require('../../src/scripts/rebuild-tenant-connection-strings');
 
-const DB = 'gymsera_test_tenant_1';
+const DB = process.env.TENANT_TEST_DB_NAME_1 || 'gymsera_test_tenant_1';
 const USER = 'gymsera_new203';
 const OLD_PASS = 'old-pass:with@chars';
 const NEW_PASS = 'new-pass/with#chars%';

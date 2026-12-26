@@ -67,9 +67,9 @@ describe('NEW-434 family quote staff apply/request action', () => {
     const tx = { LOCK: { UPDATE: 1 } };
     const models = {
       FamilySubscription: { findOne: jest.fn(async () => family) },
-      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'family-plan-1', maxMembers: 4, pricingOptionId: 'option-1' })) },
+      FamilyMembershipPlan: { findOne: jest.fn(async () => ({ id: 'family-plan-1', status: 'ACTIVE', maxMembers: 4, pricingOptionId: 'option-1' })) },
       FamilyMember: { findOne: jest.fn(async () => null), create: jest.fn(async () => target) },
-      MembershipPricingOption: { findOne: jest.fn(async () => ({ membershipPlanId: 'membership-plan-1', membershipType: 'FAMILY', status: 'ACTIVE' })) },
+      MembershipPricingOption: { findOne: jest.fn(async () => ({ id: 'option-1', membershipPlanId: 'membership-plan-1', membershipType: 'FAMILY', status: 'ACTIVE' })) },
       MembershipPlan: { findOne: jest.fn(async () => ({ id: 'membership-plan-1', status: 'ACTIVE', isDeactivated: false })) },
       FamilyMemberConsent: { create: jest.fn(async () => ({ id: 'desk-consent-1' })) },
       FamilyRosterEvent: { create: jest.fn(async () => ({})) },

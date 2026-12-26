@@ -3,6 +3,8 @@ const { Op } = require('sequelize');
 const { createError } = require('../utils/response.utils');
 const { toMinorUnits, fromMinorUnits, toMajorUnitsNumber } = require('../utils/money.utils');
 const planAvailability = require('./plan-availability.service');
+const RELEASED_FAMILY_MEMBER_STATES = Object.freeze(['DECLINED', 'EXPIRED', 'REMOVED', 'REPLACED']);
+const isReleasedFamilyMemberState = (state) => RELEASED_FAMILY_MEMBER_STATES.includes(state);
 
 const findPricingRule = (familyPlan, memberCount, option) => {
   const rules = Array.isArray(familyPlan.pricingRules) ? familyPlan.pricingRules : [];
@@ -67,7 +69,7 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   const primaryUserId = family.primaryUserId;
   const { FamilyMember } = models;
   const roster = await FamilyMember.findAll({
-    where: { familySubscriptionId: family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
+    where: { familySubscriptionId: family.id, state: { [Op.notIn]: RELEASED_FAMILY_MEMBER_STATES } },
     order: [['slotNumber', 'ASC'], ['id', 'ASC']],
   });
   const readyStates = new Set(['ACCEPTED', 'DESK_CONSENTED']);
@@ -99,7 +101,9 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   const required = activationRequirement(familyPlan, memberCount);
   if (!validSlots(people, required.maximumMembers)
     || (familyPlan.allowUnderfilledActivation ? memberCount < required.minimumMembers : memberCount !== required.maximumMembers)) {
-    throw createError('The initial roster must satisfy the family plan member limits.', 409, 'family_minimum_not_met');
+    const error = createError('The initial roster must satisfy the family plan member limits.', 409, 'family_minimum_not_met');
+    error.data = { familyId: family.id, slots: roster.filter((row) => row.slotNumber !== 1).map((row) => ({ slotNumber: row.slotNumber, state: row.state })) };
+    throw error;
   }
   const { User } = require('../models/platform');
   for (const person of people) {
@@ -108,7 +112,20 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
     }
     const account = await User.findByPk(person.userId, { attributes: ['id', 'fullName', 'contactless', 'loginDisabled', 'phone'] });
     const deskConsented = person.state === 'DESK_CONSENTED';
-    if (!account || account.loginDisabled || (account.contactless && (!deskConsented || account.phone))) throw createError('A family member account could not be verified.', 404, 'family_member_not_found');
+    if (!account
+      || (!account.contactless && account.loginDisabled)
+      || (account.contactless && (!deskConsented || account.phone || !account.loginDisabled))) {
+      throw createError('A family member account could not be verified.', 404, 'family_member_not_found');
+    }
+    if (deskConsented) {
+      const consent = await models.FamilyMemberConsent.findOne({ where: {
+        familySubscriptionId: family.id, familyMemberId: person.familyMemberId,
+        scope: 'FAMILY_MEMBERSHIP', revokedAt: null,
+      }, order: [['confirmedAt', 'DESC'], ['id', 'ASC']] });
+      if (!consent || !String(consent.confirmationNote || '').trim()) {
+        throw createError('Family member desk consent is missing.', 409, 'family_member_identity_incomplete');
+      }
+    }
     person.memberName = account.fullName;
     await require('./membership-audience.service').assertAudience(models, plan, person.userId);
     const existing = await models.MemberSubscription.findOne({ where: { userId: person.userId, branchId, status: { [Op.in]: ['PENDING', 'ACTIVE', 'FROZEN'] } }, order: [['createdAt', 'DESC'], ['id', 'ASC']] });
@@ -165,7 +182,7 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   await req.tenantDb.sequelize.transaction(async (transaction) => {
     const currentFamily = await models.FamilySubscription.findOne({ where: { id: family.id, primaryUserId, status: 'PENDING', paymentId: null }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     if (!currentFamily) throw createError('Family changed before its quote was saved.', 409, 'stale_quote');
-    const currentRoster = await FamilyMember.findAll({ where: { familySubscriptionId: family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+    const currentRoster = await FamilyMember.findAll({ where: { familySubscriptionId: family.id, state: { [Op.notIn]: RELEASED_FAMILY_MEMBER_STATES } }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     const rosterNow = currentRoster.map((row) => ({ familyMemberId: row.id, userId: row.userId || row.contactlessMemberId, slotNumber: row.slotNumber, state: row.state }));
     if (JSON.stringify(rosterNow) !== JSON.stringify(snapshot.roster)) throw createError('Family roster changed before quote creation.', 409, 'stale_quote');
     await models.MembershipPriceQuote.create({ quoteId, userId: primaryUserId, memberId: primaryUserId, branchId, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType: 'FAMILY', currency: branch.currency || 'PKR', amount: pricing.total, lines, pricingSnapshot: snapshot, expiresAt }, { transaction });
@@ -221,7 +238,7 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey, collectionMeth
     }
     if (quoteRow.idempotencyKey && quoteRow.idempotencyKey !== key) throw createError('This family quote has already been applied.', 409, 'stale_quote');
     const snapshot = quoteRow.pricingSnapshot || {};
-    const roster = await models.FamilyMember.findAll({ where: { familySubscriptionId: family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+    const roster = await models.FamilyMember.findAll({ where: { familySubscriptionId: family.id, state: { [Op.notIn]: RELEASED_FAMILY_MEMBER_STATES } }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     const notReady = roster.filter((row) => Number(row.slotNumber) !== 1 && !['ACCEPTED', 'DESK_CONSENTED'].includes(row.state));
     if (notReady.length) {
       const error = createError('Every family member must accept or provide desk consent before checkout.', 409, 'family_members_not_ready');
@@ -352,4 +369,4 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey, collectionMeth
   };
 };
 
-module.exports = { findPricingRule, calculateFamilyBaseMinor, splitMinorUnits, activationRequirement, validSlots, sameRoster, quote, checkout };
+module.exports = { findPricingRule, calculateFamilyBaseMinor, splitMinorUnits, activationRequirement, validSlots, sameRoster, RELEASED_FAMILY_MEMBER_STATES, isReleasedFamilyMemberState, quote, checkout };

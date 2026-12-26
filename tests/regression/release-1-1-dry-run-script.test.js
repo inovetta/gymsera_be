@@ -52,8 +52,8 @@ describe('Release 1.1.0 restored-backup dry-run script', () => {
   beforeAll(async () => {
     h = await setupTestDatabases();
     personas = await setupPersonas(h);
-    await Tenant.update({ dbName: 'gymsera_test_tenant_1' }, { where: { id: personas.owner.organizationId } });
-    await Tenant.update({ dbName: 'gymsera_test_tenant_2' }, { where: { id: personas.otherTenantOwner.organizationId } });
+    await Tenant.update({ dbName: process.env.TENANT_TEST_DB_NAME_1 }, { where: { id: personas.owner.organizationId } });
+    await Tenant.update({ dbName: process.env.TENANT_TEST_DB_NAME_2 }, { where: { id: personas.otherTenantOwner.organizationId } });
   });
 
   afterAll(async () => {
