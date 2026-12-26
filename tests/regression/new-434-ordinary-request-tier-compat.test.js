@@ -16,9 +16,11 @@ const dateFromNow = (days) => {
 };
 
 describe('NEW-434 preserves ordinary subscription request-tier payloads', () => {
-  const subscription = { id: 'sub-1', branchId: 'branch-1', status: 'ACTIVE' };
+  const subscription = { id: 'sub-1', branchId: 'branch-1', membershipPlanId: 'plan-1', status: 'ACTIVE' };
+  const plan = { id: 'plan-1', status: 'ACTIVE', isDeactivated: false };
   const ctx = { branchId: 'branch-1', tenantDb: { models: {
     MemberSubscription: { findByPk: jest.fn(async () => subscription) },
+    MembershipPlan: { findByPk: jest.fn(async () => plan) },
   } } };
 
   beforeEach(() => jest.clearAllMocks());
@@ -27,6 +29,7 @@ describe('NEW-434 preserves ordinary subscription request-tier payloads', () => 
     const command = commands.get('subscriptions.create');
     await expect(command.validate(ctx, { subscriptionId: subscription.id, memberUserId: 'member-1' })).resolves.toBeUndefined();
     expect(subscriptionService.assertNotAwaitingFirstPayment).toHaveBeenCalledWith(subscription);
+    expect(ctx.tenantDb.models.MembershipPlan.findByPk).toHaveBeenCalledWith(subscription.membershipPlanId, {});
   });
 
   test('subscriptions.pause accepts the existing ordinary payload without family fields or reason', async () => {

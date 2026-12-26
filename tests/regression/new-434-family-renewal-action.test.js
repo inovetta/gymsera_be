@@ -14,9 +14,12 @@ const subscriptionService = require('../../src/services/subscription.service');
 
 describe('NEW-434 family renewal action request', () => {
   const command = commands.get('subscriptions.create');
-  const subscription = { id: 'primary-subscription', userId: 'payer-1', branchId: 'branch-1' };
+  const subscription = { id: 'primary-subscription', userId: 'payer-1', branchId: 'branch-1', membershipPlanId: 'plan-1' };
   const ctx = {
-    branchId: 'branch-1', tenantDb: { models: { MemberSubscription: { findByPk: jest.fn(async () => subscription) } } },
+    branchId: 'branch-1', tenantDb: { models: {
+      MemberSubscription: { findByPk: jest.fn(async () => subscription) },
+      MembershipPlan: { findByPk: jest.fn(async () => ({ id: 'plan-1', status: 'ACTIVE', isDeactivated: false })) },
+    } },
     grants: { genderScope: 'BOTH' },
   };
 
@@ -42,6 +45,30 @@ describe('NEW-434 family renewal action request', () => {
       approvedByHost: true, reason: null, pricingOptionId: null, membershipType: 'INDIVIDUAL', quoteId: null,
     });
     expect(familyRenewal.createPendingPayment).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [{ id: 'plan-1', status: 'INACTIVE', isDeactivated: false }],
+    [{ id: 'plan-1', status: 'ACTIVE', isDeactivated: true }],
+  ])('refuses approval execution for a non-saleable target plan', async (plan) => {
+    const invalidCtx = { ...ctx, tenantDb: { models: {
+      ...ctx.tenantDb.models,
+      MembershipPlan: { findByPk: jest.fn(async () => plan) },
+    } } };
+    await expect(command.validate(invalidCtx, { subscriptionId: subscription.id, memberUserId: subscription.userId }))
+      .rejects.toMatchObject({ statusCode: 422, code: 'plan_not_available' });
+  });
+
+  test('refuses a renewal approval carrying an inactive pricing option', async () => {
+    const invalidCtx = { ...ctx, tenantDb: { models: {
+      ...ctx.tenantDb.models,
+      MembershipPricingOption: { findByPk: jest.fn(async () => ({ id: 'option-1', membershipPlanId: 'plan-1', membershipType: 'INDIVIDUAL', status: 'INACTIVE' })) },
+      MembershipPriceQuote: { findOne: jest.fn() },
+    } } };
+    await expect(command.validate(invalidCtx, {
+      subscriptionId: subscription.id, memberUserId: subscription.userId,
+      pricingOptionId: 'option-1', membershipType: 'INDIVIDUAL', quoteId: 'quote-1',
+    })).rejects.toMatchObject({ statusCode: 422, code: 'plan_not_available' });
   });
 
   test('passes a quoted pricing option and custom period through to renewal', async () => {

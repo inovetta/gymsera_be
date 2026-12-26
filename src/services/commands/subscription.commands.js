@@ -20,11 +20,7 @@ const requireSubscription = async (ctx, payload) => {
 
 const requireLivePlan = async (ctx, planId) => {
   if (!planId) throw createError('A plan is required', 400);
-  const { MembershipPlan } = ctx.tenantDb.models;
-  const plan = await MembershipPlan.findByPk(planId);
-  if (!plan) throw createError('That plan no longer exists', 409);
-  if (plan.isDeactivated) throw createError('That plan has been archived', 409);
-  return plan;
+  return require('../plan-availability.service').getPlan(ctx.tenantDb.models, planId);
 };
 
 register({
@@ -47,16 +43,15 @@ register({
       await require('../family-renewal.service').validateActionRequest(ctx, payload, sub);
       return;
     }
+    await requireLivePlan(ctx, payload.planId || sub.membershipPlanId);
     // NEW-369: refused when asked, not only when it would run.
     require('../subscription.service').assertNotAwaitingFirstPayment(sub);
     const renewalFields = ['pricingOptionId', 'membershipType', 'quoteId'];
     if (renewalFields.some((field) => Object.prototype.hasOwnProperty.call(payload, field))) {
-      const option = payload.pricingOptionId && await ctx.tenantDb.models.MembershipPricingOption.findOne({ where: {
-        id: payload.pricingOptionId,
-        membershipPlanId: payload.planId || sub.membershipPlanId,
-        membershipType: payload.membershipType,
-        status: 'ACTIVE',
-      } });
+      const option = payload.pricingOptionId && await require('../plan-availability.service').getPricingOption(ctx.tenantDb.models, payload.pricingOptionId);
+      if (option && (option.membershipPlanId !== (payload.planId || sub.membershipPlanId) || option.membershipType !== payload.membershipType)) {
+        throw createError('This membership plan or pricing option is not available for sale or renewal.', 422, 'plan_not_available');
+      }
       const quote = payload.quoteId && await ctx.tenantDb.models.MembershipPriceQuote.findOne({ where: {
         quoteId: payload.quoteId,
         userId: sub.userId,

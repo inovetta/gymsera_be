@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { createError } = require('../utils/response.utils');
 const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
+const planAvailability = require('./plan-availability.service');
 
 const parseMarker = (payment) => {
   try {
@@ -17,15 +18,14 @@ const sameTimestamp = (left, right) => {
 const dateText = (value) => (value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10));
 
 const quote = async (req, familyId, { pricingOptionId } = {}) => {
-  const { FamilySubscription, FamilyMembershipPlan, FamilyMember, MembershipPricingOption, MembershipPlan, MemberSubscription } = req.tenantDb.models;
+  const { FamilySubscription, FamilyMembershipPlan, FamilyMember, MemberSubscription } = req.tenantDb.models;
   const family = await FamilySubscription.findOne({ where: { id: familyId, status: { [Op.in]: ['ACTIVE', 'FROZEN', 'EXPIRED'] } }, order: [['id', 'ASC']] });
   if (!family) throw createError('Family not found or cannot be renewed.', 404, 'family_not_found');
   const familyPlan = await FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  const option = familyPlan && await MembershipPricingOption.findOne({
-    where: { id: pricingOptionId || familyPlan.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']],
-  });
-  const plan = option && await MembershipPlan.findOne({ where: { id: option.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  if (!familyPlan || !option || option.id !== familyPlan.pricingOptionId || !plan) throw createError('Family plan or pricing option is unavailable.', 409, 'renewal_not_available');
+  if (!familyPlan) throw createError('Family plan or pricing option is unavailable.', 409, 'renewal_not_available');
+  const option = await planAvailability.getPricingOption(req.tenantDb.models, pricingOptionId || familyPlan.pricingOptionId);
+  const plan = await planAvailability.getPlan(req.tenantDb.models, option.membershipPlanId);
+  if (option.id !== familyPlan.pricingOptionId) throw createError('Family plan or pricing option is unavailable.', 409, 'renewal_not_available');
 
   const roster = await FamilyMember.findAll({
     where: { familySubscriptionId: family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
@@ -108,9 +108,9 @@ const assertQuoteCurrent = async (models, family, quoteRow, transaction, { requi
     throw createError('Family renewal quote is invalid.', 409, 'stale_quote');
   }
   const familyPlan = await models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction, lock: transaction?.LOCK?.UPDATE });
-  const option = familyPlan && await models.MembershipPricingOption.findOne({ where: { id: snapshot.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']], transaction });
-  const plan = option && await models.MembershipPlan.findOne({ where: { id: snapshot.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction });
-  if (!familyPlan || !option || !plan || familyPlan.id !== snapshot.familyPlanId || familyPlan.pricingOptionId !== option.id
+  const option = familyPlan && await planAvailability.getPricingOption(models, snapshot.pricingOptionId, { transaction });
+  const plan = option && await planAvailability.getPlan(models, snapshot.membershipPlanId, { transaction });
+  if (!familyPlan || !option || !plan || option.membershipType !== 'FAMILY' || familyPlan.id !== snapshot.familyPlanId || familyPlan.pricingOptionId !== option.id
     || option.id !== quoteRow.pricingOptionId || option.membershipPlanId !== plan.id
     || !sameTimestamp(familyPlan.updatedAt, snapshot.familyPlanUpdatedAt)
     || !sameTimestamp(option.updatedAt, snapshot.pricingOptionUpdatedAt)

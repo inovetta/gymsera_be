@@ -14,6 +14,7 @@ const {
 } = require('../utils/money.utils');
 const notificationsService = require('./notifications.service');
 const emailService = require('./email.service');
+const planAvailability = require('./plan-availability.service');
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -239,8 +240,9 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
   const resolved = suppliedTenantDb ? { tenantDb: suppliedTenantDb, models: suppliedTenantDb.models } : await _resolveTenant(businessId);
   const { models, tenantDb } = resolved;
 
-  const plan = await models.MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
-  if (!plan) throw createError('Membership plan not found or inactive', 404);
+  const plan = await models.MembershipPlan.findByPk(planId);
+  if (!plan) throw createError('Membership plan not found.', 404, 'plan_not_found');
+  planAvailability.assertPlanAvailable(plan);
   let gymGender = newMember?.gymGender || null;
   if (suppliedTenantDb && userId && !gymGender && models.MemberSubscription) {
     const existingMembership = await models.MemberSubscription.findOne({ where: { userId, branchId }, attributes: ['gymGender'], order: [['updatedAt', 'DESC']] });
@@ -255,8 +257,8 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
   }
 
   if (pricingOptionId) {
-    const option = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
-    if (!option) throw createError('This pricing option is not available for purchase.', 409, 'pricing_option_inactive');
+    const option = await planAvailability.getPricingOption(models, pricingOptionId);
+    if (option.membershipPlanId !== plan.id || option.membershipType !== membershipType) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
     const rules = await models.MembershipPricingDiscountRule.findAll({ where: { pricingOptionId: option.id, status: 'ACTIVE' } });
     const priced = await priceFirstPayment(models, plan, userId, branch.id, { waiveJoiningFee });
     const discountCandidates = rules.map((rule) => ({ eligibilityKind: 'OPTION_DURATION', kind: rule.kind, value: rule.value }));
@@ -395,10 +397,9 @@ const datesOnApproval = async (models, sub, transaction = null, requestedStartDa
 const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sourceChannel, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, referralInvitationId = null }) => {
   assertIndividualCheckout(membershipType);
   const { models, organizationId, gymListing, tenantDb } = await _resolveTenant(businessId);
-  const { MembershipPlan, MemberSubscription, Payment, Invoice } = models;
+  const { MemberSubscription, Payment, Invoice } = models;
 
-  const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
-  if (!plan) throw createError('Membership plan not found or inactive', 404);
+  const plan = await planAvailability.getPlan(models, planId);
   await require('./membership-audience.service').assertAudience(models, plan, userId, { staffManaged: false });
 
   let branchIdToUse = branchId;
@@ -417,9 +418,9 @@ const subscribe = async (userId, { planId, businessId, branchId, autoRenew, sour
   let boundQuote = null;
   if (pricingOptionId) {
     if (!quoteId || !['INDIVIDUAL', 'FAMILY'].includes(membershipType)) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
-    selectedOption = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
+    selectedOption = await planAvailability.getPricingOption(models, pricingOptionId);
     boundQuote = await models.MembershipPriceQuote.findOne({ where: { quoteId, userId, branchId: branch.id, membershipPlanId: plan.id, pricingOptionId, membershipType, consumedAt: null } });
-    if (!selectedOption || !boundQuote || new Date(boundQuote.expiresAt) <= new Date()) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    if (selectedOption.membershipPlanId !== plan.id || selectedOption.membershipType !== membershipType || !boundQuote || new Date(boundQuote.expiresAt) <= new Date()) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
     const referral = boundQuote.pricingSnapshot?.referral;
     if ((referralInvitationId && referral?.invitationId !== referralInvitationId) || (referralInvitationId && !referral)) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
   }
@@ -866,8 +867,7 @@ const applyRenewal = async (models, subscriptionId, planId, customStartDate = nu
   const dbOptions = transaction ? { transaction } : {};
   const sub = await MemberSubscription.findByPk(subscriptionId, dbOptions);
   if (!sub || sub.status === SubscriptionStatus.CANCELLED) return null;
-  const plan = await models.MembershipPlan.findByPk(planId, dbOptions);
-  if (!plan) return null;
+  const plan = planAvailability.assertPlanAvailable(await models.MembershipPlan.findByPk(planId, dbOptions));
 
   // Extend from customStartDate or max(now, sub.endDate) in the branch timezone (FLOW-06)
   let branchTimezone = 'Asia/Karachi';
@@ -1005,10 +1005,7 @@ const quoteRenewal = async (userId, subscriptionId, targetPlanId = null, pricing
     throw createError('Cancelled subscriptions cannot be renewed', 409);
   }
   assertNotAwaitingFirstPayment(sub);
-  const plan = await models.MembershipPlan.findByPk(targetPlanId || sub.membershipPlanId);
-  if (!plan || plan.status !== 'ACTIVE') {
-    throw createError('The associated membership plan is no longer available. Choose another plan.', 409, 'plan_inactive');
-  }
+  const plan = await planAvailability.getPlan(models, targetPlanId || sub.membershipPlanId);
   await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: Boolean(staffContext), gymGender: sub.gymGender, allowSamePlanRenewal: true, currentPlanId: sub.membershipPlanId });
   let selectedOption = null;
   // NEW-432: when no option is sent, preserve the current option; legacy rows
@@ -1019,7 +1016,8 @@ const quoteRenewal = async (userId, subscriptionId, targetPlanId = null, pricing
   let amountMinor = toMinorUnits(plan.price);
   let quoteFields = {};
   if (optionId) {
-    selectedOption = await models.MembershipPricingOption.findOne({ where: { id: optionId, membershipPlanId: plan.id, membershipType: selectedMembershipType, status: 'ACTIVE' } });
+    selectedOption = await planAvailability.getPricingOption(models, optionId);
+    if (selectedOption.membershipPlanId !== plan.id || selectedOption.membershipType !== selectedMembershipType) throw createError('This membership plan or pricing option is not available for sale or renewal.', 422, 'plan_not_available');
   } else {
     selectedOption = await models.MembershipPricingOption.findOne({ where: { membershipPlanId: plan.id, membershipType: selectedMembershipType, status: 'ACTIVE' }, order: [['createdAt', 'ASC']] });
   }
@@ -1047,13 +1045,10 @@ const quoteRenewal = async (userId, subscriptionId, targetPlanId = null, pricing
 
 const quotePlanChange = async (userId, subscriptionId, newPlanId = null, pricingOptionId = null, membershipType = 'INDIVIDUAL', staffContext = null) => {
   const { models, sub } = await _quoteSubscriptionContext(userId, subscriptionId, staffContext);
-  const option = pricingOptionId ? await models.MembershipPricingOption.findByPk(pricingOptionId) : null;
-  const plan = await models.MembershipPlan.findByPk(newPlanId || option?.membershipPlanId);
-  if (!plan || plan.status !== 'ACTIVE') {
-    throw createError('The selected membership plan is not available or inactive', 404, 'plan_inactive');
-  }
+  const option = pricingOptionId ? await planAvailability.getPricingOption(models, pricingOptionId) : null;
+  const plan = await planAvailability.getPlan(models, newPlanId || option?.membershipPlanId);
   await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: Boolean(staffContext), gymGender: sub.gymGender });
-  if (pricingOptionId && (!option || option.membershipPlanId !== plan.id || option.membershipType !== membershipType || option.status !== 'ACTIVE')) throw createError('This pricing option is not available for purchase.', 409, 'pricing_option_inactive');
+  if (pricingOptionId && (option.membershipPlanId !== plan.id || option.membershipType !== membershipType)) throw createError('This membership plan or pricing option is not available for sale or renewal.', 422, 'plan_not_available');
   const amountMinor = toMinorUnits(option ? option.price : plan.price);
   const period = await paymentPeriodFor(models, sub, plan.id);
   let quoteFields = {};
@@ -1100,18 +1095,20 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
   }
 
   const effectivePlanId = targetPlanId || sub.membershipPlanId;
-  let plan = await models.MembershipPlan.findByPk(effectivePlanId);
-
-  if (!plan || plan.status !== 'ACTIVE') {
-    throw createError('The associated membership plan is no longer available. Choose another plan.', 409, 'plan_inactive');
+  const plan = await planAvailability.getPlan(models, effectivePlanId);
+  // Older renewal callers omit pricingOptionId. If this is a same-plan
+  // renewal, still refuse a stored option that has since been disabled.
+  if (!pricingOptionId && !targetPlanId && sub.pricingOptionId) {
+    const currentOption = await planAvailability.getPricingOption(models, sub.pricingOptionId);
+    if (currentOption.membershipPlanId !== plan.id) throw createError('This membership plan or pricing option is not available for sale or renewal.', 422, 'plan_not_available');
   }
   await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: Boolean(approvedByHost || staffManaged), gymGender: sub.gymGender, allowSamePlanRenewal: true, currentPlanId: sub.membershipPlanId });
   let renewalQuote = null;
   let renewalOption = null;
   if (pricingOptionId) {
-    renewalOption = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
+    renewalOption = await planAvailability.getPricingOption(models, pricingOptionId);
     renewalQuote = quoteId && await models.MembershipPriceQuote.findOne({ where: { quoteId, userId: sub.userId, branchId: sub.branchId, membershipPlanId: plan.id, pricingOptionId, membershipType, consumedAt: null } });
-    if (!renewalOption || !renewalQuote || new Date(renewalQuote.expiresAt) <= new Date() || renewalQuote.pricingSnapshot?.operation !== 'RENEW') throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    if (renewalOption.membershipPlanId !== plan.id || renewalOption.membershipType !== membershipType || !renewalQuote || new Date(renewalQuote.expiresAt) <= new Date() || renewalQuote.pricingSnapshot?.operation !== 'RENEW') throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
   }
 
   // NEW-369: before the host path too, or a renewal would activate a membership nobody has paid for.
@@ -1196,7 +1193,7 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
 // ── POST /subscriptions/:id/change-plan ──────────────────────────────────────────
 const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, staffManaged = false, collectNow = false } = {}) => {
   const { models, resolvedSubscriptionId, sub: resolvedSub } = await _memberSubscriptionContext(userId, subscriptionId);
-  const { MemberSubscription, MembershipPlan } = models;
+  const { MemberSubscription } = models;
 
   const sub = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId } }) || resolvedSub;
   if (!sub) throw createError('Subscription not found in tenant database', 404);
@@ -1210,17 +1207,14 @@ const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOpt
   }
 
   // Find the new membership plan; a new client may identify it by selected pricing option.
-  const option = pricingOptionId ? await models.MembershipPricingOption.findByPk(pricingOptionId) : null;
-  const newPlan = await MembershipPlan.findByPk(newPlanId || option?.membershipPlanId);
-  if (!newPlan || newPlan.status !== 'ACTIVE') {
-    throw createError('The selected membership plan is not available or inactive', 404);
-  }
+  const option = pricingOptionId ? await planAvailability.getPricingOption(models, pricingOptionId) : null;
+  const newPlan = await planAvailability.getPlan(models, newPlanId || option?.membershipPlanId);
   await require('./membership-audience.service').assertAudience(models, newPlan, sub.userId, { staffManaged, gymGender: staffManaged ? sub.gymGender : null });
 
   let consumedQuote = null;
   if (pricingOptionId) {
     consumedQuote = quoteId && await models.MembershipPriceQuote.findOne({ where: { quoteId, userId: sub.userId, branchId: sub.branchId, membershipPlanId: newPlan.id, pricingOptionId, membershipType, consumedAt: null } });
-    if (!option || option.status !== 'ACTIVE' || option.membershipPlanId !== newPlan.id || option.membershipType !== membershipType || !consumedQuote || new Date(consumedQuote.expiresAt) <= new Date() || consumedQuote.pricingSnapshot?.operation !== 'CHANGE_PLAN') throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    if (option.membershipPlanId !== newPlan.id || option.membershipType !== membershipType || !consumedQuote || new Date(consumedQuote.expiresAt) <= new Date() || consumedQuote.pricingSnapshot?.operation !== 'CHANGE_PLAN') throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
     if (staffManaged && collectNow && await models.Payment.findOne({ where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES } })) throw createError('This membership already has a payment awaiting verification', 409, 'pending_payment_exists');
     const [claimed] = await models.MembershipPriceQuote.update({ consumedAt: new Date() }, { where: { quoteId: consumedQuote.quoteId, consumedAt: null, expiresAt: { [Op.gt]: new Date() } } });
     if (claimed !== 1) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
@@ -1541,10 +1535,9 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
 
 // ── Preview: dry-run date + price calculation without DB commit ───────────────
 const previewSubscription = async (tenantDb, { planId, startDate, autoRenew, branchId, userId, waiveJoiningFee = false }) => {
-  const { MembershipPlan, Branch } = tenantDb.models;
+  const { Branch } = tenantDb.models;
 
-  const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
-  if (!plan) throw createError('Plan not found or inactive', 404);
+  const plan = await planAvailability.getPlan(tenantDb.models, planId);
 
   // GLB-01: use the requested branch, or the plan's branch when omitted.
   const previewBranchId = branchId || plan.branchId;
@@ -1940,12 +1933,11 @@ const quoteUpgrade = async (userId, subscriptionId, { planId = null, pricingOpti
   const { models } = resolved;
   const sub = resolved.sub || await models.MemberSubscription.findByPk(resolved.resolvedSubscriptionId);
   if (!sub || ![SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN].includes(sub.status)) throw createError('Only an active membership can be upgraded', 409);
-  const option = await models.MembershipPricingOption.findByPk(pricingOptionId);
-  const targetPlan = await models.MembershipPlan.findByPk(planId || option?.membershipPlanId);
-  if (!targetPlan || targetPlan.status !== 'ACTIVE') throw createError('Selected upgrade plan not found or inactive', 404);
+  const option = await planAvailability.getPricingOption(models, pricingOptionId);
+  const targetPlan = await planAvailability.getPlan(models, planId || option.membershipPlanId);
   await require('./membership-audience.service').assertAudience(models, targetPlan, sub.userId, { staffManaged: Boolean(staffContext), gymGender: sub.gymGender });
-  const selectedOption = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: targetPlan.id, membershipType, status: 'ACTIVE' } });
-  if (!selectedOption) throw createError('This pricing option is not available for purchase.', 409, 'pricing_option_inactive');
+  const selectedOption = option;
+  if (selectedOption.membershipPlanId !== targetPlan.id || selectedOption.membershipType !== membershipType) throw createError('This membership plan or pricing option is not available for sale or renewal.', 422, 'plan_not_available');
   const branch = sub.branchId ? await models.Branch.findByPk(sub.branchId, { attributes: ['id', 'timezone', 'currency'] }) : null;
   const today = require('./ledger.service').computeBusinessDate(new Date(), branch?.timezone);
   const start = String(sub.startDate).slice(0, 10); const end = String(sub.endDate).slice(0, 10);
@@ -1986,6 +1978,7 @@ const getUpgradeOptions = async (userId, subscriptionId) => {
         [Op.or]: [sub.branchId, null],
       },
       status: 'ACTIVE',
+      isDeactivated: false,
     },
   });
 
@@ -2019,8 +2012,7 @@ const applyUpgrade = async (models, subscriptionId, planId, transaction = null, 
   const sub = await MemberSubscription.findByPk(subscriptionId, opts);
   if (!sub) return null;
   if ([SubscriptionStatus.CANCELLED, SubscriptionStatus.EXPIRED].includes(sub.status)) return null;
-  const plan = await MembershipPlan.findByPk(planId, opts);
-  if (!plan) return null;
+  const plan = planAvailability.assertPlanAvailable(await MembershipPlan.findByPk(planId, opts));
   const upgradePatch = { membershipPlanId: plan.id };
   if (pricingOverride?.pricingOptionId) { upgradePatch.pricingOptionId = pricingOverride.pricingOptionId; upgradePatch.membershipType = pricingOverride.membershipType || 'INDIVIDUAL'; }
   if (sub.membershipPlanId !== plan.id || pricingOverride?.pricingOptionId) await sub.update(upgradePatch, opts);
@@ -2058,18 +2050,15 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
   const currentPlan = sub.plan;
   if (!currentPlan) throw createError('Current membership plan not found', 404);
 
-  let targetOption = pricingOptionId ? await models.MembershipPricingOption.findByPk(pricingOptionId) : null;
-  const newPlan = await MembershipPlan.findByPk(newPlanId || targetOption?.membershipPlanId);
-  if (newPlan) await require('./membership-audience.service').assertAudience(models, newPlan, sub.userId, { staffManaged: Boolean(approvedByHost || staffManaged), gymGender: (approvedByHost || staffManaged) ? sub.gymGender : null });
-  if (!newPlan || newPlan.status !== 'ACTIVE') {
-    throw createError('Selected upgrade plan not found or inactive', 404);
-  }
+  let targetOption = pricingOptionId ? await planAvailability.getPricingOption(models, pricingOptionId) : null;
+  const newPlan = await planAvailability.getPlan(models, newPlanId || targetOption?.membershipPlanId);
+  await require('./membership-audience.service').assertAudience(models, newPlan, sub.userId, { staffManaged: Boolean(approvedByHost || staffManaged), gymGender: (approvedByHost || staffManaged) ? sub.gymGender : null });
 
   let upgradeQuote = null;
   if (pricingOptionId) {
-    targetOption = targetOption && targetOption.membershipPlanId === newPlan.id && targetOption.membershipType === membershipType && targetOption.status === 'ACTIVE' ? targetOption : null;
+    if (targetOption.membershipPlanId !== newPlan.id || targetOption.membershipType !== membershipType) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
     upgradeQuote = quoteId && await models.MembershipPriceQuote.findOne({ where: { quoteId, userId: sub.userId, branchId: sub.branchId, membershipPlanId: newPlan.id, pricingOptionId, membershipType, consumedAt: null } });
-    if (!targetOption || !upgradeQuote || new Date(upgradeQuote.expiresAt) <= new Date() || upgradeQuote.pricingSnapshot?.operation !== 'UPGRADE') throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    if (!upgradeQuote || new Date(upgradeQuote.expiresAt) <= new Date() || upgradeQuote.pricingSnapshot?.operation !== 'UPGRADE') throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
   }
   const openPayment = await Payment.findOne({ where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES } });
   if (openPayment) throw createError('This membership already has a payment awaiting verification', 409);

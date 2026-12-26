@@ -18,9 +18,9 @@ const renewal = require('../../src/services/family-renewal.service');
 const row = (value) => ({ ...value, get: () => ({ ...value }) });
 const makeReq = ({ audience = 'EVERYONE' } = {}) => {
   const family = { id: 'family-1', status: 'ACTIVE', branchId: 'branch-1', familyPlanId: 'family-plan-1', primaryUserId: 'payer-1' };
-  const familyPlan = { id: 'family-plan-1', pricingOptionId: 'option-1', capacity: 3, minMembers: 2, maxMembers: 3, updatedAt: new Date() };
-  const option = row({ id: 'option-1', membershipPlanId: 'plan-1', durationUnit: 'MONTH', durationValue: 1, price: 100, maxDiscountAmount: null, updatedAt: new Date() });
-  const plan = { id: 'plan-1', audience, updatedAt: new Date() };
+  const familyPlan = { id: 'family-plan-1', pricingOptionId: 'option-1', capacity: 3, minMembers: 2, maxMembers: 3, status: 'ACTIVE', updatedAt: new Date() };
+  const option = row({ id: 'option-1', membershipPlanId: 'plan-1', membershipType: 'FAMILY', status: 'ACTIVE', durationUnit: 'MONTH', durationValue: 1, price: 100, maxDiscountAmount: null, updatedAt: new Date() });
+  const plan = { id: 'plan-1', audience, status: 'ACTIVE', isDeactivated: false, updatedAt: new Date() };
   const members = [
     { id: 'family-member-1', slotNumber: 1, userId: 'payer-1', memberSubscriptionId: 'subscription-1', state: 'ACTIVE' },
     { id: 'family-member-2', slotNumber: 2, userId: 'member-2', memberSubscriptionId: 'subscription-2', state: 'ACTIVE' },

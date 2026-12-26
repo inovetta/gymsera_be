@@ -15,6 +15,7 @@ const areaRequests = require('./area-requests.service');
 const branchHours = require('./branch-hours.service');
 const { activatedWhere } = require('./membership-eligibility.service');
 const { isAccountGenderAuthoritative } = require('./effective-gender.service');
+const planAvailability = require('./plan-availability.service');
 
 /** A valid IANA timezone, or a 400. Intl throws on an unknown zone, which would break every date in the branch. */
 const _assertTimezone = (timezone) => {
@@ -1909,7 +1910,7 @@ const searchMember = async (email) => {
  *   the same as any other collected-not-yet-verified payment in this app.
  */
 const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, planId, branchId, startDate, reason, notes, paymentMethod, waiveJoiningFee = false, gymGender, noContact = false, dateOfBirth, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null }, enroller = { role: 'GYM_HOST' }, collection = null) => {
-  const { MemberSubscription, MembershipPlan, MemberProfile } = tenantDb.models;
+  const { MemberSubscription, MemberProfile } = tenantDb.models;
   const waiverReason = waiveJoiningFee ? require('./joining-fee-waiver.service').validateReason(reason) : null;
   const normalizedGymGender = normalizeGymGender(gymGender);
   const requestedPaymentMethod = collection?.collectionMethod || paymentMethod;
@@ -1956,12 +1957,12 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
   const { assertBranchNotBillingLocked } = require('./branch-billing-lock.service');
   assertBranchNotBillingLocked(branch);
 
-  const plan = await MembershipPlan.findOne({ where: { id: planId, status: 'ACTIVE' } });
-  if (!plan) throw createError('Plan not found or inactive', 404);
+  const plan = await planAvailability.getPlan(tenantDb.models, planId);
   await require('./membership-audience.service').assertAudience(tenantDb.models, plan, targetUserId, { staffManaged: true, gymGender: normalizedGymGender });
   let pricingOption = null; let boundPricingQuote = null;
   if (pricingOptionId || quoteId) {
-    pricingOption = pricingOptionId && await tenantDb.models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipPlanId: plan.id, membershipType, status: 'ACTIVE' } });
+    pricingOption = pricingOptionId && await planAvailability.getPricingOption(tenantDb.models, pricingOptionId);
+    if (pricingOption && (pricingOption.membershipPlanId !== plan.id || pricingOption.membershipType !== membershipType)) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
     boundPricingQuote = quoteId && await tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId, branchId, membershipPlanId: plan.id, pricingOptionId, membershipType, consumedAt: null, expiresAt: { [Op.gt]: new Date() } } });
     if (!pricingOption || !boundPricingQuote) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
     const staffIdentityQuote = boundPricingQuote.userId === enrollerId

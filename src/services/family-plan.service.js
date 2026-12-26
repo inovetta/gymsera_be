@@ -90,8 +90,8 @@ const list = async (req, { branchId, status } = {}) => {
   const plans = await FamilyMembershipPlan.findAll({ where, order: [['createdAt', 'DESC'], ['id', 'ASC']] });
   const visible = [];
   for (const familyPlan of plans) {
-    const option = await req.tenantDb.models.MembershipPricingOption.findOne({ where: { id: familyPlan.pricingOptionId, membershipType: 'FAMILY' }, order: [['id', 'ASC']] });
-    const membershipPlan = option && await req.tenantDb.models.MembershipPlan.findOne({ where: { id: option.membershipPlanId }, order: [['id', 'ASC']] });
+    const option = await req.tenantDb.models.MembershipPricingOption.findOne({ where: { id: familyPlan.pricingOptionId, membershipType: 'FAMILY', ...(forSale ? { status: 'ACTIVE' } : {}) }, order: [['id', 'ASC']] });
+    const membershipPlan = option && await req.tenantDb.models.MembershipPlan.findOne({ where: { id: option.membershipPlanId, ...(forSale ? { status: 'ACTIVE', isDeactivated: false } : {}) }, order: [['id', 'ASC']] });
     if (!membershipPlan) continue;
     try {
       await require('../controllers/membership-plans.controller').assertPlanAudienceScope(req, membershipPlan);
