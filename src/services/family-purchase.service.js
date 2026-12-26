@@ -113,6 +113,15 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
       || (account.contactless && (!deskConsented || account.phone || !account.loginDisabled))) {
       throw createError('A family member account could not be verified.', 404, 'family_member_not_found');
     }
+    if (deskConsented) {
+      const consent = await models.FamilyMemberConsent.findOne({ where: {
+        familySubscriptionId: family.id, familyMemberId: person.familyMemberId,
+        scope: 'FAMILY_MEMBERSHIP', revokedAt: null,
+      }, order: [['confirmedAt', 'DESC'], ['id', 'ASC']] });
+      if (!consent || !String(consent.confirmationNote || '').trim()) {
+        throw createError('Family member desk consent is missing.', 409, 'family_member_identity_incomplete');
+      }
+    }
     person.memberName = account.fullName;
     await require('./membership-audience.service').assertAudience(models, plan, person.userId);
     const existing = await models.MemberSubscription.findOne({ where: { userId: person.userId, branchId, status: { [Op.in]: ['PENDING', 'ACTIVE', 'FROZEN'] } }, order: [['createdAt', 'DESC'], ['id', 'ASC']] });

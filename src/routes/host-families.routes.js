@@ -3,22 +3,11 @@ const authenticate = require('../middleware/authenticate');
 const tenantContext = require('../middleware/tenantContext');
 const validate = require('../middleware/validate');
 const controller = require('../controllers/family-invitations.controller');
-const access = require('../services/access.service');
 const { createError } = require('../utils/response.utils');
 const branchAccess = require('../utils/branchAccess.utils');
+const { familyBranchGrants } = require('../services/family-access.service');
 
 const router = Router();
-const familyBranchGrants = async (req, branchId) => {
-  if (await branchAccess.hasAllBranches(req)) return access.ownerGrants();
-  const grants = await access.resolve(
-    req.tenantDb,
-    req.tenantDb.organizationId || req.user.organizationId,
-    req.user.id || req.user.sub,
-    branchId,
-  );
-  if (!grants.keys().length) throw createError('Family not found.', 404, 'family_not_found');
-  return grants;
-};
 const staffQuoteAccess = async (req, _res, next) => {
   try {
     let branchId = req.body.branchId || req.branchId;
@@ -27,6 +16,17 @@ const staffQuoteAccess = async (req, _res, next) => {
       if (!family) return next(createError('Family not found.', 404, 'family_not_found'));
       branchId = family.branchId;
     }
+    if (!branchId) return next(createError('branchId is required.', 422, 'validation_failed'));
+    const grants = await familyBranchGrants(req, branchId);
+    if (!grants.has('members.create')) return next(createError('Member creation permission is required.', 403, 'permission_denied'));
+    req.grants = grants;
+    req.branchId = branchId;
+    return next();
+  } catch (err) { return next(err); }
+};
+const familyPayerSearchAccess = async (req, _res, next) => {
+  try {
+    const branchId = req.query.branchId;
     if (!branchId) return next(createError('branchId is required.', 422, 'validation_failed'));
     const grants = await familyBranchGrants(req, branchId);
     if (!grants.has('members.create')) return next(createError('Member creation permission is required.', 403, 'permission_denied'));
@@ -204,6 +204,7 @@ const familyRosterListAccess = async (req, _res, next) => {
     return next();
   } catch (err) { return next(err); }
 };
+router.get('/families/staff/payer-search', authenticate, tenantContext, familyPayerSearchAccess, controller.searchFamilyPayers);
 router.get('/families', authenticate, tenantContext, familyRosterListAccess, controller.listHostFamilies);
 router.get('/families/:familyId', authenticate, tenantContext, controller.getHostFamily);
 router.post('/families/staff/quote', authenticate, tenantContext, validate.allowBody(['familyId', 'familyPlanId', 'pricingOptionId', 'branchId', 'primaryMemberId', 'members', 'concession', 'waiveJoiningFee', 'waiverReason']), staffQuoteAccess, controller.staffQuote);

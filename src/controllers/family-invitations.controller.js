@@ -1,5 +1,6 @@
 const familyInvitations = require('../services/family-invitation.service');
 const familyPurchase = require('../services/family-purchase.service');
+const { familyBranchGrants } = require('../services/family-access.service');
 const { sendSuccess, parsePagination, buildPagination } = require('../utils/response.utils');
 
 const parseFamilyPage = (req, errorCode) => {
@@ -119,10 +120,7 @@ const addDeskMember = async (req, res, next) => {
   try {
     const family = await req.tenantDb.models.FamilySubscription.findOne({ where: { id: req.params.familyId }, order: [['id', 'ASC']] });
     if (!family) return next(require('../utils/response.utils').createError('Family not found.', 404, 'family_not_found'));
-    const owner = await require('../utils/branchAccess.utils').hasAllBranches(req);
-    const grants = owner
-      ? require('../services/access.service').ownerGrants()
-      : await require('../services/access.service').resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
+    const grants = await familyBranchGrants(req, family.branchId);
     if (!grants.has('family.manage') || !grants.has('members.create.direct')) return next(require('../utils/response.utils').createError('Family management and direct member creation permissions are required.', 403, 'permission_denied'));
     req.grants = grants;
     const data = await familyInvitations.addDeskMember(req, family.id, { ...req.body, branchId: family.branchId }, req.user.id || req.user.sub);
@@ -141,6 +139,9 @@ const completeFamilyDeskIdentity = async (req, res, next) => {
     const result = await require('../services/family-desk-identity.service').completeDeskIdentity(req, req.params.familyId, req.params.memberId, req.body);
     return sendSuccess(res, result, 'Family member desk identity completed', 200);
   } catch (err) { return next(err); }
+};
+const searchFamilyPayers = async (req, res, next) => {
+  try { return sendSuccess(res, await require('../services/family-payer-search.service').search(req)); } catch (err) { return next(err); }
 };
 const listHostFamilies = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-roster.service').list(req, req.query)); } catch (err) { return next(err); }
@@ -167,4 +168,4 @@ const applyFamilyMemberAdd = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-members.service').applyAddMember(req, req.params.familyId, req.body), 'Family member add applied', 200); } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, familyRenewQuote, renewFamily, freezeFamilyMember, cancelFamilyAsPayer, cancelFamilyAsStaff, familyRefundQuote, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, completeFamilyDeskIdentity, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };
+module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, familyRenewQuote, renewFamily, freezeFamilyMember, cancelFamilyAsPayer, cancelFamilyAsStaff, familyRefundQuote, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, completeFamilyDeskIdentity, searchFamilyPayers, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };

@@ -11,6 +11,7 @@ const readActions = (family, grants, member = null) => {
   const canManage = grants.has('family.manage');
   const canCreate = grants.has('members.create');
   const canCreateDirect = grants.has('members.create.direct');
+  // Owner decision: refund permission exposes this family's refund amounts only; it does not grant payment lists or payment details.
   const canRefund = grants.has('payments.refund');
   const canView = grants.has('family.view');
   const deskDetailsState = Boolean(member) && ['NEEDS_DESK_COMPLETION', 'DESK_CONSENTED'].includes(member.state);
@@ -42,12 +43,7 @@ const readActions = (family, grants, member = null) => {
 };
 
 const staffContext = async (req, family) => {
-  const access = require('../services/access.service');
-  const owner = await require('../utils/branchAccess.utils').hasAllBranches(req);
-  const grants = owner
-    ? access.ownerGrants()
-    : await access.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, family.branchId);
-  if (!owner && !grants.keys().length) throw createError('Family not found.', 404, 'family_not_found');
+  const grants = await require('./family-access.service').familyBranchGrants(req, family.branchId);
   if (!grants.has('family.view')) throw createError('Family view permission is required.', 403, 'permission_denied');
   return grants;
 };

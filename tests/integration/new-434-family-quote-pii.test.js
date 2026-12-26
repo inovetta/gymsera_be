@@ -1,0 +1,222 @@
+const { setupTestDatabases, teardownTestDatabases, setupPersonas } = require('../harness');
+const { createUser } = require('../harness/factories');
+const { personaManager } = require('../harness/personas');
+const { v4: uuid } = require('uuid');
+
+describe('NEW-434 staff family quote PII serialization', () => {
+  let harness;
+  let personas;
+  let ctx;
+  let option;
+  let familyPlan;
+
+  beforeAll(async () => {
+    harness = await setupTestDatabases();
+    personas = await setupPersonas(harness);
+    ctx = require('../harness/personas').personaManager.context;
+    const models = ctx.tenant1Db.models;
+    const plan = await models.MembershipPlan.create({
+      businessId: ctx.branch1.businessId, branchId: ctx.branch1.id, name: 'Family PII Test',
+      price: '3000.00', joiningFee: 0, securityFee: 0, durationType: 'MONTHLY', durationValue: 1,
+      status: 'ACTIVE', isPublic: true, isDeactivated: false, audience: 'EVERYONE', freezeLimitDays: 10,
+    });
+    option = await models.MembershipPricingOption.create({
+      membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 1, membershipType: 'FAMILY',
+      label: 'Family PII monthly', price: '5000.00', status: 'ACTIVE',
+    });
+    familyPlan = await models.FamilyMembershipPlan.create({
+      branchId: ctx.branch1.id, pricingOptionId: option.id, name: 'Family PII Plan', capacity: 4,
+      minMembers: 2, maxMembers: 4, allowUnderfilledActivation: true,
+      pricingMethod: 'PRIMARY_PLUS_PER_ADDITIONAL',
+      pricingRules: [{ durationUnit: 'MONTH', durationValue: 1, primaryAmount: 3000, perAdditionalAmount: 1000 }],
+      status: 'ACTIVE',
+    });
+
+    const managerAssignment = await models.RoleAssignment.findOne({ where: { userId: personas.manager.user.id, status: 'ACTIVE' } });
+    await models.AssignmentOverride.bulkCreate([
+      { id: uuid(), assignmentId: managerAssignment.id, branchId: ctx.branch1.id, permissionKey: 'members.create.direct', effect: 'ALLOW', createdBy: personas.owner.user.id },
+      { id: uuid(), assignmentId: managerAssignment.id, branchId: ctx.branch1.id, permissionKey: 'members.pii.view', effect: 'DENY', createdBy: personas.owner.user.id },
+    ]);
+    const { Tenant } = require('../../src/models/platform');
+    await Tenant.increment('permissionVersion', { by: 1, where: { id: personas.owner.organizationId } });
+  });
+
+  afterAll(async () => { await teardownTestDatabases(); });
+
+  const createQuotedFamily = async (actorName, index) => {
+    const now = `${Date.now()}-${index}`;
+    const payer = await createUser({ role: 'MEMBER', email: `family-pii-payer-${actorName}-${now}@gymsera.test`, fullName: `PII Payer ${actorName} ${index}` });
+    const member = await createUser({ role: 'MEMBER', email: `family-pii-member-${actorName}-${now}@gymsera.test`, fullName: `PII Member ${actorName} ${index}` });
+    const models = ctx.tenant1Db.models;
+    const family = await models.FamilySubscription.create({
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id,
+      status: 'PENDING', priceSnapshot: {},
+    });
+    await models.FamilyMember.bulkCreate([
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 1, userId: payer.id, relationship: 'PRIMARY', state: 'ACCEPTED' },
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 2, userId: member.id, relationship: 'CHILD', state: 'ACCEPTED' },
+    ]);
+    const quote = await personaManager.as(actorName).post('/host/families/staff/quote', {
+      familyId: family.id, branchId: ctx.branch1.id, pricingOptionId: option.id,
+    });
+    expect(quote.status).toBe(200);
+    return { family, payer, member, quote, payerName: payer.fullName, memberName: member.fullName };
+  };
+
+  const expectNames = (body, names) => {
+    const text = JSON.stringify(body);
+    for (const name of names) expect(text).toContain(name);
+  };
+  const expectRedacted = (body, names) => {
+    const text = JSON.stringify(body);
+    for (const name of names) expect(text).not.toContain(name);
+  };
+
+  test('redacts denied callers from quote, staff checkout, action result, and returned invoice lines without mutating records', async () => {
+    const staffCheckoutCase = await createQuotedFamily('manager', 'staff-denied');
+    expect(staffCheckoutCase.quote.body.data.lines.every((line) => line.memberName === null)).toBe(true);
+    expectRedacted(staffCheckoutCase.quote.body, [staffCheckoutCase.payerName, staffCheckoutCase.memberName]);
+    const savedQuote = await ctx.tenant1Db.models.MembershipPriceQuote.findOne({ where: { quoteId: staffCheckoutCase.quote.body.data.quoteId } });
+    expect(savedQuote.lines.some((line) => line.memberName === staffCheckoutCase.memberName)).toBe(true);
+    expect(savedQuote.pricingSnapshot.memberPrices.some((row) => row.memberName === staffCheckoutCase.memberName)).toBe(true);
+
+    const staffCheckout = await personaManager.as('manager').post('/host/families/staff', {
+      quoteId: staffCheckoutCase.quote.body.data.quoteId, idempotencyKey: `family-pii-staff-${Date.now()}`,
+    });
+    expect(staffCheckout.status).toBe(200);
+    expectRedacted(staffCheckout.body, [staffCheckoutCase.payerName, staffCheckoutCase.memberName]);
+    expect(staffCheckout.body.data.invoice.lines.every((line) => line.snapshot.memberName === null)).toBe(true);
+    const savedInvoiceLines = await ctx.tenant1Db.models.InvoiceLine.findAll({ where: { invoiceId: staffCheckout.body.data.invoice.id } });
+    expect(savedInvoiceLines.some((line) => line.snapshot.memberName === staffCheckoutCase.memberName)).toBe(true);
+
+    const actionCase = await createQuotedFamily('manager', 'action-denied');
+    expect(actionCase.quote.body.data.lines.every((line) => line.memberName === null)).toBe(true);
+    const actionResult = await personaManager.as('manager').post('/actions/members.create', {
+      branchId: ctx.branch1.id, idempotencyKey: `family-pii-action-${Date.now()}`,
+      payload: { familyQuoteId: actionCase.quote.body.data.quoteId },
+    });
+    expect(actionResult.status).toBe(200);
+    expectRedacted(actionResult.body, [actionCase.payerName, actionCase.memberName]);
+    expect(actionResult.body.data.result.family.priceSnapshot.memberPrices.every((row) => row.memberName === null)).toBe(true);
+    expect(actionResult.body.data.result.invoice.lines.every((line) => line.snapshot.memberName === null)).toBe(true);
+  });
+
+  test('keeps names in quote and follow-up responses for callers with branch PII permission', async () => {
+    const staffCheckoutCase = await createQuotedFamily('owner', 'staff-granted');
+    expectNames(staffCheckoutCase.quote.body, [staffCheckoutCase.payerName, staffCheckoutCase.memberName]);
+    const staffCheckout = await personaManager.as('owner').post('/host/families/staff', {
+      quoteId: staffCheckoutCase.quote.body.data.quoteId, idempotencyKey: `family-pii-owner-staff-${Date.now()}`,
+    });
+    expect(staffCheckout.status).toBe(200);
+    expectNames(staffCheckout.body, [staffCheckoutCase.payerName, staffCheckoutCase.memberName]);
+    expect(staffCheckout.body.data.invoice.lines.some((line) => line.snapshot.memberName === staffCheckoutCase.memberName)).toBe(true);
+
+    const actionCase = await createQuotedFamily('owner', 'action-granted');
+    expectNames(actionCase.quote.body, [actionCase.payerName, actionCase.memberName]);
+    const actionResult = await personaManager.as('owner').post('/actions/members.create', {
+      branchId: ctx.branch1.id, idempotencyKey: `family-pii-owner-action-${Date.now()}`,
+      payload: { familyQuoteId: actionCase.quote.body.data.quoteId },
+    });
+    expect(actionResult.status).toBe(200);
+    expectNames(actionResult.body, [actionCase.payerName, actionCase.memberName]);
+    expect(actionResult.body.data.result.invoice.lines.some((line) => line.snapshot.memberName === actionCase.memberName)).toBe(true);
+  });
+
+
+  test('prevalidates undersized drafts and returns resumable idempotent state after invitation creation', async () => {
+    const models = ctx.tenant1Db.models;
+    const beforeFamilies = await models.FamilySubscription.count();
+    const beforeInvitations = await models.FamilyInvitation.count();
+    const undersizedPayer = await createUser({ role: 'MEMBER', email: `family-atomic-small-${Date.now()}@gymsera.test`, fullName: 'Undersized Family Payer' });
+    const undersized = await personaManager.as('owner').post('/host/families/staff/quote', {
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, pricingOptionId: option.id, primaryMemberId: undersizedPayer.id,
+    });
+    expect(undersized.status).toBe(409);
+    expect(undersized.body.error.code).toBe('family_minimum_not_met');
+    expect(await models.FamilySubscription.count()).toBe(beforeFamilies);
+    expect(await models.FamilyInvitation.count()).toBe(beforeInvitations);
+
+    const payer = await createUser({ role: 'MEMBER', email: `family-atomic-payer-${Date.now()}@gymsera.test`, fullName: 'Atomic Family Payer' });
+    const invitee = await createUser({ role: 'MEMBER', email: `family-atomic-invitee-${Date.now()}@gymsera.test`, fullName: 'Atomic Family Invitee' });
+    const first = await personaManager.as('owner').post('/host/families/staff/quote', {
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, pricingOptionId: option.id, primaryMemberId: payer.id,
+      members: [{ identityType: 'EXISTING_USER', slotNumber: 2, email: invitee.email, relationship: 'CHILD' }],
+    });
+    expect(first.status).toBe(409);
+    expect(first.body.error.code).toBe('family_members_not_ready');
+    const familyId = first.body.error.details.familyId;
+    expect(first.body.error.details.slots).toEqual([{ slotNumber: 2, state: 'INVITED' }]);
+    const invitationsAfterFirst = await models.FamilyInvitation.count({ where: { familySubscriptionId: familyId } });
+    const membersAfterFirst = await models.FamilyMember.count({ where: { familySubscriptionId: familyId } });
+    expect(invitationsAfterFirst).toBe(1);
+    expect(membersAfterFirst).toBe(2);
+
+    const retry = await personaManager.as('owner').post('/host/families/staff/quote', {
+      familyId, branchId: ctx.branch1.id, pricingOptionId: option.id,
+      members: [{ identityType: 'EXISTING_USER', slotNumber: 2, email: invitee.email, relationship: 'CHILD' }],
+    });
+    expect(retry.status).toBe(409);
+    expect(retry.body.error.details).toEqual({ familyId, slots: [{ slotNumber: 2, state: 'INVITED' }] });
+    expect(await models.FamilyInvitation.count({ where: { familySubscriptionId: familyId } })).toBe(invitationsAfterFirst);
+    expect(await models.FamilyMember.count({ where: { familySubscriptionId: familyId } })).toBe(membersAfterFirst);
+  });
+
+  test('refuses disabled and invalid contactless sale identities while accepting recorded desk consent', async () => {
+    const models = ctx.tenant1Db.models;
+    const createDraft = async (index, rosterAccount, state = 'ACCEPTED') => {
+      const now = `${Date.now()}-${index}`;
+      const payer = await createUser({ role: 'MEMBER', email: `family-sale-guard-payer-${now}@gymsera.test`, fullName: `Sale Guard Payer ${index}` });
+      const family = await models.FamilySubscription.create({
+        branchId: ctx.branch1.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id,
+        status: 'PENDING', priceSnapshot: {},
+      });
+      await models.FamilyMember.bulkCreate([
+        { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 1, userId: payer.id, relationship: 'PRIMARY', state: 'ACCEPTED' },
+        { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 2, userId: rosterAccount.id, relationship: 'CHILD', state },
+      ]);
+      return family;
+    };
+    const quoteReq = { user: { id: personas.owner.user.id }, tenantDb: ctx.tenant1Db, branchId: ctx.branch1.id, grants: { has: () => true }, staffContext: true };
+
+    const ordinaryDisabled = await createUser({ role: 'MEMBER', email: `family-sale-disabled-${Date.now()}@gymsera.test`, fullName: 'Disabled Ordinary Account' });
+    await ordinaryDisabled.update({ loginDisabled: true, contactless: false, phone: null });
+    const disabledFamily = await createDraft('ordinary-disabled', ordinaryDisabled);
+    await expect(require('../../src/services/family-purchase.service').quote({ ...quoteReq, user: { id: disabledFamily.primaryUserId } }, {
+      familyId: disabledFamily.id, pricingOptionId: option.id, staffContext: true,
+    })).rejects.toMatchObject({ statusCode: 404, code: 'family_member_not_found' });
+
+    const contactlessWithPhone = await createUser({ role: 'MEMBER', email: `family-sale-phone-${Date.now()}@gymsera.test`, fullName: 'Contactless With Phone' });
+    await contactlessWithPhone.update({ loginDisabled: true, contactless: true, phone: '+15555550100' });
+    const phoneFamily = await createDraft('contactless-phone', contactlessWithPhone, 'DESK_CONSENTED');
+    await expect(require('../../src/services/family-purchase.service').quote({ ...quoteReq, user: { id: phoneFamily.primaryUserId } }, {
+      familyId: phoneFamily.id, pricingOptionId: option.id, staffContext: true,
+    })).rejects.toMatchObject({ statusCode: 404, code: 'family_member_not_found' });
+
+    const contactlessWithoutConsent = await createUser({ role: 'MEMBER', email: `family-sale-consent-${Date.now()}@gymsera.test`, fullName: 'Contactless Without Consent' });
+    await contactlessWithoutConsent.update({ loginDisabled: true, contactless: true, phone: null });
+    const noConsentFamily = await createDraft('contactless-no-consent', contactlessWithoutConsent, 'DESK_CONSENTED');
+    await expect(require('../../src/services/family-purchase.service').quote({ ...quoteReq, user: { id: noConsentFamily.primaryUserId } }, {
+      familyId: noConsentFamily.id, pricingOptionId: option.id, staffContext: true,
+    })).rejects.toMatchObject({ statusCode: 409, code: 'family_member_identity_incomplete' });
+
+    const allowedPayer = await createUser({ role: 'MEMBER', email: `family-sale-allowed-payer-${Date.now()}@gymsera.test`, fullName: 'Allowed Sale Payer' });
+    const allowedFamily = await models.FamilySubscription.create({
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, primaryUserId: allowedPayer.id, payerUserId: allowedPayer.id,
+      status: 'PENDING', priceSnapshot: {},
+    });
+    await models.FamilyMember.create({
+      familySubscriptionId: allowedFamily.id, branchId: ctx.branch1.id, slotNumber: 1,
+      userId: allowedPayer.id, relationship: 'PRIMARY', state: 'ACCEPTED',
+    });
+    const allowedQuote = await personaManager.as('owner').post('/host/families/staff/quote', {
+      familyId: allowedFamily.id, branchId: ctx.branch1.id, pricingOptionId: option.id,
+      members: [{
+        identityType: 'CONTACTLESS', slotNumber: 2, relationship: 'CHILD',
+        contactlessMember: { fullName: 'Allowed Desk Member', noContact: true },
+        deskConsent: { confirmed: true, note: 'Member agreed at the staffed reception desk.' },
+      }],
+    });
+    expect(allowedQuote.status).toBe(200);
+    expect(allowedQuote.body.data.lines.some((line) => line.slotNumber === 2 && line.memberName === 'Allowed Desk Member')).toBe(true);
+  });
+});
