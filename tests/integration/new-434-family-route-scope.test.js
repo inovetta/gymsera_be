@@ -58,7 +58,7 @@ describe('NEW-434 family route branch visibility', () => {
       });
       const primarySubscription = await models.MemberSubscription.create({
         userId: payer.id, branchId: branch.id, membershipPlanId: membershipPlan.id,
-        status: 'ACTIVE', startDate: '2026-12-01', endDate: '2027-01-01', qrCode: `GE-${id.slice(0, 12)}P`,
+        status: 'ACTIVE', startDate: '2026-01-01', endDate: '2026-12-01', qrCode: `GE-${id.slice(0, 12)}P`,
       });
       await models.FamilyMember.create({
         familySubscriptionId: family.id, branchId: branch.id, slotNumber: 1, userId: payer.id,
@@ -66,7 +66,7 @@ describe('NEW-434 family route branch visibility', () => {
       });
       const subscription = await models.MemberSubscription.create({
         userId: member.id, branchId: branch.id, membershipPlanId: membershipPlan.id,
-        status: 'ACTIVE', startDate: '2026-12-01', endDate: '2027-01-01', qrCode: `GE-${id.slice(0, 12)}`,
+        status: 'ACTIVE', startDate: '2026-01-01', endDate: '2026-12-01', qrCode: `GE-${id.slice(0, 12)}`,
       });
       const rosterMember = await models.FamilyMember.create({
         familySubscriptionId: family.id, branchId: branch.id, slotNumber: 2, userId: member.id,

@@ -29,7 +29,7 @@ describe('NEW-434 staff family payer search', () => {
       const user = await createUser({ role: 'MEMBER', fullName: name, email: `${name.toLowerCase().replace(/\s+/g, '-')}-${uuid()}@gymsera.test` });
       await h.tenant1.models.MemberSubscription.create({
         id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id,
-        status: 'ACTIVE', startDate: '2026-12-01', endDate: '2027-01-01', gymGender: gender,
+        status: 'ACTIVE', startDate: '2026-01-01', endDate: '2026-12-01', gymGender: gender,
       });
       return user;
     };
@@ -85,7 +85,7 @@ describe('NEW-434 staff family payer search', () => {
     expect((await api(manager.token, `?branchId=${branch.id}&q=ab`)).status).toBe(422);
     for (let index = 0; index < 22; index += 1) {
       const user = await createUser({ role: 'MEMBER', fullName: `Lookup Extra ${index}`, email: `lookup-extra-${index}-${uuid()}@gymsera.test` });
-      await h.tenant1.models.MemberSubscription.create({ id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id, status: 'ACTIVE', startDate: '2026-12-01', endDate: '2027-01-01', gymGender: 'FEMALE' });
+      await h.tenant1.models.MemberSubscription.create({ id: uuid(), userId: user.id, branchId: branch.id, membershipPlanId: plan.id, status: 'ACTIVE', startDate: '2026-01-01', endDate: '2026-12-01', gymGender: 'FEMALE' });
     }
     const params = new URLSearchParams({ branchId: branch.id, q: 'Lookup', limit: '200' });
     const result = await api(manager.token, `?${params}`);
