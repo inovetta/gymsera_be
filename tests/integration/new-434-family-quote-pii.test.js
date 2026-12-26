@@ -9,6 +9,7 @@ describe('NEW-434 staff family quote PII serialization', () => {
   let ctx;
   let option;
   let familyPlan;
+  let fullFamilyPlan;
 
   beforeAll(async () => {
     harness = await setupTestDatabases();
@@ -27,6 +28,13 @@ describe('NEW-434 staff family quote PII serialization', () => {
     familyPlan = await models.FamilyMembershipPlan.create({
       branchId: ctx.branch1.id, pricingOptionId: option.id, name: 'Family PII Plan', capacity: 4,
       minMembers: 2, maxMembers: 4, allowUnderfilledActivation: true,
+      pricingMethod: 'PRIMARY_PLUS_PER_ADDITIONAL',
+      pricingRules: [{ durationUnit: 'MONTH', durationValue: 1, primaryAmount: 3000, perAdditionalAmount: 1000 }],
+      status: 'ACTIVE',
+    });
+    fullFamilyPlan = await models.FamilyMembershipPlan.create({
+      branchId: ctx.branch1.id, pricingOptionId: option.id, name: 'Family PII Full Plan', capacity: 4,
+      minMembers: 2, maxMembers: 4, allowUnderfilledActivation: false,
       pricingMethod: 'PRIMARY_PLUS_PER_ADDITIONAL',
       pricingRules: [{ durationUnit: 'MONTH', durationValue: 1, primaryAmount: 3000, perAdditionalAmount: 1000 }],
       status: 'ACTIVE',
@@ -135,6 +143,30 @@ describe('NEW-434 staff family quote PII serialization', () => {
     expect(undersized.body.error.code).toBe('family_minimum_not_met');
     expect(await models.FamilySubscription.count()).toBe(beforeFamilies);
     expect(await models.FamilyInvitation.count()).toBe(beforeInvitations);
+
+    const fullPayer = await createUser({ role: 'MEMBER', email: `family-atomic-full-${Date.now()}@gymsera.test`, fullName: 'Full Family Payer' });
+    const fullInvitee = await createUser({ role: 'MEMBER', email: `family-atomic-full-invitee-${Date.now()}@gymsera.test`, fullName: 'Full Family Invitee' });
+    const underfilledOff = await personaManager.as('owner').post('/host/families/staff/quote', {
+      branchId: ctx.branch1.id, familyPlanId: fullFamilyPlan.id, pricingOptionId: option.id, primaryMemberId: fullPayer.id,
+      members: [{ identityType: 'EXISTING_USER', slotNumber: 2, email: fullInvitee.email, relationship: 'CHILD' }],
+    });
+    expect(underfilledOff.status).toBe(409);
+    expect(underfilledOff.body.error.code).toBe('family_minimum_not_met');
+    expect(await models.FamilySubscription.count()).toBe(beforeFamilies);
+    expect(await models.FamilyInvitation.count()).toBe(beforeInvitations);
+
+    const undersizedDraftPayer = await createUser({ role: 'MEMBER', email: `family-atomic-resume-${Date.now()}@gymsera.test`, fullName: 'Resumable Family Payer' });
+    const undersizedDraft = await models.FamilySubscription.create({
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, primaryUserId: undersizedDraftPayer.id, payerUserId: undersizedDraftPayer.id,
+      status: 'PENDING', priceSnapshot: {},
+    });
+    await models.FamilyMember.create({ familySubscriptionId: undersizedDraft.id, branchId: ctx.branch1.id, slotNumber: 1, userId: undersizedDraftPayer.id, relationship: 'PRIMARY', state: 'ACCEPTED' });
+    const reQuote = await personaManager.as('owner').post('/host/families/staff/quote', {
+      familyId: undersizedDraft.id, branchId: ctx.branch1.id, pricingOptionId: option.id,
+    });
+    expect(reQuote.status).toBe(409);
+    expect(reQuote.body.error.code).toBe('family_minimum_not_met');
+    expect(reQuote.body.error.details).toEqual({ familyId: undersizedDraft.id, slots: [{ slotNumber: 1, state: 'ACCEPTED' }] });
 
     const payer = await createUser({ role: 'MEMBER', email: `family-atomic-payer-${Date.now()}@gymsera.test`, fullName: 'Atomic Family Payer' });
     const invitee = await createUser({ role: 'MEMBER', email: `family-atomic-invitee-${Date.now()}@gymsera.test`, fullName: 'Atomic Family Invitee' });

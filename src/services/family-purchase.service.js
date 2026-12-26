@@ -99,7 +99,9 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   const required = activationRequirement(familyPlan, memberCount);
   if (!validSlots(people, required.maximumMembers)
     || (familyPlan.allowUnderfilledActivation ? memberCount < required.minimumMembers : memberCount !== required.maximumMembers)) {
-    throw createError('The initial roster must satisfy the family plan member limits.', 409, 'family_minimum_not_met');
+    const error = createError('The initial roster must satisfy the family plan member limits.', 409, 'family_minimum_not_met');
+    error.data = { familyId: family.id, slots: roster.map((row) => ({ slotNumber: row.slotNumber, state: row.state })) };
+    throw error;
   }
   const { User } = require('../models/platform');
   for (const person of people) {
