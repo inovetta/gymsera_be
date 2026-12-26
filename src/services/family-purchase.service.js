@@ -3,6 +3,8 @@ const { Op } = require('sequelize');
 const { createError } = require('../utils/response.utils');
 const { toMinorUnits, fromMinorUnits, toMajorUnitsNumber } = require('../utils/money.utils');
 const planAvailability = require('./plan-availability.service');
+const RELEASED_FAMILY_MEMBER_STATES = Object.freeze(['DECLINED', 'EXPIRED', 'REMOVED', 'REPLACED']);
+const isReleasedFamilyMemberState = (state) => RELEASED_FAMILY_MEMBER_STATES.includes(state);
 
 const findPricingRule = (familyPlan, memberCount, option) => {
   const rules = Array.isArray(familyPlan.pricingRules) ? familyPlan.pricingRules : [];
@@ -67,7 +69,7 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   const primaryUserId = family.primaryUserId;
   const { FamilyMember } = models;
   const roster = await FamilyMember.findAll({
-    where: { familySubscriptionId: family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
+    where: { familySubscriptionId: family.id, state: { [Op.notIn]: RELEASED_FAMILY_MEMBER_STATES } },
     order: [['slotNumber', 'ASC'], ['id', 'ASC']],
   });
   const readyStates = new Set(['ACCEPTED', 'DESK_CONSENTED']);
@@ -180,7 +182,7 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   await req.tenantDb.sequelize.transaction(async (transaction) => {
     const currentFamily = await models.FamilySubscription.findOne({ where: { id: family.id, primaryUserId, status: 'PENDING', paymentId: null }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     if (!currentFamily) throw createError('Family changed before its quote was saved.', 409, 'stale_quote');
-    const currentRoster = await FamilyMember.findAll({ where: { familySubscriptionId: family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+    const currentRoster = await FamilyMember.findAll({ where: { familySubscriptionId: family.id, state: { [Op.notIn]: RELEASED_FAMILY_MEMBER_STATES } }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     const rosterNow = currentRoster.map((row) => ({ familyMemberId: row.id, userId: row.userId || row.contactlessMemberId, slotNumber: row.slotNumber, state: row.state }));
     if (JSON.stringify(rosterNow) !== JSON.stringify(snapshot.roster)) throw createError('Family roster changed before quote creation.', 409, 'stale_quote');
     await models.MembershipPriceQuote.create({ quoteId, userId: primaryUserId, memberId: primaryUserId, branchId, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType: 'FAMILY', currency: branch.currency || 'PKR', amount: pricing.total, lines, pricingSnapshot: snapshot, expiresAt }, { transaction });
@@ -236,7 +238,7 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey, collectionMeth
     }
     if (quoteRow.idempotencyKey && quoteRow.idempotencyKey !== key) throw createError('This family quote has already been applied.', 409, 'stale_quote');
     const snapshot = quoteRow.pricingSnapshot || {};
-    const roster = await models.FamilyMember.findAll({ where: { familySubscriptionId: family.id, state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
+    const roster = await models.FamilyMember.findAll({ where: { familySubscriptionId: family.id, state: { [Op.notIn]: RELEASED_FAMILY_MEMBER_STATES } }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE });
     const notReady = roster.filter((row) => Number(row.slotNumber) !== 1 && !['ACCEPTED', 'DESK_CONSENTED'].includes(row.state));
     if (notReady.length) {
       const error = createError('Every family member must accept or provide desk consent before checkout.', 409, 'family_members_not_ready');
@@ -367,4 +369,4 @@ const checkout = async (req, { familyId, quoteId, idempotencyKey, collectionMeth
   };
 };
 
-module.exports = { findPricingRule, calculateFamilyBaseMinor, splitMinorUnits, activationRequirement, validSlots, sameRoster, quote, checkout };
+module.exports = { findPricingRule, calculateFamilyBaseMinor, splitMinorUnits, activationRequirement, validSlots, sameRoster, RELEASED_FAMILY_MEMBER_STATES, isReleasedFamilyMemberState, quote, checkout };

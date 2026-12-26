@@ -44,6 +44,7 @@ describe('NEW-434 staff family quote PII serialization', () => {
     await models.AssignmentOverride.bulkCreate([
       { id: uuid(), assignmentId: managerAssignment.id, branchId: ctx.branch1.id, permissionKey: 'members.create.direct', effect: 'ALLOW', createdBy: personas.owner.user.id },
       { id: uuid(), assignmentId: managerAssignment.id, branchId: ctx.branch1.id, permissionKey: 'members.pii.view', effect: 'DENY', createdBy: personas.owner.user.id },
+      { id: uuid(), assignmentId: managerAssignment.id, branchId: ctx.branch1.id, permissionKey: 'subscriptions.discount.apply', effect: 'DENY', createdBy: personas.owner.user.id },
     ]);
     const { Tenant } = require('../../src/models/platform');
     await Tenant.increment('permissionVersion', { by: 1, where: { id: personas.owner.organizationId } });
@@ -191,6 +192,67 @@ describe('NEW-434 staff family quote PII serialization', () => {
     expect(retry.body.error.details).toEqual({ familyId, slots: [{ slotNumber: 2, state: 'INVITED' }] });
     expect(await models.FamilyInvitation.count({ where: { familySubscriptionId: familyId } })).toBe(invitationsAfterFirst);
     expect(await models.FamilyMember.count({ where: { familySubscriptionId: familyId } })).toBe(membersAfterFirst);
+  });
+
+
+  test('post-persistence errors lock every occupied person slot, exclude released slots, and replay without duplicates', async () => {
+    const models = ctx.tenant1Db.models;
+    const payer = await createUser({ role: 'MEMBER', email: `family-slot-lock-payer-${Date.now()}@gymsera.test`, fullName: 'Slot Lock Payer' });
+    const accepted = await createUser({ role: 'MEMBER', email: `family-slot-lock-accepted-${Date.now()}@gymsera.test`, fullName: 'Slot Lock Accepted' });
+    const desk = await createUser({ role: 'MEMBER', email: `family-slot-lock-desk-${Date.now()}@gymsera.test`, fullName: 'Slot Lock Desk' });
+    await desk.update({ contactless: true, loginDisabled: true, phone: null });
+    const declined = await createUser({ role: 'MEMBER', email: `family-slot-lock-declined-${Date.now()}@gymsera.test`, fullName: 'Slot Lock Declined' });
+    const family = await models.FamilySubscription.create({
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id,
+      status: 'PENDING', priceSnapshot: {},
+    });
+    const roster = await models.FamilyMember.bulkCreate([
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 1, userId: payer.id, relationship: 'PRIMARY', state: 'ACCEPTED' },
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 2, userId: accepted.id, relationship: 'CHILD', state: 'ACCEPTED' },
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 3, contactlessMemberId: desk.id, relationship: 'OTHER', state: 'DESK_CONSENTED' },
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 4, userId: declined.id, relationship: 'SPOUSE', state: 'DECLINED' },
+    ]);
+    const now = new Date();
+    await models.FamilyMemberConsent.create({
+      familySubscriptionId: family.id, familyMemberId: roster[2].id, contactlessMemberId: desk.id,
+      confirmedByUserId: personas.owner.user.id, method: 'IN_PERSON', scope: 'FAMILY_MEMBERSHIP',
+      consentTextVersionHash: 'a'.repeat(64), confirmationNote: 'Desk consent recorded for this family member.',
+      confirmedAt: now, createdByUserId: personas.owner.user.id,
+    });
+    await models.FamilyInvitation.create({
+      familySubscriptionId: family.id, familyMemberId: roster[1].id, recipientUserId: accepted.id,
+      contactType: 'EMAIL', status: 'ACCEPTED', expiresAt: new Date(Date.now() + 86400000), acceptedAt: now,
+      acceptedByUserId: accepted.id, invitedByUserId: payer.id,
+    });
+    await models.FamilyInvitation.create({
+      familySubscriptionId: family.id, familyMemberId: roster[3].id, recipientUserId: declined.id,
+      contactType: 'EMAIL', status: 'DECLINED', expiresAt: new Date(Date.now() + 86400000), invitedByUserId: payer.id,
+    });
+
+    const members = [
+      { identityType: 'EXISTING_USER', slotNumber: 2, email: accepted.email, relationship: 'CHILD' },
+      { identityType: 'CONTACTLESS', slotNumber: 3, relationship: 'OTHER', contactlessMember: { fullName: desk.fullName, noContact: true }, deskConsent: { confirmed: true, note: 'Desk consent recorded for this family member.' } },
+    ];
+    const quoteWithInvalidConcession = () => personaManager.as('manager').post('/host/families/staff/quote', {
+      familyId: family.id, branchId: ctx.branch1.id, pricingOptionId: option.id, members,
+      concession: { type: 'PERCENT', value: 5, reason: 'Test a post-persistence authorization failure.' },
+    });
+    const first = await quoteWithInvalidConcession();
+    expect(first.status).toBe(403);
+    expect(first.body.error.details).toEqual({
+      familyId: family.id,
+      slots: [{ slotNumber: 2, state: 'ACCEPTED' }, { slotNumber: 3, state: 'DESK_CONSENTED' }],
+    });
+    const familyMembersAfterFirst = await models.FamilyMember.count({ where: { familySubscriptionId: family.id } });
+    const invitationsAfterFirst = await models.FamilyInvitation.count({ where: { familySubscriptionId: family.id } });
+    expect(familyMembersAfterFirst).toBe(4);
+    expect(invitationsAfterFirst).toBe(2);
+
+    const retry = await quoteWithInvalidConcession();
+    expect(retry.status).toBe(403);
+    expect(retry.body.error.details).toEqual(first.body.error.details);
+    expect(await models.FamilyMember.count({ where: { familySubscriptionId: family.id } })).toBe(familyMembersAfterFirst);
+    expect(await models.FamilyInvitation.count({ where: { familySubscriptionId: family.id } })).toBe(invitationsAfterFirst);
   });
 
   test('refuses disabled and invalid contactless sale identities while accepting recorded desk consent', async () => {

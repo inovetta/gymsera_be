@@ -108,7 +108,7 @@ const quote = async (req, input = {}) => {
     }
     seenSlots.add(Number(member.slotNumber));
     const existingSlot = await FamilyMember.findOne({ where: { familySubscriptionId: family.id, slotNumber: Number(member.slotNumber) }, order: [['id', 'ASC']] });
-    if (existingSlot && existingSlot.state !== 'REMOVED' && existingSlot.state !== 'REPLACED' && existingSlot.state !== 'DECLINED' && existingSlot.state !== 'EXPIRED') continue;
+    if (existingSlot && !require('./family-purchase.service').isReleasedFamilyMemberState(existingSlot.state)) continue;
     if (member.identityType === 'EXISTING_USER') {
       if (!member.email || !['SPOUSE', 'CHILD', 'PARENT', 'SIBLING', 'OTHER'].includes(member.relationship)) throw createError('Verified email and relationship are required for an account invitation.', 422, 'validation_failed');
       await require('./family-invitation.service').invite({ ...req, user: { ...req.user, id: family.primaryUserId } }, family.id, { slotNumber: Number(member.slotNumber), email: member.email, relationship: member.relationship });
@@ -136,7 +136,7 @@ const quote = async (req, input = {}) => {
   } catch (err) {
     if (family && !err.data && !err.details) {
       const roster = await FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']] });
-      err.data = { familyId: family.id, slots: roster.filter((row) => row.slotNumber !== 1 && !['ACCEPTED', 'DESK_CONSENTED'].includes(row.state)).map((row) => ({ slotNumber: row.slotNumber, state: row.state })) };
+      err.data = { familyId: family.id, slots: roster.filter((row) => row.slotNumber !== 1 && !require('./family-purchase.service').isReleasedFamilyMemberState(row.state)).map((row) => ({ slotNumber: row.slotNumber, state: row.state })) };
     }
     throw err;
   }
