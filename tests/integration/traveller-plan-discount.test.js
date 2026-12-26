@@ -1,5 +1,5 @@
 const { setupTestDatabases, teardownTestDatabases, asPersona, setupPersonas } = require('../harness');
-const { makeBranchLive } = require('../harness/factories');
+const { makeBranchLive, createBranch } = require('../harness/factories');
 const { stopTestServer } = require('../harness/test-server');
 
 let context;
@@ -79,10 +79,14 @@ beforeAll(async () => {
 afterAll(async () => { await stopTestServer(); await teardownTestDatabases(); });
 
 test('public list, plan detail, and branch detail preserve option fields and add the quote discount', async () => {
+  const allowlist = ['id', 'membershipPlanId', 'durationUnit', 'durationValue', 'membershipType', 'label', 'displayName', 'price', 'currency', 'maxDiscountAmount', 'status', 'effectiveFrom', 'effectiveTo', 'audience', 'discountType', 'discountValue', 'durationLabel', 'effectiveMonthly', 'discount', 'savings', 'familyPlan'];
   const list = await asPersona('anonymous').get(`/membership-plans?businessId=${context.listing2.id}&branchId=${context.branch2.id}`);
   expect(list.status).toBe(200);
   const listed = list.body.data.plans.find((row) => row.id === plan.id);
   const discount = optionsFor(listed).find((row) => row.id === percentOption.id);
+  expect(Object.keys(discount).sort()).toEqual([...allowlist].sort());
+  expect(discount).not.toHaveProperty('createdBy');
+  expect(discount).not.toHaveProperty('updatedBy');
   expect(discount).toMatchObject({
     price: '7500.00',
     maxDiscountAmount: null,
@@ -102,6 +106,10 @@ test('public list, plan detail, and branch detail preserve option fields and add
   const branch = await asPersona('anonymous').get(`/discovery/branches/${context.branch2.id}`);
   expect(branch.status).toBe(200);
   expect(branch.body.data.membershipPlans.find((row) => row.id === plan.id).pricingOptions.find((row) => row.id === percentOption.id).discount.priceAfter).toBe(6000);
+  for (const response of [detail, business, branch]) {
+    const row = (response.body.data.plan || response.body.data.membershipPlans.find((item) => item.id === plan.id)).pricingOptions.find((item) => item.id === percentOption.id);
+    expect(Object.keys(row).sort()).toEqual([...allowlist].sort());
+  }
 });
 
 test('missing, expired and not-yet-started option discounts are null', async () => {
@@ -142,4 +150,68 @@ test('family percent summaries use a plain size range', async () => {
   const list = await asPersona('anonymous').get(`/membership-plans?businessId=${context.listing2.id}&branchId=${context.branch2.id}`);
   const family = list.body.data.plans.find((row) => row.id === plan.id).pricingOptions.find((row) => row.id === familyOption.id).familyPlan;
   expect(family.summary).toEqual(['10% off for 2 members', '20% off for 3 to 4 members']);
+});
+
+test('legacy invalid fixed rule cannot fail a public listing and valid sibling discounts remain', async () => {
+  const invalid = await createOption('Invalid fixed legacy row', '1000.00', { durationValue: 9 });
+  await addRule(invalid, 'FIXED', '1000.00');
+  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const list = await asPersona('anonymous').get(`/membership-plans?businessId=${context.listing2.id}&branchId=${context.branch2.id}`);
+    expect(list.status).toBe(200);
+    const rows = list.body.data.plans.find((row) => row.id === plan.id).pricingOptions;
+    expect(rows.find((row) => row.id === invalid.id).discount).toBeNull();
+    expect(rows.find((row) => row.id === percentOption.id).discount).not.toBeNull();
+    expect(warning).toHaveBeenCalledWith('[Membership Pricing] Public option discount preview failed; returning null.');
+    const branch = await asPersona('anonymous').get(`/discovery/branches/${context.branch2.id}`);
+    expect(branch.status).toBe(200);
+    expect(branch.body.data.membershipPlans.find((row) => row.id === plan.id).pricingOptions.find((row) => row.id === invalid.id).discount).toBeNull();
+  } finally { warning.mockRestore(); }
+});
+
+test('fixed discount writes reject invalid values and price reductions below an active rule', async () => {
+  const service = require('../../src/services/membership-plan.service');
+  await expect(service.createPricingOption(context.tenant2Db, plan.id, {
+    durationUnit: 'MONTH', durationValue: 1, membershipType: 'INDIVIDUAL', label: 'Bad fixed create', price: 1000, discountType: 'FIXED_AMOUNT', discountValue: 1000,
+  }, personas.member.user.id)).rejects.toMatchObject({ statusCode: 422, code: 'pricing_option_discount_invalid' });
+  const option = await service.createPricingOption(context.tenant2Db, plan.id, {
+    durationUnit: 'MONTH', durationValue: 2, membershipType: 'INDIVIDUAL', label: 'Valid fixed write', price: 1000, discountType: 'FIXED_AMOUNT', discountValue: 200,
+  }, personas.member.user.id);
+  await expect(service.updatePricingOption(context.tenant2Db, plan.id, option.id, { discountType: 'FIXED_AMOUNT', discountValue: 1000 }, personas.member.user.id))
+    .rejects.toMatchObject({ statusCode: 422, code: 'pricing_option_discount_invalid' });
+  await expect(service.updatePricingOption(context.tenant2Db, plan.id, option.id, { price: 150 }, personas.member.user.id))
+    .rejects.toMatchObject({ statusCode: 422, code: 'pricing_option_price_below_fixed_discount' });
+  expect(Number((await context.tenant2Db.models.MembershipPricingOption.findByPk(option.id)).price)).toBe(1000);
+});
+
+test('branch detail preview uses the selected secondary branch sale date and currency like its quote', async () => {
+  const secondary = await createBranch(context.tenant2Db, context.listing2.id, {
+    branchName: 'Discount preview secondary', timezone: 'Pacific/Kiritimati', currency: 'USD', isPrimary: false,
+  });
+  await makeBranchLive(context.tenant2Db, secondary.id);
+  const sharedPlan = await context.tenant2Db.models.MembershipPlan.create({
+    businessId: context.listing2.id, branchId: null, name: 'Shared branch discount plan', price: '3000.00',
+    durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE', isPublic: true,
+  });
+  const sharedOption = await context.tenant2Db.models.MembershipPricingOption.create({
+    membershipPlanId: sharedPlan.id, durationUnit: 'MONTH', durationValue: 3, membershipType: 'INDIVIDUAL',
+    label: 'Secondary only sale', price: '7500.00', status: 'ACTIVE', effectiveFrom: '2030-01-01',
+  });
+  await addRule(sharedOption, 'FIXED', '500.00');
+  const ledger = require('../../src/services/ledger.service');
+  const dateSpy = jest.spyOn(ledger, 'computeBusinessDate').mockImplementation((_date, timezone) => timezone === 'Pacific/Kiritimati' ? '2030-01-01' : '2029-12-31');
+  try {
+    const branch = await asPersona('anonymous').get(`/discovery/branches/${secondary.id}`);
+    expect(branch.status).toBe(200);
+    const preview = branch.body.data.membershipPlans.find((row) => row.id === sharedPlan.id).pricingOptions.find((row) => row.id === sharedOption.id);
+    expect(preview.currency).toBe('USD');
+    expect(preview.discount).toMatchObject({ type: 'FIXED', value: 500, label: 'USD 500 off', priceAfter: 7000 });
+    const quote = await asPersona('member').get('/subscriptions/quote').query({
+      planId: sharedPlan.id, businessId: context.listing2.id, branchId: secondary.id,
+      pricingOptionId: sharedOption.id, membershipType: 'INDIVIDUAL',
+    });
+    expect(quote.status).toBe(200);
+    expect(preview.discount.priceAfter).toBe(quote.body.data.subtotal - quote.body.data.discountTotal);
+    expect(dateSpy).toHaveBeenCalledWith(expect.any(Date), 'Pacific/Kiritimati');
+  } finally { dateSpy.mockRestore(); }
 });

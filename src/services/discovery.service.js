@@ -417,7 +417,7 @@ const _tenantsBranchOwnerFirst = async (tenants, branchId) => {
 };
 
 // ── getGym ────────────────────────────────────────────────────────────────────
-const getGym = async (id, userId = null) => {
+const getGym = async (id, userId = null, targetBranchId = null) => {
   let listing = await GymListing.findByPk(id, {
     include: [
       { model: City, as: 'city', attributes: ['id', 'name'] },
@@ -499,9 +499,12 @@ const getGym = async (id, userId = null) => {
 
       const gymIdToUse = listing.id;
       let resolvedBranch = branchRecord || null;
+      if (!resolvedBranch && targetBranchId) {
+        resolvedBranch = await Branch.findOne({ where: { id: targetBranchId, businessId: listing.id, status: 'ACTIVE' } });
+      }
       if (!branchRecord && listing.primaryBranchId) {
-        const primaryBranch = await Branch.findOne({ where: { id: listing.primaryBranchId, businessId: listing.id, status: 'ACTIVE' } });
-        if (primaryBranch) {
+        const primaryBranch = resolvedBranch || await Branch.findOne({ where: { id: listing.primaryBranchId, businessId: listing.id, status: 'ACTIVE' } });
+        if (!resolvedBranch && primaryBranch) {
           resolvedBranch = primaryBranch;
         }
       }
@@ -602,7 +605,7 @@ const getGym = async (id, userId = null) => {
       }
       // BUG-09: each plan says which currency it is sold in.
       await require('./membership-plan.service').withCurrency(tenantDb, membershipPlans, resolvedBranch ? resolvedBranch.id : null);
-      await require('./membership-plan.service').withPricingSummary(tenantDb, membershipPlans, resolvedBranch?.id || listing.primaryBranchId || null);
+      await require('./membership-plan.service').withPricingSummary(tenantDb, membershipPlans, resolvedBranch?.id || listing.primaryBranchId || null, { publicResponse: true });
       if (userId) listing.minPrice = membershipPlans.length ? Math.min(...membershipPlans.map((plan) => Number(plan.startingPrice ?? plan.price))) : null;
       if (profileGenderMissing) listing.profileGenderMissing = true;
     }
@@ -642,10 +645,10 @@ const _toBusinessPublic = (gym) => {
   return out;
 };
 
-const getBusinessPublic = async (businessId, userId = null) => {
+const getBusinessPublic = async (businessId, userId = null, targetBranchId = null) => {
   const listing = await GymListing.findByPk(businessId, { attributes: ['id'] });
   if (!listing) throw createError('Business not found', 404);
-  const { gym, membershipPlans } = await getGym(businessId, userId);
+  const { gym, membershipPlans } = await getGym(businessId, userId, targetBranchId);
   return { business: _toBusinessPublic(gym), membershipPlans, ...(gym.profileGenderMissing ? { profileGenderMissing: true } : {}) };
 };
 
@@ -654,7 +657,7 @@ const getBranchDetail = async (branchId) => {
   const card = cards.find((b) => b.id === branchId);
   if (!card) throw createError('This gym is not available right now.', 404, 'gym_not_available');
   const currencyOf = new Map(cards.map((b) => [b.id, b.currency]));
-  const { business, membershipPlans } = await getBusinessPublic(card.businessId);
+  const { business, membershipPlans } = await getBusinessPublic(card.businessId, null, branchId);
   const { branches, ...businessOnly } = business;
   // NEW-337: this branch's refund policy, on the detail only (never on the cached list cards).
   const own = branches.find((b) => b.id === branchId);

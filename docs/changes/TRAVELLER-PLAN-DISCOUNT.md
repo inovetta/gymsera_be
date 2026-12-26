@@ -2,7 +2,7 @@
 
 ## Public contract
 
-The traveller plan APIs retain every existing plan and option field and add `pricingOptions[].discount`:
+The public plan APIs expose a server-computed `pricingOptions[].discount` object:
 
 ```json
 {
@@ -17,23 +17,37 @@ The traveller plan APIs retain every existing plan and option field and add `pri
 }
 ```
 
-`type` is `PERCENT` or `FIXED`; `value` is the configured rule value. All amounts are in the option's currency units. `amount` is the applied amount after the option's `maxDiscountAmount` cap. `priceBefore` and `priceAfter` describe only the pricing option; they exclude joining and security fees. Monthly values are null for non-month options. `discount` is null when no ACTIVE rule produces a positive discount or when the ACTIVE option is outside its inclusive `effectiveFrom` / `effectiveTo` sale window.
+`type` is `PERCENT` or `FIXED`; `value` is the configured rule value. All amounts are in the option's currency units. `amount` is the applied amount after the option's `maxDiscountAmount` cap. `priceBefore` and `priceAfter` apply only to the pricing option and exclude joining and security fees. Monthly values are null for non-month options. The server uses the quote calculation, selects the highest eligible ACTIVE rule, never stacks rules, and honors the option sale window and cap. The discount is null if there is no eligible discount, the option is not sellable, or a persisted invalid discount rule makes that option's preview fail. A preview failure logs a constant warning with no personal or option data and does not fail the response.
 
-If more than one ACTIVE rule exists, the server selects the rule with the greatest eligible discount amount and never stacks them. The cap and rounding are the same as `membership-pricing.service.calculateQuote`. The first-payment quote rejects an option outside its sale window, so a hidden discount cannot still be charged by that quote.
+Branch detail carries the selected branch into the preview, matching the branch currency and business date used by its quote. Business detail uses its regular primary branch context. All values use the same rounding and calculation as first-payment quote discounts.
 
-The field is returned by public `GET /membership-plans`, `GET /membership-plans/:id`, `GET /discovery/businesses/:businessId`, and `GET /discovery/branches/:branchId`. Business and branch detail already share the public pricing summary; both now carry the computed discount. Family pricing-rule summary lines stay server-authored; equal bounds render as `2 members`, and a range renders as `3 to 4 members`.
+## Public pricing-option allowlist
 
-## Existing response fields and route use
+Every pricing option returned by public `GET /membership-plans`, `GET /membership-plans/:id`, `GET /discovery/businesses/:businessId`, and `GET /discovery/branches/:branchId` has exactly these top-level fields:
 
-Website business and branch pages read `membershipPlans` from the two discovery detail responses. Flutter's traveller gym/branch detail reads the branch discovery response; the public plan list and plan detail are also used by the app's plan repository. Each option already returns `id`, `membershipPlanId`, `durationUnit`, `durationValue`, `membershipType`, `label`, `price`, `maxDiscountAmount`, `status`, `effectiveFrom`, `effectiveTo`, `createdAt`, and `updatedAt`. The shared public summary adds `displayName`, `audience`, configured `discountType` / `discountValue`, `durationLabel`, `effectiveMonthly` for monthly durations, and plan-level savings; family options also include `familyPlan.summary`. Existing `discountType` / `discountValue` identify a configured active rule and do not state the applied amount or sale-window eligibility. The new `discount` object is the applied, sale-window-aware result.
+`id`, `membershipPlanId`, `durationUnit`, `durationValue`, `membershipType`, `label`, `displayName`, `price`, `currency`, `maxDiscountAmount`, `status`, `effectiveFrom`, `effectiveTo`, `audience`, `discountType`, `discountValue`, `durationLabel`, `effectiveMonthly`, `discount`, `savings`, `familyPlan`.
 
-No separate traveller family-summary endpoint exists: family summary text is embedded on a family pricing option. The production discovery API audit available during this change returned two demo gyms without membership plans; the staging API returned an IIS error. Therefore the real Essential / Plus / Premium catalog and quote could not be inspected from those public endpoints. No plan data was changed.
+`discount` has exactly `type`, `value`, `label`, `amount`, `priceBefore`, `priceAfter`, `monthlyBefore`, and `monthlyAfter`. `familyPlan` has `id`, `name`, `capacity`, `minMembers`, `maxMembers`, `allowUnderfilledActivation`, `pricingMethod`, `pricingRules`, and `summary`. Nested pricing-rule keys are restricted by method: `PERCENT_BY_SIZE` uses `minMembers`, `maxMembers`, `percent`; `FIXED_PACKAGE_BY_SIZE_AND_DURATION` uses `memberCount`, `durationUnit`, `durationValue`, `amount`; `PRIMARY_PLUS_PER_ADDITIONAL` uses `durationUnit`, `durationValue`, `primaryAmount`, `perAdditionalAmount`. Audit fields (`createdBy`, `updatedBy`, `createdAt`, `updatedAt`) and host-only fields are excluded.
+
+Fixed discount rules must be positive and strictly lower than the option price. Lowering an option price below an existing ACTIVE fixed rule returns HTTP 422 until the rule is updated or removed. Percent values remain 0–100 inclusive. Reads still handle invalid historical rows defensively.
+
+Family percent summary text renders an equal range as `2 members` and a range as `3 to 4 members`, rather than `2-2 members`.
+
+## Quote availability
+
+First-payment quotes reject inactive or out-of-window pricing options on traveller `GET /subscriptions/quote`, staff/host `POST /host/subscriptions/quote`, traveller `POST /families/quote`, and staff family `POST /host/families/staff/quote`. These checks use the selected branch's business date. Renewal quotes are unchanged and do not use the first-payment sale-window check.
+
+## Existing client fields
+
+Flutter reads the option identifiers, label and display name, duration, membership type, price, currency, status, effective dates, max discount cap, duration label, effective monthly, configured discount type/value, audience, and family-plan data. The website reads identifiers, labels, duration, membership type, audience, price, currency, effective monthly, discount, savings, status, and family-plan data. The allowlist keeps those fields and the additive discount object; neither traveller client reads option audit UUIDs or timestamps.
+
+No separate traveller family-summary endpoint exists. Family summary text is embedded in the family pricing option.
 
 ## Real-plan audit status
 
-The private tenant database was not reachable from this worktree, and no real plan quote was made. In the supplied example, Premium annual at Rs 36,000 already advertises Rs 12,000 of term savings against 12 × Rs 4,000, while Premium reportedly has a configured 20% rule. If that rule is ACTIVE, in its sale window, and not capped below Rs 7,200, the shared quote calculation would discount the Rs 36,000 option by Rs 7,200 to Rs 28,800; joining and security fees remain separate. That would stack a configured discount on a price that already carries duration savings. The actual eligibility, cap, fee values, and quote result remain unverified.
+The private tenant database was not reachable from this worktree, so the Essential, Plus, Premium Men, and Premium Women options and their real quote results could not be read. No plan data was changed. In the supplied example, Premium annual at Rs 36,000 already advertises Rs 12,000 of term savings against 12 × Rs 4,000, while Premium reportedly has a configured 20% rule. If that rule is ACTIVE, in its sale window, and not capped below Rs 7,200, the shared quote calculation would discount the Rs 36,000 option by Rs 7,200 to Rs 28,800; joining and security fees remain separate. That would apply a configured discount on a price that already carries duration savings, but actual rule status, cap, fees, and quote remain unverified.
 
-To audit without changing data, run this query read-only in each relevant gym tenant database. It returns every option and discount rule, including inactive/expired configuration, so the owner can identify the candidate before using an authenticated quote in a test environment.
+Read-only query for each relevant tenant database:
 
 ```sql
 SELECT
@@ -72,10 +86,6 @@ WHERE mp.name IN ('Essential', 'Plus', 'Premium Men', 'Premium Women')
 ORDER BY mp.name, po.duration_unit, po.duration_value, po.label, dr.id;
 ```
 
-## Traveller display
-
-The website plan cards and Flutter traveller plan/duration rows show `priceAfter`, the crossed-out `priceBefore`, the server label, and `monthlyAfter` when present. Old API responses with no `discount` continue to show their existing option price and monthly equivalent.
-
 ## Regression coverage
 
-`tests/integration/traveller-plan-discount.test.js` covers public list/detail/discovery response parity, no discount, percentage and fixed discounts, cap, expired/not-started sale windows, actual `/subscriptions/quote` parity and untouched joining fee, and family range labels. Web and Flutter tests cover parsing and showing the additive fields.
+`tests/integration/traveller-plan-discount.test.js` covers public response allowlist and parity, absent/expired/not-started discounts, percent and fixed rules, cap, real quote parity and unchanged joining fee, invalid legacy row isolation, branch-specific currency and sale date, fixed-rule create/update/price-change rejection, and family range labels.
