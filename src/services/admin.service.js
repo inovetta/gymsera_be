@@ -1013,6 +1013,7 @@ const getTenantMembershipPlans = async (organizationId) => {
   const tenantDb = await _getTenantDb(organizationId);
   const { models } = tenantDb;
   const plans = await models.MembershipPlan.findAll({
+    where: { isDeactivated: false },
     include: [{ model: models.Branch, as: 'branch', attributes: ['id', 'branchName'] }],
     order: [['createdAt', 'DESC']],
   });

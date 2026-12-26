@@ -29,6 +29,7 @@ describe('NEW-434 preserves ordinary subscription request-tier payloads', () => 
     const command = commands.get('subscriptions.create');
     await expect(command.validate(ctx, { subscriptionId: subscription.id, memberUserId: 'member-1' })).resolves.toBeUndefined();
     expect(subscriptionService.assertNotAwaitingFirstPayment).toHaveBeenCalledWith(subscription);
+    expect(ctx.tenantDb.models.MembershipPlan.findByPk).toHaveBeenCalledWith(subscription.membershipPlanId, {});
   });
 
   test('subscriptions.pause accepts the existing ordinary payload without family fields or reason', async () => {

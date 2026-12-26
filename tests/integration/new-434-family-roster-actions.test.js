@@ -251,7 +251,7 @@ describe('NEW-434 family roster actions over an activated family', () => {
       reason: 'Family member asked to leave.', idempotencyKey: `family-actions-remove-${now}`,
     });
     expect(remove.status).toBe(200);
-    const freezeFrom = dateFromNow(1);
+    const freezeFrom = dateFromNow(0);
     const freezeTo = dateFromNow(5);
     const freeze = await personaManager.as('manager').post(`/host/families/${family.id}/members/${replacedMemberId}/freeze`, {
       freezeFrom, freezeTo, reason: 'Requested freeze for family member.',

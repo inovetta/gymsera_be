@@ -19,13 +19,13 @@ const makeModels = ({ slotState = 'ACCEPTED' } = {}) => {
   const familyPlan = {
     id: 'family-plan-1', branchId: 'branch-1', pricingOptionId: 'option-1', maxMembers: 4, capacity: 4,
     pricingMethod: 'PRIMARY_PLUS_PER_ADDITIONAL', pricingRules: [{ primaryAmount: 100, perAdditionalAmount: 40, durationUnit: 'MONTH', durationValue: 1 }],
-    updatedAt: new Date(),
+    status: 'ACTIVE', updatedAt: new Date(),
   };
   const option = {
     id: 'option-1', membershipPlanId: 'membership-plan-1', durationUnit: 'MONTH', durationValue: 1,
-    price: 100, currency: 'USD', updatedAt: new Date(), get: () => ({ id: 'option-1', label: 'Monthly family', durationUnit: 'MONTH', durationValue: 1, price: 100, currency: 'USD' }),
+    membershipType: 'FAMILY', status: 'ACTIVE', price: 100, currency: 'USD', updatedAt: new Date(), get: () => ({ id: 'option-1', label: 'Monthly family', durationUnit: 'MONTH', durationValue: 1, price: 100, currency: 'USD' }),
   };
-  const membershipPlan = { id: 'membership-plan-1', price: 100, joiningFee: 0, securityFee: 0, updatedAt: new Date() };
+  const membershipPlan = { id: 'membership-plan-1', price: 100, joiningFee: 0, securityFee: 0, status: 'ACTIVE', isDeactivated: false, updatedAt: new Date() };
   const roster = [
     { id: 'family-member-1', slotNumber: 1, state: 'ACTIVE', userId: 'payer-1', memberSubscriptionId: primary.id },
     { id: 'family-member-2', slotNumber: 2, state: slotState, userId: 'invitee-1', memberSubscriptionId: null, relationship: 'SPOUSE' },
@@ -111,7 +111,7 @@ describe('NEW-434 active family member-add quote', () => {
     models.MemberSubscription.findOne.mockImplementation(async ({ where }) => where.id === 'old-sub'
       ? { id: 'old-sub', userId: 'old-member', branchId: 'branch-1', status: 'ACTIVE', pricingOptionId: 'option-1', membershipPlanId: 'membership-plan-1', endDate: new Date(Date.now() + 20 * 86400000) }
       : null);
-    models.MembershipPlan.findOne.mockResolvedValue({ id: 'membership-plan-1', audience: 'WOMEN', price: 100, joiningFee: 0, securityFee: 0, updatedAt: new Date() });
+    models.MembershipPlan.findOne.mockResolvedValue({ id: 'membership-plan-1', audience: 'WOMEN', price: 100, joiningFee: 0, securityFee: 0, status: 'ACTIVE', isDeactivated: false, updatedAt: new Date() });
     models.Branch.findOne = jest.fn(async () => ({ currency: 'USD', timezone: 'UTC' }));
     models.MembershipPricingDiscountRule = { findAll: jest.fn(async () => []) };
     const { User } = require('../../src/models/platform');

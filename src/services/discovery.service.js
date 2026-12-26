@@ -191,7 +191,7 @@ const _buildAllActiveBranches = async () => {
             where: TRAVELLER_VISIBLE_BRANCH(),
           }),
           MembershipPlan.findAll({
-            where: { status: 'ACTIVE', isPublic: true },
+            where: { status: 'ACTIVE', isDeactivated: false, isPublic: true },
             attributes: ['price', 'businessId', 'branchId', 'isFeatured'],
             raw: true,
           })
@@ -517,7 +517,7 @@ const getGym = async (id, userId = null) => {
 
       [membershipPlans, branches] = await Promise.all([
         MembershipPlan.findAll({
-          where: { businessId: listing.id, status: 'ACTIVE', isPublic: true },
+          where: { businessId: listing.id, status: 'ACTIVE', isDeactivated: false, isPublic: true },
           attributes: ['id', 'businessId', 'name', 'description', 'durationType', 'durationValue', 'price', 'joiningFee', 'securityFee', 'isTrial', 'branchId', 'freezeLimitDays', 'visitLimit', 'isFeatured', 'audience'],
           order: [['price', 'ASC']],
         }),

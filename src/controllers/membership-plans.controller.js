@@ -81,8 +81,13 @@ const getPublic = async (req, res, next) => {
 const listForHost = async (req, res, next) => {
   try {
     const organizationId = req.user?.organizationId || req.tenantDb?.organizationId;
+    const includeInactiveRaw = req.query.includeInactive;
+    if (includeInactiveRaw !== undefined && !['true', 'false'].includes(String(includeInactiveRaw).toLowerCase())) {
+      throw require('../utils/response.utils').createError('includeInactive must be true or false', 422, 'validation_failed');
+    }
+    const includeInactive = String(includeInactiveRaw).toLowerCase() === 'true';
     const scope = await resolveBranchScope(req, req.query.branchId, 'plans.view', 'plans');
-    const plans = await membershipPlanService.listForHost(req.tenantDb, scope.branchId, organizationId, scope.branchIds, req.query.audience || null);
+    const plans = await membershipPlanService.listForHost(req.tenantDb, scope.branchId, organizationId, scope.branchIds, req.query.audience || null, { includeInactive });
     const scopedPlans = [];
     for (const plan of (Array.isArray(plans) ? plans : [plans])) {
       try { await assertPlanAudienceScope(req, plan); scopedPlans.push(plan); } catch (err) { if (err.statusCode !== 404) throw err; }

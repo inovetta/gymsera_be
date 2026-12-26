@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { createError } = require('../utils/response.utils');
+const planAvailability = require('./plan-availability.service');
 
 const COUNTED = ['PENDING', 'RESERVED', 'CONFIRMED'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -424,7 +425,14 @@ const getOffer = async (tenantDb, userId, query) => {
   const business = await models.Gym.findByPk(query.businessId, { attributes: ['id'] });
   const branch = await models.Branch.findOne({ where: { id: query.branchId, businessId: query.businessId, status: 'ACTIVE' } });
   const option = await models.MembershipPricingOption.findOne({ where: { id: query.pricingOptionId, status: 'ACTIVE', membershipType: 'INDIVIDUAL' } });
-  if (!business || !branch || !option) return { eligible: false, messageCode: 'referral_unavailable' };
+  const plan = option && await models.MembershipPlan.findByPk(option.membershipPlanId);
+  if (plan) {
+    try { planAvailability.assertPlanAvailable(plan); } catch { return { eligible: false, messageCode: 'referral_unavailable' }; }
+  }
+  if (option) {
+    try { planAvailability.assertPricingOptionAvailable(option); } catch { return { eligible: false, messageCode: 'referral_unavailable' }; }
+  }
+  if (!business || !branch || !option || !plan) return { eligible: false, messageCode: 'referral_unavailable' };
   const user = await findUser(userId);
   const invitation = await resolveInvitationForUser(models, user, query.referralInvitationId);
   if (!invitation || invitation.businessId !== business.id || (invitation.branchId && invitation.branchId !== branch.id)) return { eligible: false, messageCode: 'referral_unavailable' };
@@ -459,7 +467,8 @@ const candidateForQuote = async (tenantDb, userId, invitationId, { businessId, b
     || invitation.businessId !== businessId || (invitation.branchId && invitation.branchId !== branchId)) unavailable();
   const branch = await models.Branch.findOne({ where: { id: branchId, businessId, status: 'ACTIVE' }, transaction });
   const option = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipType: 'INDIVIDUAL', status: 'ACTIVE' }, transaction });
-  if (!branch || !option) fail('referral_option_ineligible', 409, 'This pricing option is not eligible for referral.');
+  const plan = option && await planAvailability.getPlan(models, option.membershipPlanId, { transaction });
+  if (!branch || !option || !plan) fail('referral_option_ineligible', 409, 'This pricing option is not eligible for referral.');
   const partner = await models.ReferralPartner.findByPk(invitation.partnerId, { transaction });
   if (!partner || partner.userId === userId || partner.status !== 'ACTIVE'
     || (partner.validUntil && String(partner.validUntil) < nowBusinessDate(branch.timezone))) fail('referral_partner_inactive', 409, 'This referral partner is not active.');
@@ -493,7 +502,8 @@ const createDeskQuoteUse = async (tenantDb, actorId, partnerId, reason, { busine
     if (!partner || partner.businessId !== businessId || (partner.branchId && partner.branchId !== branchId)) fail('not_found', 404, 'Not found.');
     const programme = await assertProgrammeAllowsPartner(models, partner, branchId, transaction);
     const option = await models.MembershipPricingOption.findOne({ where: { id: pricingOptionId, membershipType: 'INDIVIDUAL', status: 'ACTIVE' }, transaction });
-    if (!option || (programme.eligiblePricingOptionIds?.length && !programme.eligiblePricingOptionIds.includes(option.id))) fail('referral_option_ineligible', 409, 'This pricing option is not eligible for referral.');
+    const plan = option && await planAvailability.getPlan(models, option.membershipPlanId, { transaction });
+    if (!option || !plan || (programme.eligiblePricingOptionIds?.length && !programme.eligiblePricingOptionIds.includes(option.id))) fail('referral_option_ineligible', 409, 'This pricing option is not eligible for referral.');
     if (memberId) {
       const branches = await models.Branch.findAll({ where: { businessId }, attributes: ['id'], transaction });
       const history = await models.MemberSubscription.findOne({ where: { userId: memberId, branchId: { [Op.in]: branches.map((row) => row.id) } }, attributes: ['id'], transaction });

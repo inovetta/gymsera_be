@@ -138,9 +138,7 @@ register({
     // so the field name and the ACTIVE check must match it exactly, or a request
     // that passes validation here could still fail — or worse, silently pass a
     // plan this check never actually looked at — when execute() runs.
-    const { MembershipPlan } = ctx.tenantDb.models;
-    const plan = await MembershipPlan.findOne({ where: { id: payload.planId, status: 'ACTIVE' } });
-    if (!plan) throw createError('That membership plan no longer exists or is inactive', 409);
+    await require('../plan-availability.service').getPlan(ctx.tenantDb.models, payload.planId);
   },
 
   execute: async (ctx, payload) => {

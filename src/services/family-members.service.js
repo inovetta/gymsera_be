@@ -3,6 +3,7 @@ const { Op } = require('sequelize');
 const { createError } = require('../utils/response.utils');
 const { toMinorUnits, fromMinorUnits } = require('../utils/money.utils');
 const { PaymentStatus, PaymentMethod, InvoiceStatus } = require('../constants/payment-status');
+const planAvailability = require('./plan-availability.service');
 
 const dateText = (value) => (value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10));
 const dateOrdinal = (value) => {
@@ -12,7 +13,7 @@ const dateOrdinal = (value) => {
 };
 
 const quoteAddMember = async (req, familyId, input = {}) => {
-  const { FamilySubscription, FamilyMembershipPlan, FamilyMember, MembershipPricingOption, MembershipPlan, MemberSubscription } = req.tenantDb.models;
+  const { FamilySubscription, FamilyMembershipPlan, FamilyMember, MemberSubscription } = req.tenantDb.models;
   const slotNumber = Number(input.slotNumber);
   if (!Number.isInteger(slotNumber) || slotNumber < 2 || !['EXISTING_USER', 'CONTACTLESS'].includes(input.identityType)
     || !['SPOUSE', 'CHILD', 'PARENT', 'SIBLING', 'OTHER'].includes(input.relationship)) {
@@ -21,9 +22,10 @@ const quoteAddMember = async (req, familyId, input = {}) => {
   const family = await FamilySubscription.findOne({ where: { id: familyId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
   if (!family) throw createError('Only an active family can add a member.', 409, 'family_not_active');
   const plan = await FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  const option = plan && await MembershipPricingOption.findOne({ where: { id: plan.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  const membershipPlan = option && await MembershipPlan.findOne({ where: { id: option.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']] });
-  if (!plan || !option || !membershipPlan) throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
+  if (!plan) throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
+  const option = await planAvailability.getPricingOption(req.tenantDb.models, plan.pricingOptionId);
+  const membershipPlan = await planAvailability.getPlan(req.tenantDb.models, option.membershipPlanId);
+  if (option.membershipType !== 'FAMILY') throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
   const maximum = Number(plan.maxMembers || plan.capacity);
   if (slotNumber > maximum) throw createError('Family capacity is reached.', 409, 'family_capacity_reached');
   const roster = await FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']] });
@@ -233,8 +235,8 @@ const applyAddMember = async (req, familyId, { quoteId, idempotencyKey, reason }
     if (quote.consumedAt || new Date(quote.expiresAt) <= new Date() || family.branchId !== quote.branchId) throw createError('This family member quote expired or changed.', 409, 'stale_quote');
     const [plan, option, membershipPlan, branch, roster] = await Promise.all([
       req.tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE }),
-      req.tenantDb.models.MembershipPricingOption.findOne({ where: { id: quote.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']], transaction }),
-      req.tenantDb.models.MembershipPlan.findOne({ where: { id: quote.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction }),
+      req.tenantDb.models.MembershipPricingOption.findByPk(quote.pricingOptionId, { transaction }),
+      req.tenantDb.models.MembershipPlan.findByPk(quote.membershipPlanId, { transaction }),
       req.tenantDb.models.Branch.findOne({ where: { id: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']], transaction }),
       req.tenantDb.models.FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE }),
     ]);
@@ -247,7 +249,7 @@ const applyAddMember = async (req, familyId, { quoteId, idempotencyKey, reason }
     const linked = roster.filter((row) => row.memberSubscriptionId && ['ACTIVE', 'FROZEN'].includes(row.state));
     const linkedForCapacity = replacing ? linked.filter((row) => row.id !== oldMember?.id) : linked;
     const memberId = member?.userId || member?.contactlessMemberId;
-    if (!plan || !option || !membershipPlan || !branch || !member || memberId !== snapshot.memberId
+    if (!plan || !option || option.status !== 'ACTIVE' || option.membershipType !== 'FAMILY' || !membershipPlan || membershipPlan.status !== 'ACTIVE' || membershipPlan.isDeactivated || !branch || !member || memberId !== snapshot.memberId
       || !['ACCEPTED', 'DESK_CONSENTED'].includes(member.state) || member.memberSubscriptionId
       || (replacing && (!oldMember || oldMember.state !== 'ACTIVE' || oldMember.memberSubscriptionId !== oldSubscription?.id || oldSubscription?.status !== 'ACTIVE'))
       || linkedForCapacity.length >= Number(plan.maxMembers || plan.capacity) || linkedForCapacity.length !== Number(snapshot.memberCount)
@@ -568,11 +570,11 @@ const quoteReplaceMember = async (req, familyId, oldFamilyMemberId, { replacemen
   if (candidate.member.branchId !== family.branchId) throw createError('Replacement member is outside the family branch.', 409, 'branch_out_of_scope');
   const [familyPlan, option, membershipPlan, branch] = await Promise.all([
     req.tenantDb.models.FamilyMembershipPlan.findOne({ where: { id: family.familyPlanId, branchId: family.branchId, status: 'ACTIVE' }, order: [['id', 'ASC']] }),
-    req.tenantDb.models.MembershipPricingOption.findOne({ where: { id: oldSubscription.pricingOptionId, membershipType: 'FAMILY', status: 'ACTIVE' }, order: [['id', 'ASC']] }),
-    req.tenantDb.models.MembershipPlan.findOne({ where: { id: oldSubscription.membershipPlanId, status: 'ACTIVE' }, order: [['id', 'ASC']] }),
+    planAvailability.getPricingOption(req.tenantDb.models, oldSubscription.pricingOptionId),
+    planAvailability.getPlan(req.tenantDb.models, oldSubscription.membershipPlanId),
     req.tenantDb.models.Branch.findOne({ where: { id: family.branchId }, order: [['id', 'ASC']] }),
   ]);
-  if (!familyPlan || !option || !membershipPlan || !branch || familyPlan.pricingOptionId !== option.id) throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
+  if (!familyPlan || !option || !membershipPlan || !branch || familyPlan.pricingOptionId !== option.id || option.membershipType !== 'FAMILY') throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
   const roster = await req.tenantDb.models.FamilyMember.findAll({ where: { familySubscriptionId: family.id }, order: [['slotNumber', 'ASC'], ['id', 'ASC']] });
   const linked = roster.filter((row) => row.memberSubscriptionId && ['ACTIVE', 'FROZEN'].includes(row.state) && row.id !== oldMember.id);
   for (const memberId of new Set([...linked.map((row) => row.userId || row.contactlessMemberId).filter(Boolean), candidate.memberId])) {

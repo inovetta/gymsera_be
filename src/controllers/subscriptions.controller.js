@@ -290,11 +290,7 @@ const collectionPreview = async (req, res, next) => {
 // ── POST /subscriptions/preview — dry-run calculation ─────────────────────────
 const preview = async (req, res, next) => {
   try {
-    const plan = await req.tenantDb.models.MembershipPlan.findOne({
-      where: { id: req.body.planId, status: 'ACTIVE' },
-      attributes: ['id', 'branchId'],
-    });
-    if (!plan) throw createError('Plan not found or inactive', 404);
+    const plan = await require('../services/plan-availability.service').getPlan(req.tenantDb.models, req.body.planId, { attributes: ['id', 'branchId', 'status', 'isDeactivated'] });
     if (plan.branchId && req.body.branchId && plan.branchId !== req.body.branchId) {
       throw createError('Plan not found or inactive', 404);
     }
