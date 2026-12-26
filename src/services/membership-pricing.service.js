@@ -2,6 +2,7 @@ const { toMinorUnits, toMajorUnitsNumber } = require('../utils/money.utils');
 const { createError } = require('../utils/response.utils');
 
 const DURATION_LABELS = Object.freeze({ DAY: 'day', WEEK: 'week', MONTH: 'month', YEAR: 'year' });
+const PUBLIC_DISCOUNT_TYPE_BY_RULE_KIND = Object.freeze({ PERCENT: 'PERCENT', FIXED: 'FIXED' });
 const normalizeLegacyDuration = (type, value) => {
   const count = Number(value);
   if (!Number.isInteger(count) || count < 1) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
@@ -70,6 +71,8 @@ const calculateOptionDiscount = ({ option, discountRules = [], today, currency =
   });
   if (!quote.selectedDiscount || quote.discountTotal <= 0) return null;
   const selected = quote.selectedDiscount;
+  const type = PUBLIC_DISCOUNT_TYPE_BY_RULE_KIND[selected.kind];
+  if (!type) throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
   const value = Number(selected.value);
   const amount = quote.discountTotal;
   const priceBefore = quote.subtotal;
@@ -78,9 +81,9 @@ const calculateOptionDiscount = ({ option, discountRules = [], today, currency =
   const monthlyAfterMinor = effectiveMonthlyMinor(toMinorUnits(priceAfter), option);
   const numberLabel = new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(value);
   const amountLabel = new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(amount);
-  const label = selected.kind === 'PERCENT' ? `${numberLabel}% off` : `${currency || ''}${currency ? ' ' : ''}${amountLabel} off`;
+  const label = type === 'PERCENT' ? `${numberLabel}% off` : `${currency || ''}${currency ? ' ' : ''}${amountLabel} off`;
   return {
-    type: selected.kind,
+    type,
     value,
     label,
     amount,

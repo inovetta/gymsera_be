@@ -27,7 +27,9 @@ Every pricing option returned by public `GET /membership-plans`, `GET /membershi
 
 `id`, `membershipPlanId`, `durationUnit`, `durationValue`, `membershipType`, `label`, `displayName`, `price`, `currency`, `maxDiscountAmount`, `status`, `effectiveFrom`, `effectiveTo`, `audience`, `discountType`, `discountValue`, `durationLabel`, `effectiveMonthly`, `discount`, `savings`, `familyPlan`.
 
-`discount` has exactly `type`, `value`, `label`, `amount`, `priceBefore`, `priceAfter`, `monthlyBefore`, and `monthlyAfter`. `familyPlan` has `id`, `name`, `capacity`, `minMembers`, `maxMembers`, `allowUnderfilledActivation`, `pricingMethod`, `pricingRules`, and `summary`. Nested pricing-rule keys are restricted by method: `PERCENT_BY_SIZE` uses `minMembers`, `maxMembers`, `percent`; `FIXED_PACKAGE_BY_SIZE_AND_DURATION` uses `memberCount`, `durationUnit`, `durationValue`, `amount`; `PRIMARY_PLUS_PER_ADDITIONAL` uses `durationUnit`, `durationValue`, `primaryAmount`, `perAdditionalAmount`. Audit fields (`createdBy`, `updatedBy`, `createdAt`, `updatedAt`) and host-only fields are excluded.
+`discount` has exactly `type`, `value`, `label`, `amount`, `priceBefore`, `priceAfter`, `monthlyBefore`, and `monthlyAfter`. `discount.type` is always `PERCENT` or `FIXED`; the stored `FIXED` rule kind is explicitly mapped to the public `FIXED` value. `familyPlan` has `id`, `name`, `capacity`, `minMembers`, `maxMembers`, `allowUnderfilledActivation`, `pricingMethod`, `pricingRules`, and `summary`. Nested pricing-rule keys are restricted by method: `PERCENT_BY_SIZE` uses `minMembers`, `maxMembers`, `percent`; `FIXED_PACKAGE_BY_SIZE_AND_DURATION` uses `memberCount`, `durationUnit`, `durationValue`, `amount`; `PRIMARY_PLUS_PER_ADDITIONAL` uses `durationUnit`, `durationValue`, `primaryAmount`, `perAdditionalAmount`. Audit fields (`createdBy`, `updatedBy`, `createdAt`, `updatedAt`) and host-only fields are excluded.
+
+Existing option `savings` keeps `amount`, `percent`, and `comparisonLabel`. When the option has an active discount, those values compare the matching monthly price multiplied by the term with `discount.priceAfter`; otherwise they continue comparing against the list price. The plan-level savings summary follows the same calculation for its representative option.
 
 Fixed discount rules must be positive and strictly lower than the option price. Lowering an option price below an existing ACTIVE fixed rule returns HTTP 422 until the rule is updated or removed. Percent values remain 0–100 inclusive. Reads still handle invalid historical rows defensively.
 
@@ -39,7 +41,7 @@ First-payment quotes reject inactive or out-of-window pricing options on travell
 
 ## Existing client fields
 
-Flutter reads the option identifiers, label and display name, duration, membership type, price, currency, status, effective dates, max discount cap, duration label, effective monthly, configured discount type/value, audience, and family-plan data. The website reads identifiers, labels, duration, membership type, audience, price, currency, effective monthly, discount, savings, status, and family-plan data. The allowlist keeps those fields and the additive discount object; neither traveller client reads option audit UUIDs or timestamps.
+The website reads `pricingOptions[].savings.amount`, `.percent`, and `.comparisonLabel` for the saving amount and comparison text, and the plan-level `savings` summary for the plan card summary. It also reads option `effectiveMonthly`. The Flutter traveller code currently has no reads of option `savings`, `effectiveMonthly`, or the new `discount` object. The allowlist retains the website's fields and other existing option fields; neither traveller client reads option audit UUIDs or timestamps.
 
 No separate traveller family-summary endpoint exists. Family summary text is embedded in the family pricing option.
 

@@ -7,6 +7,7 @@ let personas;
 let plan;
 let percentOption;
 let noDiscountOption;
+let noDiscountQuarterly;
 let fixedOption;
 let familyOption;
 
@@ -52,6 +53,7 @@ beforeAll(async () => {
   await addRule(percentOption, 'PERCENT', '16.00');
   await addRule(percentOption, 'PERCENT', '20.00', 1);
   noDiscountOption = await createOption('Monthly', '3000.00', { durationValue: 1 });
+  noDiscountQuarterly = await createOption('No discount quarterly', '7500.00');
   fixedOption = await createOption('Fixed discount', '5000.00', { durationValue: 6, maxDiscountAmount: '500.00' });
   await addRule(fixedOption, 'FIXED', '900.00');
   familyOption = await context.tenant2Db.models.MembershipPricingOption.create({
@@ -96,7 +98,9 @@ test('public list, plan detail, and branch detail preserve option fields and add
     discountValue: expect.any(Number),
     effectiveMonthly: 2500,
     discount: { type: 'PERCENT', value: 20, label: '20% off', amount: 1500, priceBefore: 7500, priceAfter: 6000, monthlyBefore: 2500, monthlyAfter: 2000 },
+    savings: { amount: 3000, percent: 33.33, comparisonLabel: '3 months at monthly price' },
   });
+  expect(['PERCENT', 'FIXED']).toContain(discount.discount.type);
   const detail = await asPersona('anonymous').get(`/membership-plans/${plan.id}?businessId=${context.listing2.id}`);
   expect(detail.status).toBe(200);
   expect(detail.body.data.plan.pricingOptions.find((row) => row.id === percentOption.id).discount.priceAfter).toBe(6000);
@@ -133,6 +137,9 @@ test('capped percentage and fixed discounts use quote math; joining fee remains 
   const rows = list.body.data.plans.find((row) => row.id === plan.id).pricingOptions;
   expect(rows.find((row) => row.id === percentOption.id).discount).toMatchObject({ type: 'PERCENT', value: 20, amount: 1000, priceAfter: 6500, monthlyAfter: 2166.67 });
   expect(rows.find((row) => row.id === fixedOption.id).discount).toMatchObject({ type: 'FIXED', value: 900, amount: 500, priceBefore: 5000, priceAfter: 4500 });
+  expect(['PERCENT', 'FIXED']).toContain(rows.find((row) => row.id === fixedOption.id).discount.type);
+  expect(rows.find((row) => row.id === noDiscountOption.id).savings).toBeNull();
+  expect(rows.find((row) => row.id === noDiscountQuarterly.id).savings).toMatchObject({ amount: 1500, percent: 16.67, comparisonLabel: '3 months at monthly price' });
 
   const quote = await asPersona('member').get('/subscriptions/quote').query({ planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id, pricingOptionId: percentOption.id, membershipType: 'INDIVIDUAL' });
   expect(quote.status).toBe(200);

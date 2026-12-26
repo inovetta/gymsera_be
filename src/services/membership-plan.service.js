@@ -246,7 +246,7 @@ const withPricingSummary = async (tenantDb, plans, targetBranchId = null, { publ
     const savingsFor = (option, monthly) => {
       if (!monthly || option.durationUnit !== 'MONTH' || option.durationValue <= 1) return null;
       const regularMinor = require('../utils/money.utils').toMinorUnits(monthly.price) * option.durationValue;
-      const optionMinor = require('../utils/money.utils').toMinorUnits(option.price);
+      const optionMinor = require('../utils/money.utils').toMinorUnits(option.discount ? option.discount.priceAfter : option.price);
       if (regularMinor <= optionMinor) return null;
       const amount = Number(require('../utils/money.utils').fromMinorUnits(regularMinor - optionMinor));
       return { amount, percent: Number(((regularMinor - optionMinor) * 100 / regularMinor).toFixed(2)), comparisonLabel: `${option.durationValue} months at monthly price` };
