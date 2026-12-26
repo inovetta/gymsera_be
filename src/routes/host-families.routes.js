@@ -53,7 +53,10 @@ const familyDraftDiscardAccess = async (req, _res, next) => {
     req.grants = grants;
     req.branchId = family.branchId;
     return next();
-  } catch (err) { return next(err); }
+  } catch (err) {
+    if (Number(err?.statusCode) === 404) return next(createError('Family not found.', 404, 'family_not_found'));
+    return next(err);
+  }
 };
 const staffCheckoutAccess = async (req, _res, next) => {
   try {

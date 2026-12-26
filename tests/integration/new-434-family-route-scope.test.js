@@ -136,11 +136,13 @@ describe('NEW-434 family route branch visibility', () => {
   test.each(routeNames)('%s returns 404 when the caller has no branch grants', async (routeName) => {
     const result = await callFamilyRoute(routeName, hiddenFamilyId, otherBranchId);
     expect(result.status).toBe(404);
+    if (routeName === 'discard-draft') expect(result.body.error.code).toBe('family_not_found');
   });
 
   test('discard-draft returns 404 for a missing family', async () => {
     const result = await personaManager.as('manager').post(`/host/families/staff/${uuid()}/discard-draft`, {});
     expect(result.status).toBe(404);
+    expect(result.body.error.code).toBe('family_not_found');
   });
 
   test.each(routeNames)('%s returns 403 when the caller sees the branch but lacks its operation permission', async (routeName) => {

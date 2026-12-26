@@ -333,6 +333,7 @@ describe('NEW-427 recursive restricted-staff member crawl', () => {
             .toEqual({ status: 400, code: 'claim_code_invalid' });
         }
         if (descriptor(branch, view).detail) {
+          if (key === 'host.family.discard-draft') expect(response.body.error.code).toBe('family_not_found');
           if (response.status !== 404) throw new Error(`${staffName} ${key} should be 404 but got ${response.status}: ${JSON.stringify(response.body)}`);
         } else if (response.status >= 200 && response.status < 300) {
           expectHidden(response.body, out, { staffName, routeKey: key });
