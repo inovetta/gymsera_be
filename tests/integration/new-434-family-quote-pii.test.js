@@ -167,7 +167,7 @@ describe('NEW-434 staff family quote PII serialization', () => {
     });
     expect(reQuote.status).toBe(409);
     expect(reQuote.body.error.code).toBe('family_minimum_not_met');
-    expect(reQuote.body.error.details).toEqual({ familyId: undersizedDraft.id, slots: [{ slotNumber: 1, state: 'ACCEPTED' }] });
+    expect(reQuote.body.error.details).toEqual({ familyId: undersizedDraft.id, slots: [] });
 
     const payer = await createUser({ role: 'MEMBER', email: `family-atomic-payer-${Date.now()}@gymsera.test`, fullName: 'Atomic Family Payer' });
     const invitee = await createUser({ role: 'MEMBER', email: `family-atomic-invitee-${Date.now()}@gymsera.test`, fullName: 'Atomic Family Invitee' });
@@ -253,6 +253,122 @@ describe('NEW-434 staff family quote PII serialization', () => {
     expect(retry.body.error.details).toEqual(first.body.error.details);
     expect(await models.FamilyMember.count({ where: { familySubscriptionId: family.id } })).toBe(familyMembersAfterFirst);
     expect(await models.FamilyInvitation.count({ where: { familySubscriptionId: family.id } })).toBe(invitationsAfterFirst);
+  });
+
+  test('discards an unpaid draft idempotently, revokes invitations, releases slots, and permits a fresh quote', async () => {
+    const models = ctx.tenant1Db.models;
+    const payer = await createUser({ role: 'MEMBER', email: `family-discard-payer-${Date.now()}@gymsera.test`, fullName: 'Discard Payer' });
+    const invitee = await createUser({ role: 'MEMBER', email: `family-discard-invitee-${Date.now()}@gymsera.test`, fullName: 'Discard Invitee' });
+    const desk = await createUser({ role: 'MEMBER', email: `family-discard-desk-${Date.now()}@gymsera.test`, fullName: 'Discard Desk' });
+    await desk.update({ contactless: true, loginDisabled: true, phone: null });
+    const family = await models.FamilySubscription.create({
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id,
+      status: 'PENDING', priceSnapshot: {},
+    });
+    const rows = await models.FamilyMember.bulkCreate([
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 1, userId: payer.id, relationship: 'PRIMARY', state: 'ACCEPTED' },
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 2, userId: invitee.id, relationship: 'CHILD', state: 'INVITED' },
+      { familySubscriptionId: family.id, branchId: ctx.branch1.id, slotNumber: 3, contactlessMemberId: desk.id, relationship: 'OTHER', state: 'DESK_CONSENTED' },
+    ]);
+    const invitation = await models.FamilyInvitation.create({
+      familySubscriptionId: family.id, familyMemberId: rows[1].id, recipientUserId: invitee.id,
+      contactType: 'EMAIL', status: 'INVITED', expiresAt: new Date(Date.now() + 86400000), invitedByUserId: payer.id,
+    });
+    await require('../../src/services/family-tenant-link.service').rememberFamilyRoster({ tenantDb: ctx.tenant1Db, familyId: family.id });
+    const managerAssignment = await models.RoleAssignment.findOne({ where: { userId: personas.manager.user.id, status: 'ACTIVE' } });
+    const directGrant = await models.AssignmentOverride.findOne({ where: { assignmentId: managerAssignment.id, branchId: ctx.branch1.id, permissionKey: 'members.create.direct', effect: 'ALLOW' } });
+    await directGrant.update({ effect: 'DENY' }); // Request-tier members.create remains sufficient.
+    const mail = require('../harness/mail-fake').installMailFake();
+    const beforeMail = mail.sent.length;
+    const beforeInvoices = await models.Invoice.count();
+    const beforeLedgerDays = await models.LedgerDay.count();
+    const beforeLedgerAdjustments = await models.LedgerAdjustment.count();
+    const discarded = await personaManager.as('manager').post(`/host/families/staff/${family.id}/discard-draft`, {});
+    expect(discarded.status).toBe(200);
+    expect(discarded.body.data).toEqual({ familyId: family.id, state: 'CANCELLED', releasedSlots: 3 });
+    expect((await family.reload()).status).toBe('CANCELLED');
+    expect((await invitation.reload()).status).toBe('REMOVED');
+    expect((await rows[1].reload()).state).toBe('REMOVED');
+    expect((await rows[2].reload()).state).toBe('REMOVED');
+    expect((await rows[0].reload()).state).toBe('REMOVED');
+    const repeated = await personaManager.as('manager').post(`/host/families/staff/${family.id}/discard-draft`, {});
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.data).toEqual(discarded.body.data);
+    const inviteeToken = require('../../src/utils/jwt.utils').signToken({ sub: invitee.id, id: invitee.id, email: invitee.email, role: 'MEMBER', isVerified: true });
+    const acceptance = await personaManager.as('anonymous', { Authorization: `Bearer ${inviteeToken}` }).post(`/me/family-invitations/${invitation.id}/accept`, {});
+    expect(acceptance.status).not.toBe(200);
+    expect(await models.Payment.count({ where: { userId: payer.id } })).toBe(0);
+    expect(await models.Invoice.count()).toBe(beforeInvoices);
+    expect(await models.LedgerDay.count()).toBe(beforeLedgerDays);
+    expect(await models.LedgerAdjustment.count()).toBe(beforeLedgerAdjustments);
+    expect(await models.FamilyRosterEvent.count({ where: { familySubscriptionId: family.id, action: 'FAMILY_DRAFT_DISCARDED' } })).toBe(1);
+    expect(await models.FamilyRosterEvent.count({ where: { familySubscriptionId: family.id, action: 'FAMILY_DRAFT_SLOT_RELEASED' } })).toBe(3);
+    const discardEvent = await models.FamilyRosterEvent.findOne({ where: { familySubscriptionId: family.id, action: 'FAMILY_DRAFT_DISCARDED' } });
+    expect(discardEvent.actorUserId).toBe(personas.manager.user.id);
+    expect(discardEvent.occurredAt).toBeInstanceOf(Date);
+    expect(mail.sent.length).toBe(beforeMail);
+
+    const freshQuote = await personaManager.as('owner').post('/host/families/staff/quote', {
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, pricingOptionId: option.id, primaryMemberId: payer.id,
+      members: [{ identityType: 'EXISTING_USER', slotNumber: 2, email: invitee.email, relationship: 'CHILD' }],
+    });
+    expect(freshQuote.status).toBe(409);
+    expect(freshQuote.body.error.code).toBe('family_members_not_ready');
+    expect(freshQuote.body.error.details.familyId).not.toBe(family.id);
+    expect(await models.FamilyInvitation.count({ where: { familySubscriptionId: freshQuote.body.error.details.familyId, status: 'INVITED' } })).toBe(1);
+    mail.send.mockRestore();
+    await directGrant.update({ effect: 'ALLOW' });
+  });
+
+  test('paid and active families cannot be discarded and remain unchanged', async () => {
+    const models = ctx.tenant1Db.models;
+    const payer = await createUser({ role: 'MEMBER', email: `family-discard-paid-${Date.now()}@gymsera.test` });
+    const family = await models.FamilySubscription.create({
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, primaryUserId: payer.id, payerUserId: payer.id,
+      status: 'PENDING', priceSnapshot: {},
+    });
+    const payment = await models.Payment.create({ userId: payer.id, paymentFor: 'MEMBERSHIP', referenceEntityId: uuid(), branchId: ctx.branch1.id, method: 'BANK_TRANSFER', amount: '1.00', currency: 'PKR', status: 'COMPLETED', businessDate: '2026-12-26', paidAt: new Date() });
+    await family.update({ paymentId: payment.id });
+    const refused = await personaManager.as('owner').post(`/host/families/staff/${family.id}/discard-draft`, {});
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('family_not_discardable');
+    expect((await family.reload()).status).toBe('PENDING');
+    expect((await family.reload()).paymentId).toBe(payment.id);
+    await family.update({ status: 'ACTIVE', paymentId: null });
+    const activeRefused = await personaManager.as('owner').post(`/host/families/staff/${family.id}/discard-draft`, {});
+    expect(activeRefused.status).toBe(409);
+    expect((await family.reload()).status).toBe('ACTIVE');
+    await family.update({ status: 'FROZEN' });
+    const frozenRefused = await personaManager.as('owner').post(`/host/families/staff/${family.id}/discard-draft`, {});
+    expect(frozenRefused.status).toBe(409);
+    expect((await family.reload()).status).toBe('FROZEN');
+    await family.update({ status: 'CANCELLED' });
+    const cancelledRefused = await personaManager.as('owner').post(`/host/families/staff/${family.id}/discard-draft`, {});
+    expect(cancelledRefused.status).toBe(409);
+    expect((await family.reload()).status).toBe('CANCELLED');
+  });
+
+  test('Front Desk can discard an unpaid family draft it created with members.create only', async () => {
+    const models = ctx.tenant1Db.models;
+    const frontDeskAssignment = await models.RoleAssignment.findOne({ where: { userId: personas.frontDesk.user.id, status: 'ACTIVE' } });
+    for (const [permissionKey, effect] of [['members.create', 'ALLOW'], ['members.create.direct', 'DENY']]) {
+      const existing = await models.AssignmentOverride.findOne({ where: { assignmentId: frontDeskAssignment.id, branchId: ctx.branch1.id, permissionKey, effect } });
+      if (existing) await existing.update({ effect });
+      else await models.AssignmentOverride.create({ id: uuid(), assignmentId: frontDeskAssignment.id, branchId: ctx.branch1.id, permissionKey, effect, createdBy: personas.owner.user.id });
+    }
+    await require('../../src/models/platform').Tenant.increment('permissionVersion', { by: 1, where: { id: personas.owner.organizationId } });
+    const payer = await createUser({ role: 'MEMBER', email: `family-discard-frontdesk-payer-${Date.now()}@gymsera.test` });
+    const invitee = await createUser({ role: 'MEMBER', email: `family-discard-frontdesk-invitee-${Date.now()}@gymsera.test` });
+    const draftQuote = await personaManager.as('frontDesk').post('/host/families/staff/quote', {
+      branchId: ctx.branch1.id, familyPlanId: familyPlan.id, pricingOptionId: option.id, primaryMemberId: payer.id,
+      members: [{ identityType: 'EXISTING_USER', slotNumber: 2, email: invitee.email, relationship: 'CHILD' }],
+    });
+    expect(draftQuote.status).toBe(409);
+    expect(draftQuote.body.error.code).toBe('family_members_not_ready');
+    const familyId = draftQuote.body.error.details.familyId;
+    const discarded = await personaManager.as('frontDesk').post(`/host/families/staff/${familyId}/discard-draft`, {});
+    expect(discarded.status).toBe(200);
+    expect(discarded.body.data).toEqual({ familyId, state: 'CANCELLED', releasedSlots: 2 });
   });
 
   test('refuses disabled and invalid contactless sale identities while accepting recorded desk consent', async () => {

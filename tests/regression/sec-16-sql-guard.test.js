@@ -157,6 +157,15 @@ describe('SEC-16: source guard', () => {
     expect(service.text).not.toMatch(/\.query\s*\(|\bliteral\s*\(/);
   });
 
+  test('family draft discard uses branch-bound members.create authorization and model queries', () => {
+    const routes = files.find((entry) => entry.rel === 'src/routes/host-families.routes.js');
+    const service = files.find((entry) => entry.rel === 'src/services/family-staff.service.js');
+    expect(routes.text).toContain("router.post('/families/staff/:familyId/discard-draft'");
+    expect(routes.text).toContain("grants.has('members.create')");
+    expect(service).toBeDefined();
+    expect(service.text).not.toMatch(/\.query\s*\(|\bliteral\s*\(/);
+  });
+
   test('NEW-432 staff lifecycle apply routes stay branch-bound and require the direct permission tier', () => {
     const hostRoutes = files.find((entry) => entry.rel === 'src/routes/host.routes.js');
     expect(hostRoutes).toBeDefined();

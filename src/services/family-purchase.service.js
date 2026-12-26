@@ -102,7 +102,7 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   if (!validSlots(people, required.maximumMembers)
     || (familyPlan.allowUnderfilledActivation ? memberCount < required.minimumMembers : memberCount !== required.maximumMembers)) {
     const error = createError('The initial roster must satisfy the family plan member limits.', 409, 'family_minimum_not_met');
-    error.data = { familyId: family.id, slots: roster.map((row) => ({ slotNumber: row.slotNumber, state: row.state })) };
+    error.data = { familyId: family.id, slots: roster.filter((row) => row.slotNumber !== 1).map((row) => ({ slotNumber: row.slotNumber, state: row.state })) };
     throw error;
   }
   const { User } = require('../models/platform');

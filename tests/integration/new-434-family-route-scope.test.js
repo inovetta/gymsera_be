@@ -6,7 +6,7 @@ const { v4: uuid } = require('uuid');
 const routeNames = [
   'detail', 'roster', 'staff quote', 'add-quote', 'add', 'contactless', 'complete-desk-identity',
   'replace-preview', 'replace', 'remove-preview', 'remove', 'freeze', 'renew-quote', 'renew',
-  'cancel', 'refund-quote', 'print-card',
+  'cancel', 'refund-quote', 'print-card', 'discard-draft',
 ];
 const reportPaths = ['/reports/families', '/host/reports/families'];
 
@@ -128,12 +128,18 @@ describe('NEW-434 family route branch visibility', () => {
       case 'cancel': return actor.post(`${base}/cancel`, {});
       case 'refund-quote': return actor.get(`${base}/refund-quote`);
       case 'print-card': return actor.get(`${memberPath}/print-card`);
+      case 'discard-draft': return actor.post(`/host/families/staff/${familyId}/discard-draft`, {});
       default: throw new Error(`Unknown route case: ${routeName}`);
     }
   };
 
   test.each(routeNames)('%s returns 404 when the caller has no branch grants', async (routeName) => {
     const result = await callFamilyRoute(routeName, hiddenFamilyId, otherBranchId);
+    expect(result.status).toBe(404);
+  });
+
+  test('discard-draft returns 404 for a missing family', async () => {
+    const result = await personaManager.as('manager').post(`/host/families/staff/${uuid()}/discard-draft`, {});
     expect(result.status).toBe(404);
   });
 
@@ -165,6 +171,10 @@ describe('NEW-434 family route branch visibility', () => {
       where: { assignmentId: managerAssignment.id, branchId: ctx.branch1.id, permissionKey: 'family.view', effect: 'DENY' },
     });
     await familyViewDeny.destroy();
+    await models.AssignmentOverride.findOrCreate({
+      where: { assignmentId: managerAssignment.id, branchId: ctx.branch1.id, permissionKey: 'payments.view', effect: 'DENY' },
+      defaults: { createdBy: personas.owner.user.id },
+    });
     const { Tenant } = require('../../src/models/platform');
     await Tenant.increment('permissionVersion', { by: 1, where: { id: personas.owner.organizationId } });
 
@@ -177,5 +187,14 @@ describe('NEW-434 family route branch visibility', () => {
     expect(managerRead.status).toBe(200);
     expect(managerRead.body.data.family.allowedActions.refund).toEqual({ allowed: false, reasonCode: 'permission_denied' });
     expect((await personaManager.as('manager').get(`/host/families/${visibleFamilyId}/refund-quote`)).status).toBe(403);
+
+    const refundDeny = await models.AssignmentOverride.findOne({ where: { assignmentId: managerAssignment.id, branchId: ctx.branch1.id, permissionKey: 'payments.refund', effect: 'DENY' } });
+    await refundDeny.destroy();
+    await models.AssignmentOverride.create({ id: uuid(), assignmentId: managerAssignment.id, branchId: ctx.branch1.id, permissionKey: 'payments.refund', effect: 'ALLOW', createdBy: personas.owner.user.id });
+    await Tenant.increment('permissionVersion', { by: 1, where: { id: personas.owner.organizationId } });
+    const refundOnlyRead = await personaManager.as('manager').get(`/host/families/${visibleFamilyId}`);
+    expect(refundOnlyRead.status).toBe(200);
+    expect(refundOnlyRead.body.data.family.allowedActions.refund).toEqual({ allowed: true, reasonCode: null });
+    expect((await personaManager.as('manager').get(`/host/families/${visibleFamilyId}/refund-quote`)).status).toBe(200);
   });
 });

@@ -36,6 +36,25 @@ const familyPayerSearchAccess = async (req, _res, next) => {
     return next();
   } catch (err) { return next(err); }
 };
+const familyDraftDiscardAccess = async (req, _res, next) => {
+  try {
+    const family = await req.tenantDb.models.FamilySubscription.findByPk(req.params.familyId);
+    if (!family) return next(createError('Family not found.', 404, 'family_not_found'));
+    const grants = await familyBranchGrants(req, family.branchId);
+    if (!grants.has('members.create')) return next(createError('Member creation permission is required.', 403, 'permission_denied'));
+    const members = await req.tenantDb.models.FamilyMember.findAll({ where: { familySubscriptionId: family.id, branchId: family.branchId }, order: [['slotNumber', 'ASC'], ['id', 'ASC']] });
+    for (const member of members) {
+      if (require('../services/family-purchase.service').isReleasedFamilyMemberState(member.state)) continue;
+      await require('../services/member-gender-scope.service').assertInScope(req.tenantDb, {
+        memberId: member.userId || member.contactlessMemberId, branchId: family.branchId, genderScope: grants.genderScope,
+      });
+    }
+    req.family = family;
+    req.grants = grants;
+    req.branchId = family.branchId;
+    return next();
+  } catch (err) { return next(err); }
+};
 const staffCheckoutAccess = async (req, _res, next) => {
   try {
     const quote = await req.tenantDb.models.MembershipPriceQuote.findOne({ where: { quoteId: req.body.quoteId, membershipType: 'FAMILY' }, order: [['quoteId', 'ASC']] });
@@ -209,6 +228,7 @@ router.get('/families/staff/payer-search', authenticate, tenantContext, familyPa
 router.get('/families', authenticate, tenantContext, familyRosterListAccess, controller.listHostFamilies);
 router.get('/families/:familyId', authenticate, tenantContext, controller.getHostFamily);
 router.post('/families/staff/quote', authenticate, tenantContext, validate.allowBody(['familyId', 'familyPlanId', 'pricingOptionId', 'branchId', 'primaryMemberId', 'members', 'concession', 'waiveJoiningFee', 'waiverReason']), staffQuoteAccess, controller.staffQuote);
+router.post('/families/staff/:familyId/discard-draft', authenticate, tenantContext, validate.allowBody([]), familyDraftDiscardAccess, controller.discardFamilyDraft);
 router.post('/families/staff', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey', 'paymentCollected', 'collectionMethod']), staffCheckoutAccess, controller.staffCheckout);
 router.post('/families/:familyId/renew-quote', authenticate, tenantContext, validate.allowBody(['pricingOptionId']), familyRenewalAccess, controller.familyRenewQuote);
 router.post('/families/:familyId/renew', authenticate, tenantContext, validate.allowBody(['quoteId', 'idempotencyKey']), familyRenewalAccess, familyRenewalDirectAccess, controller.renewFamily);

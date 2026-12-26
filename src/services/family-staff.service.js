@@ -163,4 +163,37 @@ const checkout = async (req, input = {}) => {
   return redactMemberNames(result, req.grants);
 };
 
-module.exports = { quote, checkout };
+const discardDraft = async (req, familyId) => {
+  const { FamilySubscription, FamilyMember, FamilyInvitation, FamilyRosterEvent, Invoice, Payment } = req.tenantDb.models;
+  const actorUserId = req.user.id || req.user.sub;
+  return req.tenantDb.sequelize.transaction(async (transaction) => {
+    const family = await FamilySubscription.findByPk(familyId, { transaction, lock: transaction.LOCK?.UPDATE });
+    if (!family) throw createError('Family not found.', 404, 'family_not_found');
+    if (family.status === 'CANCELLED') {
+      const discarded = await FamilyRosterEvent.findOne({ where: { familySubscriptionId: family.id, action: 'FAMILY_DRAFT_DISCARDED' }, transaction, order: [['occurredAt', 'ASC'], ['id', 'ASC']] });
+      if (discarded) {
+        const releasedSlots = await FamilyRosterEvent.count({ where: { familySubscriptionId: family.id, action: 'FAMILY_DRAFT_SLOT_RELEASED' }, transaction });
+        return { familyId: family.id, state: 'CANCELLED', releasedSlots };
+      }
+    }
+    const roster = await FamilyMember.findAll({ where: { familySubscriptionId: family.id }, transaction, lock: transaction.LOCK?.UPDATE, order: [['slotNumber', 'ASC'], ['id', 'ASC']] });
+    const hasMemberSubscription = roster.some((member) => Boolean(member.memberSubscriptionId));
+    const payment = family.paymentId && await Payment.findByPk(family.paymentId, { transaction });
+    const invoice = family.invoiceId && await Invoice.findByPk(family.invoiceId, { transaction });
+    if (family.status !== 'PENDING' || family.paymentId || family.invoiceId || payment || invoice || hasMemberSubscription) {
+      throw createError('Only an unpaid family draft without invoices or member subscriptions can be discarded.', 409, 'family_not_discardable');
+    }
+    const now = new Date();
+    const released = roster.filter((member) => !require('./family-purchase.service').isReleasedFamilyMemberState(member.state));
+    await FamilyInvitation.update({ status: 'REMOVED', revokedAt: now }, { where: { familySubscriptionId: family.id, status: 'INVITED' }, transaction });
+    for (const member of released) {
+      await member.update({ state: 'REMOVED', removedAt: now, updatedBy: actorUserId }, { transaction });
+      await FamilyRosterEvent.create({ familySubscriptionId: family.id, familyMemberId: member.id, actorUserId, action: 'FAMILY_DRAFT_SLOT_RELEASED', occurredAt: now }, { transaction });
+    }
+    await family.update({ status: 'CANCELLED', updatedBy: actorUserId }, { transaction });
+    await FamilyRosterEvent.create({ familySubscriptionId: family.id, familyMemberId: null, actorUserId, action: 'FAMILY_DRAFT_DISCARDED', occurredAt: now }, { transaction });
+    return { familyId: family.id, state: 'CANCELLED', releasedSlots: released.length };
+  });
+};
+
+module.exports = { quote, checkout, discardDraft };
