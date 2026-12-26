@@ -602,7 +602,7 @@ const getGym = async (id, userId = null) => {
       }
       // BUG-09: each plan says which currency it is sold in.
       await require('./membership-plan.service').withCurrency(tenantDb, membershipPlans, resolvedBranch ? resolvedBranch.id : null);
-      await require('./membership-plan.service').withPricingSummary(tenantDb, membershipPlans);
+      await require('./membership-plan.service').withPricingSummary(tenantDb, membershipPlans, resolvedBranch?.id || listing.primaryBranchId || null);
       if (userId) listing.minPrice = membershipPlans.length ? Math.min(...membershipPlans.map((plan) => Number(plan.startingPrice ?? plan.price))) : null;
       if (profileGenderMissing) listing.profileGenderMissing = true;
     }

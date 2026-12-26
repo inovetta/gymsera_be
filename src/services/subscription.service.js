@@ -259,6 +259,8 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
   if (pricingOptionId) {
     const option = await planAvailability.getPricingOption(models, pricingOptionId);
     if (option.membershipPlanId !== plan.id || option.membershipType !== membershipType) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    const today = require('./ledger.service').computeBusinessDate(new Date(), branch.timezone);
+    require('./membership-pricing.service').assertOptionSellableAt(option, today);
     const rules = await models.MembershipPricingDiscountRule.findAll({ where: { pricingOptionId: option.id, status: 'ACTIVE' } });
     const priced = await priceFirstPayment(models, plan, userId, branch.id, { waiveJoiningFee });
     const discountCandidates = rules.map((rule) => ({ eligibilityKind: 'OPTION_DURATION', kind: rule.kind, value: rule.value }));
@@ -290,7 +292,6 @@ const quoteFirstPayment = async (userId, { planId, businessId, branchId, pricing
       maxDiscountMinor: option.maxDiscountAmount == null ? null : toMinorUnits(option.maxDiscountAmount),
     });
     if (priced.joiningFeeWaived) quote.lines.push({ type: 'JOINING_FEE', description: 'Joining fee (waived)', quantity: 1, unitAmount: toMajorUnitsNumber(toMinorUnits(plan.joiningFee || 0)), amount: 0, waived: true });
-    const today = require('./ledger.service').computeBusinessDate(new Date(), branch.timezone);
     const requestedStartDate = startDate ? String(startDate) : today;
     const canonicalStartDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedStartDate)
       ? new Date(`${requestedStartDate}T00:00:00.000Z`).toISOString().slice(0, 10)

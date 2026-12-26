@@ -18,6 +18,15 @@ const pctDiscountMinor = (subtotalMinor, percent) => {
   const basisPoints = toMinorUnits(percent);
   return Math.floor((subtotalMinor * basisPoints + 5000) / 10000);
 };
+const optionSellableAt = (option, today) => {
+  if (!option || option.status !== 'ACTIVE') return false;
+  const from = option.effectiveFrom ? String(option.effectiveFrom).slice(0, 10) : null;
+  const to = option.effectiveTo ? String(option.effectiveTo).slice(0, 10) : null;
+  return (!from || from <= today) && (!to || to >= today);
+};
+const assertOptionSellableAt = (option, today) => {
+  if (!optionSellableAt(option, today)) throw createError('This pricing option is not available for purchase.', 409, 'pricing_option_inactive');
+};
 const calculateQuote = ({ option, joiningFeeMinor = 0, securityDepositMinor = 0, joiningFeeIncluded = false, discountCandidates = [], maxDiscountMinor = null, taxLine = null }) => {
   if (!option || !Number.isInteger(Number(option.durationValue)) || Number(option.durationValue) < 1 || !['DAY', 'WEEK', 'MONTH', 'YEAR'].includes(option.durationUnit)) {
     throw createError('Pricing option fields are invalid.', 400, 'validation_failed');
@@ -48,4 +57,37 @@ const calculateQuote = ({ option, joiningFeeMinor = 0, securityDepositMinor = 0,
   if (candidates[0]) delete candidates[0]._precedence;
   return { currency: option.currency, durationLabel: durationLabel(option), effectiveMonthly: effectiveMonthlyMinor(priceMinor, option) === null ? null : toMajorUnitsNumber(effectiveMonthlyMinor(priceMinor, option)), joiningFeeIncluded, lines, subtotal: toMajorUnitsNumber(subtotalMinor), discountTotal: toMajorUnitsNumber(discountMinor), taxLine, total: toMajorUnitsNumber(totalMinor), totalMinor, selectedDiscount: candidates[0] || null };
 };
-module.exports = { normalizeLegacyDuration, durationLabel, effectiveMonthlyMinor, calculateQuote };
+const calculateOptionDiscount = ({ option, discountRules = [], today, currency = option?.currency }) => {
+  if (!optionSellableAt(option, today)) return null;
+  const candidates = discountRules
+    .filter((rule) => rule.status === 'ACTIVE')
+    .map((rule) => ({ eligibilityKind: 'OPTION_DURATION', kind: rule.kind, value: rule.value }));
+  if (!candidates.length) return null;
+  const quote = calculateQuote({
+    option: { ...option, currency },
+    discountCandidates: candidates,
+    maxDiscountMinor: option.maxDiscountAmount == null ? null : toMinorUnits(option.maxDiscountAmount),
+  });
+  if (!quote.selectedDiscount || quote.discountTotal <= 0) return null;
+  const selected = quote.selectedDiscount;
+  const value = Number(selected.value);
+  const amount = quote.discountTotal;
+  const priceBefore = quote.subtotal;
+  const priceAfter = toMajorUnitsNumber(toMinorUnits(priceBefore) - toMinorUnits(amount));
+  const monthlyBeforeMinor = effectiveMonthlyMinor(toMinorUnits(priceBefore), option);
+  const monthlyAfterMinor = effectiveMonthlyMinor(toMinorUnits(priceAfter), option);
+  const numberLabel = new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(value);
+  const amountLabel = new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(amount);
+  const label = selected.kind === 'PERCENT' ? `${numberLabel}% off` : `${currency || ''}${currency ? ' ' : ''}${amountLabel} off`;
+  return {
+    type: selected.kind,
+    value,
+    label,
+    amount,
+    priceBefore,
+    priceAfter,
+    monthlyBefore: monthlyBeforeMinor === null ? null : toMajorUnitsNumber(monthlyBeforeMinor),
+    monthlyAfter: monthlyAfterMinor === null ? null : toMajorUnitsNumber(monthlyAfterMinor),
+  };
+};
+module.exports = { normalizeLegacyDuration, durationLabel, effectiveMonthlyMinor, calculateQuote, optionSellableAt, assertOptionSellableAt, calculateOptionDiscount };

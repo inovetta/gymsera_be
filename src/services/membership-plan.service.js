@@ -158,20 +158,31 @@ const withCurrency = async (tenantDb, plans, branchId = null) => {
 };
 
 // NEW-432 2e: additive plan presentation fields; legacy plan fields remain intact.
-const withPricingSummary = async (tenantDb, plans) => {
+const withPricingSummary = async (tenantDb, plans, targetBranchId = null) => {
   const list = (Array.isArray(plans) ? plans : [plans]).filter(Boolean);
   if (!tenantDb.models.MembershipPricingOption) return plans;
   const pricing = require('./membership-pricing.service');
+  const branches = tenantDb.models.Branch
+    ? await tenantDb.models.Branch.findAll({ attributes: ['id', 'currency', 'timezone'], order: [['createdAt', 'ASC'], ['id', 'ASC']] })
+    : [];
+  const branchById = new Map(branches.map((branch) => [branch.id, branch]));
+  const todayFor = (plan) => {
+    const branch = branchById.get(plan.branchId || targetBranchId) || branches[0];
+    return branch?.timezone ? require('./ledger.service').computeBusinessDate(new Date(), branch.timezone) : new Date().toISOString().slice(0, 10);
+  };
   for (const plan of list) {
     const options = await tenantDb.models.MembershipPricingOption.findAll({ where: { membershipPlanId: plan.id, status: 'ACTIVE' }, order: [['price', 'ASC']] }).catch(() => []);
     const rules = options.length ? await tenantDb.models.MembershipPricingDiscountRule.findAll({ where: { pricingOptionId: { [Op.in]: options.map((row) => row.id) }, status: 'ACTIVE' } }).catch(() => []) : [];
+    const today = todayFor(plan);
     const serialized = options.map((option) => {
       const value = option.toJSON();
       value.displayName = value.label;
       value.audience = plan.audience || 'EVERYONE';
-      const rule = rules.find((row) => row.pricingOptionId === value.id);
+      const optionRules = rules.filter((row) => row.pricingOptionId === value.id);
+      const rule = optionRules[0];
       if (rule) { value.discountType = rule.kind === 'FIXED' ? 'FIXED_AMOUNT' : rule.kind; value.discountValue = Number(rule.value); }
       else { value.discountType = null; value.discountValue = null; }
+      value.discount = pricing.calculateOptionDiscount({ option: value, discountRules: optionRules, today, currency: plan.currency || 'PKR' });
       return { ...value, durationLabel: pricing.durationLabel(value), effectiveMonthly: value.durationUnit === 'MONTH' ? pricing.effectiveMonthlyMinor(require('../utils/money.utils').toMinorUnits(value.price), value) / 100 : null };
     });
     if (tenantDb.models.FamilyMembershipPlan) {
@@ -181,7 +192,7 @@ const withPricingSummary = async (tenantDb, plans) => {
         if (!family) continue;
         const rules = Array.isArray(family.pricingRules) ? family.pricingRules : [];
         const summary = rules.map((rule) => {
-          if (family.pricingMethod === 'PERCENT_BY_SIZE') return `${Number(rule.percent)}% off for ${rule.minMembers}–${rule.maxMembers} members`;
+          if (family.pricingMethod === 'PERCENT_BY_SIZE') return `${Number(rule.percent)}% off for ${require('../utils/family-plan.utils').memberRangeLabel(rule.minMembers, rule.maxMembers)}`;
           if (family.pricingMethod === 'FIXED_PACKAGE_BY_SIZE_AND_DURATION') return `${option.currency || plan.currency || 'PKR'} ${Number(rule.amount).toLocaleString('en')} for ${rule.memberCount} members / ${rule.durationValue} ${String(rule.durationUnit).toLowerCase()}${rule.durationValue === 1 ? '' : 's'}`;
           return `${option.currency || plan.currency || 'PKR'} ${Number(rule.primaryAmount).toLocaleString('en')} for the first member + ${option.currency || plan.currency || 'PKR'} ${Number(rule.perAdditionalAmount).toLocaleString('en')} per additional member / ${String(rule.durationUnit).toLowerCase()}`;
         });
@@ -235,7 +246,7 @@ const listPublic = async (businessId, branchId, userId = null) => {
   }
   const plans = await models.MembershipPlan.findAll({ where, order: [['price', 'ASC']] });
   await withCurrency(tenantDb, plans, targetBranchId);
-  await withPricingSummary(tenantDb, plans);
+  await withPricingSummary(tenantDb, plans, targetBranchId);
   return userId ? { plans, ...(profileGenderMissing ? { profileGenderMissing: true } : {}) } : plans;
 };
 
@@ -253,7 +264,7 @@ const getPublic = async (planId, businessId, userId = null) => {
     if (!require('./membership-audience.service').allowedAudiences(gender).includes(plan.audience || 'EVERYONE')) throw createError('Plan not found', 404, 'not_found');
   }
   await withCurrency(tenantDb, plan, branchId);
-  await withPricingSummary(tenantDb, plan);
+  await withPricingSummary(tenantDb, plan, branchId);
   if (!userId) return plan;
   return { plan, ...(!require('./membership-audience.service').normalizeGender(effectiveGender) ? { profileGenderMissing: true } : {}) };
 };
