@@ -90,6 +90,7 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   if (!plan || !branch || (plan.branchId && plan.branchId !== branch.id) || (!plan.branchId && plan.businessId !== branch.businessId)) {
     throw createError('Family plan is not available at this branch.', 404, 'family_plan_not_found');
   }
+  require('./membership-pricing.service').assertOptionSellableAt(option, require('./ledger.service').computeBusinessDate(new Date(), branch.timezone));
   const people = roster.map((row) => ({
     familyMemberId: row.id,
     userId: row.userId || row.contactlessMemberId,

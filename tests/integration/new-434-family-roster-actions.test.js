@@ -4,7 +4,8 @@ const { personaManager } = require('../harness/personas');
 const paymentService = require('../../src/services/payment.service');
 const { v4: uuid } = require('uuid');
 
-const dateFromNow = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+const dateFromNow = (days, timezone = 'Asia/Karachi') => require('../../src/services/ledger.service')
+  .computeBusinessDate(new Date(Date.now() + days * 86400000), timezone);
 
 describe('NEW-434 family roster actions over an activated family', () => {
   let harness;

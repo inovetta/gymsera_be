@@ -99,7 +99,7 @@ const list = async (req, { branchId, status } = {}) => {
       else {
         const currency = (await req.tenantDb.models.Branch.findOne({ where: { id: familyPlan.branchId }, order: [['id', 'ASC']], attributes: ['currency'] }))?.currency || 'PKR';
         const summary = (Array.isArray(familyPlan.pricingRules) ? familyPlan.pricingRules : []).map((rule) => {
-          if (familyPlan.pricingMethod === 'PERCENT_BY_SIZE') return `${Number(rule.percent)}% off for ${rule.minMembers}–${rule.maxMembers} members`;
+          if (familyPlan.pricingMethod === 'PERCENT_BY_SIZE') return `${Number(rule.percent)}% off for ${require('../utils/family-plan.utils').memberRangeLabel(rule.minMembers, rule.maxMembers)}`;
           if (familyPlan.pricingMethod === 'FIXED_PACKAGE_BY_SIZE_AND_DURATION') return `${currency} ${Number(rule.amount).toLocaleString('en')} for ${rule.memberCount} members / ${rule.durationValue} ${String(rule.durationUnit).toLowerCase()}`;
           return `${currency} ${Number(rule.primaryAmount).toLocaleString('en')} for the first member + ${currency} ${Number(rule.perAdditionalAmount).toLocaleString('en')} per additional member / ${String(rule.durationUnit).toLowerCase()}`;
         });
