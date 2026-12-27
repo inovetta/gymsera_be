@@ -41,7 +41,7 @@ First-payment quotes reject inactive or out-of-window pricing options on travell
 
 ## Existing client fields
 
-The website reads `pricingOptions[].savings.amount`, `.percent`, and `.comparisonLabel` for the saving amount and comparison text, and the plan-level `savings` summary for the plan card summary. It also reads option `effectiveMonthly`. The Flutter traveller code currently has no reads of option `savings`, `effectiveMonthly`, or the new `discount` object. The allowlist retains the website's fields and other existing option fields; neither traveller client reads option audit UUIDs or timestamps.
+The website reads `pricingOptions[].savings.amount`, `.percent`, and `.comparisonLabel` for the saving amount and comparison text, and the plan-level `savings` summary for the plan card summary. It also reads option `effectiveMonthly`. The Flutter traveller draft parses `pricingOptions[].discount` into `PricingDiscount`; `PlanOptionsView` displays its `label` and `priceAfter`. The allowlist retains the website and Flutter traveller fields and other existing option fields; neither traveller client reads option audit UUIDs or timestamps.
 
 No separate traveller family-summary endpoint exists. Family summary text is embedded in the family pricing option.
 

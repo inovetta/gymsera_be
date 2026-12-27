@@ -53,7 +53,7 @@ beforeAll(async () => {
   await addRule(percentOption, 'PERCENT', '16.00');
   await addRule(percentOption, 'PERCENT', '20.00', 1);
   noDiscountOption = await createOption('Monthly', '3000.00', { durationValue: 1 });
-  noDiscountQuarterly = await createOption('No discount quarterly', '7500.00');
+  noDiscountQuarterly = await createOption('No discount quarterly', '7500.00', { durationValue: 4 });
   fixedOption = await createOption('Fixed discount', '5000.00', { durationValue: 6, maxDiscountAmount: '500.00' });
   await addRule(fixedOption, 'FIXED', '900.00');
   familyOption = await context.tenant2Db.models.MembershipPricingOption.create({
@@ -139,7 +139,7 @@ test('capped percentage and fixed discounts use quote math; joining fee remains 
   expect(rows.find((row) => row.id === fixedOption.id).discount).toMatchObject({ type: 'FIXED', value: 900, amount: 500, priceBefore: 5000, priceAfter: 4500 });
   expect(['PERCENT', 'FIXED']).toContain(rows.find((row) => row.id === fixedOption.id).discount.type);
   expect(rows.find((row) => row.id === noDiscountOption.id).savings).toBeNull();
-  expect(rows.find((row) => row.id === noDiscountQuarterly.id).savings).toMatchObject({ amount: 1500, percent: 16.67, comparisonLabel: '3 months at monthly price' });
+  expect(rows.find((row) => row.id === noDiscountQuarterly.id).savings).toMatchObject({ amount: 4500, percent: 37.5, comparisonLabel: '4 months at monthly price' });
 
   const quote = await asPersona('member').get('/subscriptions/quote').query({ planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id, pricingOptionId: percentOption.id, membershipType: 'INDIVIDUAL' });
   expect(quote.status).toBe(200);
