@@ -126,6 +126,38 @@ describe('NEW-433 service create contract on tenant schema v44', () => {
     expect(foreignKeys).toEqual([]);
   });
 
+  test('adding and duplicating options on an existing service keeps the required service id', async () => {
+    const input = common({
+      status: 'ACTIVE',
+      options: [{ label: `Base option ${uuid()}`, price: 15000, sessionCount: 26 }],
+    });
+    const created = await catalog.create(h.tenant1, input, actorId);
+    await catalog.createOption(h.tenant1.models, created.service.id, {
+      label: `Added option A ${uuid()}`, price: 5000, sessionCount: 5,
+    }, actorId, branch.id);
+    const addedSecondOption = await catalog.createOption(h.tenant1.models, created.service.id, {
+      label: `Added option B ${uuid()}`, price: 9000, durationType: 'MONTH', durationValue: 1,
+    }, actorId, branch.id);
+    const copied = await catalog.duplicateOption(
+      h.tenant1.models,
+      created.service.id,
+      addedSecondOption.option.id,
+      { label: `Copied option ${uuid()}` },
+      actorId,
+      branch.id,
+    );
+    const rows = await h.tenant1.models.AdditionalServiceOption.findAll({
+      where: { serviceId: created.service.id },
+      attributes: ['id', 'serviceId', 'status'],
+      raw: true,
+    });
+    expect(rows).toHaveLength(4);
+    expect(rows.every((row) => row.serviceId === created.service.id)).toBe(true);
+    expect(rows.find((row) => row.id === copied.option.id).status).toBe('DRAFT');
+    const listed = await catalog.list(h.tenant1.models, { branchId: branch.id });
+    expect(listed.services.find((service) => service.id === created.service.id).pricingOptions).toHaveLength(4);
+  });
+
   test.each([
     ['price', { option: { price: 0 }, field: 'options[0].price' }],
     ['sale date', { option: { effectiveFrom: 'not-a-date' }, field: 'options[0].effectiveFrom' }],
