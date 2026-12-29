@@ -666,4 +666,65 @@ describe('family tenant routing index', () => {
       .set('Authorization', auth(stranger)).set('X-Organization-Id', ctx.tenant1.id);
     expect(staffRoute.status).toBe(404);
   });
+
+  test('traveller payer can request a no-contact sibling for desk completion with explicit consent', async () => {
+    const contactlessPayer = await createUser({ email: `family-contactless-payer-${Date.now()}@test.invalid`, fullName: 'Contactless Payer' });
+    const draft = await createDraft(contactlessPayer, familyPlan1, ctx.branch1);
+    expect(draft.status).toBe(201);
+    const notificationSpy = jest.spyOn(require('../../src/services/notifications.service'), 'createNotification');
+    const emailSpy = jest.spyOn(require('../../src/services/email.service'), 'sendFamilyInvitationEmail');
+    const response = await request(server).post(`/api/v1/me/families/${draft.body.data.familyId}/contactless-members`)
+      .set('Authorization', auth(contactlessPayer)).send({
+        slotNumber: 2, relationship: 'SIBLING', fullName: 'Alex Example', allowedToAdd: true,
+      });
+    expect(response.status).toBe(201);
+    expect(response.body.data).toMatchObject({ slotNumber: 2, relationship: 'SIBLING', state: 'NEEDS_DESK_COMPLETION' });
+    const familyMember = await ctx.tenant1Db.models.FamilyMember.findOne({
+      where: { familySubscriptionId: draft.body.data.familyId, slotNumber: 2 },
+    });
+    expect(familyMember.state).toBe('NEEDS_DESK_COMPLETION');
+    const { User } = require('../../src/models/platform');
+    const member = await User.findByPk(familyMember.contactlessMemberId);
+    expect(member).toMatchObject({ fullName: 'Alex Example', contactless: true, loginDisabled: true, phone: null });
+    const consent = await ctx.tenant1Db.models.FamilyMemberConsent.findOne({ where: { familyMemberId: familyMember.id } });
+    expect(consent).toMatchObject({ confirmedByUserId: contactlessPayer.id, method: 'TRAVELLER_PAYER', scope: 'FAMILY_MEMBERSHIP' });
+    expect(notificationSpy).not.toHaveBeenCalled();
+    expect(emailSpy).not.toHaveBeenCalled();
+    notificationSpy.mockRestore();
+    emailSpy.mockRestore();
+  });
+
+  test('phone matching an existing account invites that account without creating another user', async () => {
+    const phonePayer = await createUser({ email: `family-phone-payer-${Date.now()}@test.invalid`, fullName: 'Phone Payer' });
+    const existing = await createUser({ email: `family-phone-member-${Date.now()}@test.invalid`, phone: '+923001112233', fullName: 'Existing Sibling' });
+    const draft = await createDraft(phonePayer, familyPlan1, ctx.branch1);
+    const response = await request(server).post(`/api/v1/me/families/${draft.body.data.familyId}/invitations`)
+      .set('Authorization', auth(phonePayer)).send({ slotNumber: 2, phone: existing.phone, relationship: 'SIBLING' });
+    expect(response.status).toBe(202);
+    const slot = await ctx.tenant1Db.models.FamilyMember.findOne({ where: { familySubscriptionId: draft.body.data.familyId, slotNumber: 2 } });
+    expect(slot.userId).toBe(existing.id);
+    const { User } = require('../../src/models/platform');
+    expect(await User.count({ where: { phone: existing.phone } })).toBe(1);
+  });
+
+  test('contactless sibling requests require explicit consent and gender only for a gender-limited plan', async () => {
+    const genderPayer = await createUser({ email: `family-gender-payer-${Date.now()}@test.invalid`, fullName: 'Gender Payer' });
+    const { familyPlan } = await createPlan(ctx.tenant2Db, ctx.branch2);
+    const option = await ctx.tenant2Db.models.MembershipPricingOption.findByPk(familyPlan.pricingOptionId);
+    const draft = await createDraft(genderPayer, familyPlan, ctx.branch2);
+    expect(draft.status).toBe(201);
+    await ctx.tenant2Db.models.MembershipPlan.update({ audience: 'WOMEN' }, { where: { id: option.membershipPlanId } });
+    const url = `/api/v1/me/families/${draft.body.data.familyId}/contactless-members`;
+    const noConsent = await request(server).post(url).set('Authorization', auth(genderPayer))
+      .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Taylor Example' });
+    expect(noConsent.status).toBe(422);
+    expect(noConsent.body.code).toBe('family_member_consent_required');
+    const noGender = await request(server).post(url).set('Authorization', auth(genderPayer))
+      .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Taylor Example', allowedToAdd: true });
+    expect(noGender.status).toBe(422);
+    expect(noGender.body.code).toBe('profile_gender_required');
+    const created = await request(server).post(url).set('Authorization', auth(genderPayer))
+      .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Taylor Example', allowedToAdd: true, gender: 'FEMALE' });
+    expect(created.status).toBe(201);
+  });
 });
