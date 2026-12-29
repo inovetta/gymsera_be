@@ -18,7 +18,6 @@ const errorTracker = require('../utils/error-tracker');
  *  - Express HTTP errors (err.statusCode / err.status)
  *  - Unhandled 500s
  */
-// eslint-disable-next-line no-unused-vars
 const errorHandler = (err, req, res, _next) => {
   // NEW-123: the error journal (written when a 5xx answer finishes) records what failed.
   res.locals.journalError = err;
@@ -42,7 +41,20 @@ const errorHandler = (err, req, res, _next) => {
 
   // ── Sequelize: generic DB error ───────────────────────────────────────────────
   if (err instanceof DatabaseError) {
-    console.error('[DB Error]', err.message, err.original?.sqlMessage || err.original?.message || err.original);
+    const dbError = err.original || err.parent || {};
+    const safeIdentifier = (value) => typeof value === 'string' && /^[A-Za-z0-9_]+$/.test(value) ? value : undefined;
+    const safeSqlMessage = String(dbError.sqlMessage || '');
+    const missingDefault = safeSqlMessage.match(/^Field '([A-Za-z0-9_]+)' doesn't have a default value$/);
+    const invalidDate = safeSqlMessage.match(/^Incorrect date value: .* for column '([A-Za-z0-9_]+)' at row \d+$/);
+    console.error('[DB Error]', {
+      name: err.name,
+      code: safeIdentifier(dbError.code),
+      errno: Number.isInteger(dbError.errno) ? dbError.errno : undefined,
+      sqlState: safeIdentifier(dbError.sqlState),
+      table: safeIdentifier(dbError.table),
+      column: safeIdentifier(dbError.column) || missingDefault?.[1] || invalidDate?.[1],
+      reason: missingDefault ? 'missing_default' : invalidDate ? 'invalid_date' : 'database_error',
+    });
     errorTracker.captureException(err, { req }); // OBS-02: never throws, inert without SENTRY_DSN
     const detail = process.env.NODE_ENV !== 'production'
       ? (err.original?.sqlMessage || err.original?.message || err.message)
