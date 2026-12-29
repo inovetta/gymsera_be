@@ -54,6 +54,10 @@ describe('Front Desk collection access on a new-member request', () => {
     expect(fdDetail.status).toBe(403);
     expect(fdDetail.body.error).toMatchObject({ code: 'permission_denied', message: expect.any(String) });
     expect(fdDetail.body.error.message).not.toMatch(/not found/i);
+    expect(fdDetail.body.error).not.toHaveProperty('details');
+    for (const privateValue of [row.member.id, row.member.email, row.member.phone, row.payment.id, row.invoice.id]) {
+      expect(JSON.stringify(fdDetail.body)).not.toContain(privateValue);
+    }
     const fdVerify = await auth('post', `/api/v1/payments/${row.payment.id}/action`, frontDesk.token).send({ action: 'verify' });
     expect(fdVerify.status).toBe(403);
     expect(fdVerify.body.error.code).toBe('permission_denied');
@@ -64,6 +68,9 @@ describe('Front Desk collection access on a new-member request', () => {
     const fdPreview = await auth('post', `/api/v1/subscriptions/staff/${row.subscription.id}/collection-preview`, frontDesk.token).send({});
     expect(fdPreview.status).toBe(200);
     expect(fdPreview.body.data.total).toBe(4000);
+    for (const privateValue of [row.member.id, row.member.email, row.member.phone, row.payment.id, row.invoice.id]) {
+      expect(JSON.stringify(fdPreview.body)).not.toContain(privateValue);
+    }
     const fdDirectWaive = await auth('post', `/api/v1/subscriptions/staff/${row.subscription.id}/collection-preview`, frontDesk.token)
       .send({ waiveJoiningFee: true, reason: 'Front desk cannot directly waive.' });
     expect(fdDirectWaive.status).toBe(403);
