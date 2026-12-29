@@ -4,6 +4,13 @@ const { createError } = require('../utils/response.utils');
 const planAvailability = require('./plan-availability.service');
 
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
+const deterministicUuid = (value) => {
+  const bytes = crypto.createHash('sha256').update(value).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
 const idOf = (user) => user.id || user.sub;
 const expireAt = (now) => new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 const READY_STATES = new Set(['ACCEPTED', 'DESK_CONSENTED']);
@@ -555,6 +562,10 @@ async function addDeskMember(req, familyId, payload, actorId = idOf(req.user)) {
 async function addContactlessSibling(req, familyId, payload = {}) {
   const { FamilySubscription, FamilyMembershipPlan, FamilyMember, MembershipPricingOption, MembershipPlan } = req.tenantDb.models;
   const payerId = idOf(req.user);
+  const idempotencyKey = String(req.idempotencyKey || '').trim();
+  if (idempotencyKey.length < 1 || idempotencyKey.length > 128) {
+    throw createError('A valid Idempotency-Key header is required.', 400, 'idempotency_key_required');
+  }
   if (payload.allowedToAdd !== true) throw createError('The payer must confirm they are allowed to add this person.', 422, 'family_member_consent_required');
   const fullName = String(payload.fullName || '').trim();
   const slotNumber = Number(payload.slotNumber);
@@ -574,44 +585,75 @@ async function addContactlessSibling(req, familyId, payload = {}) {
   if (!membershipPlan) throw createError('Family plan is unavailable.', 404, 'family_plan_not_found');
   const genderRequired = membershipPlan.audience !== 'EVERYONE';
   const suppliedGender = String(payload.gender || '').trim().toUpperCase();
+  const normalizedGender = require('./membership-audience.service').normalizeGender(suppliedGender);
   if (genderRequired && !['MALE', 'MEN', 'FEMALE', 'WOMEN'].includes(suppliedGender)) {
     throw createError('Gender is required for this family plan.', 422, 'profile_gender_required');
+  }
+  if (genderRequired && normalizedGender !== membershipPlan.audience) {
+    throw createError('This sibling does not match the family plan audience.', 409, 'plan_audience_mismatch');
   }
   if (!genderRequired && payload.gender !== undefined) throw createError('Gender is not required for this family plan.', 422, 'validation_failed');
   // Current family plans have no age rule, so date of birth is not collected here.
   if (payload.dateOfBirth !== undefined) throw createError('Date of birth is not required for this family plan.', 422, 'validation_failed');
-  const occupied = await FamilyMember.findOne({ where: { familySubscriptionId: family.id, slotNumber }, order: [['id', 'ASC']] });
-  if (occupied && !['DECLINED', 'EXPIRED', 'REMOVED', 'REPLACED'].includes(occupied.state)) {
-    throw createError('This family slot is already occupied.', 409, 'family_slot_occupied');
+  const memberId = deterministicUuid(`family-contactless-sibling:v1:${req.organizationId || req.tenantDb.organizationId}:${family.id}:${slotNumber}:${payerId}:${idempotencyKey}`);
+  const releasedStates = ['DECLINED', 'EXPIRED', 'REMOVED', 'REPLACED'];
+  const buildResponse = (member) => ({ familyMemberId: member.id, slotNumber, relationship: 'SIBLING', state: 'NEEDS_DESK_COMPLETION' });
+  try {
+    const result = await req.tenantDb.sequelize.transaction(async (transaction) => {
+      const lockedFamily = await FamilySubscription.findOne({
+        where: { id: family.id, primaryUserId: payerId, status: 'PENDING', paymentId: null },
+        order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+      });
+      if (!lockedFamily) throw createError('Unpaid family request was not found.', 404, 'family_not_found');
+      const lockedSlot = await FamilyMember.findOne({
+        where: { familySubscriptionId: family.id, slotNumber }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK?.UPDATE,
+      });
+      if (lockedSlot?.state === 'NEEDS_DESK_COMPLETION' && lockedSlot.contactlessMemberId === memberId && !lockedSlot.userId) {
+        return { member: lockedSlot, alreadyApplied: true };
+      }
+      if (lockedSlot && !releasedStates.includes(lockedSlot.state)) throw createError('This family slot is already occupied.', 409, 'family_slot_occupied');
+
+      // The family row and slot are locked before the cross-database account is created.
+      // Tenant profile/PIN/roster writes share this transaction; a failure compensates the global account.
+      await require('./user.service').createMember({
+        memberId, fullName, noContact: true, gender: genderRequired ? (normalizedGender === 'WOMEN' ? 'FEMALE' : 'MALE') : undefined,
+        tenantTransaction: transaction,
+      }, req.tenantDb);
+      const now = new Date();
+      const target = lockedSlot || await FamilyMember.create({
+        familySubscriptionId: family.id, branchId: family.branchId, slotNumber, relationship: 'SIBLING',
+        state: 'NEEDS_DESK_COMPLETION', createdBy: payerId, updatedBy: payerId,
+      }, { transaction });
+      const consent = await req.tenantDb.models.FamilyMemberConsent.create({
+        familySubscriptionId: family.id, familyMemberId: target.id, contactlessMemberId: memberId,
+        confirmedByUserId: payerId, method: 'TRAVELLER_PAYER', scope: 'FAMILY_MEMBERSHIP',
+        consentTextVersionHash: digest('TRAVELLER_FAMILY_SIBLING_CONSENT:V1'),
+        confirmationNote: 'Payer confirms they are allowed to add this sibling.', confirmedAt: now, createdByUserId: payerId,
+      }, { transaction });
+      await target.update({ userId: null, contactlessMemberId: memberId, relationship: 'SIBLING', state: 'NEEDS_DESK_COMPLETION', updatedBy: payerId }, { transaction });
+      await req.tenantDb.models.FamilyRosterEvent.create({
+        familySubscriptionId: family.id, familyMemberId: target.id, actorUserId: payerId,
+        action: 'PAYER_CONTACTLESS_SIBLING_REQUESTED', consentId: consent.id, occurredAt: now,
+      }, { transaction });
+      return { member: target, alreadyApplied: false };
+    });
+    return buildResponse(result.member);
+  } catch (error) {
+    const committedSlot = await FamilyMember.findOne({ where: { familySubscriptionId: family.id, slotNumber, contactlessMemberId: memberId, state: 'NEEDS_DESK_COMPLETION' }, order: [['id', 'ASC']] }).catch(() => null);
+    if (committedSlot) return buildResponse(committedSlot);
+    await cleanupContactlessSibling(req.tenantDb, memberId);
+    throw error;
   }
-  const member = await require('./user.service').createMember({ fullName, noContact: true, gender: genderRequired ? suppliedGender : undefined }, req.tenantDb);
-  const now = new Date();
-  const result = await req.tenantDb.sequelize.transaction(async (transaction) => {
-    const lockedFamily = await FamilySubscription.findOne({ where: { id: family.id, primaryUserId: payerId, status: 'PENDING', paymentId: null }, transaction, lock: transaction.LOCK?.UPDATE });
-    if (!lockedFamily) throw createError('Unpaid family request was not found.', 404, 'family_not_found');
-    const lockedSlot = await FamilyMember.findOne({ where: { familySubscriptionId: family.id, slotNumber }, transaction, lock: transaction.LOCK?.UPDATE });
-    if (lockedSlot && !['DECLINED', 'EXPIRED', 'REMOVED', 'REPLACED'].includes(lockedSlot.state)) {
-      throw createError('This family slot is already occupied.', 409, 'family_slot_occupied');
-    }
-    const target = lockedSlot || await FamilyMember.create({
-      familySubscriptionId: family.id, branchId: family.branchId, slotNumber, relationship: 'SIBLING',
-      state: 'NEEDS_DESK_COMPLETION', createdBy: payerId, updatedBy: payerId,
-    }, { transaction });
-    const consent = await req.tenantDb.models.FamilyMemberConsent.create({
-      familySubscriptionId: family.id, familyMemberId: target.id, contactlessMemberId: member.id,
-      confirmedByUserId: payerId, method: 'TRAVELLER_PAYER', scope: 'FAMILY_MEMBERSHIP',
-      consentTextVersionHash: digest('TRAVELLER_FAMILY_SIBLING_CONSENT:V1'),
-      confirmationNote: 'Payer confirms they are allowed to add this sibling.', confirmedAt: now, createdByUserId: payerId,
-    }, { transaction });
-    await target.update({ userId: null, contactlessMemberId: member.id, relationship: 'SIBLING', state: 'NEEDS_DESK_COMPLETION', updatedBy: payerId }, { transaction });
-    await req.tenantDb.models.FamilyRosterEvent.create({
-      familySubscriptionId: family.id, familyMemberId: target.id, actorUserId: payerId,
-      action: 'PAYER_CONTACTLESS_SIBLING_REQUESTED', consentId: consent.id, occurredAt: now,
-    }, { transaction });
-    return target;
-  });
-  return { familyMemberId: result.id, slotNumber, relationship: 'SIBLING', state: 'NEEDS_DESK_COMPLETION' };
 }
+
+const cleanupContactlessSibling = async (tenantDb, memberId) => {
+  const { User } = require('../models/platform');
+  const account = await User.findByPk(memberId, { attributes: ['id', 'role', 'status', 'contactless', 'loginDisabled'] });
+  if (!account || account.role !== 'MEMBER' || account.status !== 'ACTIVE' || !account.contactless || !account.loginDisabled) return;
+  await tenantDb.models.MemberProfile.destroy({ where: { userId: memberId } });
+  await require('./devices/device-identity.service').retire(tenantDb, memberId);
+  await User.destroy({ where: { id: memberId, role: 'MEMBER', contactless: true, loginDisabled: true } });
+};
 
 async function expireFamilyInvitations(tenantDb, family, now = new Date()) {
   const invitations = await tenantDb.models.FamilyInvitation.findAll({ where: { familySubscriptionId: family.id, status: 'INVITED', expiresAt: { [Op.lte]: now } }, order: [['id', 'ASC']] });
