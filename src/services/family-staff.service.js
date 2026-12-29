@@ -21,8 +21,7 @@ const quote = async (req, input = {}) => {
   if (input.waiveJoiningFee !== undefined && typeof input.waiveJoiningFee !== 'boolean') throw createError('waiveJoiningFee must be a boolean.', 422, 'validation_failed');
   if (input.waiveJoiningFee === true) {
     if (!req.grants?.has('payments.waive_joining_fee')) throw createError('You do not have permission to waive the family joining fee.', 403, 'permission_denied');
-    const reason = String(input.waiverReason || '').trim();
-    if (reason.length < 10 || reason.length > 500) throw createError('A 10 to 500 character waiverReason is required.', 422, 'validation_failed');
+    require('./joining-fee-waiver.service').validateReason(input.waiverReason);
   } else if (input.waiverReason != null && String(input.waiverReason).trim()) throw createError('waiverReason requires waiveJoiningFee:true.', 422, 'validation_failed');
   let family;
   if (input.familyId) {
@@ -160,6 +159,11 @@ const checkout = async (req, input = {}) => {
     result.payment = await req.tenantDb.models.Payment.findByPk(result.payment.id);
     delete result.bankInstructions;
   }
+  result.payment = await require('./payment.service').withJoiningFeeWaiverContract(req.tenantDb, result.payment, {
+    record: req.grants?.has('payments.record') === true,
+    verify: req.grants?.has('payments.verify') === true,
+    waiveJoiningFee: req.grants?.has('payments.waive_joining_fee') === true,
+  });
   return redactMemberNames(result, req.grants);
 };
 

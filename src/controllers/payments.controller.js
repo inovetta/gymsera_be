@@ -77,6 +77,7 @@ const getPaymentById = async (req, res, next) => {
     const payment = await paymentService.getPayment(req.tenantDb, req.params.id, {
       record: await hasBranchAccess(req, existing.branchId, 'payments.record'),
       verify: await hasBranchAccess(req, existing.branchId, 'payments.verify'),
+      waiveJoiningFee: await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'),
       genderScope: (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, existing.branchId)).genderScope,
     });
     const pii = await hasBranchAccess(req, existing.branchId, 'members.pii.view');
@@ -121,6 +122,7 @@ const listPayments = async (req, res, next) => {
       permissions: {
         record: branchId ? await hasBranchAccess(req, branchId, 'payments.record') : true,
         verify: branchId ? await hasBranchAccess(req, branchId, 'payments.verify') : true,
+        waiveJoiningFee: branchId ? await hasBranchAccess(req, branchId, 'payments.waive_joining_fee') : true,
       },
       genderScope: branchId ? (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope : 'BOTH',
     });
@@ -165,7 +167,12 @@ const verifyPayment = async (req, res, next) => {
       req.user.id,
       req.body.notes
     );
-    return sendSuccess(res, { payment }, 'Payment verified');
+    const paymentContract = await paymentService.withJoiningFeeWaiverContract(req.tenantDb, payment, {
+      record: await hasBranchAccess(req, existing.branchId, 'payments.record'),
+      verify: true,
+      waiveJoiningFee: await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'),
+    });
+    return sendSuccess(res, { payment: paymentContract }, 'Payment verified');
   } catch (err) {
     next(err);
   }
@@ -241,9 +248,14 @@ const verifyOrReject = async (req, res, next) => {
       req.user.role,
       { ...req.body, waiveJoiningFee, reason: waiverRequest?.reason || req.body.reason, waiverRequest, req }
     );
+    const paymentContract = await paymentService.withJoiningFeeWaiverContract(req.tenantDb, payment, {
+      record: await hasBranchAccess(req, existing.branchId, 'payments.record'),
+      verify: await hasBranchAccess(req, existing.branchId, 'payments.verify'),
+      waiveJoiningFee: await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'),
+    });
     const joiningFeeWaiver = await require('../services/joining-fee-waiver-request.service').verificationDetails(req.tenantDb, req.params.id);
     const msgs = { collect: 'Payment marked as collected', recordCollection: 'Payment marked as collected', collectAndVerify: 'Payment collected and verified', verify: 'Payment verified', reject: 'Payment rejected' };
-    return sendSuccess(res, { payment, ...(joiningFeeWaiver ? { joiningFeeWaiver } : {}) }, msgs[req.body.action] || 'OK');
+    return sendSuccess(res, { payment: paymentContract, ...(joiningFeeWaiver ? { joiningFeeWaiver } : {}) }, msgs[req.body.action] || 'OK');
   } catch (err) {
     next(err);
   }

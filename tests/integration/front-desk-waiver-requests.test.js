@@ -5,7 +5,7 @@ const { startTestServer, stopTestServer } = require('../harness/test-server');
 const { addPlanDuration } = require('../../src/utils/business-date.utils');
 const { computeBusinessDate } = require('../../src/services/ledger.service');
 
-let h; let app; let team; let plan; let frontDesk; let manager;
+let h; let app; let team; let plan; let frontDesk; let manager; let owner;
 const auth = (method, path, token) => request(app)[method](path)
   .set('Authorization', `Bearer ${token}`)
   .set('X-Organization-Id', team.organizationId);
@@ -13,6 +13,7 @@ const auth = (method, path, token) => request(app)[method](path)
 beforeAll(async () => {
   h = await setupTestDatabases();
   const personas = await setupPersonas(h);
+  owner = personas.owner.user;
   team = await buildTwoBranchTeam(h, personas);
   frontDesk = await teamMember({ tenantDb: h.tenant1, organizationId: team.organizationId,
     email: 'waiver-fd@frontdesk.test', roleKey: 'DESK', scopeType: 'BRANCH', branchIds: [team.branchA.id],
@@ -68,6 +69,8 @@ describe('Front Desk collection access on a new-member request', () => {
     const fdPreview = await auth('post', `/api/v1/subscriptions/staff/${row.subscription.id}/collection-preview`, frontDesk.token).send({});
     expect(fdPreview.status).toBe(200);
     expect(fdPreview.body.data.total).toBe(4000);
+    expect(fdPreview.body.data.allowedActions.requestJoiningFeeWaiver).toEqual({ allowed: true, reasonCode: null });
+    expect(fdPreview.body.data.allowedActions.waiveJoiningFee).toEqual({ allowed: false, reasonCode: 'permission_denied' });
     for (const privateValue of [row.member.id, row.member.email, row.member.phone, row.payment.id, row.invoice.id]) {
       expect(JSON.stringify(fdPreview.body)).not.toContain(privateValue);
     }
@@ -79,6 +82,8 @@ describe('Front Desk collection access on a new-member request', () => {
     const ownerPreview = await auth('post', `/api/v1/subscriptions/staff/${row.subscription.id}/collection-preview`, team.ownerToken).send({});
     expect(ownerPreview.status).toBe(200);
     expect(ownerPreview.body.data.total).toBe(4000);
+    expect(ownerPreview.body.data.allowedActions.waiveJoiningFee.allowed).toBe(true);
+    expect(ownerPreview.body.data.allowedActions.requestJoiningFeeWaiver.reasonCode).toBe('direct_waiver_available');
     const managerPreview = await auth('post', `/api/v1/subscriptions/staff/${row.subscription.id}/collection-preview`, manager.token).send({});
     expect(managerPreview.status).toBe(200);
     expect(managerPreview.body.data.total).toBe(4000);
@@ -97,6 +102,8 @@ describe('Front Desk collection access on a new-member request', () => {
       .send({ targetType: 'PAYMENT', targetId: row.payment.id, reason: 'Member has a documented hardship.' });
     expect(created.status).toBe(201);
     expect(created.body.data.request).toMatchObject({ status: 'PENDING', requestedBy: frontDesk.user.id, joiningFeeAmount: 1500 });
+    const notice = await require('../../src/models/platform').Notification.findOne({ where: { userId: owner.id, type: 'approval_request' }, order: [['createdAt', 'DESC']] });
+    expect(notice?.metadataJson).toMatchObject({ deepLinkTarget: { type: 'PAYMENT', id: row.payment.id }, deepLink: { branchId: team.branchA.id } });
     expect(String((await row.payment.reload()).amount)).toBe('4000.00');
     const duplicate = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', frontDesk.token)
       .send({ targetType: 'PAYMENT', targetId: row.payment.id, reason: 'Another reason, but still open.' });
@@ -104,7 +111,10 @@ describe('Front Desk collection access on a new-member request', () => {
     expect(duplicate.body.error.code).toBe('waiver_request_already_open');
     const pending = await auth('get', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', team.ownerToken);
     expect(pending.status).toBe(200);
-    expect(pending.body.data.requests.some((requestRow) => requestRow.id === created.body.data.request.id)).toBe(true);
+    const pendingRow = pending.body.data.requests.find((requestRow) => requestRow.id === created.body.data.request.id);
+    expect(pendingRow).toMatchObject({ memberName: row.member.fullName, planName: plan.name, branchName: team.branchA.branchName, currency: 'PKR' });
+    const pendingPreview = await auth('post', `/api/v1/subscriptions/staff/${row.subscription.id}/collection-preview`, frontDesk.token).send({});
+    expect(pendingPreview.body.data.waiverRequest).toMatchObject({ status: 'PENDING', decidedAt: null, cancelReason: null });
     const approved = await auth('post', `/api/v1/subscriptions/staff/joining-fee-waiver-requests/${created.body.data.request.id}/decision`, team.ownerToken)
       .send({ decision: 'APPROVE', decisionNote: 'Reviewed at the desk.' });
     expect(approved.status).toBe(200);
@@ -116,13 +126,15 @@ describe('Front Desk collection access on a new-member request', () => {
     expect(automaticPreview.status).toBe(200);
     expect(automaticPreview.body.data.total).toBe(2500);
     expect(automaticPreview.body.data.waiverRequest).toMatchObject({
-      requester: { id: frontDesk.user.id }, approvedBy: { id: expect.any(String) }, reason: 'Member has a documented hardship.',
+      status: 'APPROVED', requester: { id: frontDesk.user.id }, approvedBy: { id: expect.any(String) }, reason: 'Member has a documented hardship.',
     });
     expect(String((await row.payment.reload()).amount)).toBe('4000.00');
 
     const recorded = await auth('post', `/api/v1/payments/${row.payment.id}/action`, frontDesk.token).send({ action: 'collect', method: 'CASH' });
     expect(recorded.status).toBe(200);
     expect(recorded.body.data.payment.status).toBe('STAFF_COLLECTED');
+    expect(recorded.body.data.payment.targetType).toBe('PAYMENT');
+    expect(recorded.body.data.payment.allowedActions).toHaveProperty('requestJoiningFeeWaiver');
     expect(recorded.body.data.joiningFeeWaiver).toMatchObject({ requester: { id: frontDesk.user.id }, reason: 'Member has a documented hardship.' });
     const verified = await auth('post', `/api/v1/payments/${row.payment.id}/action`, team.ownerToken).send({ action: 'verify' });
     expect(verified.status).toBe(200);
@@ -145,6 +157,7 @@ describe('Front Desk collection access on a new-member request', () => {
     const normal = await auth('post', `/api/v1/subscriptions/staff/${declinedTarget.subscription.id}/collection-preview`, frontDesk.token).send({});
     expect(normal.status).toBe(200);
     expect(normal.body.data.total).toBe(4000);
+    expect(normal.body.data.waiverRequest).toMatchObject({ status: 'DECLINED', decisionNote: 'The reason did not meet policy.' });
     expect(String((await declinedTarget.payment.reload()).amount)).toBe('4000.00');
 
     const changedTarget = await makeNewMemberRequest();
@@ -159,6 +172,8 @@ describe('Front Desk collection access on a new-member request', () => {
     expect(recorded.status).toBe(200);
     expect(String(recorded.body.data.payment.amount)).toBe('4000.00');
     expect((await h.tenant1.models.JoiningFeeWaiverRequest.findByPk(requestRow.body.data.request.id)).status).toBe('CANCELLED');
+    const cancelledPreview = await auth('post', `/api/v1/subscriptions/staff/${changedTarget.subscription.id}/collection-preview`, frontDesk.token).send({});
+    expect(cancelledPreview.body.data.waiverRequest).toMatchObject({ status: 'CANCELLED', cancelReason: 'PAYMENT_METHOD_CHANGED' });
     expect(await h.tenant1.models.AuditLog.count({ where: { action: 'payments.waive_joining_fee', targetId: changedTarget.payment.id } })).toBe(0);
 
     const staleStartTarget = await makeNewMemberRequest();
@@ -173,6 +188,51 @@ describe('Front Desk collection access on a new-member request', () => {
     expect(staleStartPreview.status).toBe(200);
     expect(staleStartPreview.body.data.total).toBe(4000);
     expect((await h.tenant1.models.JoiningFeeWaiverRequest.findByPk(staleStartRequest.body.data.request.id)).status).toBe('CANCELLED');
+  });
+
+  test('waiver holders use direct waiver and no requester can approve or decline their own request', async () => {
+    const directTarget = await makeNewMemberRequest();
+    const selfRequest = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', team.ownerToken)
+      .send({ targetType: 'PAYMENT', targetId: directTarget.payment.id, reason: 'Owner can apply a direct waiver.' });
+    expect(selfRequest.status).toBe(409);
+    expect(selfRequest.body.error).toMatchObject({ code: 'waiver_direct_action_required', message: expect.stringMatching(/use the direct.*waiver/i) });
+
+    const approvalTarget = await makeNewMemberRequest();
+    const approvalRequest = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', frontDesk.token)
+      .send({ targetType: 'PAYMENT', targetId: approvalTarget.payment.id, reason: 'Please review this request.' });
+    expect(approvalRequest.status).toBe(201);
+    const fdApprove = await auth('post', `/api/v1/subscriptions/staff/joining-fee-waiver-requests/${approvalRequest.body.data.request.id}/decision`, frontDesk.token)
+      .send({ decision: 'APPROVE' });
+    expect(fdApprove.status).toBe(403);
+    expect(fdApprove.body.error.code).toBe('permission_denied');
+    await approvalTarget.payment.reload();
+    await h.tenant1.models.JoiningFeeWaiverRequest.update({ requestedBy: owner.id }, { where: { id: approvalRequest.body.data.request.id } });
+    const selfApprove = await auth('post', `/api/v1/subscriptions/staff/joining-fee-waiver-requests/${approvalRequest.body.data.request.id}/decision`, team.ownerToken)
+      .send({ decision: 'APPROVE' });
+    expect(selfApprove.status).toBe(409);
+    expect(selfApprove.body.error).toMatchObject({ code: 'waiver_self_decision_forbidden', message: expect.stringMatching(/cannot approve or decline your own/i) });
+
+    const declineTarget = await makeNewMemberRequest();
+    const declineRequest = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', frontDesk.token)
+      .send({ targetType: 'PAYMENT', targetId: declineTarget.payment.id, reason: 'Please review a second request.' });
+    expect(declineRequest.status).toBe(201);
+    await h.tenant1.models.JoiningFeeWaiverRequest.update({ requestedBy: owner.id }, { where: { id: declineRequest.body.data.request.id } });
+    const selfDecline = await auth('post', `/api/v1/subscriptions/staff/joining-fee-waiver-requests/${declineRequest.body.data.request.id}/decision`, team.ownerToken)
+      .send({ decision: 'DECLINE' });
+    expect(selfDecline.status).toBe(409);
+    expect(selfDecline.body.error.code).toBe('waiver_self_decision_forbidden');
+  });
+
+  test('decision handler refuses an approver whose ID matches requestedBy', async () => {
+    const target = await makeNewMemberRequest();
+    const requestRow = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', frontDesk.token)
+      .send({ targetType: 'PAYMENT', targetId: target.payment.id, reason: 'Decision must come from another user.' });
+    expect(requestRow.status).toBe(201);
+    await h.tenant1.models.JoiningFeeWaiverRequest.update({ requestedBy: owner.id }, { where: { id: requestRow.body.data.request.id } });
+    const decision = await auth('post', `/api/v1/subscriptions/staff/joining-fee-waiver-requests/${requestRow.body.data.request.id}/decision`, team.ownerToken)
+      .send({ decision: 'APPROVE' });
+    expect(decision.status).toBe(409);
+    expect(decision.body.error.code).toBe('waiver_self_decision_forbidden');
   });
 
   test('branch member summary uses the same gender scope as the member list', async () => {
@@ -241,6 +301,24 @@ describe('Front Desk collection access on a new-member request', () => {
         deskConsent: { confirmed: true, note: 'Payer confirmed sibling presence at desk.' } }],
     });
     expect(quoted.status).toBe(200);
+    const badReasonQuote = await auth('post', '/api/v1/host/families/staff/quote', team.ownerToken).send({
+      familyId: quoted.body.data.familyId, branchId: team.branchA.id, pricingOptionId: option.id,
+      waiveJoiningFee: true, waiverReason: ' short ',
+    });
+    expect(badReasonQuote.status).toBe(422);
+    expect(badReasonQuote.body.error.code).toBe('joining_fee_waiver_reason_required');
+    const directFamilyQuote = await auth('post', '/api/v1/host/families/staff/quote', team.ownerToken).send({
+      familyId: quoted.body.data.familyId, branchId: team.branchA.id, pricingOptionId: option.id,
+      waiveJoiningFee: true, waiverReason: 'Owner waives the full family fee.',
+    });
+    expect(directFamilyQuote.status).toBe(200);
+    expect(directFamilyQuote.body.data.joiningFeeWaived).toBe(true);
+    const directFamilyCheckout = await auth('post', '/api/v1/host/families/staff', team.ownerToken).send({
+      quoteId: directFamilyQuote.body.data.quoteId, idempotencyKey: `direct-family-${uuid()}`, collectionMethod: 'CASH',
+    });
+    expect(directFamilyCheckout.status).toBe(200);
+    expect(Number(directFamilyCheckout.body.data.payment.amount)).toBe(5000);
+    expect(directFamilyCheckout.body.data.payment).toMatchObject({ familyId: quoted.body.data.familyId, targetType: 'FAMILY' });
     const member = await models.FamilyMember.findOne({ where: { familySubscriptionId: quoted.body.data.familyId, slotNumber: 2 } });
     expect(member.state).toBe('DESK_CONSENTED');
     expect(member.userId).toBeNull();
@@ -297,6 +375,7 @@ describe('Front Desk collection access on a new-member request', () => {
       .send({ quoteId: quoted.body.data.quoteId, idempotencyKey: `family-waiver-${uuid()}`, collectionMethod: 'CASH' });
     expect(checkout.status).toBe(200);
     expect(Number(checkout.body.data.payment.amount)).toBe(8000);
+    expect(checkout.body.data.payment).toMatchObject({ familyId: family.id, targetType: 'FAMILY', allowedActions: { waiveJoiningFee: { allowed: true } } });
     const created = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', frontDesk.token)
       .send({ targetType: 'FAMILY', targetId: family.id, reason: 'Waive all family joining fees after review.' });
     expect(created.status).toBe(201);
@@ -305,6 +384,9 @@ describe('Front Desk collection access on a new-member request', () => {
       .send({ decision: 'APPROVE' });
     expect(approved.status).toBe(200);
     const primaryLink = await models.FamilyMember.findOne({ where: { familySubscriptionId: family.id, slotNumber: 1 } });
+    const staffDetail = await auth('get', `/api/v1/subscriptions/staff/${primaryLink.memberSubscriptionId}`, team.ownerToken);
+    expect(staffDetail.body.data.subscription).toMatchObject({ familyId: family.id, targetType: 'FAMILY' });
+    expect(staffDetail.body.data.payments[0]).toMatchObject({ familyId: family.id, targetType: 'FAMILY', allowedActions: { requestJoiningFeeWaiver: expect.any(Object) } });
     const preview = await auth('post', `/api/v1/subscriptions/staff/${primaryLink.memberSubscriptionId}/collection-preview`, frontDesk.token).send({});
     expect(preview.status).toBe(200);
     expect(preview.body.data.total).toBe(5000);

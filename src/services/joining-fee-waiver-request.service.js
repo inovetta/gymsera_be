@@ -9,7 +9,7 @@ const dateText = (value) => value ? String(value instanceof Date ? value.toISOSt
 const toPublic = (row) => {
   const value = typeof row?.get === 'function' ? row.get({ plain: true }) : row;
   return Object.fromEntries(['id', 'targetType', 'targetId', 'branchId', 'status', 'reason', 'requestedBy', 'requestedAt',
-    'decidedBy', 'decidedAt', 'decisionNote', 'joiningFeeAmount'].filter((key) => value?.[key] !== undefined).map((key) => [key, value[key]]));
+    'decidedBy', 'decidedAt', 'decisionNote', 'cancelReason', 'joiningFeeAmount'].filter((key) => value?.[key] !== undefined).map((key) => [key, value[key]]));
 };
 
 const targetState = async (tenantDb, targetType, targetId, { lock = null, transaction = null } = {}) => {
@@ -99,6 +99,9 @@ const create = async (req, { targetType, targetId, reason }) => {
   const state = await targetState(req.tenantDb, targetType, targetId);
   const access = require('../utils/branchAccess.utils');
   if (!(await access.hasBranchAccess(req, state.branchId, 'payments.record'))) throw createError('You do not have permission to record collections at this branch.', 403, 'permission_denied');
+  if (await access.hasBranchAccess(req, state.branchId, 'payments.waive_joining_fee')) {
+    throw createError('You already have permission to waive this joining fee. Use the direct joining-fee waiver action.', 409, 'waiver_direct_action_required');
+  }
   const Request = req.tenantDb.models.JoiningFeeWaiverRequest;
   const existing = await Request.findOne({ where: { targetType, targetId, status: { [Op.in]: ['PENDING', 'APPROVED'] } }, order: [['requestedAt', 'DESC'], ['id', 'ASC']] });
   if (existing) throw createError(existing.status === 'PENDING' ? 'A waiver request is already open for this collection.' : 'A waiver has already been approved for this collection.', 409, existing.status === 'PENDING' ? 'waiver_request_already_open' : 'waiver_already_approved');
@@ -116,7 +119,7 @@ const create = async (req, { targetType, targetId, reason }) => {
   const approvalService = require('./approval.service');
   const policy = await approvalService.policyFor(req.tenantDb, state.branchId, 'payments.waive_joining_fee');
   await approvalService.notifyApprovers({ tenantDb: req.tenantDb, organizationId: req.organizationId || req.user.organizationId, userId: actorId },
-    { id: request.id, branchId: state.branchId, requestedBy: actorId, actionKey: 'payments.waive_joining_fee', summary: 'Joining-fee waiver request' }, policy);
+    { id: request.id, targetType, targetId, branchId: state.branchId, requestedBy: actorId, actionKey: 'payments.waive_joining_fee', summary: 'Joining-fee waiver request' }, policy);
   return request;
 };
 
@@ -138,7 +141,21 @@ const listPending = async (req, branchId = null) => {
   const ids = [...new Set(rows.map((row) => row.requestedBy))];
   const users = ids.length ? await User.findAll({ where: { id: { [Op.in]: ids } }, attributes: ['id', 'fullName'], raw: true }) : [];
   const names = new Map(users.map((user) => [user.id, user.fullName]));
-  return rows.map((row) => ({ ...toPublic(row), requester: { id: row.requestedBy, name: names.get(row.requestedBy) || null } }));
+  return Promise.all(rows.map(async (row) => {
+    const state = await targetState(req.tenantDb, row.targetType, row.targetId).catch(() => null);
+    const branch = await req.tenantDb.models.Branch.findByPk(row.branchId, { attributes: ['branchName', 'currency'] });
+    const subscription = state?.payment?.referenceEntityId
+      ? await req.tenantDb.models.MemberSubscription.findByPk(state.payment.referenceEntityId, { attributes: ['userId', 'membershipPlanId'] }) : null;
+    const plan = row.targetType === 'FAMILY' && state?.family
+      ? await req.tenantDb.models.FamilyMembershipPlan.findByPk(state.family.familyPlanId, { attributes: ['name'] })
+      : (subscription?.membershipPlanId ? await req.tenantDb.models.MembershipPlan.findByPk(subscription.membershipPlanId, { attributes: ['name'] }) : null);
+    const canViewPii = await access.hasBranchAccess(req, row.branchId, 'members.pii.view');
+    const member = canViewPii && subscription?.userId
+      ? await User.findByPk(subscription.userId, { attributes: ['fullName'], raw: true }) : null;
+    return { ...toPublic(row), requester: { id: row.requestedBy, name: names.get(row.requestedBy) || null },
+      memberName: member?.fullName || null, planName: plan?.name || null, branchName: branch?.branchName || null,
+      currency: state?.payment?.currency || branch?.currency || 'PKR' };
+  }));
 };
 
 const decide = async (req, requestId, { decision, decisionNote = null }) => {
@@ -148,6 +165,10 @@ const decide = async (req, requestId, { decision, decisionNote = null }) => {
   if (!row) throw createError('Waiver request not found.', 404, 'waiver_request_not_found');
   if (!(await require('../utils/branchAccess.utils').hasBranchAccess(req, row.branchId, 'payments.waive_joining_fee'))) throw createError('You do not have permission to decide waiver requests at this branch.', 403, 'permission_denied');
   if (row.status !== 'PENDING') throw createError('This waiver request has already been decided.', 409, 'waiver_request_decided');
+  const actorId = req.user.id || req.user.sub;
+  if (String(row.requestedBy) === String(actorId)) {
+    throw createError('You cannot approve or decline your own waiver request.', 409, 'waiver_self_decision_forbidden');
+  }
   let state;
   try { state = await targetState(req.tenantDb, row.targetType, row.targetId); }
   catch (error) {
@@ -160,16 +181,16 @@ const decide = async (req, requestId, { decision, decisionNote = null }) => {
   }
   const decidedAt = new Date();
   const status = decision === 'APPROVE' ? 'APPROVED' : 'DECLINED';
-  const [updated] = await req.tenantDb.models.JoiningFeeWaiverRequest.update({ status, decidedBy: req.user.id || req.user.sub, decidedAt,
+  const [updated] = await req.tenantDb.models.JoiningFeeWaiverRequest.update({ status, decidedBy: actorId, decidedAt,
     decisionNote: decisionNote == null ? null : decisionNote.trim() || null, openTargetId: status === 'APPROVED' ? row.targetId : null }, { where: { id: row.id, status: 'PENDING' } });
   if (!updated) throw createError('This waiver request has already been decided.', 409, 'waiver_request_decided');
   await row.reload();
-  await audit(req.tenantDb, row, req.user.id || req.user.sub, 'joining_fee_waiver.decided', { decision });
+  await audit(req.tenantDb, row, actorId, 'joining_fee_waiver.decided', { decision });
   return row;
 };
 
 const cancel = async (tenantDb, row, actorId, note = 'Collection details changed.') => {
-  const [updated] = await tenantDb.models.JoiningFeeWaiverRequest.update({ status: 'CANCELLED', decidedBy: actorId || null, decidedAt: new Date(), decisionNote: note.slice(0, 500), openTargetId: null }, { where: { id: row.id, status: { [Op.in]: ['PENDING', 'APPROVED'] } } });
+  const [updated] = await tenantDb.models.JoiningFeeWaiverRequest.update({ status: 'CANCELLED', decidedBy: actorId || null, decidedAt: new Date(), cancelReason: note.slice(0, 500), openTargetId: null }, { where: { id: row.id, status: { [Op.in]: ['PENDING', 'APPROVED'] } } });
   if (!updated) return false;
   await row.reload();
   await audit(tenantDb, row, actorId, 'joining_fee_waiver.decided', { decision: 'CANCELLED' });
@@ -182,6 +203,50 @@ const forPayment = async (tenantDb, payment) => {
   const targetType = family ? 'FAMILY' : 'PAYMENT';
   const targetId = family ? family.family.id : payment.id;
   return tenantDb.models.JoiningFeeWaiverRequest.findOne({ where: { targetType, targetId, status: 'APPROVED' }, order: [['decidedAt', 'DESC'], ['id', 'ASC']] });
+};
+
+const latestForPayment = async (tenantDb, payment) => {
+  if (!payment) return null;
+  const family = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId);
+  const targetType = family ? 'FAMILY' : 'PAYMENT';
+  const targetId = family ? family.family.id : payment.id;
+  return tenantDb.models.JoiningFeeWaiverRequest.findOne({ where: { targetType, targetId }, order: [['requestedAt', 'DESC'], ['id', 'DESC']] });
+};
+
+const validateLatestOpenRequest = async (tenantDb, payment, { method = null, startDate = null, actorUserId = null } = {}) => {
+  const row = await latestForPayment(tenantDb, payment);
+  if (!row || !['PENDING', 'APPROVED'].includes(row.status)) return row;
+  let state;
+  try { state = await targetState(tenantDb, row.targetType, row.targetId); }
+  catch { await cancel(tenantDb, row, actorUserId, 'COLLECTION_NO_LONGER_AWAITING'); return row.reload(); }
+  let cancelReason = null;
+  if (!same(row.targetSnapshot, state.snapshot) || Number(row.joiningFeeAmount) !== Number(state.joiningFeeAmount)) cancelReason = 'QUOTE_CHANGED';
+  else if (method && String(method).toUpperCase() !== row.targetSnapshot.method) cancelReason = 'PAYMENT_METHOD_CHANGED';
+  else if (startDate && !row.targetSnapshot.subscriptions.some((sub) => sub.startDate === dateText(startDate))) cancelReason = 'START_DATE_CHANGED';
+  if (cancelReason) await cancel(tenantDb, row, actorUserId, cancelReason);
+  return row.reload();
+};
+
+const requestAvailability = async (tenantDb, payment, { canRecord = false, canWaive = false } = {}) => {
+  const denied = (reasonCode) => ({ allowed: false, reasonCode });
+  if (!canRecord) return denied('permission_denied');
+  if (canWaive) return denied('direct_waiver_available');
+  let state;
+  try { state = await targetState(tenantDb, (await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment?.referenceEntityId)) ? 'FAMILY' : 'PAYMENT', (await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment?.referenceEntityId))?.family?.id || payment?.id); }
+  catch (error) { return denied(error.code || 'joining_fee_waiver_unavailable'); }
+  const existing = await tenantDb.models.JoiningFeeWaiverRequest.findOne({ where: { targetType: state.targetType, targetId: state.targetId, status: { [Op.in]: ['PENDING', 'APPROVED'] } }, order: [['requestedAt', 'DESC'], ['id', 'ASC']] });
+  if (existing) return denied(existing.status === 'PENDING' ? 'waiver_request_already_open' : 'waiver_already_approved');
+  return { allowed: true, reasonCode: null };
+};
+
+const directAvailability = async (tenantDb, payment, canWaive = false) => {
+  if (!canWaive) return { allowed: false, reasonCode: 'permission_denied' };
+  const family = payment?.referenceEntityId
+    ? await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId) : null;
+  try {
+    await targetState(tenantDb, family ? 'FAMILY' : 'PAYMENT', family?.family?.id || payment?.id);
+    return { allowed: true, reasonCode: null };
+  } catch (error) { return { allowed: false, reasonCode: error.code || 'joining_fee_waiver_unavailable' }; }
 };
 
 const cancelOpenForPayment = async (tenantDb, payment, actorUserId, note = 'Collection proceeded without an approved waiver.') => {
@@ -201,7 +266,7 @@ const effectiveForPayment = async (tenantDb, payment, { method = null, startDate
   let state;
   try { state = await targetState(tenantDb, row.targetType, row.targetId); }
   catch {
-    await cancel(tenantDb, row, actorUserId, 'Collection is no longer awaiting collection.');
+    await cancel(tenantDb, row, actorUserId, 'COLLECTION_NO_LONGER_AWAITING');
     return null;
   }
   const current = { ...state.snapshot };
@@ -210,7 +275,9 @@ const effectiveForPayment = async (tenantDb, payment, { method = null, startDate
     || (method && String(method).toUpperCase() !== row.targetSnapshot.method)
     || (startDate && !row.targetSnapshot.subscriptions.some((sub) => sub.startDate === dateText(startDate)));
   if (changed) {
-    await cancel(tenantDb, row, actorUserId, 'Plan, start date, quote, payment method, or joining fee changed.');
+    const cancelReason = method && String(method).toUpperCase() !== row.targetSnapshot.method ? 'PAYMENT_METHOD_CHANGED'
+      : startDate && !row.targetSnapshot.subscriptions.some((sub) => sub.startDate === dateText(startDate)) ? 'START_DATE_CHANGED' : 'QUOTE_CHANGED';
+    await cancel(tenantDb, row, actorUserId, cancelReason);
     return null;
   }
   return row;
@@ -240,4 +307,19 @@ const verificationDetails = async (tenantDb, paymentId) => {
     approvedBy: { id: row.decidedBy, name: names.get(row.decidedBy) || null }, approvedAt: row.decidedAt };
 };
 
-module.exports = { create, listPending, decide, cancel, targetState, forPayment, cancelOpenForPayment, effectiveForPayment, verificationDetails, toPublic };
+const latestDetailsForPayment = async (tenantDb, paymentId) => {
+  const payment = await tenantDb.models.Payment.findByPk(paymentId, { attributes: ['id', 'referenceEntityId'] });
+  const row = await latestForPayment(tenantDb, payment);
+  if (!row) return null;
+  const { User } = require('../models/platform');
+  const ids = [...new Set([row.requestedBy, row.decidedBy].filter(Boolean))];
+  const users = ids.length ? await User.findAll({ where: { id: { [Op.in]: ids } }, attributes: ['id', 'fullName'], raw: true }) : [];
+  const names = new Map(users.map((user) => [user.id, user.fullName]));
+  return { id: row.id, targetType: row.targetType, targetId: row.targetId, status: row.status, reason: row.reason,
+    joiningFeeAmount: Number(row.joiningFeeAmount), requestedAt: row.requestedAt, decidedAt: row.decidedAt || null,
+    decisionNote: row.decisionNote || null, cancelReason: row.cancelReason || null,
+    requester: { id: row.requestedBy, name: names.get(row.requestedBy) || null },
+    ...(row.decidedBy ? { approver: { id: row.decidedBy, name: names.get(row.decidedBy) || null } } : {}) };
+};
+
+module.exports = { create, listPending, decide, cancel, targetState, forPayment, latestForPayment, validateLatestOpenRequest, requestAvailability, directAvailability, cancelOpenForPayment, effectiveForPayment, verificationDetails, latestDetailsForPayment, toPublic };

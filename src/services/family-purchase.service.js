@@ -60,9 +60,7 @@ const quote = async (req, { familyId, pricingOptionId, concession = null, staffC
   if (typeof waiveJoiningFee !== 'boolean') throw createError('waiveJoiningFee must be a boolean.', 422, 'validation_failed');
   if (waiveJoiningFee) {
     if (!staffContext || !req.grants?.has('payments.waive_joining_fee')) throw createError('You do not have permission to waive the family joining fee.', 403, 'permission_denied');
-    const reason = String(waiverReason || '').trim();
-    if (reason.length < 10 || reason.length > 500) throw createError('A 10 to 500 character waiverReason is required.', 422, 'validation_failed');
-    waiverReason = reason;
+    waiverReason = require('./joining-fee-waiver.service').validateReason(waiverReason);
   } else if (waiverReason != null && String(waiverReason).trim()) {
     throw createError('waiverReason requires waiveJoiningFee:true.', 422, 'validation_failed');
   }

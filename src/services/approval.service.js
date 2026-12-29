@@ -632,9 +632,11 @@ const notifyApprovers = async (ctx, request, policy) => {
         type: 'approval_request',
         title: 'Approval needed',
         message: `${label}${request.summary ? `: ${request.summary}` : ''} at ${branchName} is waiting for your approval.`,
-        // NEW-324: `metadataJson` (createNotification ignores `data`; the ids never reached the app). No deep link:
-        // `/host/approvals` is not in the contract's deep-link list (A1 G11); adding one is the owner's call.
-        metadataJson: { event: 'approval_request', requestId: request.id, actionKey: request.actionKey, branchId: request.branchId || null },
+        metadataJson: { event: 'approval_request', requestId: request.id, actionKey: request.actionKey, branchId: request.branchId || null,
+          ...(request.targetType && request.targetId ? {
+            deepLinkTarget: { type: request.targetType, id: request.targetId },
+            deepLink: { route: '/host/subscriptions/staff/joining-fee-waiver-requests', branchId: request.branchId || null },
+          } : {}) },
       })
       .catch(() => {});
   }

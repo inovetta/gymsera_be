@@ -27,6 +27,9 @@ const allowedActionsFor = async ({ tenantDb, subscription, payment, permissions 
   const canVerify = permissions.verify === true;
   const canCancel = permissions.cancel === true;
   const canWaive = permissions.waiveJoiningFee === true;
+  const requestJoiningFeeWaiver = await require('./joining-fee-waiver-request.service').requestAvailability(
+    tenantDb, payment, { canRecord, canWaive }
+  );
   const canSetStart = permissions.setStartDate === true;
   const canActivate = permissions.activateWithoutPayment === true;
   const canViewGender = permissions.genderView === true;
@@ -40,8 +43,7 @@ const allowedActionsFor = async ({ tenantDb, subscription, payment, permissions 
     const snapshot = MembershipPricingSnapshot && payment.id
       ? await MembershipPricingSnapshot.findOne({ where: { paymentId: payment.id }, attributes: ['lines', 'membershipType'] }) : null;
     const familyLink = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, subscription.id);
-    if (familyLink || String(snapshot?.membershipType || subscription.membershipType || '').toUpperCase() === 'FAMILY') waiverReason = 'family_quote_required';
-    else if (require('./joining-fee-waiver.service').isOnlinePayment(payment)) waiverReason = 'joining_fee_waiver_not_allowed_online';
+    if (require('./joining-fee-waiver.service').isOnlinePayment(payment)) waiverReason = 'joining_fee_waiver_not_allowed_online';
     else {
       const joiningLine = snapshot?.lines?.find((line) => line.type === 'JOINING_FEE' && Number(line.amount) > 0);
       const unquotedIncluded = Math.max(0, Number(payment.amount || 0) - Number(plan?.price || 0) - Number(plan?.securityFee || 0));
@@ -66,6 +68,7 @@ const allowedActionsFor = async ({ tenantDb, subscription, payment, permissions 
     activateWithoutPayment: action(pending && canActivate && !cancelled, !canActivate ? 'permission_denied' : (!pending || cancelled ? 'invalid_state' : undefined)),
     cancel: action(!cancelled && canCancel, !canCancel ? 'permission_denied' : (cancelled ? 'invalid_state' : undefined)),
     waiveJoiningFee: action(waiverEligible, waiverReason),
+    requestJoiningFeeWaiver,
     setStartDate: {
       ...action(pending && canSetStart && !cancelled, !canSetStart ? 'permission_denied' : (!pending || cancelled ? 'invalid_state' : undefined)),
       minStartDate: addDays(businessToday, -30),
