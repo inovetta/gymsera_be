@@ -72,7 +72,7 @@ const getPaymentById = async (req, res, next) => {
     if (!existing) throw createError('Payment not found', 404);
     await assertPaymentMemberScope(req, existing);
     if (!(await hasBranchAccess(req, existing.branchId, 'payments.view'))) {
-      throw createError('Payment not found', 404);
+      throw createError('You do not have permission to view this payment at this branch', 403, 'permission_denied');
     }
     const payment = await paymentService.getPayment(req.tenantDb, req.params.id, {
       record: await hasBranchAccess(req, existing.branchId, 'payments.record'),
@@ -80,7 +80,8 @@ const getPaymentById = async (req, res, next) => {
       genderScope: (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, existing.branchId)).genderScope,
     });
     const pii = await hasBranchAccess(req, existing.branchId, 'members.pii.view');
-    return sendSuccess(res, { payment: pii ? payment : stripPrivateContactFields(payment) }, 'Payment retrieved');
+    const joiningFeeWaiver = await require('../services/joining-fee-waiver-request.service').verificationDetails(req.tenantDb, req.params.id);
+    return sendSuccess(res, { payment: pii ? payment : stripPrivateContactFields(payment), ...(joiningFeeWaiver ? { joiningFeeWaiver } : {}) }, 'Payment retrieved');
   } catch (err) {
     next(err);
   }
@@ -154,9 +155,6 @@ const verifyPayment = async (req, res, next) => {
     await assertPaymentMemberScope(req, existing);
 
     if (!(await hasBranchAccess(req, existing.branchId, 'payments.verify'))) {
-      if (!(await hasBranchAccess(req, existing.branchId, 'payments.view'))) {
-        throw createError('Payment not found', 404);
-      }
       throw createError('You do not have permission to verify this payment', 403, 'permission_denied');
     }
     await assertMayVerifyMembership(req, existing);
@@ -179,9 +177,10 @@ const ACTION_PERMISSION = { collect: 'payments.record', recordCollection: 'payme
 // ── POST /payments/:id/action — collect / verify / reject ─────────────────────
 const verifyOrReject = async (req, res, next) => {
   try {
-    const waiveJoiningFee = parseWaiveJoiningFee(req.body);
+    let waiveJoiningFee = parseWaiveJoiningFee(req.body);
+    const explicitlyRequestedWaiver = waiveJoiningFee;
     const { Payment } = req.tenantDb.models;
-    const existing = await Payment.findByPk(req.params.id, { attributes: ['id', 'branchId', 'referenceEntityId', 'userId'] });
+    const existing = await Payment.findByPk(req.params.id);
     if (!existing) throw createError('Payment not found', 404);
     await assertPaymentMemberScope(req, existing);
 
@@ -202,11 +201,11 @@ const verifyOrReject = async (req, res, next) => {
       throw createError('You do not have permission to perform this payment action', 403, 'permission_denied');
     }
     if (req.body.action === 'verify') await assertMayVerifyMembership(req, existing);
-    if (req.body.action === 'verify' && waiveJoiningFee
+    if (req.body.action === 'verify' && explicitlyRequestedWaiver
       && !(await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
-    if (waiveJoiningFee && !['verify'].includes(req.body.action)
+    if (explicitlyRequestedWaiver && !['verify'].includes(req.body.action)
       && !(await hasBranchAccess(req, existing.branchId, 'payments.waive_joining_fee'))) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
@@ -222,15 +221,29 @@ const verifyOrReject = async (req, res, next) => {
       throw createError('You do not have permission to verify this payment', 403, 'permission_denied');
     }
 
+    let waiverRequest = null;
+    if (!explicitlyRequestedWaiver && ['collect', 'recordCollection', 'collectAndVerify', 'verify'].includes(req.body.action)) {
+      waiverRequest = await require('../services/joining-fee-waiver-request.service').effectiveForPayment(req.tenantDb, existing, {
+        method: req.body.method,
+        startDate: req.body.startDate,
+        actorUserId: req.user.id || req.user.sub,
+      });
+      if (waiverRequest && !waiverRequest.alreadyApplied) waiveJoiningFee = true;
+    }
+    if (!waiverRequest && ['collect', 'recordCollection', 'collectAndVerify', 'verify'].includes(req.body.action)) {
+      await require('../services/joining-fee-waiver-request.service').cancelOpenForPayment(req.tenantDb, existing, req.user.id || req.user.sub);
+    }
+
     const payment = await paymentService.verifyOrRejectPayment(
       req.tenantDb,
       req.params.id,
       req.user.id,
       req.user.role,
-      { ...req.body, waiveJoiningFee, req }
+      { ...req.body, waiveJoiningFee, reason: waiverRequest?.reason || req.body.reason, waiverRequest, req }
     );
+    const joiningFeeWaiver = await require('../services/joining-fee-waiver-request.service').verificationDetails(req.tenantDb, req.params.id);
     const msgs = { collect: 'Payment marked as collected', recordCollection: 'Payment marked as collected', collectAndVerify: 'Payment collected and verified', verify: 'Payment verified', reject: 'Payment rejected' };
-    return sendSuccess(res, { payment }, msgs[req.body.action] || 'OK');
+    return sendSuccess(res, { payment, ...(joiningFeeWaiver ? { joiningFeeWaiver } : {}) }, msgs[req.body.action] || 'OK');
   } catch (err) {
     next(err);
   }

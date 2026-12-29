@@ -17,13 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-27 (duplicate pricing-option fixture review blocker complete) |
+| Last updated | 2026-12-29 (Front Desk collection and waiver requests) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | Fix the fresh-database duplicate active-option fixture and Flutter discount contract note on `feature/traveller-discount-display`. |
-| Prompt status | `DONE` |
-| Issue in progress | none |
-| Step within issue | Reproduced on fresh MySQL 5.7.44: isolated file failed all 7 tests in setup because migration 039 creates `uq_pricing_options_active_identity`. Full-suite green was order-dependent: test setup force-syncs Sequelize tables but leaves `schema_migrations`, so later setup skips migration 039 and recreates the pricing table without its generated identity index. Two setups on a fresh run ID proved index present after setup one and absent after setup two. Fixed only the no-discount test fixture (4-month option; savings Rs 4,500 / 37.5% / “4 months at monthly price”) and corrected Flutter draft discount-field documentation. Focused 4 suites / 36 tests and fresh-database serial shards 1 (185/1,609), 2 (185/1,582), 3 (184/2,319) pass. Code/test head `5a001030dcba818446ae914a94cd75a24e2372cd` is pushed. Hosted Backend CI and secret scan both passed on `9f0c65f91c5497bac003252f4fcb66dc949936d8` (CI run `52082086724`, secret scan `52082086713`). Owned MySQL 5.7 container was removed. Next: owner review of the pushed feature branch. |
-
+| Current prompt | Front Desk collection errors, family joining-fee waivers, waiver-request lifecycle, contactless family path audit, member-list contract on `fix/front-desk-waiver-requests` from fresh `origin/main` `9acd9145`. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | Part 1 root cause reproduced and fixed; request lifecycle is in progress. |
+| Step within issue | The CMS `RecordCollectionDialog` gets the subscription UUID from payment `referenceEntityId`, then calls `GET /subscriptions/staff/:id` before collection preview; it does not send a member ID. In `subscriptions.controller.js`, valid subscription rows without `subscriptions.view` returned 404 in detail and preview. Red regression failed on 404 for a Front Desk with `payments.record` plus DENY `subscriptions.view`; handlers now return coded 403 for detail and allow the minimal price preview to callers with `payments.record`. Owner and Branch Manager previews and Front Desk collection pass. Added request model, version 045 table, request/list/decision endpoints, approval notification, and single-payment auto-apply. Focused regression `tests/integration/front-desk-waiver-requests.test.js` passes 7/7. Front Desk preview is dry-run; payment/invoice are adjusted at collection. Approved requests remain uniquely open until applied; stale method/start/quote snapshots cancel on the next decision/preview/collection interaction. Branch member list and gender summary now resolve the caller's branch gender scope directly (not generic middleware grants). Next: isolate the shard 2 setup/environment failure, rerun shards 2/3 and 3/3 serially on fresh databases, then update the report and finish commit/push plus remote confirmation. Worktree: `/private/tmp/gymsera-front-desk-waiver-requests`. Owned MySQL 5.7 `codex-frontdesk-waiver-mysql57-3383` remains active; do not remove it or the worktree before remote head confirmation. |
 
 ### Family (NEW-434) handoff snapshot
 | Field | Value |
@@ -1224,3 +1223,33 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 282 | 2026-12-26 | Codex (functions.exec + GPT-6) | Traveller plan discount review blockers | Reproduced branch preview using primary branch context, unguarded invalid FIXED discount calculation, and `createdBy`/`updatedBy` option leakage. Audited web and Flutter traveller consumers; public options must retain purchase IDs, labels, duration/type, price/currency, discount/savings and family summary/rules. Worktree `/private/tmp/gyms-era-traveller-discount` started at `fe80e14c`; no real data or workflow edits. | Implement blockers and their regression tests, then run focused and full serial shards on fresh MySQL 5.7 DBs; push normally and verify hosted CI on exact head. | in progress | yes |
 | 283 | 2026-12-27 | Codex (functions.exec + GPT-6) | Traveller plan discount review blockers | Implemented selected-branch date/currency propagation, per-option defensive previews, strict fixed-rule validation, public option/family allowlists, canonical discount types, post-discount savings, and contract docs. Focused suites passed 3/35. Full serial shards passed on fresh databases: shard 1 185/1,609; shard 2 185/1,582; shard 3 184/2,319. Hosted run `52003724603` and gitleaks run `52003724897` passed on `02d9b311aa1ab42e655c7061bafa9bfcda39cc2c`; branch ref verified. Owned MySQL 5.7 container removed. | task complete | yes |
 | 284 | 2026-12-27 | Codex (functions.exec + GPT-6) | Traveller discount duplicate fixture and Flutter contract note | Fresh MySQL 5.7.44 isolated run reproduced 7 setup failures. Proven ordering difference: same fresh test DB after first harness setup had active_identity + unique index; second setup preserved schema_migrations v44 but recreated the model table without that column/index. Updated no-discount fixture to month 4 and savings to Rs 4,500 / 37.5% / “4 months at monthly price”; corrected Flutter field-read documentation. Focused four suites pass 4/36; full serial shards pass 185/1,609; 185/1,582; 184/2,319. Backend CI run `52082086724` and secret scan `52082086713` passed on `9f0c65f91c5497bac003252f4fcb66dc949936d8`. Owned temporary MySQL 5.7 container was removed. | Owner review of the pushed feature branch. | task complete | yes |
+| 285 | 2026-12-29 | Codex (functions.exec + GPT-6) | Front Desk collection errors and joining-fee waiver requests | Reproduced the permission-masked subscription detail route and verified the minimal record-collection preview; implemented request lifecycle, family waiver, contactless linking, branch gender-scope alignment, migration 045 and seven focused integration tests. Focused waiver suite passes 7/7; guard/fixture suites 29/29; NEW-303 5/5. Full shard 1/3 passes 185 suites / 1,609 tests. Shard 2/3 was interrupted when MySQL exited 137; a fresh retry showed broad key-length and connection setup errors and was stopped after isolated NEW-303 passed. Shard 3/3 not run. Contract doc exists. No commit or push yet. Worktree `/private/tmp/gymsera-front-desk-waiver-requests`; owned MySQL 5.7 container `codex-frontdesk-waiver-mysql57-3383` stays until push is verified. | isolate shard 2 setup, rerun shards 2 and 3 serially on fresh DBs, then commit/push and confirm remote | in progress | no |
+
+### Work in progress that is NOT committed — session 285, Front Desk waiver requests
+
+All changes below are uncommitted on `fix/front-desk-waiver-requests` in `/private/tmp/gymsera-front-desk-waiver-requests`:
+
+- `docs/AGENT_HANDOFF.md`
+- `docs/GYMSERA_PRODUCTION_ARCHITECTURE.md`
+- `docs/changes/FRONT-DESK-WAIVER-REQUESTS.md`
+- `src/controllers/host.controller.js`
+- `src/controllers/payments.controller.js`
+- `src/controllers/subscriptions.controller.js`
+- `src/database/tenant-migration-runner.js`
+- `src/database/tenant-schema-baseline.js`
+- `src/models/tenant/JoiningFeeWaiverRequest.model.js`
+- `src/models/tenant/index.js`
+- `src/routes/subscriptions.routes.js`
+- `src/services/gym.service.js`
+- `src/services/joining-fee-waiver-request.service.js`
+- `src/services/joining-fee-waiver.service.js`
+- `src/services/payment.service.js`
+- `src/services/subscription.service.js`
+- `src/services/user.service.js`
+- `tests/integration/front-desk-waiver-requests.test.js`
+- `tests/integration/new-424-no-contact-member.test.js`
+- `tests/integration/tenant-migrations-044-family-indexes.test.js`
+- `tests/regression/new-366-staff-subscription-permission.test.js`
+- `tests/regression/new-427-member-route-registry.test.js`
+
+The branch remains at base commit `9acd9145` until the fix is committed. Do not reset or replace the branch; finish shard 2 environment diagnosis and shard 3, then commit all issue changes with the completed §13 record.

@@ -1625,6 +1625,16 @@ const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = f
     const quotedTotal = toMajorUnitsNumber(quotedTotalMinor);
     return { quotedTotal, quotedLines, total: quotedTotal, ...(waiveJoiningFee ? { waivedAmount, joiningFeeWaived: waivedAmount > 0 } : {}), currency: recordedPayment.currency || branch?.currency || 'PKR', startDate: dates?.startDate || sub.startDate, endDate: dates?.endDate || sub.endDate };
   }
+  if (recordedPayment?.status === 'PENDING') {
+    const appliedWaiver = await require('./joining-fee-waiver.service').adjustmentForPayment(tenantDb, recordedPayment.id);
+    if (appliedWaiver) {
+      const quotedTotal = toMajorUnitsNumber(toMinorUnits(appliedWaiver.afterState?.finalAmount ?? recordedPayment.amount));
+      return { quotedTotal, quotedLines: appliedWaiver.afterState?.adjustedLines || [], total: quotedTotal,
+        waivedAmount: Number(appliedWaiver.afterState?.waivedAmount || 0), joiningFeeWaived: true,
+        currency: recordedPayment.currency || branch?.currency || 'PKR',
+        startDate: dates?.startDate || sub.startDate, endDate: dates?.endDate || sub.endDate };
+    }
+  }
   // A PENDING row is only a payment intent and has not recorded a collection.
   // It must still be repriced for the requested waiver. Once staff has
   // collected it (or it is verified), the recorded breakdown is immutable.

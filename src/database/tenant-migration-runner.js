@@ -2386,6 +2386,51 @@ const MIGRATIONS = [
       return { rolledBack: true };
     },
   },
+  {
+    version: 45,
+    name: '045_joining_fee_waiver_requests',
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      if (!(await hasTable(sequelize, 'joining_fee_waiver_requests'))) {
+        await sequelize.query(`CREATE TABLE joining_fee_waiver_requests (
+          id CHAR(36) NOT NULL,
+          target_type VARCHAR(16) NOT NULL,
+          target_id CHAR(36) NOT NULL,
+          branch_id CHAR(36) NOT NULL,
+          status VARCHAR(12) NOT NULL DEFAULT 'PENDING',
+          reason VARCHAR(500) NOT NULL,
+          requested_by CHAR(36) NOT NULL,
+          requested_at DATETIME(3) NOT NULL,
+          decided_by CHAR(36) NULL,
+          decided_at DATETIME(3) NULL,
+          decision_note VARCHAR(500) NULL,
+          joining_fee_amount DECIMAL(10,2) NOT NULL,
+          target_snapshot JSON NOT NULL,
+          open_target_id CHAR(36) NULL,
+          created_at DATETIME NOT NULL,
+          updated_at DATETIME NOT NULL,
+          PRIMARY KEY (id),
+          UNIQUE KEY joining_fee_waiver_open_target_unique (open_target_id),
+          KEY ix_joining_fee_waiver_branch_status_requested (branch_id, status, requested_at),
+          KEY ix_joining_fee_waiver_target_status (target_type, target_id, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      }
+      return { tableCreated: true };
+    },
+    rollback: async (sequelize) => {
+      const [rows] = await sequelize.query(
+        'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',
+        { replacements: ['joining_fee_waiver_requests'], type: QueryTypes.SELECT }
+      );
+      if (Number(rows?.n || 0)) await sequelize.query('DROP TABLE joining_fee_waiver_requests');
+      const [tracking] = await sequelize.query(
+        'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',
+        { replacements: ['schema_migrations'], type: QueryTypes.SELECT }
+      );
+      if (Number(tracking?.n || 0)) await sequelize.query('DELETE FROM schema_migrations WHERE version=45');
+      return { rolledBack: true };
+    },
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

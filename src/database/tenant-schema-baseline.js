@@ -139,6 +139,11 @@ const ADDS = {
   },
   43: { tables: ['referral_programmes', 'referral_partners', 'referral_invitations', 'referral_events'] },
   44: { indexes: { family_invitations: ['ix_family_invitations_recipient_expiry'] } },
+  45: {
+    tables: ['joining_fee_waiver_requests'],
+    columns: { joining_fee_waiver_requests: ['target_type', 'target_id', 'branch_id', 'status', 'reason', 'requested_by', 'requested_at', 'decided_by', 'decided_at', 'decision_note', 'joining_fee_amount', 'target_snapshot', 'open_target_id'] },
+    indexes: { joining_fee_waiver_requests: ['joining_fee_waiver_open_target_unique'] },
+  },
 };
 
 // R-120: a table renamed by a later migration, looked up under its old name on a database before that
@@ -461,6 +466,7 @@ const PROBES = {
   42: async (s) => allAdded(s, ADDS[42]),
   43: async (s) => allAdded(s, ADDS[43]),
   44: async (s) => allAdded(s, ADDS[44]),
+  45: async (s) => allAdded(s, ADDS[45]),
 };
 
 /** Tables and columns the tenant models read (Sequelize field names, no VIRTUAL attributes). */

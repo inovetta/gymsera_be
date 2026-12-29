@@ -1,0 +1,50 @@
+# Front Desk collection and joining-fee waiver requests
+
+Branch: `fix/front-desk-waiver-requests`
+
+This change addresses the Front Desk collection preview, adds an approval-first joining-fee waiver request, applies the same rule to family collections, and aligns branch member lists with gender-scoped counts.
+
+## API contract
+
+| Route | Request | Success response | Permission and behavior |
+|---|---|---|---|
+| `POST /subscriptions/staff/:subscriptionId/collection-preview` | `{ startDate?, waiveJoiningFee?, reason? }` | Existing collection preview fields (`total`, `quotedTotal`, `quotedLines`, dates); approved waiver adds `waiverRequest` with requester/approver/reason details. | `subscriptions.view` or `payments.record` at the target branch. Direct waiver needs `payments.waive_joining_fee`. A current approved request is reflected without changing payment or invoice during preview. |
+| `POST /subscriptions/staff/joining-fee-waiver-requests` | `{ targetType: "PAYMENT" | "FAMILY", targetId, reason }` | `201 { success, data: { request } }` with id, target, branch, status, reason, requester/time, decision fields, and joining-fee amount. | `payments.record` at the collection branch. Reason is trimmed and must be 10–500 characters. Only CASH/BANK_TRANSFER, no gateway markers, an issued invoice with joining fee > 0, and an uncollected membership payment qualify. Create records no collection. One PENDING or APPROVED request can be open per target. |
+| `GET /subscriptions/staff/joining-fee-waiver-requests?branchId=:id` | Optional branch UUID query | `200 { success, data: { requests: [...] } }`, pending only. | `payments.waive_joining_fee` at the branch. Without `branchId`, only branches where the caller has the permission are included; no eligible branch is `403 permission_denied`. |
+| `POST /subscriptions/staff/joining-fee-waiver-requests/:requestId/decision` | `{ decision: "APPROVE" | "DECLINE", decisionNote? }` | `200 { success, data: { request } }`; decision note is trimmed and max 500 characters. | `payments.waive_joining_fee` at the request branch. A stale target is cancelled and responds `409 waiver_request_stale`. |
+| `POST /payments/:paymentId/action` | Existing `{ action: "collect" | "verify" | "reject", method? }` contract | Existing payment response; approved waiver metadata is returned as `joiningFeeWaiver`. | `payments.record` for collection and `payments.verify` for verification. Collection applies an approved request atomically to the payment/invoice and records request, requester, approver, times, reason, and fee amount in the audit trail. Verification returns the same waiver provenance. |
+
+Coded errors include `permission_denied` (403), `validation_failed` or `joining_fee_waiver_reason_required` (422), `joining_fee_waiver_not_allowed_online` (422), `joining_fee_not_owed` (409), `waiver_request_already_open` / `waiver_already_approved` (409), and `waiver_request_stale` (409). Messages are plain and do not expose the private target snapshot.
+
+The existing permission catalogue already contains `payments.waive_joining_fee`; no new permission was introduced. Owner and Org Admin have it by default. Branch Manager and Front Desk do not. Requesters need collection permission, not waiver permission. Approvers get in-app/push notifications through the existing `approvalService.notifyApprovers` mechanism; no SMS is sent.
+
+## Family fee rule
+
+Family quotes contain one joining-fee line per person. The family joining fee is the sum of those lines; the waiver covers that whole family joining fee. In the regression fixture, two Rs 1,500 fees total Rs 3,000. The quote/preview shows the reduced Rs 5,000 family total while preserving the Rs 8,000 invoice until collection. Collection then reduces the payment and invoice, zeros both joining-fee lines, and the family report uses the Rs 5,000 collected amount. Verification includes requester, approver, and reason.
+
+## Contactless and account-linking audit
+
+| Path | Server path and finding |
+|---|---|
+| Traveller payer creates a family and adds siblings | `POST /families` creates a payer-owned draft; `POST /families/:familyId/invitations` accepts a verified email for an existing active account. It has no contactless sibling input and no phone-only sibling link. The checked Flutter `gyms_era/lib` tree contains no family feature or caller for these routes. This remains a client/API coverage gap for traveller family requests. |
+| CMS New family | No family/new-family component was present in the read-only CMS `src` tree inspected for this change. The backend staff quote endpoint below accepts contactless members, but a CMS submission flow could not be verified from the available source. |
+| Staff family sale panel | `POST /host/families/staff/quote` supports `identityType: "CONTACTLESS"` with a name, `noContact: true`, and confirmed desk consent. `identityType: "EXISTING_USER"` currently links through verified email invitation. No Flutter family/sale panel source was present in the checked app tree. |
+| Desk member added to a family | `POST /host/families/:familyId/members/contactless` requires `family.manage`, `members.create.direct`, name, no phone/email, and recorded in-person desk consent; it creates a contactless member and family roster event. |
+| Finish desk details | `POST /host/families/:familyId/members/:memberId/complete-desk-identity` completes a previously consented identity using the existing member code and records consent; it does not create a second account. |
+| Single-member desk enrollment | `gym.service.enrollMember` and `user.service.createMember` now resolve matching email/phone to the existing active member account, reject cross-account matches with `member_identity_conflict`, and allow a no-phone/no-email contactless member. Contactless responses redact the synthetic email. |
+
+## Member-list comparison
+
+The checked Flutter listing screen passes its `branchId` into `GET /host/branches/:branchId/members`; it sends `q`, optional `status`, optional `gymGender`, `page`, and `limit` (100 in the all-pages provider). It reads `data.users` and `data.pagination`. Default “All” omits `status`, and the current source passes the branch UUID, not the business/listing ID.
+
+The matching count request is `GET /host/branches/:branchId/members/summary`, which returns `data.byGender = { male, female, notSet, total }`. It has no status, gender, or paging query. Before this change the summary used the default `BOTH` gender scope while the list resolved branch scope, so restricted staff could see counts and no corresponding scoped rows. Both handlers now resolve the requested branch's effective scope. The list and summary use the activated membership set and latest authoritative subscription; a supplied `status` filters only list rows.
+
+The host-level organization list is `GET /organizations/me/members?q&status&membershipStatus&gymGender&page&limit`, returning `data.members` and `pagination`. Its summary is `GET /organizations/me/members/summary`, returning `data.byGender`. The gym-level endpoints return `data.users` for a single branch. These response keys differ by contract.
+
+With a valid branch UUID and no filters, the listing endpoint should return its visible branch members in `data.users`. A wrong branch/listing ID returns 404. A status or gender filter can yield an empty list while the unfiltered gender summary remains populated. The server also counts eligible subscriptions before resolving account rows; a tenant subscription whose platform account is absent can make `pagination.total` nonzero while `data.users` is empty. The source audit cannot establish which condition is present for the reported gym; the app-side request capture is still needed before concluding that the production screen sent any particular parameters.
+
+## Migration and regression coverage
+
+Tenant migration `045_joining_fee_waiver_requests` creates the request/audit-state table and raises the target tenant schema version to **45**. Migrations remain explicit; deploy tooling must apply version 45 before serving the new routes.
+
+`tests/integration/front-desk-waiver-requests.test.js` covers permission-coded errors, no-money request creation, duplicate pending/approved requests, approvals and declines, offline-only eligibility, stale method/start date cancellation, Owner/Org Admin/Branch Manager/Front Desk roles, single and family collection/verification/reporting, contactless enrollment/family quote, existing-account linking, and branch gender-scope agreement.

@@ -1923,15 +1923,27 @@ const enrollMember = async (tenantDb, organizationId, { email, fullName, phone, 
     : null;
   const preCollected = !!(collection && collection.collectedBy);
 
-  const contactless = Boolean(noContact || !email);
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const normalizedPhone = String(phone || '').trim();
+  if (noContact && (normalizedEmail || normalizedPhone)) throw createError('A contactless member cannot have an email or phone.', 422, 'contactless_identity_incomplete');
+  const matchingAccounts = [];
+  if (normalizedEmail) matchingAccounts.push(await User.findOne({ where: { email: normalizedEmail } }));
+  if (normalizedPhone) matchingAccounts.push(...await User.findAll({ where: { phone: normalizedPhone } }));
+  const matchedAccounts = [...new Map(matchingAccounts.filter(Boolean).map((account) => [account.id, account])).values()];
+  if (matchedAccounts.length > 1) throw createError('The supplied email and phone belong to different accounts.', 409, 'member_identity_conflict');
+  const existingPlatformUser = matchedAccounts[0] || null;
+  if (existingPlatformUser && (existingPlatformUser.role !== 'MEMBER' || existingPlatformUser.status !== 'ACTIVE' || existingPlatformUser.deletedAt)) {
+    throw createError('The matching account is not an active member account.', 409, 'member_account_unavailable');
+  }
+  if (!existingPlatformUser && !normalizedEmail && normalizedPhone) throw createError('No active member account matches this phone.', 404, 'member_account_not_found');
+  const contactless = existingPlatformUser ? existingPlatformUser.contactless === true : Boolean(noContact || (!normalizedEmail && !normalizedPhone));
   if (contactless && (!fullName || !String(fullName).trim())) throw createError('Full name is required for a no-contact member', 422, 'name_required');
   const memberId = uuidv4();
   const tenantShort = String(organizationId || 'tenant').replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'tenant';
-  const storedEmail = contactless ? `m-${tenantShort}-${memberId}@no-contact.gymsera.invalid` : String(email).trim().toLowerCase();
+  const storedEmail = existingPlatformUser?.email || (contactless ? `m-${tenantShort}-${memberId}@no-contact.gymsera.invalid` : normalizedEmail);
 
   // Resolve identity without creating it. All business preflight checks below
   // use this id; a contactless platform user is created only after they pass.
-  const existingPlatformUser = await User.findOne({ where: { email: storedEmail } });
   const targetUserId = existingPlatformUser?.id || memberId;
 
   const branch = await tenantDb.models.Branch.findOne({ where: { id: branchId } });

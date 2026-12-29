@@ -21,7 +21,7 @@ describe('Tenant migration 044 family invitation list indexes', () => {
     if ((await indexRows()).length) await tenantSeq.query('ALTER TABLE family_invitations DROP INDEX ix_family_invitations_recipient_expiry');
     await tenantSeq.query('DELETE FROM schema_migrations WHERE version=44');
     const result = await runTenantMigrations(tenantSeq, { organizationId: 'test-tenant-2', targetVersion: 44, dryRun: true });
-    expect(TARGET_SCHEMA_VERSION).toBe(44);
+    expect(TARGET_SCHEMA_VERSION).toBe(45);
     expect(result.wouldRun).toContain('044_family_invitation_list_indexes');
     expect(await indexRows()).toEqual([]);
     const rows = await tenantSeq.query('SELECT version FROM schema_migrations WHERE version=44', { type: QueryTypes.SELECT });

@@ -50,6 +50,7 @@ const registerTenantModels = (sequelize) => {
   const InvoiceSequence = require('./InvoiceSequence.model')(sequelize);
   // NEW-253: members' refund requests (tenant migration 028).
   const RefundRequest = require('./RefundRequest.model')(sequelize);
+  const JoiningFeeWaiverRequest = require('./JoiningFeeWaiverRequest.model')(sequelize);
   const MembershipFreeze = require('./MembershipFreeze.model')(sequelize);
   const MembershipReminder = require('./MembershipReminder.model')(sequelize);
   const MembershipPricingOption = require('./MembershipPricingOption.model')(sequelize);
@@ -241,6 +242,7 @@ const registerTenantModels = (sequelize) => {
     Payout,
     InvoiceSequence,
     RefundRequest,
+    JoiningFeeWaiverRequest,
     MembershipFreeze,
     MembershipReminder,
     MembershipPricingOption,

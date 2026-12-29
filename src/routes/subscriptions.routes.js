@@ -363,6 +363,9 @@ router.get('/staff/refund-policy', tenantContext, authorize(...staffRoles), cont
 router.put('/staff/refund-policy', tenantContext, authorize(...staffRoles), validate.strict(validators.refundPolicy), controller.updateRefundPolicy);
 router.get('/staff/freeze-requests', tenantContext, authorize(...staffRoles), controller.listFreezeRequests);
 router.post('/staff/freeze-requests/:requestId/decide', tenantContext, authorize(...staffRoles), validate.strict(validators.freezeDecision), controller.decideFreezeRequest);
+router.get('/staff/joining-fee-waiver-requests', tenantContext, authorize(...staffRoles), controller.listJoiningFeeWaiverRequests);
+router.post('/staff/joining-fee-waiver-requests', tenantContext, authorize(...staffRoles), validate.allowBody(['targetType', 'targetId', 'reason']), controller.createJoiningFeeWaiverRequest);
+router.post('/staff/joining-fee-waiver-requests/:requestId/decision', tenantContext, authorize(...staffRoles), validate.allowBody(['decision', 'decisionNote']), controller.decideJoiningFeeWaiverRequest);
 // Keep the literal queue routes above `/staff/:id` so `staff` is never matched as an id.
 router.get('/staff/:id', tenantContext, controller.getForStaff);
 router.post('/staff/:id/collection-preview', tenantContext, authorize(...staffRoles), validate.allowBody(['waiveJoiningFee', 'startDate', 'reason']), controller.collectionPreview);

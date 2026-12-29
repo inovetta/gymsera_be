@@ -986,7 +986,8 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
   let waiverResult = null;
   if (waiveJoiningFee === true) {
     waiverResult = await require('./joining-fee-waiver.service').apply(
-      tenantDb, paymentId, verifiedByUserId, auditContext.reason, auditContext.actorRole || 'HOST', 'VERIFY'
+      tenantDb, paymentId, verifiedByUserId, auditContext.reason, auditContext.actorRole || 'HOST', 'VERIFY',
+      { waiverRequest: auditContext.waiverRequest || null }
     );
     await payment.reload();
   }
@@ -1457,7 +1458,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
  *  reject   → (PENDING | STAFF_COLLECTED) → FAILED
  */
 const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, {
-  action, notes, rejectedReason, waiveJoiningFee, startDate, reason, shift, method, gymGender, req, deferActivation = false,
+  action, notes, rejectedReason, waiveJoiningFee, startDate, reason, shift, method, gymGender, waiverRequest = null, req, deferActivation = false,
 }) => {
   const { Payment, Invoice } = tenantDb.models;
 
@@ -1492,7 +1493,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
   if (action === 'collectAndVerify') {
     await validateRequestedMembershipStart();
     await verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
-      action: 'collect', notes, waiveJoiningFee, startDate, reason, shift, method, gymGender, req, deferActivation: true,
+      action: 'collect', notes, waiveJoiningFee, startDate, reason, shift, method, gymGender, waiverRequest, req, deferActivation: true,
     });
     return verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
       action: 'verify', notes, waiveJoiningFee: false, startDate, reason, gymGender, req,
@@ -1573,7 +1574,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
       if (!lockedPayment || lockedPayment.status !== PaymentStatus.PENDING) throw createError('Payment is no longer pending collection.', 409, 'payment_already_collected');
       if (waiveJoiningFee === true) {
         await require('./joining-fee-waiver.service').apply(
-          tenantDb, lockedPayment.id, actorUserId, reason, actorRole, 'COLLECT', { transaction }
+          tenantDb, lockedPayment.id, actorUserId, reason, actorRole, waiverRequest ? 'APPROVED_REQUEST' : 'COLLECT', { transaction, waiverRequest }
         );
         await lockedPayment.reload({ transaction });
       }
@@ -1624,7 +1625,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     // Permission already checked by the controller (payments.verify on this
     // payment's own branch) — it needs the branch to resolve that, which is why
     // the check lives there instead of here.
-    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate, reason, gymGender, req });
+    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate, reason, gymGender, waiverRequest, req });
 
   } else if (action === 'reject') {
     const rejectableStatuses = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];
