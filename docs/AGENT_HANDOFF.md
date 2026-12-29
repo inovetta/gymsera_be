@@ -22,7 +22,7 @@ next agent won't know it.
 | Current prompt | Front Desk collection errors, family joining-fee waivers, waiver-request lifecycle, contactless family path audit, member-list contract on `fix/front-desk-waiver-requests` from fresh `origin/main` `9acd9145`. |
 | Prompt status | `DONE` |
 | Issue in progress | none |
-| Step within issue | Completed and pushed as a separate commit after the earlier green full suite: traveler sibling route `POST /me/families/:familyId/contactless-members`, explicit payer consent, `NEEDS_DESK_COMPLETION`, no login/message, matching phone/email links an existing account. `family-tenant-selection.test.js` passes 18/18; changed-source ESLint 0 errors / 3 warnings. No migration beyond tenant version 45. CMS checkout at `feat/new-425-cms` HEAD `17616a5` was stale; fetched `origin/main` `fb62a0a` has Family/New family. |
+| Step within issue | Completed and pushed as a separate commit after the earlier green full suite: traveler sibling route `POST /me/families/:familyId/contactless-members`, explicit payer consent, `NEEDS_DESK_COMPLETION`, no login/message, matching phone/email links an existing account. `family-tenant-selection.test.js` passes 18/18; changed-source ESLint 0 errors / 3 warnings. No migration beyond tenant version 45. CMS checkout at `feat/new-425-cms` HEAD `17616a5` was stale; fetched `origin/main` `fb62a0a` has Family/New family. Owned MySQL 5.7 container was stopped and removed after final `git ls-remote` confirmation. |
 
 ### Family (NEW-434) handoff snapshot
 | Field | Value |
