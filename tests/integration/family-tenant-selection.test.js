@@ -721,7 +721,7 @@ describe('family tenant routing index', () => {
     expect(await User.count({ where: { phone: existing.phone } })).toBe(1);
   });
 
-  test('contactless sibling requests require explicit consent and gender only for a gender-limited plan', async () => {
+  test('contactless sibling requests require consent, audience gender, and reject date of birth', async () => {
     const genderPayer = await createUser({ email: `family-gender-payer-${Date.now()}@test.invalid`, fullName: 'Gender Payer' });
     const { familyPlan } = await createPlan(ctx.tenant2Db, ctx.branch2);
     const option = await ctx.tenant2Db.models.MembershipPricingOption.findByPk(familyPlan.pricingOptionId);
@@ -737,6 +737,10 @@ describe('family tenant routing index', () => {
       .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Taylor Example', allowedToAdd: true });
     expect(noGender.status).toBe(422);
     expect(noGender.body.code).toBe('profile_gender_required');
+    const withDateOfBirth = await request(server).post(url).set('Authorization', auth(genderPayer)).set('Idempotency-Key', `traveller-gender-date-of-birth-${Date.now()}`)
+      .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Taylor Example', allowedToAdd: true, gender: 'FEMALE', dateOfBirth: '2012-04-05' });
+    expect(withDateOfBirth.status).toBe(422);
+    expect(withDateOfBirth.body.code).toBe('validation_failed');
     const created = await request(server).post(url).set('Authorization', auth(genderPayer)).set('Idempotency-Key', `traveller-gender-valid-${Date.now()}`)
       .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Taylor Example', allowedToAdd: true, gender: 'FEMALE' });
     expect(created.status).toBe(201);
