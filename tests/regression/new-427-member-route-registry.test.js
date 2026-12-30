@@ -66,7 +66,7 @@ describe('NEW-427 member route registry guard', () => {
       'users.routes.js': [directRoutes('users.routes.js'), 10],
       'host.routes.js': [directRoutes('host.routes.js'), 75],
       'host-family-plans.routes.js': [directRoutes('host-family-plans.routes.js'), 4],
-      'family-invitations.routes.js': [directRoutes('family-invitations.routes.js'), 10],
+      'family-invitations.routes.js': [directRoutes('family-invitations.routes.js'), 11],
       'family-checkout.routes.js': [directRoutes('family-checkout.routes.js'), 2],
       'host-families.routes.js': [directRoutes('host-families.routes.js'), 20],
       'me.routes.js': [directRoutes('me.routes.js'), 42],
@@ -75,5 +75,17 @@ describe('NEW-427 member route registry guard', () => {
     for (const [source, [actual, classified]] of Object.entries(inventory)) {
       expect({ source, actual, classified }).toEqual({ source, actual: classified, classified });
     }
+  });
+
+  test('waiver request routes require authentication, staff role and branch permission checks', () => {
+    const routeSource = fs.readFileSync(path.join(root, 'subscriptions.routes.js'), 'utf8');
+    const serviceSource = fs.readFileSync(path.resolve(root, '../services/joining-fee-waiver-request.service.js'), 'utf8');
+    expect(routeSource).toContain('router.use(authenticate);');
+    expect(routeSource).toContain("router.get('/staff/joining-fee-waiver-requests', tenantContext, authorize(...staffRoles), controller.listJoiningFeeWaiverRequests)");
+    expect(routeSource).toContain("router.post('/staff/joining-fee-waiver-requests', tenantContext, authorize(...staffRoles), validate.allowBody(['targetType', 'targetId', 'reason']), controller.createJoiningFeeWaiverRequest)");
+    expect(routeSource).toContain("router.post('/staff/joining-fee-waiver-requests/:requestId/decision', tenantContext, authorize(...staffRoles), validate.allowBody(['decision', 'decisionNote']), controller.decideJoiningFeeWaiverRequest)");
+    expect(serviceSource).toContain("hasBranchAccess(req, state.branchId, 'payments.record')");
+    expect(serviceSource).toContain("hasBranchAccess(req, state.branchId, 'payments.waive_joining_fee')");
+    expect(serviceSource).toContain("hasBranchAccess(req, row.branchId, 'payments.waive_joining_fee')");
   });
 });

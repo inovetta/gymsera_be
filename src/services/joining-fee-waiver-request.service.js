@@ -12,7 +12,8 @@ const toPublic = (row) => {
     'decidedBy', 'decidedAt', 'decisionNote', 'cancelReason', 'joiningFeeAmount'].filter((key) => value?.[key] !== undefined).map((key) => [key, value[key]]));
 };
 
-const targetState = async (tenantDb, targetType, targetId, { lock = null, transaction = null } = {}) => {
+const targetState = async (tenantDb, targetType, targetId, options = {}) => {
+  const { lock = null, transaction = null } = options;
   const { Payment, FamilySubscription, MemberSubscription, MembershipPlan, Invoice, InvoiceLine, MembershipPricingSnapshot } = tenantDb.models;
   let family = null;
   let payment;
@@ -30,7 +31,9 @@ const targetState = async (tenantDb, targetType, targetId, { lock = null, transa
   waiver.assertNotOnlinePayment(payment);
   const subscription = await MemberSubscription.findByPk(payment.referenceEntityId, { ...(transaction ? { transaction } : {}), ...(lock ? { lock } : {}) });
   if (!subscription || subscription.branchId !== payment.branchId) throw createError('Membership collection not found.', 404, 'subscription_not_found');
-  const familyLink = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, subscription.id);
+  const familyLink = Object.prototype.hasOwnProperty.call(options, 'familyLink')
+    ? options.familyLink
+    : await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, subscription.id);
   if ((targetType === 'FAMILY') !== Boolean(familyLink)) throw createError('Choose the family collection target for this payment.', 422, 'waiver_target_type_invalid');
   if (family && familyLink.family.id !== family.id) throw createError('Family collection not found.', 404, 'family_collection_not_found');
   const invoice = family?.invoiceId
@@ -227,24 +230,32 @@ const validateLatestOpenRequest = async (tenantDb, payment, { method = null, sta
   return row.reload();
 };
 
-const requestAvailability = async (tenantDb, payment, { canRecord = false, canWaive = false } = {}) => {
+const requestAvailability = async (tenantDb, payment, { canRecord = false, canWaive = false, familyLink: knownFamilyLink } = {}) => {
   const denied = (reasonCode) => ({ allowed: false, reasonCode });
   if (!canRecord) return denied('permission_denied');
+  if (payment?.status !== 'PENDING' || payment.collectedAt || payment.collectedBy || payment.staffCollectedBy) return denied('payment_not_awaiting_collection');
   if (canWaive) return denied('direct_waiver_available');
   let state;
-  try { state = await targetState(tenantDb, (await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment?.referenceEntityId)) ? 'FAMILY' : 'PAYMENT', (await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment?.referenceEntityId))?.family?.id || payment?.id); }
+  const familyLink = knownFamilyLink === undefined
+    ? (payment?.referenceEntityId ? await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId) : null)
+    : knownFamilyLink;
+  try { state = await targetState(tenantDb, familyLink ? 'FAMILY' : 'PAYMENT', familyLink?.family?.id || payment?.id, { familyLink }); }
   catch (error) { return denied(error.code || 'joining_fee_waiver_unavailable'); }
   const existing = await tenantDb.models.JoiningFeeWaiverRequest.findOne({ where: { targetType: state.targetType, targetId: state.targetId, status: { [Op.in]: ['PENDING', 'APPROVED'] } }, order: [['requestedAt', 'DESC'], ['id', 'ASC']] });
   if (existing) return denied(existing.status === 'PENDING' ? 'waiver_request_already_open' : 'waiver_already_approved');
   return { allowed: true, reasonCode: null };
 };
 
-const directAvailability = async (tenantDb, payment, canWaive = false) => {
+const directAvailability = async (tenantDb, payment, canWaive = false, { familyLink: knownFamilyLink } = {}) => {
   if (!canWaive) return { allowed: false, reasonCode: 'permission_denied' };
-  const family = payment?.referenceEntityId
-    ? await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId) : null;
+  if (payment?.status !== 'PENDING' || payment.collectedAt || payment.collectedBy || payment.staffCollectedBy) {
+    return { allowed: false, reasonCode: 'payment_not_awaiting_collection' };
+  }
+  const family = knownFamilyLink === undefined
+    ? (payment?.referenceEntityId ? await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId) : null)
+    : knownFamilyLink;
   try {
-    await targetState(tenantDb, family ? 'FAMILY' : 'PAYMENT', family?.family?.id || payment?.id);
+    await targetState(tenantDb, family ? 'FAMILY' : 'PAYMENT', family?.family?.id || payment?.id, { familyLink: family });
     return { allowed: true, reasonCode: null };
   } catch (error) { return { allowed: false, reasonCode: error.code || 'joining_fee_waiver_unavailable' }; }
 };

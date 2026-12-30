@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-30 (A3 blocker and response-contract follow-up) |
+| Last updated | 2026-12-30 (waiver shard failure triage) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | A3 blockers on `fix/front-desk-waiver-requests`, starting at `3b402b206734162ddd73fb823f3a6ffd4022ceb8`. |
+| Current prompt | Owner-directed triage of nine failing test files on `fix/front-desk-waiver-requests`, starting at `758fe30f314171f3ec84393ed1fd59345204e3c3`. |
 | Prompt status | `IN PROGRESS` |
-| Issue in progress | A3 blockers 1–3 plus the new request/payment/subscription contract fields and family/role gaps on `fix/front-desk-waiver-requests`. |
-| Step within issue | Current worktree is `/private/tmp/gymsera-front-desk-waiver-requests`, branch `fix/front-desk-waiver-requests`, head `ea947d889898a001e79164a374e394826716f04c` at the start of this continuation. The contactless sibling service already rejects `dateOfBirth` with 422 `validation_failed` at `src/services/family-invitation.service.js:597`; a regression assertion for that behavior passes (1 targeted test). Contract now specifies MALE/FEMALE, requires gender for every audience other than EVERYONE, lists consent/direct-action/self-decision errors with statuses, and states Front Desk sees the badge while a manager finishes desk details. The other agent’s container is now gone; only the owned `codex-a3-waiver-mysql57-3397` was visible in `docker ps`, and no active Jest process appeared in the preflight. Commit and push the documentation/test update, confirm with `git ls-remote`, then run all three full CI-style shards serially, each with a fresh database. |
+| Issue in progress | Reproduce branch failures against a clean `origin/main`, fix branch regressions, align intentional contract/route tests, then rerun the files and full shards. |
+| Step within issue | Baseline is fresh detached worktree `/private/tmp/gymsera-waiver-main-baseline-20261230` at `ce9824209349c47c3e1a1c56ac13b61d7d101c94`; branch head is still `758fe30f314171f3ec84393ed1fd59345204e3c3`. All nine files ran alone on both trees with unique short DB IDs. The query guard was branch-only (15 vs ≤11); after the list fast path the guard passes at 11. Dashboard passes alone on both trees. Staging-script fails identically on both because host `mysqldump` is absent. Remaining branch-only failures were stale route counts, the direct FAMILY waiver contract, one reason-code expectation, and incomplete service mocks; updates are in progress. Current next step: rerun the nine files individually, commit/push the focused fixes, confirm the pushed SHA, then run the three serial full shards with fresh databases. |
 
 ### Family (NEW-434) handoff snapshot
 | Field | Value |
@@ -45,6 +45,13 @@ next agent won't know it.
 | Step within issue | A3 gateway-field blocker fixed and pushed in `9973fc07` (see row 270). Only CASH/BANK_TRANSFER with no gateway identifiers are eligible; the full serial Node 20 shards passed. Owned MySQL 5.7 container was removed after verification. Hosted CI remains the authority for the pushed commit. |
 
 ## 2. Done in the current prompt (checklist)
+
+**Waiver full-shard regression triage (in progress):**
+- [x] Fetch `origin/main`; create a clean detached baseline worktree at `ce9824209349c47c3e1a1c56ac13b61d7d101c94`.
+- [x] Run each of the nine reported files alone on branch and baseline with fresh test databases. The branch-only slim-list guard measured 15 queries (limit 11); the baseline passed.
+- [x] Isolated diagnosis: dashboard-access passes alone on both trees; staging-script fails identically because host `mysqldump` is missing. Route-count, direct FAMILY waiver, reason-code and mock expectations are branch contract/test updates.
+- [ ] Rerun every file after the fixes, commit and push without force, and confirm `git ls-remote`.
+- [ ] Run all three full shards serially, one at a time with fresh databases; report per-shard counts and retain the container until the push is confirmed.
 
 **NEW-434 A3 paging review and final rebuild (done):**
 - [x] Filter invitation eligibility in SQL before top-K; bound and pre-filter family roster eligibility.
@@ -1229,7 +1236,8 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 | 286 | 2026-12-30 | Codex (functions.exec + GPT-6) | Owner follow-ups: CI memory settings, privacy contract, gender-scope proof, traveller contactless sibling | Replaced only the owned MySQL container after push confirmation; CI env includes Node heap 6144 MB, Redis disabled and fresh per-shard DB suffixes. Privacy assertions and 403 tests pass; pre-fix gender summary test failed (2 vs 1) and current handler passed. Traveller sibling endpoint work is still pending and must be a separate commit after full suite green. | implement and test contactless traveller sibling request; inspect refreshed CMS main read-only | in progress | no |
 
 | 288 | 2026-12-30 | Codex (functions.exec + GPT-6) | A3 blockers plus client/CMS contract gaps | Pushed `5554395c`, `1893f58f`, `ebc7a056`; remote head verified. Red run against `3b402b2`: 14 failed / 19 passed. Focused green: 3 suites / 33 tests and waiver/pricing 2 suites / 30 tests; lint 0 errors / 244 warnings. Full shards are waiting on A2’s still-running port 3380 MySQL container. | in progress | no |
+| 289 | 2026-12-30 | Codex (functions.exec + GPT-6) | Owner-directed triage of nine failing files | Compared each file alone on branch and fresh `origin/main` at `ce982420`. Fixed the branch-only 15-vs-11 subscription query regression; adjusted route registry, direct-family-waiver, waiver-reason and service-mock tests. Dashboard passes alone on both trees; staging-script fails identically with `mysqldump ENOENT`. Focused recheck: 8/8 selected tests pass; staging remains 2 failures / 22 passes due to missing host binary. Full shards not yet rerun. | in progress | no |
 
-### Work in progress that is NOT committed — session 288
+### Work in progress that is NOT committed — session 289
 
-No implementation files are uncommitted. The three blocker/contract commits are pushed and the remote branch matches `ebc7a056a98cdacf2e6f453ffd7337cdac418a8c`. Full serial shards are pending because preflight found another agent’s MySQL container on port 3380 still running and using about 2.5 GiB; do not stop or remove it. Keep this task’s MySQL container on 3397 until the task’s push has been confirmed (it has) and the full test work is complete. The current CMS worktree is stale at `17616a5`; fetched `origin/main` `fb62a0afa34fc0f798d76288f2ec3c2584890f31` contains Family/New family and gates Finish desk details on `family.manage` plus direct member creation.
+Uncommitted files are the subscription-list query optimization and regression assertion, plus test contract/mock updates for the accepted waiver/route changes. Baseline worktree: `/private/tmp/gymsera-waiver-main-baseline-20261230` at `ce9824209349c47c3e1a1c56ac13b61d7d101c94`; its `node_modules` is an ignored symlink to the shared backend dependencies. The owned MySQL 5.7 container is `codex-waiver-investigate-20261230-3397` on port 3397. Do not remove it until commits are pushed and `git ls-remote` confirms the branch head. Next: rerun all nine files after the final test edit, commit/push, then run full shards 1/3, 2/3 and 3/3 serially with new TEST_DB_RUN_ID values.

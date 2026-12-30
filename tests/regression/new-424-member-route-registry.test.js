@@ -17,9 +17,14 @@ describe('NEW-424 duplicate-check route is gender-scoped', () => {
     expect({ routeFile: 'host.routes.js', handlers: handlerCount('host.routes.js') })
       .toEqual({ routeFile: 'host.routes.js', handlers: 75 });
     expect(handlerCount('host-family-plans.routes.js')).toBe(4);
-    expect(handlerCount('family-invitations.routes.js')).toBe(10);
+    expect(handlerCount('family-invitations.routes.js')).toBe(11);
     expect(handlerCount('family-checkout.routes.js')).toBe(2);
     expect(handlerCount('host-families.routes.js')).toBe(20);
+  });
+
+  test('traveller contactless sibling route requires authentication and linked-family access', () => {
+    const source = fs.readFileSync(path.join(routesDir, 'family-invitations.routes.js'), 'utf8');
+    expect(source).toContain("router.post('/families/:familyId/contactless-members', authenticate, familyTenant.forFamilyRoutes, idempotency({ required: true }), validate.allowBody(['slotNumber', 'relationship', 'fullName', 'gender', 'dateOfBirth', 'allowedToAdd']), controller.addContactlessSibling)");
   });
 
   test('authenticated member service reads are explicitly owner-scoped routes', () => {

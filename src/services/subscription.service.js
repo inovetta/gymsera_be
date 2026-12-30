@@ -1296,6 +1296,13 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
       { model: MembershipPlan, as: 'plan', attributes: ['id', 'name', 'price', 'durationType', 'durationValue', 'audience'] },
       { model: MembershipPlan, as: 'pendingPlan', attributes: ['id', 'name', 'price', 'durationType', 'durationValue'] },
       { model: Branch, as: 'branch', attributes: ['id', 'branchName'], where: { status: 'ACTIVE' }, required: false },
+      ...(tenantDb.models.FamilyMember ? [{
+        model: tenantDb.models.FamilyMember,
+        as: 'familyMemberLinks',
+        attributes: ['familySubscriptionId'],
+        where: { state: { [Op.notIn]: ['REMOVED', 'REPLACED'] } },
+        required: false,
+      }] : []),
     ],
     order: [['subscribedAt', 'DESC']],
     distinct: true,
@@ -1388,16 +1395,18 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     };
   };
   const permissionsFor = (branchId) => permissions.permissionsByBranch?.[branchId] || permissions;
-  const withFlags = async (payment, subscriptionStatus, branchId) => {
+  const withFlags = async (payment, subscriptionStatus, branchId, familyLinkKnown = false, familyLink = null) => {
     if (!payment) return null;
     const branchPermissions = permissionsFor(branchId);
-    const family = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId);
+    const family = familyLinkKnown
+      ? familyLink
+      : await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId);
     const waiverRequests = require('./joining-fee-waiver-request.service');
     return { ...payment, ...paymentFlags(payment, subscriptionStatus, branchPermissions),
       ...(family ? { familyId: family.family.id, targetType: 'FAMILY' } : { targetType: 'PAYMENT' }),
       allowedActions: {
-        waiveJoiningFee: await waiverRequests.directAvailability(tenantDb, payment, branchPermissions.waiveJoiningFee === true),
-        requestJoiningFeeWaiver: await waiverRequests.requestAvailability(tenantDb, payment, { canRecord: branchPermissions.record === true, canWaive: branchPermissions.waiveJoiningFee === true }),
+        waiveJoiningFee: await waiverRequests.directAvailability(tenantDb, payment, branchPermissions.waiveJoiningFee === true, { familyLink: family }),
+        requestJoiningFeeWaiver: await waiverRequests.requestAvailability(tenantDb, payment, { canRecord: branchPermissions.record === true, canWaive: branchPermissions.waiveJoiningFee === true, familyLink: family }),
       } };
   };
   const flagsOnly = (payment, subscriptionStatus, branchId) => {
@@ -1409,7 +1418,9 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
   const pricingOptions = pricingIds.length ? await tenantDb.models.MembershipPricingOption.findAll({ where: { id: { [Op.in]: pricingIds } }, attributes: ['id', 'durationUnit', 'durationValue', 'membershipType'], raw: true }) : [];
   const pricingMap = new Map(pricingOptions.map((option) => [option.id, option]));
   const subscriptions = await Promise.all(enrichedSubs.map(async (s) => {
-    const latestPayment = await withFlags(paymentMap[s.id], s.status, s.branchId);
+    const familyLink = s.familyMemberLinks?.find((link) => !['REMOVED', 'REPLACED'].includes(link.state)) || null;
+    const family = familyLink ? { family: { id: familyLink.familySubscriptionId } } : null;
+    const latestPayment = await withFlags(paymentMap[s.id], s.status, s.branchId, true, family);
     const shaped = {
       ...s,
       optionId: s.pricingOptionId || null,
@@ -1429,6 +1440,7 @@ const listForStaff = async (tenantDb, { status, branchId, branchIds, userId, pag
     paymentStatus: paymentMap[s.id] ? (paymentMap[s.id].status || null) : null,
       ...flagsOnly(paymentMap[s.id], s.status, s.branchId),
     };
+    delete shaped.familyMemberLinks;
     if (permissionsFor(s.branchId)?.genderView !== true) delete shaped.gymGender;
     return shaped;
   }));

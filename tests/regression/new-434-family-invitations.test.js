@@ -6,6 +6,7 @@ jest.mock('../../src/models/platform', () => ({
   User: {
     findOne: jest.fn(),
     findByPk: jest.fn(),
+    findAll: jest.fn(),
     sequelize: {
       where: jest.fn(() => ({})),
       fn: jest.fn(() => ({})),
@@ -177,7 +178,7 @@ describe('NEW-434 invitation agreement', () => {
       MemberSubscription: { findOne: jest.fn(async () => ({ id: 'existing-subscription' })) },
       sequelize: { transaction: jest.fn() },
     };
-    User.findOne.mockResolvedValue({ id: 'invitee-1', email: 'verified@example.test' });
+    User.findAll.mockResolvedValue([{ id: 'invitee-1', email: 'verified@example.test' }]);
 
     await expect(familyInvitations.invite(request(models), 'family-1', { slotNumber: 2, email: 'VERIFIED@example.test', relationship: 'SPOUSE' }))
       .rejects.toMatchObject({ statusCode: 409, code: 'member_subscription_exists' });
@@ -201,7 +202,7 @@ describe('NEW-434 invitation agreement', () => {
       sequelize: { transaction: jest.fn() },
     };
     mockTransaction(models.sequelize);
-    User.findOne.mockResolvedValue({ id: 'invitee-1', email: 'verified@example.test' });
+    User.findAll.mockResolvedValue([{ id: 'invitee-1', email: 'verified@example.test' }]);
     User.findByPk.mockResolvedValue({ fullName: 'Payer One' });
 
     await expect(familyInvitations.invite(request(models), family.id, { slotNumber: 2, email: 'verified@example.test', relationship: 'SPOUSE' }))
