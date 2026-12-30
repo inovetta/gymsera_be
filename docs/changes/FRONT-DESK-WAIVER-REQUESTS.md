@@ -35,6 +35,7 @@ All routes below are under `/api/v1`. Coded errors use `{ success: false, error:
 | 409 | `waiver_direct_action_required` | Caller has direct waiver permission and must use the direct waiver action. |
 | 409 | `waiver_self_decision_forbidden` | Requester cannot approve or decline their own request. |
 | 409 | `waiver_request_stale` | Plan, start date, quote, method, or fee changed; request was cancelled and must be resubmitted. |
+| 409 | `waiver_request_quote_changed_at_collection` | Locked collection state differs from the approved snapshot; request is cancelled and no money is recorded. |
 | 409 | `payment_not_awaiting_collection` | Payment is not awaiting collection. |
 | 409 | `joining_fee_invoice_unavailable` | Issued joining-fee invoice is unavailable. |
 | 409 | `joining_fee_not_owed` | Target has no joining fee to waive. |
@@ -47,7 +48,7 @@ All routes below are under `/api/v1`. Coded errors use `{ success: false, error:
 
 Other input errors retain their route-specific validation codes. The waiver reason validator always returns `joining_fee_waiver_reason_required` for a missing or invalid reason, including family sale-panel quotes.
 
-`waiverRequest.cancelReason` may be `QUOTE_CHANGED`, `PAYMENT_METHOD_CHANGED`, `START_DATE_CHANGED`, or `COLLECTION_NO_LONGER_AWAITING`. The stale-request decision path also records the free-text values `Target changed before decision.` and `Collection is no longer awaiting collection.`
+Clients must handle these `waiverRequest.cancelReason` codes: `QUOTE_CHANGED`, `PAYMENT_METHOD_CHANGED`, `START_DATE_CHANGED`, `COLLECTION_NO_LONGER_AWAITING`, `TARGET_CHANGED_BEFORE_DECISION`, `DIRECT_WAIVER_APPLIED`, `COLLECTION_WITHOUT_APPROVED_WAIVER`, and `QUOTE_CHANGED_AT_COLLECTION`. The last code is written when the approved snapshot fails revalidation inside the collection transaction; that response is HTTP 409 `waiver_request_quote_changed_at_collection`. These are machine-readable codes; the earlier free-text cancellation reasons are no longer written.
 
 ## Permissions and notifications
 
@@ -81,6 +82,6 @@ The gym listing screen calls `GET /host/branches/:branchId/members` with `q`, op
 
 ## Migration and regression coverage
 
-Tenant migration `045_joining_fee_waiver_requests` creates the request table, including status, decision note and cancellation reason, and raises tenant schema version to **45**. Up validates all required column types/nullability and all indexes before version 45 can be recorded. It is idempotent for a complete matching table and fails with named missing/incompatible schema elements for a partial table. Dry run remains non-mutating. Rollback drops the table and deletes all waiver request records. Rollout is explicit: `node src/scripts/run-tenant-migrations.js --dry-run`, apply with `node src/scripts/run-tenant-migrations.js` across active tenant databases, then gate with `node src/scripts/run-tenant-migrations.js --check`. Migration is never automatic.
+Tenant migration `045_joining_fee_waiver_requests` creates the request table, including status, decision note and cancellation reason, and raises tenant schema version to **45**. Up validates all required column types/nullability and all indexes before version 45 can be recorded. It is idempotent for a complete matching table and fails with named missing/incompatible schema elements for a partial table. Dry run remains non-mutating. Rollback drops the table and deletes all waiver request records (data loss). For existing tenants, the operator runs the migration explicitly: `node src/scripts/run-tenant-migrations.js --dry-run`, apply with `node src/scripts/run-tenant-migrations.js` across tenant databases, then gate with `node src/scripts/run-tenant-migrations.js --check`. By design, new-tenant provisioning (`tenant-provisioning.service.js`) and the admin `reactivateTenant` path (`admin.service.js`) also call `runTenantMigrations`; these call paths remain unchanged. If a tenant is reactivated before 045 was applied by the operator elsewhere, `reactivateTenant` runs pending migrations as part of reactivation, so 045 is applied there first; a migration error aborts that reactivation.
 
 Tests in `tests/integration/front-desk-waiver-requests.test.js`, `tests/integration/tenant-migrations-045-waiver-table.test.js`, and `tests/integration/family-tenant-selection.test.js` cover the permission, migration, idempotency, concurrency, rollback compensation and response contracts. Red-first results and full-shard results are recorded in the task report after final validation.

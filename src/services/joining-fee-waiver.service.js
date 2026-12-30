@@ -5,6 +5,12 @@ const ACTION = 'payments.waive_joining_fee';
 const ONLINE_REFUSAL = 'joining_fee_waiver_not_allowed_online';
 const OFFLINE_METHODS = new Set(['CASH', 'BANK_TRANSFER']);
 
+const assertCollectionMethodAllowed = (payment, collectionMethod) => {
+  if (!collectionMethod) return;
+  const value = typeof payment.get === 'function' ? payment.get({ plain: true }) : { ...payment };
+  assertNotOnlinePayment({ ...value, method: collectionMethod });
+};
+
 const isEmptyText = (value) => value == null || (typeof value === 'string' && value.trim() === '');
 const hasUnexpectedValue = (value) => !isEmptyText(value);
 
@@ -106,8 +112,17 @@ const apply = async (tenantDb, paymentId, actorUserId, reason, actorRoleKey = 'H
     if (!payment) throw createError('Payment not found', 404);
     if (payment.paymentFor !== 'MEMBERSHIP' || !payment.referenceEntityId) throw createError('Joining fee waiver requires a membership payment.', 409, 'joining_fee_waiver_unavailable');
     assertNotOnlinePayment(payment);
+    assertCollectionMethodAllowed(payment, options.collectionMethod);
     if (payment.status !== 'PENDING') throw createError('A joining fee cannot be waived after payment is collected.', 409, 'payment_already_collected');
     const subscription = await MemberSubscription.findByPk(payment.referenceEntityId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (options.waiverRequest) {
+      const validation = await require('./joining-fee-waiver-request.service').validateApprovedForCollection(tenantDb, options.waiverRequest, {
+        paymentId: payment.id, collectionMethod: options.collectionMethod || payment.method,
+        startDate: options.startDate, actorUserId, transaction,
+      });
+      if (!validation.valid) return { waiverRequestCancelled: true, cancelReason: validation.cancelReason };
+      options = { ...options, waiverRequest: validation.request };
+    }
     if (!subscription || ['CANCELLED', 'REJECTED', 'FAILED'].includes(String(subscription.status).toUpperCase())) {
       throw createError('A joining fee cannot be waived for a cancelled membership.', 409, 'subscription_not_collectable');
     }
@@ -200,9 +215,18 @@ const applyFamily = async (tenantDb, paymentId, actorUserId, reason, actorRoleKe
     const payment = await Payment.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!payment || payment.paymentFor !== 'MEMBERSHIP' || !payment.referenceEntityId) throw createError('Family payment not found.', 404, 'family_payment_not_found');
     assertNotOnlinePayment(payment);
+    assertCollectionMethodAllowed(payment, options.collectionMethod);
     if (payment.status !== 'PENDING') throw createError('A joining fee cannot be waived after payment is collected.', 409, 'payment_already_collected');
     const link = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId, transaction);
     const family = link && await FamilySubscription.findByPk(link.family.id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (options.waiverRequest) {
+      const validation = await require('./joining-fee-waiver-request.service').validateApprovedForCollection(tenantDb, options.waiverRequest, {
+        paymentId: payment.id, collectionMethod: options.collectionMethod || payment.method,
+        startDate: options.startDate, actorUserId, transaction,
+      });
+      if (!validation.valid) return { waiverRequestCancelled: true, cancelReason: validation.cancelReason };
+      options = { ...options, waiverRequest: validation.request };
+    }
     if (!family || family.status !== 'PENDING' || family.paymentId !== payment.id) throw createError('Family collection is no longer awaiting collection.', 409, 'family_collection_not_collectable');
     const prior = await adjustmentForPayment(tenantDb, payment.id, transaction);
     if (prior) return { payment, alreadyApplied: true, waivedAmount: Number(prior.afterState?.waivedAmount || 0) };

@@ -1590,16 +1590,32 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     };
     const collectedState = await tenantDb.sequelize.transaction(async (transaction) => {
       const lockedPayment = await Payment.findByPk(payment.id, { transaction, lock: transaction.LOCK.UPDATE });
-      if (!lockedPayment || lockedPayment.status !== PaymentStatus.PENDING) throw createError('Payment is no longer pending collection.', 409, 'payment_already_collected');
+      if (!lockedPayment || lockedPayment.status !== PaymentStatus.PENDING) {
+        if (waiverRequest) {
+          await require('./joining-fee-waiver-request.service').cancel(
+            tenantDb, waiverRequest, actorUserId, 'COLLECTION_NO_LONGER_AWAITING', transaction,
+          );
+          return { waiverRequestCancelled: true, cancelReason: 'COLLECTION_NO_LONGER_AWAITING' };
+        }
+        throw createError('Payment is no longer pending collection.', 409, 'payment_already_collected');
+      }
       if (waiveJoiningFee === true) {
-        await require('./joining-fee-waiver.service').apply(
-          tenantDb, lockedPayment.id, actorUserId, reason, actorRole, waiverRequest ? 'APPROVED_REQUEST' : 'COLLECT', { transaction, waiverRequest }
+        const waiverResult = await require('./joining-fee-waiver.service').apply(
+          tenantDb, lockedPayment.id, actorUserId, reason, actorRole, waiverRequest ? 'APPROVED_REQUEST' : 'COLLECT', {
+            transaction, waiverRequest, collectionMethod, startDate,
+          }
         );
+        if (waiverResult?.waiverRequestCancelled) {
+          return { waiverRequestCancelled: true, cancelReason: waiverResult.cancelReason };
+        }
         await lockedPayment.reload({ transaction });
       }
       await lockedPayment.update(collectedValues, { transaction, fromCollectionTransition: true });
       return lockedPayment.get({ plain: true });
     });
+    if (collectedState?.waiverRequestCancelled) {
+      throw createError('The quote changed before collection. The waiver request was cancelled; review the updated quote and request a new waiver.', 409, 'waiver_request_quote_changed_at_collection');
+    }
     if (typeof payment.set === 'function') payment.set(collectedState);
     else Object.assign(payment, collectedState);
     // A requested waiver was atomically recorded with the payment/invoice

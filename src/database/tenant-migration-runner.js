@@ -2389,6 +2389,9 @@ const MIGRATIONS = [
   {
     version: 45,
     name: '045_joining_fee_waiver_requests',
+    // Existing tenants receive this only through the operator's explicit
+    // dry-run/apply/check rollout. New-tenant provisioning and admin
+    // reactivateTenant intentionally call this runner for pending migrations.
     up: async (sequelize, context) => {
       if (context?.dryRun === true) return null;
       const table = 'joining_fee_waiver_requests';
@@ -2489,7 +2492,7 @@ const MIGRATIONS = [
       }
       return { tableCreated, tableValidated: true };
     },
-    // WARNING: rollback drops the waiver table and deletes every waiver request record (data loss).
+    // WARNING: rollback permanently deletes every waiver request record (data loss).
     rollback: async (sequelize) => {
       const [rows] = await sequelize.query(
         'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',

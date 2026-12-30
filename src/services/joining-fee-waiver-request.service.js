@@ -31,6 +31,9 @@ const targetState = async (tenantDb, targetType, targetId, options = {}) => {
   waiver.assertNotOnlinePayment(payment);
   const subscription = await MemberSubscription.findByPk(payment.referenceEntityId, { ...(transaction ? { transaction } : {}), ...(lock ? { lock } : {}) });
   if (!subscription || subscription.branchId !== payment.branchId) throw createError('Membership collection not found.', 404, 'subscription_not_found');
+  if (['CANCELLED', 'REJECTED', 'FAILED'].includes(String(subscription.status).toUpperCase())) {
+    throw createError('This membership is no longer awaiting collection.', 409, 'payment_not_awaiting_collection');
+  }
   const familyLink = Object.prototype.hasOwnProperty.call(options, 'familyLink')
     ? options.familyLink
     : await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, subscription.id);
@@ -46,14 +49,15 @@ const targetState = async (tenantDb, targetType, targetId, options = {}) => {
   const subscriptions = family
     ? await tenantDb.models.FamilyMember.findAll({ where: { familySubscriptionId: family.id, memberSubscriptionId: { [Op.ne]: null } }, order: [['slotNumber', 'ASC'], ['id', 'ASC']], ...(transaction ? { transaction } : {}), ...(lock ? { lock } : {}) })
     : [{ memberSubscriptionId: subscription.id }];
-  const familyPlan = family && await tenantDb.models.FamilyMembershipPlan.findByPk(family.familyPlanId, { attributes: ['id', 'pricingOptionId', 'updatedAt'], ...(transaction ? { transaction } : {}) });
+  const familyPlan = family && await tenantDb.models.FamilyMembershipPlan.findByPk(family.familyPlanId, { attributes: ['id', 'pricingOptionId', 'updatedAt'], ...(transaction ? { transaction } : {}), ...(lock ? { lock } : {}) });
   const pricingOption = familyPlan?.pricingOptionId
-    ? await tenantDb.models.MembershipPricingOption.findByPk(familyPlan.pricingOptionId, { attributes: ['id', 'updatedAt', 'price', 'durationUnit', 'durationValue'], ...(transaction ? { transaction } : {}) })
+    ? await tenantDb.models.MembershipPricingOption.findByPk(familyPlan.pricingOptionId, { attributes: ['id', 'updatedAt', 'price', 'durationUnit', 'durationValue'], ...(transaction ? { transaction } : {}), ...(lock ? { lock } : {}) })
     : null;
   const snapshot = {
     paymentId: payment.id,
     method: String(payment.method || '').toUpperCase(),
     amount: Number(payment.amount),
+    currency: String(payment.currency || invoice.currency || 'PKR').toUpperCase(),
     invoiceId: invoice.id,
     familyId: family?.id || null,
     familyPlanId: familyPlan?.id || null,
@@ -63,11 +67,11 @@ const targetState = async (tenantDb, targetType, targetId, options = {}) => {
     pricingOptionPrice: pricingOption ? Number(pricingOption.price) : null,
     durationUnit: pricingOption?.durationUnit || null,
     durationValue: pricingOption?.durationValue || null,
-    quoteId: family?.quoteId || (await MembershipPricingSnapshot.findOne({ where: { paymentId: payment.id }, attributes: ['quoteId'], ...(transaction ? { transaction } : {}) }))?.quoteId || null,
+    quoteId: family?.quoteId || (await MembershipPricingSnapshot.findOne({ where: { paymentId: payment.id }, attributes: ['quoteId'], ...(transaction ? { transaction } : {}), ...(lock ? { lock } : {}) }))?.quoteId || null,
     subscriptions: await Promise.all(subscriptions.map(async (row) => {
-      const sub = await MemberSubscription.findByPk(row.memberSubscriptionId, { attributes: ['id', 'membershipPlanId', 'pricingOptionId', 'startDate'], ...(transaction ? { transaction } : {}) });
-      const plan = sub?.membershipPlanId ? await MembershipPlan.findByPk(sub.membershipPlanId, { attributes: ['updatedAt', 'price', 'joiningFee'], ...(transaction ? { transaction } : {}) }) : null;
-      const option = sub?.pricingOptionId ? await tenantDb.models.MembershipPricingOption.findByPk(sub.pricingOptionId, { attributes: ['updatedAt', 'price', 'durationUnit', 'durationValue'], ...(transaction ? { transaction } : {}) }) : null;
+      const sub = await MemberSubscription.findByPk(row.memberSubscriptionId, { attributes: ['id', 'membershipPlanId', 'pricingOptionId', 'startDate'], ...(transaction ? { transaction } : {}), ...(lock ? { lock } : {}) });
+      const plan = sub?.membershipPlanId ? await MembershipPlan.findByPk(sub.membershipPlanId, { attributes: ['updatedAt', 'price', 'joiningFee'], ...(transaction ? { transaction } : {}), ...(lock ? { lock } : {}) }) : null;
+      const option = sub?.pricingOptionId ? await tenantDb.models.MembershipPricingOption.findByPk(sub.pricingOptionId, { attributes: ['updatedAt', 'price', 'durationUnit', 'durationValue'], ...(transaction ? { transaction } : {}), ...(lock ? { lock } : {}) }) : null;
       return { id: sub?.id || null, planId: sub?.membershipPlanId || null, planUpdatedAt: plan?.updatedAt ? new Date(plan.updatedAt).toISOString() : null,
         planPrice: plan ? Number(plan.price) : null, planJoiningFee: plan ? Number(plan.joiningFee) : null,
         pricingOptionId: sub?.pricingOptionId || null, optionUpdatedAt: option?.updatedAt ? new Date(option.updatedAt).toISOString() : null,
@@ -75,7 +79,7 @@ const targetState = async (tenantDb, targetType, targetId, options = {}) => {
         startDate: dateText(sub?.startDate) };
     })),
   };
-  const plans = await MembershipPlan.findAll({ where: { id: { [Op.in]: snapshot.subscriptions.map((row) => row.planId).filter(Boolean) } }, attributes: ['id', 'joiningFee'], ...(transaction ? { transaction } : {}) });
+  const plans = await MembershipPlan.findAll({ where: { id: { [Op.in]: snapshot.subscriptions.map((row) => row.planId).filter(Boolean) } }, attributes: ['id', 'joiningFee'], ...(transaction ? { transaction } : {}), ...(lock ? { lock } : {}) });
   if (!plans.some((plan) => Number(plan.joiningFee || 0) > 0)) throw createError('This membership does not owe a joining fee.', 409, 'joining_fee_not_owed');
   return { targetType, targetId: targetType === 'FAMILY' ? family.id : payment.id, branchId: payment.branchId, payment, family, invoice, joiningFeeAmount, snapshot };
 };
@@ -175,11 +179,11 @@ const decide = async (req, requestId, { decision, decisionNote = null }) => {
   let state;
   try { state = await targetState(req.tenantDb, row.targetType, row.targetId); }
   catch (error) {
-    await cancel(req.tenantDb, row, req.user.id || req.user.sub, 'Collection is no longer awaiting collection.');
+    await cancel(req.tenantDb, row, req.user.id || req.user.sub, 'COLLECTION_NO_LONGER_AWAITING');
     throw createError('The collection changed. Request a new joining-fee waiver.', 409, 'waiver_request_stale');
   }
   if (!same(row.targetSnapshot, state.snapshot) || Number(row.joiningFeeAmount) !== Number(state.joiningFeeAmount)) {
-    await cancel(req.tenantDb, row, req.user.id || req.user.sub, 'Target changed before decision.');
+    await cancel(req.tenantDb, row, req.user.id || req.user.sub, 'TARGET_CHANGED_BEFORE_DECISION');
     throw createError('The collection changed. Request a new joining-fee waiver.', 409, 'waiver_request_stale');
   }
   const decidedAt = new Date();
@@ -192,12 +196,64 @@ const decide = async (req, requestId, { decision, decisionNote = null }) => {
   return row;
 };
 
-const cancel = async (tenantDb, row, actorId, note = 'Collection details changed.') => {
-  const [updated] = await tenantDb.models.JoiningFeeWaiverRequest.update({ status: 'CANCELLED', decidedBy: actorId || null, decidedAt: new Date(), cancelReason: note.slice(0, 500), openTargetId: null }, { where: { id: row.id, status: { [Op.in]: ['PENDING', 'APPROVED'] } } });
+const cancel = async (tenantDb, row, actorId, note = 'QUOTE_CHANGED', transaction = null) => {
+  const options = transaction ? { transaction } : {};
+  const [updated] = await tenantDb.models.JoiningFeeWaiverRequest.update({ status: 'CANCELLED', decidedBy: actorId || null, decidedAt: new Date(), cancelReason: note.slice(0, 500), openTargetId: null }, { where: { id: row.id, status: { [Op.in]: ['PENDING', 'APPROVED'] } }, ...options });
   if (!updated) return false;
-  await row.reload();
-  await audit(tenantDb, row, actorId, 'joining_fee_waiver.decided', { decision: 'CANCELLED' });
+  await row.reload(options);
+  await audit(tenantDb, row, actorId, 'joining_fee_waiver.decided', { decision: 'CANCELLED' }, transaction);
   return true;
+};
+
+// Collection is a second trust boundary: preview/authorization can race with a
+// quote edit. Call only after payment, subscription/family, invoice and lines
+// are locked in the collection transaction. A failed check is committed as a
+// cancellation by the caller, then returned to the client as a 409.
+const validateApprovedForCollection = async (tenantDb, request, {
+  paymentId, collectionMethod = null, startDate = null, actorUserId = null, transaction,
+}) => {
+  if (!request || !transaction) return { valid: true, request };
+  const row = await tenantDb.models.JoiningFeeWaiverRequest.findByPk(request.id, {
+    transaction, lock: transaction.LOCK.UPDATE,
+  });
+  if (!row || row.status !== 'APPROVED') return { valid: false, code: 'waiver_request_stale', cancelReason: null };
+
+  let state;
+  try {
+    state = await targetState(tenantDb, row.targetType, row.targetId, {
+      transaction, lock: transaction.LOCK.UPDATE,
+    });
+  } catch (error) {
+    const cancelReason = error?.code === 'joining_fee_waiver_not_allowed_online' ? 'PAYMENT_METHOD_CHANGED'
+      : ['payment_not_awaiting_collection', 'family_collection_not_found', 'joining_fee_invoice_unavailable'].includes(error?.code)
+        ? 'COLLECTION_NO_LONGER_AWAITING' : 'QUOTE_CHANGED_AT_COLLECTION';
+    await cancel(tenantDb, row, actorUserId, cancelReason, transaction);
+    return { valid: false, code: 'waiver_request_quote_changed_at_collection', cancelReason };
+  }
+
+  const targetMatches = row.targetType === state.targetType
+    && String(row.targetId) === String(state.targetId)
+    && String(state.payment.id) === String(paymentId);
+  const expectedMethod = String(row.targetSnapshot?.method || '').toUpperCase();
+  const methodChanged = (collectionMethod && String(collectionMethod).toUpperCase() !== expectedMethod)
+    || String(state.payment.method || '').toUpperCase() !== expectedMethod;
+  const requestedDateChanged = startDate
+    && !row.targetSnapshot?.subscriptions?.some((sub) => sub.startDate === dateText(startDate));
+  const storedDateChanged = row.targetSnapshot?.subscriptions?.some((oldSub) => {
+    const current = state.snapshot.subscriptions.find((sub) => String(sub.id) === String(oldSub.id));
+    return !current || current.startDate !== oldSub.startDate;
+  });
+  const snapshotChanged = !same(row.targetSnapshot, state.snapshot)
+    || Number(row.joiningFeeAmount) !== Number(state.joiningFeeAmount)
+    || String(row.targetSnapshot?.currency || '').toUpperCase() !== String(state.snapshot.currency || '').toUpperCase();
+  if (!targetMatches || methodChanged || requestedDateChanged || storedDateChanged || snapshotChanged) {
+    const cancelReason = methodChanged ? 'PAYMENT_METHOD_CHANGED'
+      : (requestedDateChanged || storedDateChanged) ? 'START_DATE_CHANGED'
+        : 'QUOTE_CHANGED_AT_COLLECTION';
+    await cancel(tenantDb, row, actorUserId, cancelReason, transaction);
+    return { valid: false, code: 'waiver_request_quote_changed_at_collection', cancelReason };
+  }
+  return { valid: true, request: row };
 };
 
 const forPayment = async (tenantDb, payment) => {
@@ -260,7 +316,7 @@ const directAvailability = async (tenantDb, payment, canWaive = false, { familyL
   } catch (error) { return { allowed: false, reasonCode: error.code || 'joining_fee_waiver_unavailable' }; }
 };
 
-const cancelOpenForPayment = async (tenantDb, payment, actorUserId, note = 'Collection proceeded without an approved waiver.') => {
+const cancelOpenForPayment = async (tenantDb, payment, actorUserId, note = 'COLLECTION_WITHOUT_APPROVED_WAIVER') => {
   if (!payment?.referenceEntityId) return false;
   const family = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId);
   const targetType = family ? 'FAMILY' : 'PAYMENT';
@@ -333,4 +389,4 @@ const latestDetailsForPayment = async (tenantDb, paymentId) => {
     ...(row.decidedBy ? { approver: { id: row.decidedBy, name: names.get(row.decidedBy) || null } } : {}) };
 };
 
-module.exports = { create, listPending, decide, cancel, targetState, forPayment, latestForPayment, validateLatestOpenRequest, requestAvailability, directAvailability, cancelOpenForPayment, effectiveForPayment, verificationDetails, latestDetailsForPayment, toPublic };
+module.exports = { create, listPending, decide, cancel, targetState, forPayment, latestForPayment, validateLatestOpenRequest, validateApprovedForCollection, requestAvailability, directAvailability, cancelOpenForPayment, effectiveForPayment, verificationDetails, latestDetailsForPayment, toPublic };

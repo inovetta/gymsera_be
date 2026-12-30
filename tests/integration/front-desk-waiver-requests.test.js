@@ -143,6 +143,53 @@ describe('Front Desk collection access on a new-member request', () => {
     });
   });
 
+  test.each([
+    ['joining-fee quote', async (row) => {
+      await plan.update({ joiningFee: 1700 });
+      await row.payment.update({ amount: 4200 });
+      await row.invoice.update({ totalAmount: 4200 });
+      await h.tenant1.models.InvoiceLine.update({ amount: 1700, unitAmount: 1700 }, {
+        where: { invoiceId: row.invoice.id, type: 'JOINING_FEE' },
+      });
+    }, 'QUOTE_CHANGED_AT_COLLECTION'],
+    ['payment method', async (row) => row.payment.update({ method: 'BANK_TRANSFER' }), 'PAYMENT_METHOD_CHANGED'],
+    ['subscription start date', async (row) => row.subscription.update({ startDate: '2027-01-05' }), 'START_DATE_CHANGED'],
+  ])('refuses an approved waiver when the %s changes after request validation', async (_label, mutate, cancelReason) => {
+    const row = await makeNewMemberRequest();
+    const created = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', frontDesk.token)
+      .send({ targetType: 'PAYMENT', targetId: row.payment.id, reason: 'The approved quote must remain exact.' });
+    expect(created.status).toBe(201);
+    const approved = await auth('post', `/api/v1/subscriptions/staff/joining-fee-waiver-requests/${created.body.data.request.id}/decision`, team.ownerToken)
+      .send({ decision: 'APPROVE' });
+    expect(approved.status).toBe(200);
+
+    const requests = require('../../src/services/joining-fee-waiver-request.service');
+    const validate = requests.effectiveForPayment;
+    requests.effectiveForPayment = async (...args) => {
+      const result = await validate(...args);
+      await mutate(row);
+      return result;
+    };
+    let collected;
+    try {
+      collected = await auth('post', `/api/v1/payments/${row.payment.id}/action`, frontDesk.token)
+        .send({ action: 'collect', method: 'CASH' });
+    } finally {
+      requests.effectiveForPayment = validate;
+    }
+
+    expect(collected.status).toBe(409);
+    expect(collected.body.error).toMatchObject({ code: 'waiver_request_quote_changed_at_collection' });
+    await row.payment.reload();
+    expect(row.payment.status).toBe('PENDING');
+    expect(Number(row.payment.amount)).toBe(cancelReason === 'QUOTE_CHANGED_AT_COLLECTION' ? 4200 : 4000);
+    const stored = await h.tenant1.models.JoiningFeeWaiverRequest.findByPk(created.body.data.request.id);
+    expect(stored).toMatchObject({ status: 'CANCELLED', cancelReason });
+    expect(await h.tenant1.models.AuditLog.count({ where: { action: 'payments.waive_joining_fee', targetId: row.payment.id } })).toBe(0);
+    if (cancelReason === 'QUOTE_CHANGED_AT_COLLECTION') await plan.update({ joiningFee: 1500 });
+  });
+
+
   test('declined request leaves normal price and an approved request is cancelled when collection method changes', async () => {
     const declinedTarget = await makeNewMemberRequest();
     const declinedRequest = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', frontDesk.token)
@@ -345,6 +392,100 @@ describe('Front Desk collection access on a new-member request', () => {
       .send({ waiveJoiningFee: true, reason: 'Branch Manager requests a waiver.' });
     expect(managerPreviewWaive.status).toBe(403);
     expect(managerPreviewWaive.body.error.code).toBe('permission_denied');
+
+    const directOnlineTarget = await makeNewMemberRequest();
+    const directOnline = await auth('post', `/api/v1/payments/${directOnlineTarget.payment.id}/action`, team.ownerToken)
+      .send({ action: 'collect', method: 'ONLINE', waiveJoiningFee: true, reason: 'Direct waivers stay offline.' });
+    expect(directOnline.status).toBe(422);
+    expect(directOnline.body.error.code).toBe('joining_fee_waiver_not_allowed_online');
+    expect((await directOnlineTarget.payment.reload()).status).toBe('PENDING');
+
+    const directQuoteTarget = await makeNewMemberRequest();
+    const paymentService = require('../../src/services/payment.service');
+    const verifyOrReject = paymentService.verifyOrRejectPayment;
+    paymentService.verifyOrRejectPayment = async (...args) => {
+      if (String(args[1]) === String(directQuoteTarget.payment.id)) {
+        await directQuoteTarget.payment.update({ amount: 4500 });
+        await directQuoteTarget.invoice.update({ totalAmount: 4500 });
+        await h.tenant1.models.InvoiceLine.update({ amount: 3000, unitAmount: 3000 }, {
+          where: { invoiceId: directQuoteTarget.invoice.id, type: 'MEMBERSHIP' },
+        });
+      }
+      return verifyOrReject(...args);
+    };
+    let directCollected;
+    try {
+      directCollected = await auth('post', `/api/v1/payments/${directQuoteTarget.payment.id}/action`, team.ownerToken)
+        .send({ action: 'collect', method: 'CASH', waiveJoiningFee: true, reason: 'Apply the current locked invoice lines.' });
+    } finally {
+      paymentService.verifyOrRejectPayment = verifyOrReject;
+    }
+    expect(directCollected.status).toBe(200);
+    expect(Number(directCollected.body.data.payment.amount)).toBe(3000);
+    const directLines = await h.tenant1.models.InvoiceLine.findAll({ where: { invoiceId: directQuoteTarget.invoice.id } });
+    expect(directLines.find((line) => line.type === 'MEMBERSHIP').amount).toBe('3000.00');
+    expect(directLines.find((line) => line.type === 'JOINING_FEE').amount).toBe('0.00');
+  });
+
+  test('approved family request revalidates the summed per-person lines inside collection transaction', async () => {
+    const { v4: uuid } = require('uuid');
+    const models = h.tenant1.models;
+    const payer = await factories.createUser({ role: 'MEMBER', email: `family-race-payer-${uuid()}@example.test` });
+    const sibling = await factories.createUser({ role: 'MEMBER', email: `family-race-sibling-${uuid()}@example.test` });
+    const membership = await models.MembershipPlan.create({ businessId: team.branchA.businessId, branchId: team.branchA.id,
+      name: 'Family transaction race', price: 2000, joiningFee: 1500, durationType: 'MONTHLY', durationValue: 1,
+      status: 'ACTIVE', isPublic: true, isDeactivated: false, audience: 'EVERYONE' });
+    const option = await models.MembershipPricingOption.create({ membershipPlanId: membership.id, durationUnit: 'MONTH',
+      durationValue: 1, membershipType: 'FAMILY', label: 'Family race monthly', price: 5000, status: 'ACTIVE' });
+    const familyPlan = await models.FamilyMembershipPlan.create({ branchId: team.branchA.id, pricingOptionId: option.id,
+      name: 'Two person race package', capacity: 2, minMembers: 2, maxMembers: 2, allowUnderfilledActivation: false,
+      pricingMethod: 'FIXED_PACKAGE_BY_SIZE_AND_DURATION', pricingRules: [{ memberCount: 2, durationUnit: 'MONTH', durationValue: 1, amount: 5000 }], status: 'ACTIVE' });
+    const family = await models.FamilySubscription.create({ branchId: team.branchA.id, familyPlanId: familyPlan.id,
+      primaryUserId: payer.id, payerUserId: payer.id, status: 'PENDING', priceSnapshot: {} });
+    await models.FamilyMember.bulkCreate([
+      { familySubscriptionId: family.id, branchId: team.branchA.id, slotNumber: 1, userId: payer.id, relationship: 'PRIMARY', state: 'ACCEPTED' },
+      { familySubscriptionId: family.id, branchId: team.branchA.id, slotNumber: 2, userId: sibling.id, relationship: 'SIBLING', state: 'ACCEPTED' },
+    ]);
+    const quote = await auth('post', '/api/v1/host/families/staff/quote', team.ownerToken)
+      .send({ familyId: family.id, branchId: team.branchA.id, pricingOptionId: option.id });
+    expect(quote.status).toBe(200);
+    const checkout = await auth('post', '/api/v1/host/families/staff', team.ownerToken)
+      .send({ quoteId: quote.body.data.quoteId, idempotencyKey: `family-race-${uuid()}`, collectionMethod: 'CASH' });
+    expect(checkout.status).toBe(200);
+    await family.reload();
+    const payment = await models.Payment.findByPk(checkout.body.data.payment.id);
+    const created = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', frontDesk.token)
+      .send({ targetType: 'FAMILY', targetId: family.id, reason: 'Family quote must not race approval.' });
+    expect(created.status).toBe(201);
+    const approved = await auth('post', `/api/v1/subscriptions/staff/joining-fee-waiver-requests/${created.body.data.request.id}/decision`, team.ownerToken)
+      .send({ decision: 'APPROVE' });
+    expect(approved.status).toBe(200);
+
+    const requests = require('../../src/services/joining-fee-waiver-request.service');
+    const validate = requests.effectiveForPayment;
+    requests.effectiveForPayment = async (...args) => {
+      const result = await validate(...args);
+      const line = await models.InvoiceLine.findOne({ where: { invoiceId: family.invoiceId, type: 'JOINING_FEE' }, order: [['id', 'ASC']] });
+      await line.update({ amount: 2000, unitAmount: 2000 });
+      const invoice = await models.Invoice.findByPk(family.invoiceId);
+      await invoice.update({ totalAmount: Number(invoice.totalAmount) + 500 });
+      await payment.update({ amount: Number(payment.amount) + 500 });
+      return result;
+    };
+    let collected;
+    try {
+      collected = await auth('post', `/api/v1/payments/${payment.id}/action`, frontDesk.token)
+        .send({ action: 'collect', method: 'CASH' });
+    } finally {
+      requests.effectiveForPayment = validate;
+    }
+    expect(collected.status).toBe(409);
+    expect(collected.body.error.code).toBe('waiver_request_quote_changed_at_collection');
+    expect((await payment.reload()).status).toBe('PENDING');
+    expect(Number(payment.amount)).toBe(8500);
+    expect(await models.JoiningFeeWaiverRequest.findByPk(created.body.data.request.id)).toMatchObject({
+      status: 'CANCELLED', cancelReason: 'QUOTE_CHANGED_AT_COLLECTION',
+    });
   });
 
   test('approved family request waives the whole family joining fee once and keeps invoice lines aligned', async () => {
