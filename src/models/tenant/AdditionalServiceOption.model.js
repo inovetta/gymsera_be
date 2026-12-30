@@ -7,7 +7,7 @@ module.exports = (sequelize) => sequelize.define('AdditionalServiceOption', {
   durationType: { field: 'duration_type', type: DataTypes.STRING(24), allowNull: true },
   durationValue: { field: 'duration_value', type: DataTypes.INTEGER, allowNull: true },
   price: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
-  currency: { type: DataTypes.STRING(3), allowNull: false },
+  currency: { type: DataTypes.CHAR(3), allowNull: false },
   sessionCount: { field: 'session_count', type: DataTypes.INTEGER, allowNull: true },
   effectiveFrom: { field: 'effective_from', type: DataTypes.DATEONLY, allowNull: true },
   effectiveTo: { field: 'effective_to', type: DataTypes.DATEONLY, allowNull: true },
