@@ -209,7 +209,16 @@ describe('NEW-424 no-contact member integration', () => {
 
   test('duplicate pre-check returns only same-branch candidates inside caller gender scope', async () => {
     const seed = async (name, dob, gender, phone) => {
-      const member = await userService.createMember({ fullName: name, phone, noContact: true }, h.tenant1);
+      const contactless = !phone;
+      const member = await userService.createMember({
+        fullName: name,
+        ...(phone ? { email: `duplicate-${uuid()}@new424.test`, phone } : {}),
+        noContact: contactless,
+      }, h.tenant1);
+      if (phone) {
+        const pin = await require('../../src/services/devices/device-identity.service').ensurePin(h.tenant1, member.id);
+        member.memberCode = `M-${String(pin).padStart(6, '0')}`;
+      }
       await h.tenant1.models.MemberProfile.create({ userId: member.id, dateOfBirth: dob || null });
       await h.tenant1.models.MemberSubscription.create({
         id: uuid(), userId: member.id, branchId: branch.id, membershipPlanId: plan.id,
@@ -219,10 +228,10 @@ describe('NEW-424 no-contact member integration', () => {
       return member;
     };
     const name = `Duplicate Check ${uuid()}`;
-    const female = await seed(name, '1991-03-04', 'FEMALE', '03000000001');
-    const unset = await seed(name, '1991-03-04', null, '03000000002');
+    const female = await seed(name, '1991-03-04', 'FEMALE', null);
+    const unset = await seed(name, '1991-03-04', null, null);
     const samePhone = await seed(name, '1990-01-01', 'FEMALE', '03000000003');
-    const male = await seed(name, '1991-03-04', 'MALE', '03000000001');
+    const male = await seed(name, '1991-03-04', 'MALE', null);
     const staff = await teamMember({
       tenantDb: h.tenant1, organizationId: personas.owner.organizationId,
       email: `duplicate-scope-${uuid()}@new424.test`, roleKey: 'MANAGER',

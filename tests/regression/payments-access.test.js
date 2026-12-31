@@ -13,6 +13,7 @@ jest.mock('../../src/services/access.service', () => ({
 }));
 jest.mock('../../src/services/payment.service', () => ({
   verifyPayment: jest.fn(),
+  withJoiningFeeWaiverContract: jest.fn(async (_tenantDb, payment) => payment),
 }));
 
 const accessService = require('../../src/services/access.service');

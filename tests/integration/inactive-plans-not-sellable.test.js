@@ -42,7 +42,7 @@ describe('inactive and archived plans are not sellable', () => {
     await setupPersonas(harness);
     ctx = require('../harness/personas').personaManager.context;
     await makeBranchLive(ctx.tenant2Db, ctx.branch2.id);
-    member = await createUser({ role: 'MEMBER', email: `inactive-plan-${Date.now()}@gymsera.test`, fullName: 'Plan Availability Member' });
+    member = await createUser({ role: 'MEMBER', email: `inactive-plan-${Date.now()}@gymsera.test`, phone: `+92300${Date.now().toString().slice(-7)}`, fullName: 'Plan Availability Member' });
     saleablePlan = await makePlan('Saleable plan');
     saleableOption = await ctx.tenant2Db.models.MembershipPricingOption.create({
       membershipPlanId: saleablePlan.id, durationUnit: 'MONTH', durationValue: 1,

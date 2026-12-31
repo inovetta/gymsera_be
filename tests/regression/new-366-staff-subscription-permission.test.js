@@ -21,7 +21,12 @@ const staff = (roleKey) => teamMember({
 });
 
 const enrol = async (token, branch, plan) => {
-  const user = await createUser({ email: `m${seq += 1}@new366.test`, fullName: 'Member' });
+  const userIndex = seq += 1;
+  const user = await createUser({
+    email: `m${userIndex}@new366.test`,
+    phone: `+92300${String(userIndex).padStart(6, '0')}`,
+    fullName: 'Member',
+  });
   const res = await request(app).post('/api/v1/subscriptions/staff')
     .set('Authorization', `Bearer ${token}`)
     .set('X-Organization-Id', team.organizationId)

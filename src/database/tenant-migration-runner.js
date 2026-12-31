@@ -2386,6 +2386,127 @@ const MIGRATIONS = [
       return { rolledBack: true };
     },
   },
+  {
+    version: 45,
+    name: '045_joining_fee_waiver_requests',
+    // Existing tenants receive this only through the operator's explicit
+    // dry-run/apply/check rollout. New-tenant provisioning and admin
+    // reactivateTenant intentionally call this runner for pending migrations.
+    up: async (sequelize, context) => {
+      if (context?.dryRun === true) return null;
+      const table = 'joining_fee_waiver_requests';
+      const tableCreated = !(await hasTable(sequelize, table));
+      if (tableCreated) {
+        await sequelize.query(`CREATE TABLE joining_fee_waiver_requests (
+          id CHAR(36) NOT NULL,
+          target_type VARCHAR(16) NOT NULL,
+          target_id CHAR(36) NOT NULL,
+          branch_id CHAR(36) NOT NULL,
+          status VARCHAR(12) NOT NULL DEFAULT 'PENDING',
+          reason VARCHAR(500) NOT NULL,
+          requested_by CHAR(36) NOT NULL,
+          requested_at DATETIME(3) NOT NULL,
+          decided_by CHAR(36) NULL,
+          decided_at DATETIME(3) NULL,
+          decision_note VARCHAR(500) NULL,
+          cancel_reason VARCHAR(500) NULL,
+          joining_fee_amount DECIMAL(10,2) NOT NULL,
+          target_snapshot JSON NOT NULL,
+          open_target_id CHAR(36) NULL,
+          created_at DATETIME NOT NULL,
+          updated_at DATETIME NOT NULL,
+          PRIMARY KEY (id),
+          UNIQUE KEY joining_fee_waiver_open_target_unique (open_target_id),
+          KEY ix_joining_fee_waiver_branch_status_requested (branch_id, status, requested_at),
+          KEY ix_joining_fee_waiver_target_status (target_type, target_id, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      }
+      const expectedColumns = [
+        ['id', 'char(36)', 'NO'],
+        ['target_type', 'varchar(16)', 'NO'],
+        ['target_id', 'char(36)', 'NO'],
+        ['branch_id', 'char(36)', 'NO'],
+        ['status', 'varchar(12)', 'NO'],
+        ['reason', 'varchar(500)', 'NO'],
+        ['requested_by', 'char(36)', 'NO'],
+        ['requested_at', 'datetime(3)', 'NO'],
+        ['decided_by', 'char(36)', 'YES'],
+        ['decided_at', 'datetime(3)', 'YES'],
+        ['decision_note', 'varchar(500)', 'YES'],
+        ['cancel_reason', 'varchar(500)', 'YES'],
+        ['joining_fee_amount', 'decimal(10,2)', 'NO'],
+        ['target_snapshot', 'json', 'NO'],
+        ['open_target_id', 'char(36)', 'YES'],
+        ['created_at', 'datetime', 'NO'],
+        ['updated_at', 'datetime', 'NO'],
+      ];
+      const actualColumns = await sequelize.query(
+        `SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE
+           FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+        { replacements: [table], type: QueryTypes.SELECT }
+      );
+      const columnByName = new Map(actualColumns.map((row) => [String(row.COLUMN_NAME).toLowerCase(), row]));
+      const invalidColumns = expectedColumns.filter(([name, columnType, nullable]) => {
+        const actual = columnByName.get(name);
+        return !actual || String(actual.COLUMN_TYPE).toLowerCase() !== columnType || actual.IS_NULLABLE !== nullable;
+      }).map(([name, columnType, nullable]) => {
+        const actual = columnByName.get(name);
+        return actual
+          ? `column ${name} (expected ${columnType} ${nullable === 'YES' ? 'NULL' : 'NOT NULL'}, found ${String(actual.COLUMN_TYPE).toLowerCase()} ${actual.IS_NULLABLE === 'YES' ? 'NULL' : 'NOT NULL'})`
+          : `column ${name} (expected ${columnType} ${nullable === 'YES' ? 'NULL' : 'NOT NULL'}, missing)`;
+      });
+      const indexRows = await sequelize.query(
+        `SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME
+           FROM information_schema.STATISTICS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+          ORDER BY INDEX_NAME, SEQ_IN_INDEX`,
+        { replacements: [table], type: QueryTypes.SELECT }
+      );
+      const expectedIndexes = [
+        ['PRIMARY', true, ['id']],
+        ['joining_fee_waiver_open_target_unique', true, ['open_target_id']],
+        ['ix_joining_fee_waiver_branch_status_requested', false, ['branch_id', 'status', 'requested_at']],
+        ['ix_joining_fee_waiver_target_status', false, ['target_type', 'target_id', 'status']],
+      ];
+      const indexesByName = new Map();
+      for (const row of indexRows) {
+        const name = String(row.INDEX_NAME);
+        const rows = indexesByName.get(name) || [];
+        rows.push(row);
+        indexesByName.set(name, rows);
+      }
+      const invalidIndexes = expectedIndexes.filter(([name, unique, columns]) => {
+        const actual = indexesByName.get(name);
+        return !actual
+          || Number(actual[0].NON_UNIQUE) !== (unique ? 0 : 1)
+          || actual.length !== columns.length
+          || actual.some((row, index) => Number(row.SEQ_IN_INDEX) !== index + 1 || String(row.COLUMN_NAME).toLowerCase() !== columns[index]);
+      }).map(([name, unique, columns]) => {
+        const actual = indexesByName.get(name);
+        return actual ? `index ${name} (expected ${unique ? 'unique' : 'non-unique'} (${columns.join(', ')}), found incompatible definition)`
+          : `index ${name} (expected ${unique ? 'unique' : 'non-unique'} (${columns.join(', ')}), missing)`;
+      });
+      if (invalidColumns.length || invalidIndexes.length) {
+        throw new Error(`Migration 045 existing table ${table} is incomplete or incompatible: ${[...invalidColumns, ...invalidIndexes].join('; ')}`);
+      }
+      return { tableCreated, tableValidated: true };
+    },
+    // WARNING: rollback permanently deletes every waiver request record (data loss).
+    rollback: async (sequelize) => {
+      const [rows] = await sequelize.query(
+        'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',
+        { replacements: ['joining_fee_waiver_requests'], type: QueryTypes.SELECT }
+      );
+      if (Number(rows?.n || 0)) await sequelize.query('DROP TABLE joining_fee_waiver_requests');
+      const [tracking] = await sequelize.query(
+        'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',
+        { replacements: ['schema_migrations'], type: QueryTypes.SELECT }
+      );
+      if (Number(tracking?.n || 0)) await sequelize.query('DELETE FROM schema_migrations WHERE version=45');
+      return { rolledBack: true };
+    },
+  },
 ];
 
 const TARGET_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

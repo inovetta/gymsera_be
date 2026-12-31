@@ -2,7 +2,18 @@ jest.mock('../../src/services/family-purchase.service', () => ({
   quote: jest.fn(async () => ({ quoteId: 'quote-1', total: 9000 })),
   checkout: jest.fn(async () => ({ payment: { id: 'payment-1', method: 'CASH', status: 'PENDING' }, invoice: { id: 'invoice-1' } })),
 }));
-jest.mock('../../src/services/payment.service', () => ({ collectionAction: jest.fn(async () => ({ collected: true })) }));
+jest.mock('../../src/services/payment.service', () => ({
+  collectionAction: jest.fn(async () => ({ collected: true })),
+  withJoiningFeeWaiverContract: jest.fn(async (_tenantDb, payment) => ({
+    ...payment,
+    familyId: 'family-1',
+    targetType: 'FAMILY',
+    allowedActions: {
+      waiveJoiningFee: { allowed: false, reasonCode: 'permission_denied' },
+      requestJoiningFeeWaiver: { allowed: false, reasonCode: 'permission_denied' },
+    },
+  })),
+}));
 const fs = require('fs');
 
 const familyStaff = require('../../src/services/family-staff.service');
@@ -64,7 +75,13 @@ describe('NEW-434 staff family quote', () => {
       familyId: 'family-1', quoteId: 'quote-1', idempotencyKey: 'staff-family-checkout-1', collectionMethod: 'CASH',
     });
     expect(paymentService.collectionAction).toHaveBeenCalledWith(req.tenantDb, ['payment-1'], 'staff-1', 'CASH');
-    expect(response.payment).toMatchObject({ method: 'CASH', status: 'STAFF_COLLECTED' });
+    expect(response.payment).toMatchObject({
+      method: 'CASH', status: 'STAFF_COLLECTED', familyId: 'family-1', targetType: 'FAMILY',
+      allowedActions: {
+        waiveJoiningFee: { allowed: false, reasonCode: 'permission_denied' },
+        requestJoiningFeeWaiver: { allowed: false, reasonCode: 'permission_denied' },
+      },
+    });
     expect(response).not.toHaveProperty('bankInstructions');
   });
 });

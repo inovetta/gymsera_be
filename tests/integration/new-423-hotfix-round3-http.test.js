@@ -242,7 +242,7 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(addedPayment.collectedAt).toBeTruthy();
     expect(addedPayment.businessDate).toBe(today());
 
-    const assignedUser = await factories.createUser({ role: 'MEMBER', fullName: `Assign Cash ${++sequence}`, email: `assign-cash-${sequence}@gymseratest.com` });
+    const assignedUser = await factories.createUser({ role: 'MEMBER', fullName: `Assign Cash ${++sequence}`, email: `assign-cash-${sequence}@gymseratest.com`, phone: `+92300${String(sequence).padStart(7, '0')}` });
     const assign = await asPersona('manager').post('/subscriptions/staff').send({
       branchId: branch.id, userId: assignedUser.id, planId: plan.id,
       paymentMethod: 'CASH', paymentCollected: true,
@@ -363,7 +363,7 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(addedSub.status).toBe('ACTIVE');
     expect(addedSub.activatedAt.getTime()).toBe(activatedAt);
 
-    const assignedUser = await factories.createUser({ role: 'MEMBER', fullName: `Assigned Active ${++sequence}`, email: `assigned-active-${sequence}@gymseratest.com` });
+    const assignedUser = await factories.createUser({ role: 'MEMBER', fullName: `Assigned Active ${++sequence}`, email: `assigned-active-${sequence}@gymseratest.com`, phone: `+92301${String(sequence).padStart(7, '0')}` });
     const assign = await asPersona('frontDesk').post('/subscriptions/staff').send({
       branchId: branch.id, userId: assignedUser.id, planId: plan.id,
       paymentMethod: 'CASH', paymentCollected: true,

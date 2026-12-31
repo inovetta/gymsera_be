@@ -666,4 +666,126 @@ describe('family tenant routing index', () => {
       .set('Authorization', auth(stranger)).set('X-Organization-Id', ctx.tenant1.id);
     expect(staffRoute.status).toBe(404);
   });
+
+  test('traveller payer can request a no-contact sibling for desk completion with explicit consent', async () => {
+    const contactlessPayer = await createUser({ email: `family-contactless-payer-${Date.now()}@test.invalid`, fullName: 'Contactless Payer' });
+    const draft = await createDraft(contactlessPayer, familyPlan1, ctx.branch1);
+    expect(draft.status).toBe(201);
+    const missingKey = await request(server).post(`/api/v1/me/families/${draft.body.data.familyId}/contactless-members`)
+      .set('Authorization', auth(contactlessPayer))
+      .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Alex Example', allowedToAdd: true });
+    expect(missingKey.status).toBe(400);
+    expect(missingKey.body.code).toBe('idempotency_key_required');
+    const notificationSpy = jest.spyOn(require('../../src/services/notifications.service'), 'createNotification');
+    const emailSpy = jest.spyOn(require('../../src/services/email.service'), 'sendFamilyInvitationEmail');
+    const key = `traveller-contactless-${Date.now()}`;
+    const response = await request(server).post(`/api/v1/me/families/${draft.body.data.familyId}/contactless-members`)
+      .set('Authorization', auth(contactlessPayer)).set('Idempotency-Key', key).send({
+        slotNumber: 2, relationship: 'SIBLING', fullName: 'Alex Example', allowedToAdd: true,
+      });
+    expect(response.status).toBe(201);
+    expect(response.headers['idempotency-key']).toBe(key);
+    expect(response.body.data).toMatchObject({ slotNumber: 2, relationship: 'SIBLING', state: 'NEEDS_DESK_COMPLETION' });
+    const replay = await request(server).post(`/api/v1/me/families/${draft.body.data.familyId}/contactless-members`)
+      .set('Authorization', auth(contactlessPayer)).set('Idempotency-Key', key).send({
+        slotNumber: 2, relationship: 'SIBLING', fullName: 'Alex Example', allowedToAdd: true,
+      });
+    expect(replay.status).toBe(201);
+    expect(replay.headers['x-idempotent-replay']).toBe('true');
+    expect(replay.body.data.familyMemberId).toBe(response.body.data.familyMemberId);
+    const familyMember = await ctx.tenant1Db.models.FamilyMember.findOne({
+      where: { familySubscriptionId: draft.body.data.familyId, slotNumber: 2 },
+    });
+    expect(familyMember.state).toBe('NEEDS_DESK_COMPLETION');
+    const { User } = require('../../src/models/platform');
+    const member = await User.findByPk(familyMember.contactlessMemberId);
+    expect(member).toMatchObject({ fullName: 'Alex Example', contactless: true, loginDisabled: true, phone: null });
+    const consent = await ctx.tenant1Db.models.FamilyMemberConsent.findOne({ where: { familyMemberId: familyMember.id } });
+    expect(consent).toMatchObject({ confirmedByUserId: contactlessPayer.id, method: 'TRAVELLER_PAYER', scope: 'FAMILY_MEMBERSHIP' });
+    expect(notificationSpy).not.toHaveBeenCalled();
+    expect(emailSpy).not.toHaveBeenCalled();
+    notificationSpy.mockRestore();
+    emailSpy.mockRestore();
+  });
+
+  test('phone matching an existing account invites that account without creating another user', async () => {
+    const phonePayer = await createUser({ email: `family-phone-payer-${Date.now()}@test.invalid`, fullName: 'Phone Payer' });
+    const existing = await createUser({ email: `family-phone-member-${Date.now()}@test.invalid`, phone: '+923001112233', fullName: 'Existing Sibling' });
+    const draft = await createDraft(phonePayer, familyPlan1, ctx.branch1);
+    const response = await request(server).post(`/api/v1/me/families/${draft.body.data.familyId}/invitations`)
+      .set('Authorization', auth(phonePayer)).send({ slotNumber: 2, phone: existing.phone, relationship: 'SIBLING' });
+    expect(response.status).toBe(202);
+    const slot = await ctx.tenant1Db.models.FamilyMember.findOne({ where: { familySubscriptionId: draft.body.data.familyId, slotNumber: 2 } });
+    expect(slot.userId).toBe(existing.id);
+    const { User } = require('../../src/models/platform');
+    expect(await User.count({ where: { phone: existing.phone } })).toBe(1);
+  });
+
+  test('contactless sibling requests require consent, audience gender, and reject date of birth', async () => {
+    const genderPayer = await createUser({ email: `family-gender-payer-${Date.now()}@test.invalid`, fullName: 'Gender Payer' });
+    const { familyPlan } = await createPlan(ctx.tenant2Db, ctx.branch2);
+    const option = await ctx.tenant2Db.models.MembershipPricingOption.findByPk(familyPlan.pricingOptionId);
+    const draft = await createDraft(genderPayer, familyPlan, ctx.branch2);
+    expect(draft.status).toBe(201);
+    await ctx.tenant2Db.models.MembershipPlan.update({ audience: 'WOMEN' }, { where: { id: option.membershipPlanId } });
+    const url = `/api/v1/me/families/${draft.body.data.familyId}/contactless-members`;
+    const noConsent = await request(server).post(url).set('Authorization', auth(genderPayer)).set('Idempotency-Key', `traveller-gender-no-consent-${Date.now()}`)
+      .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Taylor Example' });
+    expect(noConsent.status).toBe(422);
+    expect(noConsent.body.code).toBe('family_member_consent_required');
+    const noGender = await request(server).post(url).set('Authorization', auth(genderPayer)).set('Idempotency-Key', `traveller-gender-no-gender-${Date.now()}`)
+      .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Taylor Example', allowedToAdd: true });
+    expect(noGender.status).toBe(422);
+    expect(noGender.body.code).toBe('profile_gender_required');
+    const withDateOfBirth = await request(server).post(url).set('Authorization', auth(genderPayer)).set('Idempotency-Key', `traveller-gender-date-of-birth-${Date.now()}`)
+      .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Taylor Example', allowedToAdd: true, gender: 'FEMALE', dateOfBirth: '2012-04-05' });
+    expect(withDateOfBirth.status).toBe(422);
+    expect(withDateOfBirth.body.code).toBe('validation_failed');
+    const created = await request(server).post(url).set('Authorization', auth(genderPayer)).set('Idempotency-Key', `traveller-gender-valid-${Date.now()}`)
+      .send({ slotNumber: 2, relationship: 'SIBLING', fullName: 'Taylor Example', allowedToAdd: true, gender: 'FEMALE' });
+    expect(created.status).toBe(201);
+    expect(created.headers['idempotency-key']).toBeTruthy();
+  });
+
+  test('concurrent contactless sibling requests for the final slot create one account and one member', async () => {
+    const racePayer = await createUser({ email: `family-sibling-race-${Date.now()}@test.invalid`, fullName: 'Race Payer' });
+    const draft = await createDraft(racePayer, familyPlan1, ctx.branch1);
+    expect(draft.status).toBe(201);
+    const path = `/api/v1/me/families/${draft.body.data.familyId}/contactless-members`;
+    const body = { slotNumber: 2, relationship: 'SIBLING', fullName: 'Concurrent Sibling', allowedToAdd: true };
+    const [first, second] = await Promise.all([
+      request(server).post(path).set('Authorization', auth(racePayer)).set('Idempotency-Key', `sibling-race-a-${Date.now()}`).send(body),
+      request(server).post(path).set('Authorization', auth(racePayer)).set('Idempotency-Key', `sibling-race-b-${Date.now()}`).send(body),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([201, 409]);
+    const { User } = require('../../src/models/platform');
+    expect(await User.count({ where: { fullName: 'Concurrent Sibling', contactless: true } })).toBe(1);
+    expect(await ctx.tenant1Db.models.FamilyMember.count({ where: { familySubscriptionId: draft.body.data.familyId, slotNumber: 2 } })).toBe(1);
+  });
+
+  test('compensates the reserved slot and account when a post-creation family write fails', async () => {
+    const failurePayer = await createUser({ email: `family-sibling-failure-${Date.now()}@test.invalid`, fullName: 'Failure Payer' });
+    const draft = await createDraft(failurePayer, familyPlan1, ctx.branch1);
+    expect(draft.status).toBe(201);
+    const key = `sibling-failure-${Date.now()}`;
+    const body = { slotNumber: 2, relationship: 'SIBLING', fullName: 'Compensated Sibling', allowedToAdd: true };
+    const userService = require('../../src/services/user.service');
+    const createMember = userService.createMember;
+    const accountThenFail = jest.spyOn(userService, 'createMember').mockImplementationOnce(async (...args) => {
+      await createMember(...args);
+      throw new Error('injected family write failure after account creation');
+    });
+    const response = await request(server).post(`/api/v1/me/families/${draft.body.data.familyId}/contactless-members`)
+      .set('Authorization', auth(failurePayer)).set('Idempotency-Key', key).send(body);
+    accountThenFail.mockRestore();
+    expect(response.status).toBe(500);
+    const { User } = require('../../src/models/platform');
+    expect(await User.count({ where: { fullName: 'Compensated Sibling', contactless: true } })).toBe(0);
+    expect(await ctx.tenant1Db.models.FamilyMember.count({ where: { familySubscriptionId: draft.body.data.familyId, slotNumber: 2 } })).toBe(0);
+    const retry = await request(server).post(`/api/v1/me/families/${draft.body.data.familyId}/contactless-members`)
+      .set('Authorization', auth(failurePayer)).set('Idempotency-Key', key).send(body);
+    expect(retry.status).toBe(201);
+    expect(await User.count({ where: { fullName: 'Compensated Sibling', contactless: true } })).toBe(1);
+    expect(await ctx.tenant1Db.models.FamilyMember.count({ where: { familySubscriptionId: draft.body.data.familyId, slotNumber: 2 } })).toBe(1);
+  });
 });

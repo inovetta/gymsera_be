@@ -139,6 +139,11 @@ const ADDS = {
   },
   43: { tables: ['referral_programmes', 'referral_partners', 'referral_invitations', 'referral_events'] },
   44: { indexes: { family_invitations: ['ix_family_invitations_recipient_expiry'] } },
+  45: {
+    tables: ['joining_fee_waiver_requests'],
+    columns: { joining_fee_waiver_requests: ['id', 'target_type', 'target_id', 'branch_id', 'status', 'reason', 'requested_by', 'requested_at', 'decided_by', 'decided_at', 'decision_note', 'cancel_reason', 'joining_fee_amount', 'target_snapshot', 'open_target_id', 'created_at', 'updated_at'] },
+    indexes: { joining_fee_waiver_requests: ['PRIMARY', 'joining_fee_waiver_open_target_unique', 'ix_joining_fee_waiver_branch_status_requested', 'ix_joining_fee_waiver_target_status'] },
+  },
 };
 
 // R-120: a table renamed by a later migration, looked up under its old name on a database before that
@@ -155,7 +160,7 @@ async function readSnapshot(sequelize) {
     'SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE, CHARACTER_MAXIMUM_LENGTH, COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()'
   );
   const indexRows = await rows(
-    'SELECT DISTINCT TABLE_NAME, INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE()'
+    'SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX'
   );
 
   const tables = new Map(tableRows.map((r) => [r.TABLE_NAME, r]));
@@ -165,9 +170,14 @@ async function readSnapshot(sequelize) {
     columns.get(r.TABLE_NAME).set(r.COLUMN_NAME, r);
   }
   const indexes = new Map();
+  const indexDetails = new Map();
   for (const r of indexRows) {
     if (!indexes.has(r.TABLE_NAME)) indexes.set(r.TABLE_NAME, new Set());
     indexes.get(r.TABLE_NAME).add(r.INDEX_NAME);
+    if (!indexDetails.has(r.TABLE_NAME)) indexDetails.set(r.TABLE_NAME, new Map());
+    const tableIndexes = indexDetails.get(r.TABLE_NAME);
+    if (!tableIndexes.has(r.INDEX_NAME)) tableIndexes.set(r.INDEX_NAME, []);
+    tableIndexes.get(r.INDEX_NAME).push(r);
   }
   const resolve = (t) => (tables.has(t) || !LEGACY_TABLES[t] ? t : LEGACY_TABLES[t]);
   return {
@@ -176,6 +186,7 @@ async function readSnapshot(sequelize) {
     tableName: resolve,
     col: (t, c) => columns.get(resolve(t))?.get(c) || null,
     hasIndex: (t, i) => Boolean(indexes.get(resolve(t))?.has(i)),
+    index: (t, i) => indexDetails.get(resolve(t))?.get(i) || null,
     tables,
     columns,
   };
@@ -461,6 +472,38 @@ const PROBES = {
   42: async (s) => allAdded(s, ADDS[42]),
   43: async (s) => allAdded(s, ADDS[43]),
   44: async (s) => allAdded(s, ADDS[44]),
+  45: async (s) => {
+    const added = allAdded(s, ADDS[45]);
+    if (added.state !== 'present') return added;
+    const expectedColumns = [
+      ['id', 'char(36)', 'NO'], ['target_type', 'varchar(16)', 'NO'], ['target_id', 'char(36)', 'NO'],
+      ['branch_id', 'char(36)', 'NO'], ['status', 'varchar(12)', 'NO'], ['reason', 'varchar(500)', 'NO'],
+      ['requested_by', 'char(36)', 'NO'], ['requested_at', 'datetime(3)', 'NO'], ['decided_by', 'char(36)', 'YES'],
+      ['decided_at', 'datetime(3)', 'YES'], ['decision_note', 'varchar(500)', 'YES'], ['cancel_reason', 'varchar(500)', 'YES'],
+      ['joining_fee_amount', 'decimal(10,2)', 'NO'], ['target_snapshot', 'json', 'NO'], ['open_target_id', 'char(36)', 'YES'],
+      ['created_at', 'datetime', 'NO'], ['updated_at', 'datetime', 'NO'],
+    ];
+    for (const [name, columnType, nullable] of expectedColumns) {
+      const column = s.col('joining_fee_waiver_requests', name);
+      if (String(column?.COLUMN_TYPE || '').toLowerCase() !== columnType || column?.IS_NULLABLE !== nullable) {
+        return conflict(`joining_fee_waiver_requests.${name} must be ${columnType} ${nullable === 'YES' ? 'NULL' : 'NOT NULL'}`);
+      }
+    }
+    const expectedIndexes = [
+      ['PRIMARY', true, ['id']],
+      ['joining_fee_waiver_open_target_unique', true, ['open_target_id']],
+      ['ix_joining_fee_waiver_branch_status_requested', false, ['branch_id', 'status', 'requested_at']],
+      ['ix_joining_fee_waiver_target_status', false, ['target_type', 'target_id', 'status']],
+    ];
+    for (const [name, unique, columns] of expectedIndexes) {
+      const index = s.index('joining_fee_waiver_requests', name);
+      if (!index || Number(index[0].NON_UNIQUE) !== (unique ? 0 : 1) || index.length !== columns.length
+        || index.some((row, i) => Number(row.SEQ_IN_INDEX) !== i + 1 || String(row.COLUMN_NAME).toLowerCase() !== columns[i])) {
+        return conflict(`joining_fee_waiver_requests index ${name} has an incompatible definition`);
+      }
+    }
+    return present();
+  },
 };
 
 /** Tables and columns the tenant models read (Sequelize field names, no VIRTUAL attributes). */

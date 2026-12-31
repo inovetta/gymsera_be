@@ -42,7 +42,7 @@ describe('NEW-425 action parity', () => {
     }));
   });
 
-  test('waiveJoiningFee is allowed only for a pending individual payment with a positive joining line and permission', async () => {
+  test('waiveJoiningFee is allowed for a pending family or individual with a positive joining line and permission', async () => {
     const makeTenant = ({ joiningFee = 20, family = false } = {}) => ({ models: {
       MembershipPlan: { findByPk: jest.fn().mockResolvedValue({ joiningFee, price: 100, securityFee: 10 }) },
       MembershipPricingSnapshot: { findOne: jest.fn().mockResolvedValue({ membershipType: family ? 'FAMILY' : 'INDIVIDUAL', lines: [{ type: 'JOINING_FEE', amount: 20 }] }) },
@@ -52,11 +52,12 @@ describe('NEW-425 action parity', () => {
     } });
     const subscription = { id: 'sub', branchId: 'branch', status: 'PENDING', membershipPlanId: 'plan', userId: 'user' };
     const payment = { id: 'pay', paymentFor: 'MEMBERSHIP', method: 'CASH', status: 'PENDING', amount: 130, source: 'STAFF' };
-    const permissions = { waiveJoiningFee: true };
+    const permissions = { record: true, waiveJoiningFee: true };
     const allowed = await allowedActionsFor({ tenantDb: makeTenant(), subscription, payment, permissions });
     expect(allowed.waiveJoiningFee).toEqual({ allowed: true });
     const family = await allowedActionsFor({ tenantDb: makeTenant({ family: true }), subscription, payment, permissions });
-    expect(family.waiveJoiningFee).toEqual({ allowed: false, reason: 'family_quote_required' });
+    expect(family.waiveJoiningFee).toEqual({ allowed: true });
+    expect(family.requestJoiningFeeWaiver).toEqual({ allowed: false, reasonCode: 'direct_waiver_available' });
     const noFee = await allowedActionsFor({ tenantDb: makeTenant({ joiningFee: 0 }), subscription, payment, permissions });
     expect(noFee.waiveJoiningFee).toEqual({ allowed: false, reason: 'joining_fee_not_owed' });
     const noPermission = await allowedActionsFor({ tenantDb: makeTenant(), subscription, payment, permissions: {} });

@@ -9,7 +9,7 @@ describe('NEW-434 family pricing calculations', () => {
       .rejects.toMatchObject({ statusCode: 403, code: 'permission_denied' });
     req.grants.has = (permission) => permission === 'payments.waive_joining_fee';
     await expect(familyPurchase.quote(req, { familyId: family.id, staffContext: true, waiveJoiningFee: true, waiverReason: 'short' }))
-      .rejects.toMatchObject({ statusCode: 422, code: 'validation_failed' });
+      .rejects.toMatchObject({ statusCode: 422, code: 'joining_fee_waiver_reason_required' });
   });
 
   test('checkout refuses an unaccepted invitation and returns the exact not-ready slots', async () => {

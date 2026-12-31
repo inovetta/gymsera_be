@@ -1193,7 +1193,9 @@ const getBranchMembers = async (req, res, next) => {
 
     const canViewGender = await hasBranchAccess(req, branchId, 'members.gender.view');
     const canEditGender = await hasBranchAccess(req, branchId, 'members.gender.manage');
-    const genderScope = req.grants?.genderScope || (await require('../services/access.service').resolve(req.tenantDb, req.user.organizationId, req.user.id || req.user.sub, branchId)).genderScope;
+    const genderScope = (await require('../services/access.service').resolve(
+      req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, branchId
+    )).genderScope;
     if (gymGender !== undefined && !canViewGender) throw createError('You do not have permission to view member gender at this branch', 403, 'permission_denied');
 
     const membershipToday = computeBusinessDate(new Date(), branch.timezone);
@@ -1758,7 +1760,10 @@ const getMemberGenderSummary = async (req, res, next) => {
   try {
     const { branchId } = req.params;
     if (!(await hasBranchAccess(req, branchId, 'members.gender.view'))) return sendSuccess(res, {}, 'OK');
-    return sendSuccess(res, { byGender: await gymService.memberGenderSummary(req.tenantDb, { branchId }) });
+    const genderScope = (await require('../services/access.service').resolve(
+      req.tenantDb, req.user.organizationId || req.tenantDb.organizationId, req.user.id || req.user.sub, branchId
+    )).genderScope;
+    return sendSuccess(res, { byGender: await gymService.memberGenderSummary(req.tenantDb, { branchId, genderScope }) });
   } catch (err) { next(err); }
 };
 

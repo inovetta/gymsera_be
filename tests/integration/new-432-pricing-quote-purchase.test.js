@@ -12,7 +12,7 @@ beforeAll(async () => {
   personas = await setupPersonas(h);
   context = require('../harness/personas').personaManager.context;
   await makeBranchLive(context.tenant2Db, context.branch2.id);
-  member = await createUser({ role: 'MEMBER', email: `new432-${Date.now()}@gymsera.test`, fullName: 'Pricing Quote Member' });
+  member = await createUser({ role: 'MEMBER', email: `new432-${Date.now()}@gymsera.test`, phone: `+92300${Date.now().toString().slice(-7)}`, fullName: 'Pricing Quote Member' });
   plan = await context.tenant2Db.models.MembershipPlan.create({ businessId: context.branch2.businessId, branchId: context.branch2.id, name: 'NEW-432 Quote Plan', price: '2500.00', joiningFee: '200.00', securityFee: '100.00', durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE', isPublic: true });
   option = await context.tenant2Db.models.MembershipPricingOption.create({ membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 1, membershipType: 'INDIVIDUAL', label: 'Monthly', price: '1999.99', status: 'ACTIVE' });
   quarterlyOption = await context.tenant2Db.models.MembershipPricingOption.create({ membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 3, membershipType: 'INDIVIDUAL', label: 'Quarterly', price: '5100.00', status: 'ACTIVE' });
@@ -127,10 +127,11 @@ test('purchase requires an owned unexpired quote and snapshots exact server line
   expect(reusedUpgrade.body.code).toBe('stale_quote');
   await context.tenant2Db.models.Payment.update({ status: 'FAILED' }, { where: { id: staffUpgradeApply.body.data.paymentId } });
   const newMemberEmail = `new432-staff-${Date.now()}@gymsera.test`;
-  const staffFirstQuote = await asPersona('otherTenantOwner').post('/host/subscriptions/quote').send({ newMember: { fullName: 'Staff Quote Member', email: newMemberEmail, phone: '+923001234567' }, branchId: context.branch2.id, planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL' });
+  const staffMemberPhone = `+92300${String(Date.now()).slice(-7)}`;
+  const staffFirstQuote = await asPersona('otherTenantOwner').post('/host/subscriptions/quote').send({ newMember: { fullName: 'Staff Quote Member', email: newMemberEmail, phone: staffMemberPhone }, branchId: context.branch2.id, planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL' });
   expect(staffFirstQuote.status).toBe(200);
   expect(staffFirstQuote.body.data).toMatchObject({ quoteId: expect.any(String), lines: expect.any(Array), joiningFeeIncluded: true });
-  const staffEnrollment = await asPersona('otherTenantOwner').post(`/host/branches/${context.branch2.id}/members`).send({ fullName: 'Staff Quote Member', email: newMemberEmail, phone: '+923001234567', planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: staffFirstQuote.body.data.quoteId });
+  const staffEnrollment = await asPersona('otherTenantOwner').post(`/host/branches/${context.branch2.id}/members`).send({ fullName: 'Staff Quote Member', email: newMemberEmail, phone: staffMemberPhone, planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: staffFirstQuote.body.data.quoteId });
   expect(staffEnrollment.status).toBe(201);
   expect(Number(staffEnrollment.body.data.payment.amount)).toBe(staffFirstQuote.body.data.total);
   const invalidHostEnrollment = await asPersona('otherTenantOwner').post(`/host/branches/${context.branch2.id}/members`).send({ fullName: 'Invalid Pricing Member', email: `invalid-${Date.now()}@gymsera.test`, planId: plan.id, pricingOptionId: 'bad', membershipType: 'GENERAL', quoteId: 'bad' });
@@ -138,12 +139,13 @@ test('purchase requires an owned unexpired quote and snapshots exact server line
   const invalidGymEnrollment = await asPersona('otherTenantOwner').post('/organizations/me/members/enroll').send({ fullName: 'Invalid Gym Route Member', email: `invalid-gym-${Date.now()}@gymsera.test`, branchId: context.branch2.id, planId: plan.id, pricingOptionId: 'bad', membershipType: 'GENERAL', quoteId: 'bad' });
   expect(invalidGymEnrollment.status).toBe(422);
   const gymQuoteEmail = `new432-gym-enroll-${Date.now()}@gymsera.test`;
-  const gymEnrollQuote = await asPersona('otherTenantOwner').post('/host/subscriptions/quote').send({ newMember: { fullName: 'Gym Route Quote Member', email: gymQuoteEmail, phone: '+923001234568' }, branchId: context.branch2.id, planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL' });
+  const gymQuotePhone = `+92300${String(Date.now() + 1).slice(-7)}`;
+  const gymEnrollQuote = await asPersona('otherTenantOwner').post('/host/subscriptions/quote').send({ newMember: { fullName: 'Gym Route Quote Member', email: gymQuoteEmail, phone: gymQuotePhone }, branchId: context.branch2.id, planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL' });
   expect(gymEnrollQuote.status).toBe(200);
-  const gymEnrollment = await asPersona('otherTenantOwner').post('/organizations/me/members/enroll').send({ fullName: 'Gym Route Quote Member', email: gymQuoteEmail, phone: '+923001234568', branchId: context.branch2.id, planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: gymEnrollQuote.body.data.quoteId });
+  const gymEnrollment = await asPersona('otherTenantOwner').post('/organizations/me/members/enroll').send({ fullName: 'Gym Route Quote Member', email: gymQuoteEmail, phone: gymQuotePhone, branchId: context.branch2.id, planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: gymEnrollQuote.body.data.quoteId });
   expect(gymEnrollment.status).toBe(201);
   expect(Number(gymEnrollment.body.data.payment.amount)).toBe(gymEnrollQuote.body.data.total);
-  const reusedEnrollment = await asPersona('otherTenantOwner').post(`/host/branches/${context.branch2.id}/members`).send({ fullName: 'Staff Quote Member', email: newMemberEmail, phone: '+923001234567', planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: staffFirstQuote.body.data.quoteId });
+  const reusedEnrollment = await asPersona('otherTenantOwner').post(`/host/branches/${context.branch2.id}/members`).send({ fullName: 'Staff Quote Member', email: newMemberEmail, phone: staffMemberPhone, planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: staffFirstQuote.body.data.quoteId });
   expect(reusedEnrollment.status).toBe(409);
   expect(reusedEnrollment.body.code).toBe('stale_quote');
   const waivedEmail = `new432-waived-${Date.now()}@gymsera.test`;
@@ -246,13 +248,13 @@ test('stale contactless quote does not create a platform user or subscription', 
   const quote = await pricing.quoteFirstPayment(null, {
     planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
     pricingOptionId: option.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
-    newMember: { fullName: name, phone: '+923001234567' }, actorId,
+    newMember: { fullName: name, noContact: true }, actorId,
   });
   await context.tenant2Db.models.MembershipPriceQuote.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { quoteId: quote.quoteId } });
   const { User } = require('../../src/models/platform');
   await expect(require('../../src/services/gym.service').enrollMember(
     context.tenant2Db, context.tenant2.id,
-    { noContact: true, fullName: name, phone: '+923001234567', planId: plan.id, branchId: context.branch2.id,
+    { noContact: true, fullName: name, planId: plan.id, branchId: context.branch2.id,
       pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: quote.quoteId },
     { id: actorId, role: 'GYM_HOST', canVerify: true },
   )).rejects.toMatchObject({ statusCode: 409, code: 'stale_quote' });
@@ -354,7 +356,7 @@ test('all first-payment and staff start-date paths accept today plus 30 and reje
     .rejects.toMatchObject({ statusCode: 422, code: 'start_date_out_of_range' });
 
   const owner = asPersona('otherTenantOwner');
-  const cmsUser = await createUser({ role: 'MEMBER', email: `new432-window-cms-${Date.now()}@gymsera.test`, fullName: 'Window CMS Member' });
+  const cmsUser = await createUser({ role: 'MEMBER', email: `new432-window-cms-${Date.now()}@gymsera.test`, phone: `+92300${String(Date.now() + 2).slice(-7)}`, fullName: 'Window CMS Member' });
   const cmsBody = (startDate) => ({ userId: cmsUser.id, planId: plan.id, branchId: context.branch2.id, startDate });
   const cmsCreated = await owner.post('/subscriptions/staff').send(cmsBody(plus30));
   expect(cmsCreated.status).toBe(201);
@@ -382,7 +384,7 @@ test('post-commit platform index failure is logged without PII while enrollment 
   try {
     const result = await require('../../src/services/gym.service').enrollMember(
       context.tenant2Db, context.tenant2.id,
-      { noContact: true, fullName: 'Private Contactless Audit Test', phone: '+923001234567', planId: plan.id, branchId: context.branch2.id },
+      { noContact: true, fullName: 'Private Contactless Audit Test', planId: plan.id, branchId: context.branch2.id },
       { id: personas.otherTenantOwner.user.id, role: 'GYM_HOST', canVerify: true },
     );
     expect(result.subscription).toBeTruthy();
@@ -483,8 +485,9 @@ test('owner and organization admin have the default past-start-date permission',
 test('POST /subscriptions/staff enforces past-start-date permission at the target branch', async () => {
   const today = require('../../src/services/ledger.service').computeBusinessDate(new Date(), context.branch2.timezone);
   const startDate = require('../../src/utils/business-date.utils').addDays(today, -1);
+  let startMemberSequence = 0;
   const bodyFor = async (label) => {
-    const user = await createUser({ role: 'MEMBER', email: `new432-staff-start-${label}-${Date.now()}@gymsera.test`, fullName: `Staff start ${label}` });
+    const user = await createUser({ role: 'MEMBER', email: `new432-staff-start-${label}-${Date.now()}@gymsera.test`, phone: `+92300${String(++startMemberSequence).padStart(7, '0')}`, fullName: `Staff start ${label}` });
     return { userId: user.id, planId: plan.id, branchId: context.branch2.id, startDate, reason: 'Delayed enrollment correction' };
   };
   const ownerCreated = await asPersona('otherTenantOwner').post('/subscriptions/staff').send(await bodyFor('owner'));
@@ -623,19 +626,18 @@ test('business and branch discovery include each membership plan audience', asyn
 
 test('quote lost at consume time creates no contactless user or subscription', async () => {
   const name = `Quote consume race ${Date.now()}`;
-  const phone = '+923001234567';
   const actorId = personas.otherTenantOwner.user.id;
   const quote = await pricing.quoteFirstPayment(null, {
     planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
     pricingOptionId: option.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
-    newMember: { fullName: name, phone }, actorId,
+    newMember: { fullName: name, noContact: true }, actorId,
   });
   const quoteModel = context.tenant2Db.models.MembershipPriceQuote;
   const update = jest.spyOn(quoteModel, 'update').mockResolvedValue([0]);
   try {
     await expect(require('../../src/services/gym.service').enrollMember(
       context.tenant2Db, context.tenant2.id,
-      { noContact: true, fullName: name, phone, planId: plan.id, branchId: context.branch2.id,
+      { noContact: true, fullName: name, planId: plan.id, branchId: context.branch2.id,
         pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: quote.quoteId },
       { id: actorId, role: 'GYM_HOST', canVerify: true },
     )).rejects.toMatchObject({ statusCode: 409, code: 'stale_quote' });
@@ -649,12 +651,11 @@ test('quote lost at consume time creates no contactless user or subscription', a
 
 test('failed enrollment after claiming a quote rolls back every record and leaves the quote reusable', async () => {
   const name = `Quote rollback ${Date.now()}`;
-  const phone = '+923001234569';
   const actorId = personas.otherTenantOwner.user.id;
   const quote = await pricing.quoteFirstPayment(null, {
     planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id,
     pricingOptionId: option.id, membershipType: 'INDIVIDUAL', tenantDb: context.tenant2Db,
-    newMember: { fullName: name, phone }, actorId,
+    newMember: { fullName: name, noContact: true }, actorId,
   });
   const subscriptionModel = context.tenant2Db.models.MemberSubscription;
   const create = jest.spyOn(subscriptionModel, 'create').mockRejectedValueOnce(new Error('injected after quote claim'));
@@ -667,7 +668,7 @@ test('failed enrollment after claiming a quote rolls back every record and leave
     return result;
   });
   const input = {
-    noContact: true, fullName: name, phone, planId: plan.id, branchId: context.branch2.id,
+    noContact: true, fullName: name, planId: plan.id, branchId: context.branch2.id,
     pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: quote.quoteId,
   };
   const actor = { id: actorId, role: 'GYM_HOST', canVerify: true };

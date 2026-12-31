@@ -268,18 +268,20 @@ describe('SEC-01: No IDOR (Insecure Direct Object Reference) Matrix', () => {
       expect(res.body.success).toBe(false);
     });
 
-    test('Branch-scoped Manager reading subscription of unassigned branch returns 404', async () => {
+    test('Branch-scoped Manager reading subscription of unassigned branch returns coded 403', async () => {
       // Manager is scoped to branch1 only; tenant1SubBranch2 is at branch2
       const res = await request(appServer)
         .get(`/api/v1/subscriptions/staff/${tenant1SubBranch2.id}`)
         .set('Authorization', `Bearer ${personas.manager.token}`);
 
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(403);
       expect(res.body.success).toBe(false);
+      expect(res.body.error).toMatchObject({ code: 'permission_denied', message: expect.any(String) });
+      expect(JSON.stringify(res.body)).not.toContain(tenant1SubBranch2.id);
     });
   });
 
-  describe('3. Payments & Invoices IDOR Scoping (404, never 403)', () => {
+  describe('3. Payments & Invoices IDOR Scoping', () => {
     test('Host A reading Tenant B payment (/payments/:id) returns 404', async () => {
       const res = await request(appServer)
         .get(`/api/v1/payments/${tenant2Payment.id}`)
@@ -289,27 +291,28 @@ describe('SEC-01: No IDOR (Insecure Direct Object Reference) Matrix', () => {
       expect(res.body.success).toBe(false);
     });
 
-    test('Branch-scoped Manager reading Payment of unassigned branch returns 404 (NOT 403)', async () => {
+    test('Branch-scoped Manager reading Payment of unassigned branch returns coded 403', async () => {
       // Manager is assigned to branch1 only; tenant1PaymentBranch2 belongs to branch2
       const res = await request(appServer)
         .get(`/api/v1/payments/${tenant1PaymentBranch2.id}`)
         .set('Authorization', `Bearer ${personas.manager.token}`);
 
-      // Must be 404 to avoid leaking payment existence!
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(403);
       expect(res.body.success).toBe(false);
-      expect(res.body.message).toMatch(/Payment not found/i);
+      expect(res.body.error).toMatchObject({ code: 'permission_denied', message: expect.any(String) });
+      expect(JSON.stringify(res.body)).not.toContain(tenant1PaymentBranch2.id);
     });
 
-    test('Branch-scoped Manager verifying Payment of unassigned branch returns 404 (NOT 403)', async () => {
+    test('Branch-scoped Manager verifying Payment of unassigned branch returns coded 403', async () => {
       const res = await request(appServer)
         .post(`/api/v1/payments/${tenant1PaymentBranch2.id}/verify`)
         .set('Authorization', `Bearer ${personas.manager.token}`)
         .send({ notes: 'Unauthorized verify attempt' });
 
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(403);
       expect(res.body.success).toBe(false);
-      expect(res.body.message).toMatch(/Payment not found/i);
+      expect(res.body.error).toMatchObject({ code: 'permission_denied', message: expect.any(String) });
+      expect(JSON.stringify(res.body)).not.toContain(tenant1PaymentBranch2.id);
     });
 
     test('Host A reading Tenant B invoice (/invoices/:id) returns 404', async () => {

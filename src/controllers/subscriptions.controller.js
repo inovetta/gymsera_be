@@ -249,7 +249,7 @@ const getForStaff = async (req, res, next) => {
     const target = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
     if (!target) throw createError('Subscription not found', 404);
     if (!(await hasBranchAccess(req, target.branchId, 'subscriptions.view'))) {
-      throw createError('Subscription not found', 404);
+      throw createError('You do not have permission to view this subscription at this branch', 403, 'permission_denied');
     }
     const permissions = {
       record: await hasBranchAccess(req, target.branchId, 'payments.record'),
@@ -275,16 +275,76 @@ const collectionPreview = async (req, res, next) => {
   try {
     const waiveJoiningFee = parseWaiveJoiningFee(req.body);
     const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
-    if (!sub || !(await hasBranchAccess(req, sub.branchId, 'subscriptions.view'))) throw createError('Subscription not found', 404);
-    if (waiveJoiningFee && !(await hasBranchAccess(req, sub.branchId, 'payments.waive_joining_fee'))) {
+    if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
+    const canView = await hasBranchAccess(req, sub.branchId, 'subscriptions.view');
+    const canRecord = await hasBranchAccess(req, sub.branchId, 'payments.record');
+    const canWaive = await hasBranchAccess(req, sub.branchId, 'payments.waive_joining_fee');
+    if (!canView && !canRecord) {
+      throw createError('You do not have permission to preview collections at this branch', 403, 'permission_denied');
+    }
+    if (waiveJoiningFee && !canWaive) {
       throw createError('You do not have permission to waive the joining fee here', 403, 'permission_denied');
     }
     if (req.body.startDate && !(await hasBranchAccess(req, sub.branchId, 'subscriptions.set_start_date'))) {
       throw createError('You do not have permission to set the membership start date here', 403, 'permission_denied');
     }
-    const result = await subscriptionService.previewCollection(req.tenantDb, req.params.id, { ...req.body, waiveJoiningFee, actorId: req.user.id || req.user.sub, actorRole: req.user.roleKey || req.user.role, req });
+    const payment = await req.tenantDb.models.Payment.findOne({ where: { referenceEntityId: sub.id, paymentFor: 'MEMBERSHIP' }, order: [['createdAt', 'DESC']] });
+    if (waiveJoiningFee && payment?.status === 'PENDING') {
+      await require('../services/joining-fee-waiver-request.service').cancelOpenForPayment(req.tenantDb, payment, req.user.id || req.user.sub,
+        'DIRECT_WAIVER_APPLIED');
+    }
+    const requests = require('../services/joining-fee-waiver-request.service');
+    const request = !waiveJoiningFee && payment?.status === 'PENDING'
+      ? await require('../services/joining-fee-waiver-request.service').effectiveForPayment(req.tenantDb, payment, { startDate: req.body.startDate, actorUserId: req.user.id || req.user.sub })
+      : null;
+    if (payment) await requests.validateLatestOpenRequest(req.tenantDb, payment, { startDate: req.body.startDate, actorUserId: req.user.id || req.user.sub });
+    const familyLink = payment?.referenceEntityId
+      ? await require('../services/family-lifecycle.service').familyForSubscription(req.tenantDb.models, payment.referenceEntityId) : null;
+    const familyWaiver = Boolean(familyLink && (waiveJoiningFee || (request && request.targetType === 'FAMILY')));
+    let result = await subscriptionService.previewCollection(req.tenantDb, req.params.id, {
+      ...req.body, waiveJoiningFee: familyLink ? false : (request && request.targetType === 'PAYMENT' ? true : waiveJoiningFee),
+      reason: request ? request.reason : req.body.reason,
+      actorId: req.user.id || req.user.sub, actorRole: req.user.roleKey || req.user.role, req,
+    });
+    if (familyWaiver) {
+      const familyState = await requests.targetState(req.tenantDb, 'FAMILY', familyLink.family.id);
+      const waivedAmount = request?.targetType === 'FAMILY' ? Number(request.joiningFeeAmount) : Number(familyState.joiningFeeAmount);
+      const lines = (result.quotedLines || []).map((line) => line.type === 'JOINING_FEE'
+        ? { ...line, amount: 0, originalAmount: Number(line.amount || waivedAmount), waived: true }
+        : line);
+      result = { ...result, total: Number(result.total) - waivedAmount,
+        quotedTotal: result.quotedTotal == null ? result.quotedTotal : Number(result.quotedTotal) - waivedAmount,
+        quotedLines: lines, waivedAmount, joiningFeeWaived: true };
+    }
+    result.waiverRequest = payment ? await requests.latestDetailsForPayment(req.tenantDb, payment.id) : null;
+    if (result.waiverRequest?.status === 'APPROVED') result.waiverRequest.approvedBy = result.waiverRequest.approver;
+    result.allowedActions = {
+      waiveJoiningFee: payment ? await requests.directAvailability(req.tenantDb, payment, canWaive) : { allowed: false, reasonCode: 'joining_fee_waiver_unavailable' },
+      requestJoiningFeeWaiver: payment ? await requests.requestAvailability(req.tenantDb, payment, { canRecord, canWaive }) : { allowed: false, reasonCode: 'joining_fee_waiver_unavailable' },
+    };
     return sendSuccess(res, result, 'Collection preview calculated');
   } catch (err) { next(err); }
+};
+
+const createJoiningFeeWaiverRequest = async (req, res, next) => {
+  try {
+    const row = await require('../services/joining-fee-waiver-request.service').create(req, req.body || {});
+    return sendSuccess(res, { request: require('../services/joining-fee-waiver-request.service').toPublic(row) }, 'Joining-fee waiver request submitted', 201);
+  } catch (err) { return next(err); }
+};
+
+const listJoiningFeeWaiverRequests = async (req, res, next) => {
+  try {
+    const rows = await require('../services/joining-fee-waiver-request.service').listPending(req, req.query.branchId || null);
+    return sendSuccess(res, { requests: rows }, 'Joining-fee waiver requests retrieved');
+  } catch (err) { return next(err); }
+};
+
+const decideJoiningFeeWaiverRequest = async (req, res, next) => {
+  try {
+    const row = await require('../services/joining-fee-waiver-request.service').decide(req, req.params.requestId, req.body || {});
+    return sendSuccess(res, { request: require('../services/joining-fee-waiver-request.service').toPublic(row) }, row.status === 'APPROVED' ? 'Joining-fee waiver approved' : 'Joining-fee waiver declined');
+  } catch (err) { return next(err); }
 };
 
 // ── POST /subscriptions/preview — dry-run calculation ─────────────────────────
@@ -947,7 +1007,7 @@ module.exports = {
   setExpiryReminder, removeExpiryReminder, withdrawFreezeRequest, listFreezeRequests, decideFreezeRequest, endFreezeEarly,
   staffRefundQuote, myRefundStatus, requestMyRefund, listRefundRequests, decideRefundRequest, getRefundPolicy, updateRefundPolicy,
   subscribe, quote, listMySubscriptions, freeze, cancel, cancelPreview, renew, renewQuote, changePlanQuote, changePlan,
-  listForStaff, getForStaff, collectionPreview, preview, createStaffSubscription,
+  listForStaff, getForStaff, collectionPreview, createJoiningFeeWaiverRequest, listJoiningFeeWaiverRequests, decideJoiningFeeWaiverRequest, preview, createStaffSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,
   getMemberBranchSubscriptionStatus, getUpgradeOptions, upgradeQuote, upgradeSubscription,
   staffRenewQuote, staffChangePlanQuote, staffUpgradeQuote,

@@ -79,8 +79,13 @@ describe('API-07/08: slim list DTOs', () => {
     const row = res.body.data.subscriptions.find((s) => s.id === sub.id);
     expect(row).toBeDefined();
     expect(Object.keys(row.latestPayment).sort()).toEqual(
-      ['amount', 'canRecordCollection', 'canReject', 'canVerify', 'collectedAt', 'collectedBy', 'createdAt', 'createdByRole', 'id', 'method', 'paymentStatus', 'proofUrl', 'referenceEntityId', 'rejectedReason', 'staffCollectedBy', 'status', 'verifiedAt']
+      ['allowedActions', 'amount', 'canRecordCollection', 'canReject', 'canVerify', 'collectedAt', 'collectedBy', 'createdAt', 'createdByRole', 'id', 'method', 'paymentStatus', 'proofUrl', 'referenceEntityId', 'rejectedReason', 'staffCollectedBy', 'status', 'targetType', 'verifiedAt']
     );
+    expect(row.latestPayment.targetType).toBe('PAYMENT');
+    expect(row.latestPayment.allowedActions).toEqual({
+      waiveJoiningFee: { allowed: false, reasonCode: 'permission_denied' },
+      requestJoiningFeeWaiver: { allowed: false, reasonCode: 'payment_not_awaiting_collection' },
+    });
     expect(row.latestPayment.id).toBe(payment.id);
     expect(row.latestPayment.status).toBe('COMPLETED');
     expect(row.latestPayment.method).toBe('CASH');

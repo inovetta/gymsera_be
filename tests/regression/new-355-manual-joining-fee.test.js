@@ -101,7 +101,7 @@ describe('NEW-355: one-time / permissioned joining fee on manual add', () => {
   });
 
   test('owner may waive; payment, invoice, revenue and audit all use the reduced amount', async () => {
-    const member = await createUser({ role: 'MEMBER', email: `new355-waive-${++seq}@example.test` });
+    const member = await createUser({ role: 'MEMBER', email: `new355-waive-${++seq}@example.test`, phone: `+92300${String(Date.now()).slice(-7)}` });
     const res = await auth(request(app).post('/api/v1/subscriptions/staff'), team.ownerToken).send({
       userId: member.id,
       planId: plan.id,

@@ -88,12 +88,12 @@ describe('RBAC-03: Endpoint × Persona Permission Matrix', () => {
     describe('members.create (Add member)', () => {
       // Tiers: Owner (D), OrgAdmin (D), Manager (D), Desk (R), Trainer (x), Cleaner (x)
       it('executes directly (200) for Owner, OrgAdmin, and Manager', async () => {
-        for (const persona of ['owner', 'orgAdmin', 'manager']) {
+        for (const [index, persona] of ['owner', 'orgAdmin', 'manager'].entries()) {
           const res = await asPersona(persona).post('/actions/members.create', {
             branchId: branch1Id,
             fullName: `Test Member ${persona}`,
             email: `member-${persona}-${Date.now()}@test.com`,
-            phone: '+923001234567',
+            phone: `+92300${String(Date.now() + index).slice(-7)}`,
             planId,
           });
           expect(res.status).toBe(200);

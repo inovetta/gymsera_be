@@ -815,6 +815,22 @@ const paymentCapabilities = (payment, permissions = {}) => {
   };
 };
 
+const withJoiningFeeWaiverContract = async (tenantDb, payment, permissions = {}) => {
+  if (!payment || payment.paymentFor !== 'MEMBERSHIP' || !payment.referenceEntityId) return payment;
+  const value = typeof payment.get === 'function' ? payment.get({ plain: true }) : payment;
+  const family = await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId);
+  const waiverRequests = require('./joining-fee-waiver-request.service');
+  const [direct, request] = await Promise.all([
+    waiverRequests.directAvailability(tenantDb, payment, permissions.waiveJoiningFee === true),
+    waiverRequests.requestAvailability(tenantDb, payment, { canRecord: permissions.record === true, canWaive: permissions.waiveJoiningFee === true }),
+  ]);
+  return {
+    ...value,
+    ...(family ? { familyId: family.family.id, targetType: 'FAMILY' } : { targetType: 'PAYMENT' }),
+    allowedActions: { waiveJoiningFee: direct, requestJoiningFeeWaiver: request },
+  };
+};
+
 const listPayments = async (tenantDb, { userId, branchId, status, method, from, to, page, limit, offset, permissions = {}, genderScope = 'BOTH', pricingOptionId = null, durationUnit = null, durationValue = null, membershipType = null, audience = null }) => {
   const { Payment, Branch } = tenantDb.models;
   const where = {};
@@ -902,10 +918,11 @@ const listPayments = async (tenantDb, { userId, branchId, status, method, from, 
   }) : [];
   const subscriptionStatus = new Map(subscriptions.map((s) => [s.id, s.status]));
   const snapshotMap = new Map(snapshotRows.map((row) => [row.paymentId, row]));
-  const serializedPayments = enrichedPayments.map((p) => {
+  const serializedPayments = await Promise.all(enrichedPayments.map(async (p) => {
     const snapshot = snapshotMap.get(p.id);
-    return { ...p, optionId: snapshot?.pricingOptionId || null, durationLabel: snapshot ? require('./membership-pricing.service').durationLabel(snapshot) : 'LEGACY', membershipType: snapshot?.membershipType || null, audience: snapshot?.audience || 'EVERYONE', ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) };
-  });
+    const serialized = { ...p, optionId: snapshot?.pricingOptionId || null, durationLabel: snapshot ? require('./membership-pricing.service').durationLabel(snapshot) : 'LEGACY', membershipType: snapshot?.membershipType || null, audience: snapshot?.audience || 'EVERYONE', ...paymentCapabilities(p, { ...permissions, subscriptionStatus: subscriptionStatus.get(p.referenceEntityId) }) };
+    return withJoiningFeeWaiverContract(tenantDb, serialized, permissions);
+  }));
   const withServiceContext = await require('./service-catalog.service').servicePaymentContexts(tenantDb.models, serializedPayments);
   return { payments: withServiceContext, pagination: buildPagination(count, page, limit) };
 };
@@ -927,7 +944,8 @@ const getPayment = async (tenantDb, paymentId, permissions = {}) => {
     const subscription = await tenantDb.models.MemberSubscription.findByPk(enriched.referenceEntityId, { attributes: ['status'] });
     subscriptionStatus = subscription?.status;
   }
-  const serialized = { ...enriched, ...paymentCapabilities(enriched, { ...permissions, subscriptionStatus }) };
+  const serialized = await withJoiningFeeWaiverContract(tenantDb,
+    { ...enriched, ...paymentCapabilities(enriched, { ...permissions, subscriptionStatus }) }, permissions);
   const [withServiceContext] = await require('./service-catalog.service').servicePaymentContexts(tenantDb.models, [serialized]);
   return withServiceContext;
 };
@@ -985,9 +1003,12 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
 
   let waiverResult = null;
   if (waiveJoiningFee === true) {
-    waiverResult = await require('./joining-fee-waiver.service').apply(
-      tenantDb, paymentId, verifiedByUserId, auditContext.reason, auditContext.actorRole || 'HOST', 'VERIFY'
-    );
+    const family = payment.referenceEntityId
+      ? await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId) : null;
+    const waiverService = require('./joining-fee-waiver.service');
+    waiverResult = family
+      ? await waiverService.applyFamily(tenantDb, paymentId, verifiedByUserId, auditContext.reason, auditContext.actorRole || 'HOST', 'VERIFY', { waiverRequest: auditContext.waiverRequest || null })
+      : await waiverService.apply(tenantDb, paymentId, verifiedByUserId, auditContext.reason, auditContext.actorRole || 'HOST', 'VERIFY', { waiverRequest: auditContext.waiverRequest || null });
     await payment.reload();
   }
 
@@ -1046,7 +1067,6 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
     if (familyLink && familyLink.family.status !== 'PENDING' && !familyMemberAdd && !familyRenewal) {
       throw createError('Family lifecycle payments must use the family quote and renewal flow.', 409, 'family_quote_required');
     }
-    if (familyLink && waiveJoiningFee === true) throw createError('Family joining fees must be waived in the family quote before payment.', 409, 'family_quote_required');
   }
   // Validate the override before completing the payment or invoice. Activation
   // calls the same authority again when it writes the final dates.
@@ -1457,7 +1477,7 @@ const verifyPayment = async (tenantDb, paymentId, verifiedByUserId, notes, waive
  *  reject   → (PENDING | STAFF_COLLECTED) → FAILED
  */
 const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole, {
-  action, notes, rejectedReason, waiveJoiningFee, startDate, reason, shift, method, gymGender, req, deferActivation = false,
+  action, notes, rejectedReason, waiveJoiningFee, startDate, reason, shift, method, gymGender, waiverRequest = null, req, deferActivation = false,
 }) => {
   const { Payment, Invoice } = tenantDb.models;
 
@@ -1492,7 +1512,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
   if (action === 'collectAndVerify') {
     await validateRequestedMembershipStart();
     await verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
-      action: 'collect', notes, waiveJoiningFee, startDate, reason, shift, method, gymGender, req, deferActivation: true,
+      action: 'collect', notes, waiveJoiningFee, startDate, reason, shift, method, gymGender, waiverRequest, req, deferActivation: true,
     });
     return verifyOrRejectPayment(tenantDb, paymentId, actorUserId, actorRole, {
       action: 'verify', notes, waiveJoiningFee: false, startDate, reason, gymGender, req,
@@ -1570,16 +1590,35 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     };
     const collectedState = await tenantDb.sequelize.transaction(async (transaction) => {
       const lockedPayment = await Payment.findByPk(payment.id, { transaction, lock: transaction.LOCK.UPDATE });
-      if (!lockedPayment || lockedPayment.status !== PaymentStatus.PENDING) throw createError('Payment is no longer pending collection.', 409, 'payment_already_collected');
+      if (!lockedPayment || lockedPayment.status !== PaymentStatus.PENDING) {
+        if (waiverRequest) {
+          await require('./joining-fee-waiver-request.service').cancel(
+            tenantDb, waiverRequest, actorUserId, 'COLLECTION_NO_LONGER_AWAITING', transaction,
+          );
+          return { paymentNotAwaitingCollection: true };
+        }
+        throw createError('Payment is no longer pending collection.', 409, 'payment_already_collected');
+      }
       if (waiveJoiningFee === true) {
-        await require('./joining-fee-waiver.service').apply(
-          tenantDb, lockedPayment.id, actorUserId, reason, actorRole, 'COLLECT', { transaction }
+        const waiverResult = await require('./joining-fee-waiver.service').apply(
+          tenantDb, lockedPayment.id, actorUserId, reason, actorRole, waiverRequest ? 'APPROVED_REQUEST' : 'COLLECT', {
+            transaction, waiverRequest, collectionMethod, startDate,
+          }
         );
+        if (waiverResult?.waiverRequestCancelled) {
+          return { waiverRequestCancelled: true, cancelReason: waiverResult.cancelReason };
+        }
         await lockedPayment.reload({ transaction });
       }
       await lockedPayment.update(collectedValues, { transaction, fromCollectionTransition: true });
       return lockedPayment.get({ plain: true });
     });
+    if (collectedState?.waiverRequestCancelled) {
+      throw createError('The quote changed before collection. The waiver request was cancelled; review the updated quote and request a new waiver.', 409, 'waiver_request_quote_changed_at_collection');
+    }
+    if (collectedState?.paymentNotAwaitingCollection) {
+      throw createError('This payment is not awaiting collection.', 409, 'payment_not_awaiting_collection');
+    }
     if (typeof payment.set === 'function') payment.set(collectedState);
     else Object.assign(payment, collectedState);
     // A requested waiver was atomically recorded with the payment/invoice
@@ -1624,7 +1663,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     // Permission already checked by the controller (payments.verify on this
     // payment's own branch) — it needs the branch to resolve that, which is why
     // the check lives there instead of here.
-    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate, reason, gymGender, req });
+    return verifyPayment(tenantDb, paymentId, actorUserId, notes, waiveJoiningFee, { actorRole, startDate, reason, gymGender, waiverRequest, req });
 
   } else if (action === 'reject') {
     const rejectableStatuses = [PaymentStatus.PENDING, PaymentStatus.STAFF_COLLECTED];
@@ -1865,9 +1904,11 @@ const collectionAction = async (tenantDb, paymentIds, staffUserId, requestedMeth
         throw createError('Every payment in a waiver batch must still be pending.', 409, 'payment_already_collected');
       }
       for (const payment of payments) {
-        await require('./joining-fee-waiver.service').apply(
-          tenantDb, payment.id, staffUserId, options.reason, 'HOST', 'COLLECT', { transaction }
-        );
+        const family = payment.referenceEntityId
+          ? await require('./family-lifecycle.service').familyForSubscription(tenantDb.models, payment.referenceEntityId, transaction) : null;
+        const waiverService = require('./joining-fee-waiver.service');
+        if (family) await waiverService.applyFamily(tenantDb, payment.id, staffUserId, options.reason, 'HOST', 'COLLECT', { transaction });
+        else await waiverService.apply(tenantDb, payment.id, staffUserId, options.reason, 'HOST', 'COLLECT', { transaction });
       }
     }
     const branchIds = [...new Set(payments.map((p) => p.branchId).filter(Boolean))];
@@ -2108,7 +2149,7 @@ const getInvoice = async (tenantDb, invoiceId, requestingUserId, isHost, genderS
 };
 
 module.exports = {
-  recordPayment, listPayments, getPayment, paymentCapabilities, verifyPayment, verifyOrRejectPayment,
+  recordPayment, listPayments, getPayment, paymentCapabilities, withJoiningFeeWaiverContract, verifyPayment, verifyOrRejectPayment,
   uploadPaymentProof, collectionAction, markPaymentFailed,
   listInvoices, getInvoice,
   memberPaymentExpiresAt, isMemberPaymentExpiryEnabled, expireStalePendingPayments,

@@ -31,15 +31,16 @@ const _getMemberProfile = async (tenantDb, userId) => {
 /**
  * Upsert a MemberProfile in the tenant DB.
  */
-const _upsertMemberProfile = async (tenantDb, userId, profileFields) => {
+const _upsertMemberProfile = async (tenantDb, userId, profileFields, transaction = null) => {
   if (!tenantDb) return null;
   const { MemberProfile } = tenantDb.models;
   const [profile] = await MemberProfile.findOrCreate({
     where: { userId },
     defaults: { userId, ...profileFields },
+    ...(transaction ? { transaction } : {}),
   });
   if (profile.id) {
-    await profile.update(profileFields);
+    await profile.update(profileFields, transaction ? { transaction } : {});
   }
   return profile;
 };
@@ -161,44 +162,68 @@ const getUserById = async (userId, tenantDb = null) => {
  * Optionally creates the tenant-side MemberProfile if tenantDb is provided.
  */
 const createMember = async (
-  { fullName, email, phone, password, gender, dateOfBirth, noContact = false },
-  tenantDb = null
+  { fullName, email, phone, password, gender, dateOfBirth, noContact = false, memberId: requestedMemberId = null, tenantTransaction = null },
+  tenantDb = null,
 ) => {
-  const contactless = Boolean(noContact || !email);
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const normalizedPhone = String(phone || '').trim();
+  if (noContact && (normalizedEmail || normalizedPhone)) throw createError('A contactless member cannot have an email or phone.', 422, 'contactless_identity_incomplete');
+  const contactMatches = [];
+  if (normalizedEmail) contactMatches.push(await User.findOne({ where: { email: normalizedEmail } }));
+  if (normalizedPhone) contactMatches.push(...await User.findAll({ where: { phone: normalizedPhone } }));
+  const matchedUsers = [...new Map(contactMatches.filter(Boolean).map((row) => [row.id, row])).values()];
+  if (matchedUsers.length > 1) throw createError('The supplied email and phone belong to different accounts.', 409, 'member_identity_conflict');
+  const linked = matchedUsers[0] || null;
+  if (linked && (linked.role !== UserRole.MEMBER || linked.status !== 'ACTIVE' || linked.deletedAt)) {
+    throw createError('The matching account is not an active member account.', 409, 'member_account_unavailable');
+  }
+  if (!linked && !normalizedEmail && normalizedPhone) throw createError('No active member account matches this phone. Provide an email or use contactless desk entry.', 404, 'member_account_not_found');
+  const contactless = linked ? linked.contactless === true : Boolean(noContact || (!normalizedEmail && !normalizedPhone));
   if (contactless && !fullName) throw createError('Full name is required for a no-contact member', 422, 'name_required');
-  const memberId = uuidv4();
+  const memberId = requestedMemberId || uuidv4();
   const tenantShort = String(tenantDb?.organizationId || 'tenant').replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'tenant';
-  const storedEmail = contactless ? `m-${tenantShort}-${memberId}@no-contact.gymsera.invalid` : email.toLowerCase().trim();
-  const existing = await User.findOne({ where: { email: storedEmail } });
-  if (existing) throw createError('An account with this email already exists', 409);
+  const storedEmail = linked?.email || (contactless ? `m-${tenantShort}-${memberId}@no-contact.gymsera.invalid` : normalizedEmail);
 
   const rawPassword = password || generateOtpCode(10); // auto-generate if not provided
   const passwordHash = contactless ? null : await bcrypt.hash(rawPassword, BCRYPT_ROUNDS);
 
-  const user = await User.create({
-    fullName,
-    id: memberId,
-    email: storedEmail,
-    phone: phone || null,
-    passwordHash,
-    role: UserRole.MEMBER,
-    status: 'ACTIVE',
-    isVerified: true, // staff-created accounts bypass OTP
-    contactless,
-    loginDisabled: contactless,
-    claimedAt: null,
-  });
+  let user = linked;
+  if (!user && requestedMemberId) {
+    const prior = await User.findByPk(memberId);
+    if (prior) {
+      if (!contactless || prior.role !== UserRole.MEMBER || prior.status !== 'ACTIVE' || !prior.contactless || !prior.loginDisabled
+        || prior.fullName !== fullName || prior.deletedAt) {
+        throw createError('The idempotent member identity is already in use.', 409, 'member_identity_conflict');
+      }
+      user = prior;
+    }
+  }
+  if (!user) {
+    user = await User.create({
+      fullName,
+      id: memberId,
+      email: storedEmail,
+      phone: normalizedPhone || null,
+      passwordHash,
+      role: UserRole.MEMBER,
+      status: 'ACTIVE',
+      isVerified: true, // staff-created accounts bypass OTP
+      contactless,
+      loginDisabled: contactless,
+      claimedAt: null,
+    });
+  }
 
   // Create tenant profile if we have a tenant DB connection
   if (tenantDb && (gender || dateOfBirth)) {
     await _upsertMemberProfile(tenantDb, user.id, {
       gender: gender || null,
       dateOfBirth: dateOfBirth || null,
-    });
+    }, tenantTransaction);
   }
 
   let devicePin = null;
-  if (tenantDb && contactless) devicePin = await require('./devices/device-identity.service').ensurePin(tenantDb, user.id);
+  if (tenantDb && contactless) devicePin = await require('./devices/device-identity.service').ensurePin(tenantDb, user.id, tenantTransaction);
 
   return {
     id: user.id,
@@ -210,6 +235,7 @@ const createMember = async (
     role: user.role,
     status: user.status,
     isVerified: user.isVerified,
+    ...(linked ? { linkedExisting: true } : {}),
     // Return temp password in non-production so staff can share it — omit in prod
     ...(!contactless && process.env.NODE_ENV !== 'production' && { tempPassword: rawPassword }),
   };

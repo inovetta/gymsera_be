@@ -23,6 +23,9 @@ const createDraft = async (req, res, next) => {
 const invite = async (req, res, next) => {
   try { return sendSuccess(res, await familyInvitations.invite(req, req.params.familyId, req.body), 'Invitation sent', 202); } catch (err) { return next(err); }
 };
+const addContactlessSibling = async (req, res, next) => {
+  try { return sendSuccess(res, await familyInvitations.addContactlessSibling(req, req.params.familyId, req.body), 'Family member details saved for desk completion', 201); } catch (err) { return next(err); }
+};
 const list = async (req, res, next) => {
   try {
     const pagination = parseFamilyPage(req, 'family_invitation_list_window_exceeded');
@@ -171,4 +174,4 @@ const applyFamilyMemberAdd = async (req, res, next) => {
   try { return sendSuccess(res, await require('../services/family-members.service').applyAddMember(req, req.params.familyId, req.body), 'Family member add applied', 200); } catch (err) { return next(err); }
 };
 
-module.exports = { createDraft, listFamilies, getFamily, invite, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, discardFamilyDraft, familyRenewQuote, renewFamily, freezeFamilyMember, cancelFamilyAsPayer, cancelFamilyAsStaff, familyRefundQuote, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, completeFamilyDeskIdentity, searchFamilyPayers, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };
+module.exports = { createDraft, listFamilies, getFamily, invite, addContactlessSibling, list, accept, decline, remove, quote, checkout, staffQuote, staffCheckout, discardFamilyDraft, familyRenewQuote, renewFamily, freezeFamilyMember, cancelFamilyAsPayer, cancelFamilyAsStaff, familyRefundQuote, addDeskMember, getFamilyMemberQr, printFamilyMemberCard, completeFamilyDeskIdentity, searchFamilyPayers, listHostFamilies, getHostFamily, previewFamilyMemberRemoval, removeFamilyMember, previewFamilyMemberReplacement, replaceFamilyMember, quoteFamilyMemberAdd, applyFamilyMemberAdd };
