@@ -1595,7 +1595,7 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
           await require('./joining-fee-waiver-request.service').cancel(
             tenantDb, waiverRequest, actorUserId, 'COLLECTION_NO_LONGER_AWAITING', transaction,
           );
-          return { waiverRequestCancelled: true, cancelReason: 'COLLECTION_NO_LONGER_AWAITING' };
+          return { paymentNotAwaitingCollection: true };
         }
         throw createError('Payment is no longer pending collection.', 409, 'payment_already_collected');
       }
@@ -1615,6 +1615,9 @@ const verifyOrRejectPayment = async (tenantDb, paymentId, actorUserId, actorRole
     });
     if (collectedState?.waiverRequestCancelled) {
       throw createError('The quote changed before collection. The waiver request was cancelled; review the updated quote and request a new waiver.', 409, 'waiver_request_quote_changed_at_collection');
+    }
+    if (collectedState?.paymentNotAwaitingCollection) {
+      throw createError('This payment is not awaiting collection.', 409, 'payment_not_awaiting_collection');
     }
     if (typeof payment.set === 'function') payment.set(collectedState);
     else Object.assign(payment, collectedState);

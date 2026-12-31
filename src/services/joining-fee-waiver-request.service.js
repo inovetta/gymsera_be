@@ -197,12 +197,38 @@ const decide = async (req, requestId, { decision, decisionNote = null }) => {
 };
 
 const cancel = async (tenantDb, row, actorId, note = 'QUOTE_CHANGED', transaction = null) => {
-  const options = transaction ? { transaction } : {};
-  const [updated] = await tenantDb.models.JoiningFeeWaiverRequest.update({ status: 'CANCELLED', decidedBy: actorId || null, decidedAt: new Date(), cancelReason: note.slice(0, 500), openTargetId: null }, { where: { id: row.id, status: { [Op.in]: ['PENDING', 'APPROVED'] } }, ...options });
-  if (!updated) return false;
-  await row.reload(options);
-  await audit(tenantDb, row, actorId, 'joining_fee_waiver.decided', { decision: 'CANCELLED' }, transaction);
-  return true;
+  if (!row?.id) return false;
+  const cancelInTransaction = async (tx) => {
+    const options = { transaction: tx, lock: tx.LOCK.UPDATE };
+    const current = await tenantDb.models.JoiningFeeWaiverRequest.findByPk(row.id, options);
+    if (!current || !['PENDING', 'APPROVED'].includes(current.status)) return false;
+
+    // The applied waiver adjustment is the durable marker written in the same
+    // transaction as collection. Lock the request first: a concurrent collector
+    // either sees this cancellation before applying, or this check sees the
+    // committed adjustment and leaves the approved request intact.
+    let paymentId = current.targetType === 'PAYMENT' ? current.targetId : null;
+    if (current.targetType === 'FAMILY') {
+      const family = await tenantDb.models.FamilySubscription.findByPk(current.targetId, {
+        attributes: ['paymentId'], transaction: tx,
+      });
+      paymentId = family?.paymentId || null;
+    }
+    if (paymentId) {
+      const adjustment = await waiver.adjustmentForPayment(tenantDb, paymentId, tx);
+      if (adjustment?.afterState?.waiverRequestId === current.id) return false;
+    }
+
+    const [updated] = await tenantDb.models.JoiningFeeWaiverRequest.update({
+      status: 'CANCELLED', decidedBy: actorId || null, decidedAt: new Date(),
+      cancelReason: note.slice(0, 500), openTargetId: null,
+    }, { where: { id: current.id, status: { [Op.in]: ['PENDING', 'APPROVED'] } }, transaction: tx });
+    if (!updated) return false;
+    await current.reload({ transaction: tx });
+    await audit(tenantDb, current, actorId, 'joining_fee_waiver.decided', { decision: 'CANCELLED' }, tx);
+    return true;
+  };
+  return transaction ? cancelInTransaction(transaction) : tenantDb.sequelize.transaction(cancelInTransaction);
 };
 
 // Collection is a second trust boundary: preview/authorization can race with a

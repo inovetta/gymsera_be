@@ -551,4 +551,71 @@ describe('Front Desk collection access on a new-member request', () => {
     expect(report.status).toBe(200);
     expect(report.body.data.collectedAmount).toBe(5000);
   });
+
+  test('a second collector cannot cancel an approved request already applied by the first collector', async () => {
+    const row = await makeNewMemberRequest();
+    const created = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', frontDesk.token)
+      .send({ targetType: 'PAYMENT', targetId: row.payment.id, reason: 'Preserve the approved waiver audit.' });
+    expect(created.status).toBe(201);
+    const approved = await auth('post', `/api/v1/subscriptions/staff/joining-fee-waiver-requests/${created.body.data.request.id}/decision`, team.ownerToken)
+      .send({ decision: 'APPROVE' });
+    expect(approved.status).toBe(200);
+    const approvedSnapshot = await h.tenant1.models.JoiningFeeWaiverRequest.findByPk(created.body.data.request.id);
+    const stalePayment = h.tenant1.models.Payment.build(row.payment.get({ plain: true }), { isNewRecord: false });
+
+    const first = await auth('post', `/api/v1/payments/${row.payment.id}/action`, frontDesk.token)
+      .send({ action: 'collect', method: 'CASH' });
+    expect(first.status).toBe(200);
+    expect(first.body.data.payment.status).toBe('STAFF_COLLECTED');
+
+    // Simulate the lock ordering: the second collector already passed its
+    // pre-transaction PENDING read, then the first collector committed. Its
+    // transaction's locked read must see the committed STAFF_COLLECTED row.
+    const Payment = h.tenant1.models.Payment;
+    const findByPk = Payment.findByPk.bind(Payment);
+    let pendingRead = true;
+    const spy = jest.spyOn(Payment, 'findByPk').mockImplementation(async (id, options = {}) => {
+      if (String(id) === String(row.payment.id) && !options.transaction && pendingRead) {
+        pendingRead = false;
+        return stalePayment;
+      }
+      return findByPk(id, options);
+    });
+    let secondError;
+    try {
+      await require('../../src/services/payment.service').verifyOrRejectPayment(
+        h.tenant1, row.payment.id, frontDesk.user.id, 'GYM_STAFF',
+        { action: 'collect', method: 'CASH', waiverRequest: approvedSnapshot, reason: approvedSnapshot.reason },
+      );
+    } catch (error) { secondError = error; }
+    finally { spy.mockRestore(); }
+
+    expect(secondError).toMatchObject({ statusCode: 409, code: 'payment_not_awaiting_collection' });
+    await row.payment.reload();
+    expect(row.payment.status).toBe('STAFF_COLLECTED');
+    const applied = await h.tenant1.models.AuditLog.findAll({ where: {
+      action: 'payments.waive_joining_fee', targetType: 'Payment', targetId: row.payment.id,
+    } });
+    expect(applied).toHaveLength(1);
+    expect(applied[0].afterState.waiverRequestId).toBe(approvedSnapshot.id);
+    expect(await h.tenant1.models.JoiningFeeWaiverRequest.findByPk(approvedSnapshot.id)).toMatchObject({ status: 'APPROVED' });
+  });
+
+  test('cancel refuses a request whose waiver adjustment has already been applied', async () => {
+    const row = await makeNewMemberRequest();
+    const created = await auth('post', '/api/v1/subscriptions/staff/joining-fee-waiver-requests', frontDesk.token)
+      .send({ targetType: 'PAYMENT', targetId: row.payment.id, reason: 'An applied waiver must remain approved.' });
+    expect(created.status).toBe(201);
+    const approved = await auth('post', `/api/v1/subscriptions/staff/joining-fee-waiver-requests/${created.body.data.request.id}/decision`, team.ownerToken)
+      .send({ decision: 'APPROVE' });
+    expect(approved.status).toBe(200);
+    const collected = await auth('post', `/api/v1/payments/${row.payment.id}/action`, frontDesk.token)
+      .send({ action: 'collect', method: 'CASH' });
+    expect(collected.status).toBe(200);
+
+    const requests = require('../../src/services/joining-fee-waiver-request.service');
+    const appliedRequest = await h.tenant1.models.JoiningFeeWaiverRequest.findByPk(created.body.data.request.id);
+    await expect(requests.cancel(h.tenant1, appliedRequest, frontDesk.user.id, 'COLLECTION_NO_LONGER_AWAITING')).resolves.toBe(false);
+    expect(await appliedRequest.reload()).toMatchObject({ status: 'APPROVED' });
+  });
 });

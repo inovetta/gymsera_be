@@ -50,6 +50,8 @@ Other input errors retain their route-specific validation codes. The waiver reas
 
 Clients must handle these `waiverRequest.cancelReason` codes: `QUOTE_CHANGED`, `PAYMENT_METHOD_CHANGED`, `START_DATE_CHANGED`, `COLLECTION_NO_LONGER_AWAITING`, `TARGET_CHANGED_BEFORE_DECISION`, `DIRECT_WAIVER_APPLIED`, `COLLECTION_WITHOUT_APPROVED_WAIVER`, and `QUOTE_CHANGED_AT_COLLECTION`. The last code is written when the approved snapshot fails revalidation inside the collection transaction; that response is HTTP 409 `waiver_request_quote_changed_at_collection`. These are machine-readable codes; the earlier free-text cancellation reasons are no longer written.
 
+An applied waiver remains in request state `APPROVED`; the transaction's `payments.waive_joining_fee` audit record with `afterState.waiverRequestId` is the applied marker. A later collection attempt returns HTTP 409 `payment_not_awaiting_collection` and does not change the request or add another waiver adjustment. The existing response fields remain sufficient: clients display the request as approved and use the payment status plus `joiningFeeWaiver` details to show the completed collection.
+
 ## Permissions and notifications
 
 The existing permission catalogue contains `payments.waive_joining_fee`; no permission name was added. Owner and Org Admin have it by default. Branch Manager and Front Desk do not by default. Requesters need collection permission but cannot hold waiver permission. Approvers must hold `payments.waive_joining_fee` in the target branch; a requester is also rejected by the decision handler if their user ID equals `requestedBy`.
