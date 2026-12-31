@@ -6,42 +6,57 @@ const pricing = require('./membership-pricing.service');
 
 const SERVICE_TYPES = new Set(['ONE_TIME', 'PACKAGE', 'RECURRING']);
 const DURATIONS = new Set(['DAY', 'WEEK', 'MONTH', 'YEAR']);
+const isDateOnly = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
 const optionIdentity = (serviceId, option) => crypto.createHash('sha256')
   .update([serviceId, option.durationType || 'ONE_TIME', option.durationValue || 0, String(option.label).trim().toLowerCase()].join('|')).digest('hex');
 
+const validationError = (field, message, code = 'validation_failed') => {
+  const error = createError(`${field} ${message}`, 422, code);
+  error.details = [{ field, message }];
+  return error;
+};
+
 const validateServiceInput = (input, partial = false) => {
   if ((!partial || input.name !== undefined) && (typeof input.name !== 'string' || !input.name.trim() || input.name.trim().length > 160)) {
-    throw createError('name must be a non-empty string of at most 160 characters', 400, 'validation_failed');
+    throw validationError('name', 'must be a non-empty string of at most 160 characters');
   }
   if ((!partial || input.serviceType !== undefined) && !SERVICE_TYPES.has(input.serviceType)) {
-    throw createError('serviceType is invalid', 400, 'validation_failed');
+    throw validationError('serviceType', 'is invalid');
   }
-  if (input.status !== undefined && !['DRAFT', 'ACTIVE', 'INACTIVE'].includes(input.status)) throw createError('status is invalid', 400, 'validation_failed');
-  if (input.visibility !== undefined && !['PUBLIC', 'PRIVATE'].includes(input.visibility)) throw createError('visibility is invalid', 400, 'validation_failed');
+  if (input.status !== undefined && !['DRAFT', 'ACTIVE', 'INACTIVE'].includes(input.status)) throw validationError('status', 'is invalid');
+  if (input.visibility !== undefined && !['PUBLIC', 'PRIVATE'].includes(input.visibility)) throw validationError('visibility', 'is invalid');
   if (input.description !== undefined && input.description !== null && (typeof input.description !== 'string' || input.description.length > 5000)) {
-    throw createError('description must be at most 5000 characters', 400, 'validation_failed');
+    throw validationError('description', 'must be at most 5000 characters');
   }
 };
 
-const validateOption = (input, serviceType, partial = false) => {
+const validateOption = (input, serviceType, partial = false, fieldPrefix = '') => {
+  const field = (name) => fieldPrefix ? `${fieldPrefix}.${name}` : name;
   if ((!partial || input.label !== undefined) && (typeof input.label !== 'string' || !input.label.trim() || input.label.trim().length > 160)) {
-    throw createError('label must be a non-empty string of at most 160 characters', 400, 'validation_failed');
+    throw validationError(field('label'), 'must be a non-empty string of at most 160 characters');
   }
   if ((!partial || input.price !== undefined) && (!Number.isFinite(Number(input.price)) || toMinorUnits(input.price) <= 0)) {
-    throw createError('price must be greater than zero', 400, 'validation_failed');
+    throw validationError(field('price'), 'must be greater than zero');
   }
   if (serviceType === 'RECURRING' && (!DURATIONS.has(input.durationType) || !Number.isInteger(Number(input.durationValue)) || Number(input.durationValue) < 1)) {
-    throw createError('Recurring options require a valid durationType and positive durationValue', 400, 'validation_failed');
+    throw validationError(field('durationType'), 'and durationValue are required for recurring options');
   }
-  if (input.durationType != null && !DURATIONS.has(input.durationType)) throw createError('durationType is invalid', 400, 'validation_failed');
-  if (input.durationValue != null && (!Number.isInteger(Number(input.durationValue)) || Number(input.durationValue) < 1)) throw createError('durationValue must be a positive integer', 400, 'validation_failed');
-  if (input.sessionCount != null && (!Number.isInteger(Number(input.sessionCount)) || Number(input.sessionCount) < 1)) throw createError('sessionCount must be a positive integer', 400, 'validation_failed');
-  if (input.effectiveFrom && input.effectiveTo && String(input.effectiveFrom) > String(input.effectiveTo)) throw createError('effectiveFrom must not be after effectiveTo', 400, 'validation_failed');
-  if (input.status !== undefined && !['DRAFT', 'ACTIVE', 'INACTIVE'].includes(input.status)) throw createError('status is invalid', 400, 'validation_failed');
+  if (input.durationType != null && !DURATIONS.has(input.durationType)) throw validationError(field('durationType'), 'is invalid');
+  if (input.durationValue != null && (!Number.isInteger(Number(input.durationValue)) || Number(input.durationValue) < 1)) throw validationError(field('durationValue'), 'must be a positive integer');
+  if (input.sessionCount != null && (!Number.isInteger(Number(input.sessionCount)) || Number(input.sessionCount) < 1)) throw validationError(field('sessionCount'), 'must be a positive integer');
+  if (input.effectiveFrom && !isDateOnly(input.effectiveFrom)) throw validationError(field('effectiveFrom'), 'must be a valid date');
+  if (input.effectiveTo && !isDateOnly(input.effectiveTo)) throw validationError(field('effectiveTo'), 'must be a valid date');
+  if (input.effectiveFrom && input.effectiveTo && String(input.effectiveFrom) > String(input.effectiveTo)) throw validationError(field('effectiveTo'), 'must not be before effectiveFrom');
+  if (input.status !== undefined && !['DRAFT', 'ACTIVE', 'INACTIVE'].includes(input.status)) throw validationError(field('status'), 'is invalid');
 };
 
 const optionFields = (service, input, actorUserId, status = input.status || 'ACTIVE', branchCurrency = null) => {
   const option = {
+    serviceId: service.id,
     label: String(input.label).trim(),
     durationType: input.durationType || null,
     durationValue: input.durationValue == null ? null : Number(input.durationValue),
@@ -159,12 +174,13 @@ const get = async (models, serviceId, branchId = null) => {
 
 const create = async (tenantDb, input, actorUserId) => {
   validateServiceInput(input);
-  if (!Array.isArray(input.options) || input.options.length === 0 || input.options.length > 50) throw createError('At least one and at most 50 options are required', 400, 'validation_failed');
+  if (!Array.isArray(input.options) || input.options.length === 0 || input.options.length > 50) throw validationError('options', 'must contain between 1 and 50 options');
+  if (typeof input.branchId !== 'string' || !input.branchId.trim()) throw validationError('branchId', 'is required');
   const branch = await tenantDb.models.Branch.findByPk(input.branchId);
   if (!branch) throw createError('Branch not found', 404, 'branch_required');
-  if (!input.options.every((option) => option && typeof option === 'object' && !Array.isArray(option))) throw createError('options must contain option objects', 400, 'validation_failed');
-  input.options.forEach((option) => validateOption(option, input.serviceType));
-  await validateTrainers(tenantDb.models, branch.id, input.options);
+  if (!input.options.every((option) => option && typeof option === 'object' && !Array.isArray(option))) throw validationError('options', 'must contain option objects');
+  input.options.forEach((option, index) => validateOption(option, input.serviceType, false, `options[${index}]`));
+  await validateTrainers(tenantDb.models, branch.id, input.options, (index) => `options[${index}]`);
   const result = await tenantDb.sequelize.transaction(async (transaction) => {
     const service = await tenantDb.models.AdditionalService.create({
       branchId: branch.id, name: input.name.trim(), description: input.description || null,
@@ -740,12 +756,13 @@ const cancelPurchase = async (tenantDb, purchaseId, actorUserId, reason) => {
   return { purchase: await purchaseOutputWithTrainer(tenantDb.models, purchase), reason: normalizedReason };
 };
 
-const validateTrainers = async (models, branchId, options) => {
-  for (const option of options) {
+const validateTrainers = async (models, branchId, options, fieldPrefixFor = () => '') => {
+  for (const [index, option] of options.entries()) {
     if (!option.trainerId) continue;
     const trainer = await models.Trainer.findByPk(option.trainerId, { attributes: ['id', 'branchId'] });
     if (!trainer || (trainer.branchId && trainer.branchId !== branchId)) {
-      throw createError('Trainer is not available at this branch', 422, 'trainer_not_available');
+      const prefix = fieldPrefixFor(index);
+      throw validationError(prefix ? `${prefix}.trainerId` : 'trainerId', 'is not available at this branch', 'trainer_not_available');
     }
   }
 };

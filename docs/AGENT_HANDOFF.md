@@ -17,12 +17,34 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
+| Last updated | 2026-12-31 (PR #297 merge conflict resolution) |
+| Updated by | Codex (GPT-6) |
+| Current prompt | Merge `origin/main` into `fix/front-desk-waiver-requests` and resolve the `docs/AGENT_HANDOFF.md` conflict while retaining both histories. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | Preserve the waiver and service-option handoff notes, inspect main-side code/migration/route changes, run the appropriate checks, then push the merge commit. |
+| Step within issue | Started from branch head `99c5eaec88c49a63725b3c2c9584aaa1b5bcb642`; fetched `origin/main` at `ce9824209349c47c3e1a1c56ac13b61d7d101c94`. A normal `--no-ff` merge has one conflict in this file. Both parent snapshots and their checklist/session notes are being retained below. |
+
+### Pre-merge current-position snapshots (preserved from both parents)
+
+**Waiver branch snapshot:**
+| Field | Value |
+|---|---|
 | Last updated | 2026-12-30 (A3 collection-time waiver safety follow-up) |
 | Updated by | Codex (GPT-6) |
 | Current prompt | Fix A3 P1/P2 waiver findings on `fix/front-desk-waiver-requests`, starting at pushed head `8c4b5ed9ebdf1dde0f3872efaf915bace337ce50`. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | Revalidate approved waiver snapshots and amounts inside the single/family collection transaction; normalize/document every cancel reason; clarify migration 045 rollout and preserve provisioning/reactivation calls. |
-| Step within issue | Red-first integration test on old code returned 200 for quote, payment-method and start-date mutation after `effectiveForPayment`. Fixed implementation now cancels inside the locked transaction and returns 409 after commit, without collecting. Added family per-person-line mutation and direct-holder live locked-quote/offline checks. The focused set of 15 waiver/pricing/action files passes 544/544. Contract and runner comments are updated. Next: review full diff, commit and push on this branch, confirm `git ls-remote`, then run three full serial shards, each on a fresh DB/container, after memory and process preflight. Remove only the owned container after remote confirmation.
+| Step within issue | Red-first integration test on old code returned 200 for quote, payment-method and start-date mutation after `effectiveForPayment`. Fixed implementation now cancels inside the locked transaction and returns 409 after commit, without collecting. Added family per-person-line mutation and direct-holder live locked-quote/offline checks. The focused set of 15 waiver/pricing/action files passes 544/544. Contract and runner comments are updated. Next: review full diff, commit and push on this branch, confirm `git ls-remote`, then run three full serial shards, each on a fresh DB/container, after memory and process preflight. Remove only the owned container after remote confirmation. |
+
+**origin/main service-option snapshot:**
+| Field | Value |
+|---|---|
+| Last updated | 2026-12-30 (service option insert-path audit and shard 3 follow-up complete) |
+| Updated by | Codex (GPT-6) |
+| Current prompt | Follow-up audit and shard 3 rerun on `fix/service-create-db-error`, from fresh `origin/main` `9acd9145`. |
+| Prompt status | `DONE` |
+| Issue in progress | none |
+| Step within issue | Follow-up began with exact local and remote SHA `93bcf61889daaa4eda82ca36090605359319c88a`. The one create-service `AdditionalServiceOption.bulkCreate` and the `createOption` / `duplicateOption` single-row inserts all use `optionFields`, which sets `serviceId`; no other option-row insert path was found. Added and ran a v44 regression test that adds two options and duplicates one on an existing service (14/14 including the suite matrix). On a fresh MySQL 5.7 container at port 3380 with Redis disabled, CI serial shard 3 finished 184/185 suites and 2,335/2,336 tests; only `zkteco-p4-push-load` exceeded its limit (5,786 ms vs 5,000 ms). Isolated reruns passed: NEW-124 54/54, FLOW-08 11/11, CAP-01 5/5, ZK P4 1/1, SEC-05 4/4. Follow-up test plus docs are committed and pushed; final local/remote SHA must be verified after push. |
 
 ### Family (NEW-434) handoff snapshot
 | Field | Value |
@@ -46,7 +68,7 @@ next agent won't know it.
 
 ## 2. Done in the current prompt (checklist)
 
-**Waiver full-shard regression triage (in progress):**
+**Waiver full-shard regression triage (branch-parent checklist, preserved):**
 - [x] Fetch `origin/main`; create a clean detached baseline worktree at `ce9824209349c47c3e1a1c56ac13b61d7d101c94`.
 - [x] Run each of the nine reported files alone on branch and baseline with fresh test databases. The branch-only slim-list guard measured 15 queries (limit 11); the baseline passed. Shard 1 also found a `payments-access.test.js` mock missing the new payment contract method; main and the corrected branch file both pass 4/4 alone.
 - [x] Isolated diagnosis: dashboard-access passes alone on both trees; staging-script fails identically because host `mysqldump` is missing. Route-count, direct FAMILY waiver, reason-code and mock expectations are branch contract/test updates.
@@ -54,6 +76,18 @@ next agent won't know it.
 - [x] Commit/push `518c6995a1d8dcaee074f1f4259f127339927c15`; remote matches.
 - [ ] Commit/push the supplemental `payments-access.test.js` mock correction and confirm its exact head.
 - [ ] Rerun all three full shards serially, one at a time with fresh databases; report per-shard counts and retain the container until push confirmation.
+
+**Service create DB error (origin/main-parent checklist, preserved):**
+- [x] Read CMS request contract and reproduced `ER_NO_DEFAULT_FOR_FIELD` / errno 1364 on real migrated tenant schema v44.
+- [x] Add `serviceId` to option insert; migration-backed v44 create/list/edit/sell and option/status/date matrix passes 13/13.
+- [x] Return coded field-level 422 validation and log safe DB metadata without SQL or request data.
+- [x] Initial shard 1/3: 185/1,609. Final-code rerun had one unrelated flaky SEC-05 test (184/185, 1,608/1,609); isolated SEC-05 rerun passed 4/4.
+- [x] Aligned model currency to migration `CHAR(3)` and recreate service tables through migration 041 in the v44 regression fixture.
+- [x] Final-code shard 2/3 passed 185 suites / 1,578 tests in 1,312.36 seconds on a fresh DB namespace with Redis disabled.
+- [x] Final-code shard 3/3 was attempted serially with a fresh DB namespace; it recorded four unrelated timeout failures, then stalled at `new-128-sql-check-silent-stop` with no final summary and was interrupted after more than two minutes without progress.
+- [x] Record §13 and handoff; push implementation commit `23ba3207` to the feature branch and verify the full SHA with `git ls-remote`. This handoff close-out is a documentation-only follow-up; verify the final branch head after pushing it.
+- [x] Exact local/remote full SHA matches at `93bcf61889daaa4eda82ca36090605359319c88a`; audited all production service-option insertion call sites and added an existing-service add/duplicate regression.
+- [ ] Wait for the other test container to exit, then run the new regression and a fresh-container shard 3 serially; if shard 3 fails, run the four timeout suites alone and rerun SEC-05 alone.
 
 **NEW-434 A3 paging review and final rebuild (done):**
 - [x] Filter invitation eligibility in SQL before top-K; bound and pre-filter family roster eligibility.
@@ -376,6 +410,8 @@ next agent won't know it.
 - [x] Backend 3× 77/77 suites 516/516; CMS 3× vitest 8/8, Playwright 1/1
 
 ## 3. Notes for the next agent
+
+**Active service issue:** blank sale dates are omitted by the CMS `toBody` function and become SQL NULL at the backend. Migration 041 declares `additional_service_options.service_id CHAR(36) NOT NULL`; the model maps `serviceId` to this column. This is an insert-code defect, so production migration is not expected. The owned MySQL container is `codex-service-create-db-error-mysql57-3380`; keep it and the worktree until push confirmation with `git ls-remote`.
 
 ### NEW-435 merge of Phase 3 and Phase 4 (2026-12-19)
 
@@ -1242,6 +1278,9 @@ Worktree: `/Users/powertech/Developer/Apps/InovettaTech/SaaS/gymsera_be_new424_c
 
 | 290 | 2026-12-30 | Codex (functions.exec + GPT-6) | A3 collection-time waiver money-safety and contract follow-up | Exact seam red-first showed quote, payment-method and start-date changes after pre-validation still collected (HTTP 200); fixed transaction validation cancels without money, and family/direct cases now have coverage. Waiver-related targeted files pass 15 suites / 544 tests. Updated reason-code contract and migration rollout wording. | commit/push, confirm remote, then run three full fresh-DB serial shards | in progress | no |
 
-### Work in progress that is NOT committed — session 290
+### Historical uncommitted note from the branch-parent handoff — session 290 (superseded by later commits)
 
 A3 collection-time waiver safety follow-up is in the shared worktree at `/private/tmp/gymsera-front-desk-waiver-requests`, based on pushed head `8c4b5ed9ebdf1dde0f3872efaf915bace337ce50`. Changed files: `src/services/joining-fee-waiver-request.service.js`, `src/services/joining-fee-waiver.service.js`, `src/services/payment.service.js`, `src/database/tenant-migration-runner.js`, `tests/integration/front-desk-waiver-requests.test.js`, this contract, this handoff, and spec §13. Red-first on previous code: three post-validation mutations (quote, method, start date) each returned HTTP 200 and collected; the quote test changed the approved $1,500 fee to $1,700 and the old path waived $1,700. The updated code passes the expanded integration suite and 15 related files (544/544). Owned MySQL 5.7 container: `codex-waiver-a3-red-20261230-3396`, port 3396; Redis disabled. Do not remove it until the push is confirmed. Full shards have not started.
+
+| main-285 | 2026-12-29–30 | Codex (functions.exec + GPT-6) | CMS service create database error | Reproduced MySQL 5.7 v44 `ER_NO_DEFAULT_FOR_FIELD` / 1364: option insert omitted required `service_id`. Added service ID, coded field-level 422 validation, safe DB error metadata, and model `CHAR(3)` alignment to migration 041. Migration-backed create/list/edit/sell matrix passed 13/13; changed-file ESLint 0 errors / 0 warnings. Final serial shards: shard 1 184/185 suites and 1,608/1,609 tests with unrelated SEC-05 flaky failure (isolated 4/4); shard 2 185/185 and 1,578/1,578; shard 3 had four unrelated timing failures and then stalled at `new-128-sql-check-silent-stop`, so it was interrupted without final summary. Implementation commit `23ba3207` pushed and remote SHA matched. | Handoff close-out pushed; no merge/deploy. | task complete | yes |
+| main-286 | 2026-12-30 | Codex (functions.exec + GPT-6) | Service option insert-path audit and shard 3 rerun follow-up | Confirmed pre-follow-up local and remote SHA `93bcf61889daaa4eda82ca36090605359319c88a`. Audited all option-row insert paths; create-service bulk insert and existing-service add/duplicate inserts all set `serviceId` via `optionFields`; no other missing-parent path. Added existing-service add-two/duplicate v44 regression, which passes 14/14. With Agent A’s tests gone, ran shard 3 alone on fresh MySQL 5.7 at 3380, Redis disabled: 184/185 suites, 2,335/2,336 tests; `zkteco-p4-push-load` alone failed its timing assertion at 5,786 ms vs 5,000 ms. Isolated suite results: NEW-124 54/54, FLOW-08 11/11, CAP-01 5/5, ZK P4 1/1, SEC-05 4/4. | Push the test and documentation commit; verify local SHA equals `git ls-remote` SHA. | task complete | yes |
