@@ -2,7 +2,7 @@ const { v4: uuid } = require('uuid');
 const { setupTestDatabases, teardownTestDatabases, setupPersonas } = require('../harness');
 const catalog = require('../../src/services/service-catalog.service');
 
-describe('NEW-433 service create contract on tenant schema v44', () => {
+describe('NEW-433 service create contract on tenant schema v44 with additive v45', () => {
   let h;
   let branch;
   let actorId;
@@ -27,8 +27,11 @@ describe('NEW-433 service create contract on tenant schema v44', () => {
     const { GymListing } = require('../../src/models/platform');
     const business = await GymListing.findOne({ where: { organizationId: personas.owner.organizationId, status: 'ACTIVE' } });
     branch = await h.tenant1.models.Branch.findOne({ where: { businessId: business.id, status: 'ACTIVE' } });
-    const migrations = await h.tenant1.sequelize.query('SELECT MAX(version) AS version FROM schema_migrations', { type: require('sequelize').QueryTypes.SELECT });
-    expect(Number(migrations[0].version)).toBe(44);
+    const migrations = await h.tenant1.sequelize.query(
+      'SELECT version FROM schema_migrations WHERE version IN (44, 45) ORDER BY version',
+      { type: require('sequelize').QueryTypes.SELECT },
+    );
+    expect(migrations.map((row) => Number(row.version))).toEqual([44, 45]);
   });
 
   afterAll(async () => {

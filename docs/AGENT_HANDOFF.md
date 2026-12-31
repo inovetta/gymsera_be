@@ -22,7 +22,7 @@ next agent won't know it.
 | Current prompt | Merge `origin/main` into `fix/front-desk-waiver-requests` and resolve the `docs/AGENT_HANDOFF.md` conflict while retaining both histories. |
 | Prompt status | `IN PROGRESS` |
 | Issue in progress | Preserve the waiver and service-option handoff notes, inspect main-side code/migration/route changes, run the appropriate checks, then push the merge commit. |
-| Step within issue | Started from branch head `99c5eaec88c49a63725b3c2c9584aaa1b5bcb642`; fetched `origin/main` at `ce9824209349c47c3e1a1c56ac13b61d7d101c94`. A normal `--no-ff` merge has one conflict in this file. Both parent snapshots and their checklist/session notes are being retained below. |
+| Step within issue | Merge commit `e19b6da8` resolves the only conflict in this file and retains both parent histories without markers. Main contributes service-catalog validation, safe DB error logging, AdditionalServiceOption currency alignment, architecture notes, and `new-433-service-create-v44.test.js`; no route or migration-runner file changed. Its test initially failed because it expected max migration 44; updated it to require both v44 and additive v45 (focused test now 14/14). Migration 045 remains unique, and route/permission checks show no duplicate. Shard 1 passed 186/1,644; shard 2 had only the v44 assertion failure (185/1,556 otherwise). Next: run all three shards on the corrected merged head using fresh MySQL 5.7 databases, serially. |
 
 ### Pre-merge current-position snapshots (preserved from both parents)
 
@@ -67,6 +67,13 @@ next agent won't know it.
 | Step within issue | A3 gateway-field blocker fixed and pushed in `9973fc07` (see row 270). Only CASH/BANK_TRANSFER with no gateway identifiers are eligible; the full serial Node 20 shards passed. Owned MySQL 5.7 container was removed after verification. Hosted CI remains the authority for the pushed commit. |
 
 ## 2. Done in the current prompt (checklist)
+
+**PR #297 merge follow-up (current):**
+- [x] Fetch `origin/main` and merge it with a normal `--no-ff` merge commit; no rebase or stash.
+- [x] Resolve `docs/AGENT_HANDOFF.md` with both parent snapshots and session/checklist history preserved; confirm no conflict markers remain.
+- [x] Inspect main-side changes: no migration runner, route, or permission catalogue additions; migration 045 is unique; no duplicate route or permission.
+- [x] Fix the merged v44 service test to accept additive v45 and verify it alone (14/14).
+- [ ] Run all three full CI-style shards on the corrected merged head, serially with fresh DBs; push and verify the remote SHA; remove only owned containers after push confirmation.
 
 **Waiver full-shard regression triage (branch-parent checklist, preserved):**
 - [x] Fetch `origin/main`; create a clean detached baseline worktree at `ce9824209349c47c3e1a1c56ac13b61d7d101c94`.
@@ -1284,3 +1291,4 @@ A3 collection-time waiver safety follow-up is in the shared worktree at `/privat
 
 | main-285 | 2026-12-29–30 | Codex (functions.exec + GPT-6) | CMS service create database error | Reproduced MySQL 5.7 v44 `ER_NO_DEFAULT_FOR_FIELD` / 1364: option insert omitted required `service_id`. Added service ID, coded field-level 422 validation, safe DB error metadata, and model `CHAR(3)` alignment to migration 041. Migration-backed create/list/edit/sell matrix passed 13/13; changed-file ESLint 0 errors / 0 warnings. Final serial shards: shard 1 184/185 suites and 1,608/1,609 tests with unrelated SEC-05 flaky failure (isolated 4/4); shard 2 185/185 and 1,578/1,578; shard 3 had four unrelated timing failures and then stalled at `new-128-sql-check-silent-stop`, so it was interrupted without final summary. Implementation commit `23ba3207` pushed and remote SHA matched. | Handoff close-out pushed; no merge/deploy. | task complete | yes |
 | main-286 | 2026-12-30 | Codex (functions.exec + GPT-6) | Service option insert-path audit and shard 3 rerun follow-up | Confirmed pre-follow-up local and remote SHA `93bcf61889daaa4eda82ca36090605359319c88a`. Audited all option-row insert paths; create-service bulk insert and existing-service add/duplicate inserts all set `serviceId` via `optionFields`; no other missing-parent path. Added existing-service add-two/duplicate v44 regression, which passes 14/14. With Agent A’s tests gone, ran shard 3 alone on fresh MySQL 5.7 at 3380, Redis disabled: 184/185 suites, 2,335/2,336 tests; `zkteco-p4-push-load` alone failed its timing assertion at 5,786 ms vs 5,000 ms. Isolated suite results: NEW-124 54/54, FLOW-08 11/11, CAP-01 5/5, ZK P4 1/1, SEC-05 4/4. | Push the test and documentation commit; verify local SHA equals `git ls-remote` SHA. | task complete | yes |
+| 291 | 2026-12-31 | Codex (functions.exec + GPT-6) | PR #297 merge from origin/main | Merged `ce9824209349c47c3e1a1c56ac13b61d7d101c94` into waiver head `99c5eaec88c49a63725b3c2c9584aaa1b5bcb642` with merge commit `e19b6da8`. Preserved both sides of the handoff conflict. Main-side code/test files are errorHandler.js, AdditionalServiceOption.model.js, service-catalog.service.js and new-433-service-create-v44.test.js; architecture/handoff docs also changed. Migration 045 and route/permission catalogue have no clashes or duplicates. Updated v44 regression expectation for additive migration 045; it passes 14/14. Shard 1 passed 186/1,644; shard 2 was 185/1,556 with only the pre-fix version assertion failing. | Commit the fixture correction, rerun all three serial fresh-DB shards, then push and verify remote. | in progress | no |
