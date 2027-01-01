@@ -389,8 +389,10 @@ const deviceScan = async (tenantDb, { deviceId, userId, branchId, eventTime, dir
     order: [['endDate', 'DESC']],
   });
   let subscription = null;
+  // A door counts visits of the subscription bound to ITS branch only (DEVICE-SYNC-BRANCH-SCOPE), not of the
+  // same organization's other branches, as the QR scan still does.
   for (const sub of candidates) {
-    if (await subscriptionCoversBranch(tenantDb.models, sub, branch)) { subscription = sub; break; }
+    if (require('./devices/sync-rules').coversDeviceBranch(sub, branch.id)) { subscription = sub; break; }
   }
   let visitsLeft = null;
   if (subscription && subscription.remainingVisits !== null && subscription.remainingVisits > 0) {

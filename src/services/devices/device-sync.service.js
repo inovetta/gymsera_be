@@ -10,8 +10,9 @@
  *   - a platform user who is not suspended or being deleted, with a PIN that is not retired;
  *   - a member subscription that attendance.service#isCheckinValid accepts (ACTIVE, not past its end,
  *     visits left; ACTIVE only after the payment is verified), that has started, is not in a freeze
- *     window, and covers B by the QR check-in rule (attendance.service#subscriptionCoversBranch: the
- *     subscription's branch, or another branch of the same organization);
+ *     window, and is bound to B itself (sync-rules#coversDeviceBranch). A subscription of another branch
+ *     of the same organization never covers B: each branch has its own members (DEVICE-SYNC-BRANCH-SCOPE);
+ *     a member with an active subscription at each branch is on both doors;
  *   - or staff of B with gym_staff.device_access = 1 (D-8): privilege 0, no window;
  *   - OUT devices keep a member DEVICE_EXIT_GRACE_HOURS after they stop qualifying (D-7);
  *   - a branch locked for a lapsed GymsEra plan past the members' check-in grace (D-5,
@@ -112,24 +113,28 @@ async function desiredFor(db, device, memberIds, { now = new Date(), noPins = fa
   const only = Array.isArray(memberIds) ? memberIds : null;
   if (only && !only.length) return new Map();
 
-  const sameOrg = device.branch_gym_id
-    ? (await select(db, 'SELECT id FROM branches WHERE business_id = ?', [device.branch_gym_id])).map((b) => b.id)
-    : [device.branch_id];
-  const subs = await select(
+  // Only the device's own branch. A subscription bound to another branch of the organization does not put
+  // the member on this door (DEVICE-SYNC-BRANCH-SCOPE: adding the 2.0 door queued every member of 1.0).
+  const qualify = (rows) => {
+    const found = new Map();
+    for (const s of rows) {
+      const sub = { status: s.status, endDate: dateStr(s.end_date), remainingVisits: s.remaining_visits };
+      const start = dateStr(s.start_date);
+      const inFreeze = s.freeze_from && s.freeze_to && dateStr(s.freeze_from) <= today && today <= dateStr(s.freeze_to);
+      if (!isCheckinValid(sub, today) || start > today || inFreeze) continue;
+      const cur = found.get(s.user_id);
+      if (!cur || sub.endDate > cur.endDate) found.set(s.user_id, { startDate: start, endDate: sub.endDate });
+    }
+    return found;
+  };
+  const SUB_COLS = 'user_id, branch_id, start_date, end_date, status, remaining_visits, freeze_from, freeze_to';
+  const subs = (await select(
     db,
-    `SELECT user_id, branch_id, start_date, end_date, status, remaining_visits, freeze_from, freeze_to FROM member_subscriptions
-      WHERE status = 'ACTIVE' AND activated_at IS NOT NULL AND branch_id IN (?)${only ? ' AND user_id IN (?)' : ''}`,
-    only ? [sameOrg, only] : [sameOrg]
-  );
-  const best = new Map();
-  for (const s of subs) {
-    const sub = { status: s.status, endDate: dateStr(s.end_date), remainingVisits: s.remaining_visits };
-    const start = dateStr(s.start_date);
-    const inFreeze = s.freeze_from && s.freeze_to && dateStr(s.freeze_from) <= today && today <= dateStr(s.freeze_to);
-    if (!isCheckinValid(sub, today) || start > today || inFreeze) continue;
-    const cur = best.get(s.user_id);
-    if (!cur || sub.endDate > cur.endDate) best.set(s.user_id, { startDate: start, endDate: sub.endDate });
-  }
+    `SELECT ${SUB_COLS} FROM member_subscriptions
+      WHERE status = 'ACTIVE' AND activated_at IS NOT NULL AND branch_id = ?${only ? ' AND user_id IN (?)' : ''}`,
+    only ? [device.branch_id, only] : [device.branch_id]
+  )).filter((s) => rules.coversDeviceBranch(s, device.branch_id));
+  const best = qualify(subs);
   const staff = new Set((await select(
     db,
     `SELECT DISTINCT user_id FROM gym_staff WHERE branch_id = ? AND device_access = 1 AND employment_status = 'ACTIVE' AND status = 'active'
@@ -156,6 +161,19 @@ async function desiredFor(db, device, memberIds, { now = new Date(), noPins = fa
     else if (!staff.has(m) && !best.has(m)) reason = 'no_valid_package';
     if (reason) out.set(m, { desired: false, reason });
     else qualifying.push(m);
+  }
+  // Say WHY for someone who has a valid package, but at another branch of the organization: "other_branch"
+  // (manual push and the member's device screen show it), not "no package".
+  const lacking = [...out].filter(([, v]) => v.reason === 'no_valid_package').map(([m]) => m);
+  if (lacking.length && device.branch_gym_id) {
+    const elsewhere = qualify(await select(
+      db,
+      `SELECT ${SUB_COLS} FROM member_subscriptions
+        WHERE status = 'ACTIVE' AND activated_at IS NOT NULL AND user_id IN (?) AND branch_id <> ?
+          AND branch_id IN (SELECT id FROM branches WHERE business_id = ?)`,
+      [lacking, device.branch_id, device.branch_gym_id]
+    ));
+    for (const m of lacking) if (elsewhere.has(m)) out.set(m, { desired: false, reason: 'other_branch' });
   }
 
   // noPins (Phase 4 import preview): who qualifies, without giving anyone a PIN (an import may still
@@ -746,9 +764,17 @@ async function compareAudit(db, deviceId, auditId, now = new Date()) {
   const admins = await identity.deviceAdminPins(db, deviceId);
   report.adminsLeft = [...devicePins].filter((p) => admins.has(p)).length;
 
+  // A row that says "desired" is trusted only if the rules still say so NOW: a member put on this door by the
+  // old organization-wide rule has a stored desired = 1 until the next sweep rewrites it (DEVICE-SYNC-BRANCH-SCOPE).
+  const [device] = await devicesOf(db, { deviceId, includeHeld: true });
+  const claimed = rows.filter((r) => devicePins.has(String(r.pin)) && Number(r.desired) === 1 && r.state !== 'removed').map((r) => r.member_id);
+  const stillDesired = device && claimed.length
+    ? new Set([...(await desiredFor(db, device, claimed, { now, noPins: true }))].filter(([, v]) => v.desired).map(([m]) => m))
+    : new Set(claimed);
+
   for (const pin of devicePins) {
     const row = byPin.get(pin);
-    if (row && row.state !== 'removed' && Number(row.desired) === 1) continue;
+    if (row && row.state !== 'removed' && Number(row.desired) === 1 && stillDesired.has(row.member_id)) continue;
     if (row && row.state === 'pending_add') continue; // on its way
     const owner = await identity.ownerOfPin(db, pin);
     if (!owner) {

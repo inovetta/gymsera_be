@@ -103,6 +103,18 @@ function packageWindow({ startDate, endDate, timezone, direction, exitGraceHours
   return { start: dateParts(startDate), end: localParts(end, timezone) };
 }
 
+// ── Branch scope (DEVICE-SYNC-BRANCH-SCOPE) ───────────────────────────────────
+/**
+ * Does this subscription put its member on a device of branch `deviceBranchId`? Only when it is bound to that
+ * branch. A subscription of another branch (even of the same organization) does not, and neither does one with
+ * no branch (fail closed). A gym-wide PLAN does not change this: the plan may be sold anywhere, the
+ * subscription is bound to the branch it was sold at. Accepts a model (branchId) or a raw row (branch_id).
+ */
+function coversDeviceBranch(subscription, deviceBranchId) {
+  const bound = subscription && (subscription.branchId ?? subscription.branch_id);
+  return Boolean(bound && deviceBranchId && String(bound) === String(deviceBranchId));
+}
+
 // ── Desired record (§7.1) ─────────────────────────────────────────────────────
 const cleanName = (name) => String(name ?? '').replace(/[\t\r\n]+/g, ' ').trim().slice(0, 24);
 
@@ -337,6 +349,7 @@ module.exports = {
   localParts,
   packageEndsAt,
   packageWindow,
+  coversDeviceBranch,
   desiredRecord,
   hashOf,
   planCommands,

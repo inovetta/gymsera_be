@@ -488,6 +488,12 @@ async function userRow(db, imp, pin) {
   return row || null;
 }
 
+/** The branch a device belongs to: import matching takes only members of this branch (DEVICE-SYNC-BRANCH-SCOPE). */
+async function deviceBranchOf(db, deviceId) {
+  const [d] = await select(db, 'SELECT branch_id FROM access_device_details WHERE id = ?', [deviceId]);
+  return d?.branch_id || null;
+}
+
 /** Sets one device user's member (null = unmatched) and/or "remove at go-live". → the user row view */
 async function setMatch(db, imp, pin, { memberId, removeAtGoLive }, { source = 'manual', now = new Date() } = {}) {
   const row = await userRow(db, imp, pin);
@@ -496,7 +502,7 @@ async function setMatch(db, imp, pin, { memberId, removeAtGoLive }, { source = '
   if (memberId !== undefined) {
     if (memberId && isAdmin(row)) throw createError('This is an administrator of the device. It stays on the device as it is.', 422, 'device_admin');
     if (memberId) {
-      await require('./device-push.service').assertMember(db, memberId);
+      await require('./device-push.service').assertMemberOfBranch(db, memberId, await deviceBranchOf(db, imp.device_id));
       const [other] = await select(db, 'SELECT pin FROM device_import_users WHERE import_id = ? AND member_id = ? AND pin <> ?', [imp.id, memberId, String(pin)]);
       if (other) {
         const err = createError(`This member is already matched to device user ${other.pin}.`, 409, 'member_already_matched');
@@ -539,7 +545,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * A CSV mapping: header `pin` plus `member_id`, `email` or `phone` (first one filled on each line wins).
- * Only members of this gym are matched; a line that does not resolve to exactly one is reported, never
+ * Only members of this device's branch are matched; a line that does not resolve to exactly one is reported, never
  * guessed. → { matched, errors: [{ line, pin, reason }] }
  */
 async function mapCsv(db, imp, csv, { now = new Date() } = {}) {
@@ -555,7 +561,12 @@ async function mapCsv(db, imp, csv, { now = new Date() } = {}) {
   }
   const { User } = require('../../models/platform');
   const push = require('./device-push.service');
-  const isMember = async (id) => push.assertMember(db, id).then(() => true, () => false);
+  const branchId = await deviceBranchOf(db, imp.device_id);
+  // 'yes' | 'other_branch' (a member of this tenant, but not of this device's branch) | 'no'
+  const membership = async (id) => {
+    if (!(await push.assertMember(db, id).then(() => true, () => false))) return 'no';
+    return push.assertMemberOfBranch(db, id, branchId).then(() => 'yes', () => 'other_branch');
+  };
   const errors = [];
   let matched = 0;
   for (let i = 1; i < lines.length; i++) {
@@ -577,8 +588,13 @@ async function mapCsv(db, imp, csv, { now = new Date() } = {}) {
     else if (phoneCell) candidates = (await User.findAll({ where: { phone: phoneCell.replace(/[\s-]/g, '') }, attributes: ['id'], raw: true })).map((u) => u.id);
     else { fail('member_missing'); continue; }
     const inGym = [];
-    for (const c of candidates) if (await isMember(c)) inGym.push(c);
-    if (!inGym.length) { fail('member_not_found'); continue; }
+    let elsewhere = false;
+    for (const c of candidates) {
+      const m = await membership(c);
+      if (m === 'yes') inGym.push(c);
+      else if (m === 'other_branch') elsewhere = true;
+    }
+    if (!inGym.length) { fail(elsewhere ? 'member_not_in_branch' : 'member_not_found'); continue; }
     if (inGym.length > 1) { fail('ambiguous_member'); continue; }
     try {
       await setMatch(db, imp, pin, { memberId: inGym[0] }, { source: 'csv', now });

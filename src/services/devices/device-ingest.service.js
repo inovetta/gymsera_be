@@ -174,6 +174,13 @@ async function afterScan(db, device, { eventId, pin, result, inout, utc, now }) 
     if (res !== 'held') {
       await sync.logError(db, device.id, { kind: 'granted_not_desired', data: { eventId: Number(eventId) } }, now);
       if (res !== 'queued') await sync.forceRemove(db, device.id, owner.memberId, pin, { priority: 0, now });
+      // DEVICE-SYNC-BRANCH-SCOPE: a member whose package belongs to ANOTHER branch walked through this door. The
+      // raw event stays (result granted: the device decided), but it is no check-in here: no attendance row, no
+      // visit counted. Marked so staff see why. (Someone with no package anywhere keeps the old behaviour.)
+      if (want.reason === 'other_branch') {
+        await note({ reason: 'not_entitled_here', attendance_note: 'not_entitled_here' });
+        return null;
+      }
     }
   }
 

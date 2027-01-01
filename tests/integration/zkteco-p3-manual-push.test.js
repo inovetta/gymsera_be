@@ -228,7 +228,7 @@ describe('Not entitled: no push, the reason, and Remove from device now (§9.2)'
 describe('Push to branch and Sync now (§9.1)', () => {
   let branch; let door; let members;
   beforeAll(async () => {
-    // Its own organization: packages at other branches of an organization cover all its branches.
+    // Its own organization, so the doors and members of other tests are not part of this branch push.
     branch = await w.branch(w.db1, { businessId: (await w.gym(w.db1)).id });
     door = await w.device(w.db1, { branch, registryBody: FACE_ONLY, name: 'Branch door' });
     members = [];

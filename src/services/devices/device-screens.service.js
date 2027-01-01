@@ -234,6 +234,9 @@ async function unlinkedRow(db, deviceId, pin) {
 async function linkUnlinked(db, { deviceId, pin, memberId, now = new Date() }) {
   await assertNotHeld(db, deviceId);
   await unlinkedRow(db, deviceId, pin);
+  // DEVICE-SYNC-BRANCH-SCOPE: only a member of this device's own branch can take a device user of this door.
+  const [dev] = await select(db, 'SELECT branch_id FROM access_device_details WHERE id = ?', [deviceId]);
+  await require('./device-push.service').assertMemberOfBranch(db, memberId, dev?.branch_id);
   const pinNum = Number(pin);
   if (!/^\d{1,9}$/.test(String(pin)) || pinNum < 1) throw createError('Only a numeric device PIN can be linked.', 422, 'pin_not_numeric');
   const identity = require('./device-identity.service');

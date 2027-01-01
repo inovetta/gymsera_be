@@ -112,6 +112,21 @@ async function assertMember(db, memberId) {
   if (!Number(row?.n)) throw createError('Member not found.', 404, 'member_not_found');
 }
 
+/**
+ * DEVICE-SYNC-BRANCH-SCOPE: the member belongs to this branch: a subscription of any status bound to it, or a staff
+ * row there. A member of another branch of the organization, or of no branch (a profile only), is refused with
+ * 422 `member_not_in_branch`. Used where a person is tied to a device user by hand (unlinked users, import).
+ */
+async function assertMemberOfBranch(db, memberId, branchId) {
+  await assertMember(db, memberId);
+  const [row] = await select(
+    db,
+    'SELECT (SELECT COUNT(*) FROM member_subscriptions WHERE user_id = ? AND branch_id = ?) + (SELECT COUNT(*) FROM gym_staff WHERE user_id = ? AND branch_id = ?) AS n',
+    [memberId, branchId, memberId, branchId]
+  );
+  if (!Number(row?.n)) throw createError('This person is not a member of this device\'s branch.', 422, 'member_not_in_branch');
+}
+
 // ── Requests ──────────────────────────────────────────────────────────────────
 /**
  * The open request of this person for this target inside the window, or a new row. Two calls at the
@@ -196,15 +211,15 @@ async function memberTargets(db, memberId, { permittedBranchIds, deviceIds }) {
     return all;
   }
   // Only devices that could hold this member (Phase 4 push load test: computing desired state on every
-  // device of a 50-device tenant made one Push now answer in 11 s): a branch of an organization where
-  // they have an ACTIVE package, a branch where they are staff with door access, or a device that has them.
-  const orgs = new Set((await select(db, `SELECT DISTINCT b.business_id FROM member_subscriptions s JOIN branches b ON b.id = s.branch_id
-    WHERE s.user_id = ? AND s.status = 'ACTIVE'`, [memberId])).map((r) => r.business_id));
+  // device of a 50-device tenant made one Push now answer in 11 s): a branch where they have an ACTIVE
+  // package (their own branch only: DEVICE-SYNC-BRANCH-SCOPE), a branch where they are staff with door
+  // access, or a device that has them.
+  const packageAt = new Set((await select(db, 'SELECT DISTINCT branch_id FROM member_subscriptions WHERE user_id = ? AND status = \'ACTIVE\'', [memberId])).map((r) => r.branch_id));
   const staffAt = new Set((await select(db, 'SELECT DISTINCT branch_id FROM gym_staff WHERE user_id = ? AND device_access = 1', [memberId])).map((r) => r.branch_id));
   const holding = new Set((await select(db, 'SELECT device_id FROM device_member_sync WHERE member_id = ? AND state <> \'removed\'', [memberId])).map((r) => r.device_id));
   const out = [];
   for (const d of all) {
-    if (!orgs.has(d.device.branch_gym_id) && !staffAt.has(d.device.branch_id) && !holding.has(d.device.id)) continue;
+    if (!packageAt.has(d.device.branch_id) && !staffAt.has(d.device.branch_id) && !holding.has(d.device.id)) continue;
     const want = (await sync().desiredFor(db, d.device, [memberId])).get(memberId) || { desired: false };
     const [row] = await select(db, 'SELECT state FROM device_member_sync WHERE device_id = ? AND member_id = ?', [d.device.id, memberId]);
     // Kept for pushMember / removeMember (the same moment): not computed a second time per device.
@@ -468,24 +483,20 @@ async function closeExpired(db, now = new Date()) {
 
 // ── Member profile › Access devices (§9.1, §10.4) ─────────────────────────────
 /**
- * One row per device of the caller's branches where the member is, should be, or has a package in
- * that organization: entitled or not (and why), on the device, sync state, last synced, last error.
+ * One row per device of the caller's branches where the member is, should be, or has a package
+ * at that branch: entitled or not (and why), on the device, sync state, last synced, last error.
  * Plus PIN, consent and enrolled biometric types (never template data).
  */
 async function memberDeviceStatus(db, { memberId, permittedBranchIds = null, now = new Date() }) {
   await assertMember(db, memberId);
   const all = await usableDevices(db, { permittedBranchIds });
-  const orgs = new Set((await select(
-    db,
-    'SELECT DISTINCT b.business_id FROM member_subscriptions s JOIN branches b ON b.id = s.branch_id WHERE s.user_id = ?',
-    [memberId]
-  )).map((r) => r.business_id));
+  const branchesOf = new Set((await select(db, 'SELECT DISTINCT branch_id FROM member_subscriptions WHERE user_id = ?', [memberId])).map((r) => r.branch_id));
   const rows = new Map((await select(db, 'SELECT * FROM device_member_sync WHERE member_id = ?', [memberId])).map((r) => [r.device_id, r]));
   const devices = [];
   for (const { view, device } of all) {
     const row = rows.get(device.id);
     const want = (await sync().desiredFor(db, device, [memberId], { now })).get(memberId) || { desired: false, reason: 'no_valid_package' };
-    if (!want.desired && !row && !orgs.has(device.branch_gym_id)) continue;
+    if (!want.desired && !row && !branchesOf.has(device.branch_id)) continue;
     const pending = Boolean(row?.pending_batch_id);
     devices.push({
       ...deviceSummary(view),
@@ -521,6 +532,7 @@ async function memberDeviceStatus(db, { memberId, permittedBranchIds = null, now
 
 module.exports = {
   assertMember,
+  assertMemberOfBranch,
   newRequestId,
   reasonOfCode,
   usableDevices,

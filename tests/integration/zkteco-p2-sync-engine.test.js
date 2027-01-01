@@ -103,7 +103,7 @@ describe('new member, renewal, expiry (§7.1, §7.2, §8.2)', () => {
   });
 });
 
-describe('branch transfer between organizations', () => {
+describe('branch transfer between organizations (and a sibling branch never covers a member)', () => {
   test('moving the subscription to a branch of another organization moves the member between devices', async () => {
     const orgA = await w.gym(w.db1);
     const orgB = await w.gym(w.db1);
@@ -117,9 +117,11 @@ describe('branch transfer between organizations', () => {
     const s = await w.subscribe(w.db1, { user: u, branch: bA });
     const pin = await w.pinOf(w.db1, u.id);
     for (const d of [dA, dA2, dB]) await d.sim.drain();
-    // QR rule: any branch of the same organization.
+    // DEVICE-SYNC-BRANCH-SCOPE: a subscription is bound to its own branch; a sibling branch of the same
+    // organization has its own members and its own door (the old "any branch of the organization" rule put
+    // every member of branch 1.0 on the door of 2.0).
     expect(dA.sim.holds(pin).user).not.toBeNull();
-    expect(dA2.sim.holds(pin).user).not.toBeNull();
+    expect(dA2.sim.holds(pin).user).toBeNull();
     expect(dB.sim.holds(pin).user).toBeNull();
     await s.update({ branchId: bB.id });
     await w.settled();

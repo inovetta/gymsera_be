@@ -305,6 +305,9 @@ describe('unlinked device users (§7.5)', () => {
 
     const fresh = await w.member('Fresh Linked Member');
     await w.db1.models.MemberProfile.create({ userId: fresh.id }).catch(() => null);
+    // DEVICE-SYNC-BRANCH-SCOPE: only a member of this device's branch can be linked. A lapsed one (an EXPIRED
+    // subscription here) is a member of the branch with no package, so the "not entitled" outcome below still holds.
+    await w.subscribe(w.db1, { user: fresh, branch, start: -60, end: -30, status: 'EXPIRED' });
     const res = await owner().post(`/host/devices/${door.id}/unlinked-users/7/link`, { memberId: fresh.id });
     expect(res.status).toBe(200);
     expect(await w.pinOf(w.db1, fresh.id)).toBe('7');

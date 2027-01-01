@@ -952,9 +952,10 @@ D-4 to D-8 as recommended in §16 (recorded as R-100 in the master spec §14), n
 **Desired state (§7.1) maps to existing rules, not a second definition.** `attendance.service#isCheckinValid`
 (ACTIVE, not past the end date, visits left), plus started and not inside a freeze window; ACTIVE is set only once
 the payment is verified (`payment.service#_activateSubscription`, `subscription.service#activateSubscription`), so
-"paid" is ACTIVE. Branch coverage is the QR check-in rule, now one function
-(`attendance.service#subscriptionCoversBranch`): the subscription's branch or another branch of the same
-organization. User status `SUSPENDED`, `PENDING_DELETION`, `DELETED` is never desired. D-5 uses
+"paid" is ACTIVE. Branch coverage, for devices, is the subscription's OWN branch only (`sync-rules#coversDeviceBranch`;
+**changed by DEVICE-SYNC-BRANCH-SCOPE**, `docs/changes/DEVICE-SYNC-BRANCH-SCOPE.md`: the first version copied the QR rule "or another
+branch of the same organization", which put every member of branch 1.0 on the door of a new branch 2.0). The QR scan keeps its own rule.
+User status `SUSPENDED`, `PENDING_DELETION`, `DELETED` is never desired. D-5 uses
 `branch-billing-lock.service#assertBranchCheckinAllowed` (the R-2 7-day member grace). Scans go through the new
 `attendance.service#deviceScan`, next to the QR and manual paths in the same service.
 
