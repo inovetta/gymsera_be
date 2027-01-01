@@ -17,12 +17,12 @@ next agent won't know it.
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-12-31 (PR #297 merge conflict resolution and full-shard verification) |
+| Last updated | 2027-01-01 (member lifecycle server gap fixes and final serial shard verification) |
 | Updated by | Codex (GPT-6) |
-| Current prompt | Merge `origin/main` into `fix/front-desk-waiver-requests` and resolve the `docs/AGENT_HANDOFF.md` conflict while retaining both histories. |
-| Prompt status | `DONE` |
-| Issue in progress | None. PR #297 merge conflict resolution and verification are complete. |
-| Step within issue | Merge commit `e19b6da8` resolves the only conflict in this file and retains both parent histories without markers. Main contributes service-catalog validation, safe DB error logging, AdditionalServiceOption currency alignment, architecture notes, and `new-433-service-create-v44.test.js`; no route or migration-runner file changed. Its test initially failed because it expected max migration 44; follow-up `87bfc562` now requires both v44 and additive v45 (focused test 14/14). Migration 045 remains unique, and route/permission checks show no duplicate. Corrected merged-head full shards: shard 1 186/186 suites, 1,644/1,644 tests; shard 2 186/186 suites, 1,570/1,570 tests; shard 3 185/185 suites, 2,336/2,336 tests. Changes are pushed and verified with `git ls-remote`; no PR merge or deploy was performed. Next: PR review. |
+| Current prompt | Implement member lifecycle server gaps on `fix/member-lifecycle-server-gaps`, based on `origin/main` `3364298b3fba8d04a8a49904bdf1bad18dacda0f`. |
+| Prompt status | `IN PROGRESS` |
+| Issue in progress | Member row/detail currentSubscription, forUserId audience filtering, memberCode search, noContact, lifecycle quote fields, plan-ID-only upgrade, allowedActions, and coded not-found errors. |
+| Step within issue | Implemented a–g and the noContact filter; confirmed contactless enrolment assigns a PIN but not every member has a memberCode, and documented the requested sequential member-number migration as follow-up only. Red-first new-423/new-432 failures and clean-base host branch-code and lifecycle 404 failures are recorded in `docs/changes/MEMBER-LIFECYCLE-SERVER-GAPS.md`. Focused member regressions pass 31/31; quote/audience/not-found 22/22; combined 53/53; lint is 0 errors / 243 warnings. Final serial CI-style MySQL 5.7 shards, each with a fresh database namespace and run one at a time: shard 1 186 suites / 1,644 tests, shard 2 186 / 1,570, shard 3 185 / 2,338. Two earlier shard attempts were discarded after their accumulated MySQL containers were OOM-killed; the final successful retries used isolated containers at ports 3382 and 3383. No migration was added. Next: review the final diff, commit this issue, push normally, verify local SHA with `git ls-remote`, then remove the owned MySQL containers. |
 
 ### Pre-merge current-position snapshots (preserved from both parents)
 
@@ -43,7 +43,7 @@ next agent won't know it.
 | Updated by | Codex (GPT-6) |
 | Current prompt | Follow-up audit and shard 3 rerun on `fix/service-create-db-error`, from fresh `origin/main` `9acd9145`. |
 | Prompt status | `DONE` |
-| Issue in progress | none |
+| Issue in progress | none; this service-option follow-up is complete. |
 | Step within issue | Follow-up began with exact local and remote SHA `93bcf61889daaa4eda82ca36090605359319c88a`. The one create-service `AdditionalServiceOption.bulkCreate` and the `createOption` / `duplicateOption` single-row inserts all use `optionFields`, which sets `serviceId`; no other option-row insert path was found. Added and ran a v44 regression test that adds two options and duplicates one on an existing service (14/14 including the suite matrix). On a fresh MySQL 5.7 container at port 3380 with Redis disabled, CI serial shard 3 finished 184/185 suites and 2,335/2,336 tests; only `zkteco-p4-push-load` exceeded its limit (5,786 ms vs 5,000 ms). Isolated reruns passed: NEW-124 54/54, FLOW-08 11/11, CAP-01 5/5, ZK P4 1/1, SEC-05 4/4. Follow-up test plus docs are committed and pushed; final local/remote SHA must be verified after push. |
 
 ### Family (NEW-434) handoff snapshot
@@ -67,6 +67,16 @@ next agent won't know it.
 | Step within issue | A3 gateway-field blocker fixed and pushed in `9973fc07` (see row 270). Only CASH/BANK_TRANSFER with no gateway identifiers are eligible; the full serial Node 20 shards passed. Owned MySQL 5.7 container was removed after verification. Hosted CI remains the authority for the pushed commit. |
 
 ## 2. Done in the current prompt (checklist)
+
+**Member lifecycle server gaps (in progress):**
+- [x] Verified base `origin/main` is `3364298b3fba8d04a8a49904bdf1bad18dacda0f`; created isolated worktree `/private/tmp/gymsera-member-lifecycle-server-gaps`.
+- [x] Implemented a–g; h noContact filter is implemented, while per-tenant sequential member-code migration is documented and deferred as requested.
+- [x] Red-first baseline: new-423 regression fails on missing currentSubscription/memberCode; new-432 regression fails on missing quote money fields and member-specific plan filtering.
+- [x] Focused green: 31/31 member list/detail and code-search assertions; quote/audience/not-found suite 22/22; combined 53/53; source lint 0 errors / 243 warnings.
+- [x] Full CI-style serial shards, each on a fresh database namespace: 186 suites / 1,644 tests; 186 / 1,570; 185 / 2,338. Final retry containers were MySQL 5.7 on ports 3382 and 3383; Redis disabled.
+- [ ] Commit/push, remote SHA confirmation, container cleanup.
+
+
 
 **PR #297 merge follow-up (current):**
 - [x] Fetch `origin/main` and merge it with a normal `--no-ff` merge commit; no rebase or stash.
@@ -1292,3 +1302,5 @@ A3 collection-time waiver safety follow-up is in the shared worktree at `/privat
 | main-285 | 2026-12-29–30 | Codex (functions.exec + GPT-6) | CMS service create database error | Reproduced MySQL 5.7 v44 `ER_NO_DEFAULT_FOR_FIELD` / 1364: option insert omitted required `service_id`. Added service ID, coded field-level 422 validation, safe DB error metadata, and model `CHAR(3)` alignment to migration 041. Migration-backed create/list/edit/sell matrix passed 13/13; changed-file ESLint 0 errors / 0 warnings. Final serial shards: shard 1 184/185 suites and 1,608/1,609 tests with unrelated SEC-05 flaky failure (isolated 4/4); shard 2 185/185 and 1,578/1,578; shard 3 had four unrelated timing failures and then stalled at `new-128-sql-check-silent-stop`, so it was interrupted without final summary. Implementation commit `23ba3207` pushed and remote SHA matched. | Handoff close-out pushed; no merge/deploy. | task complete | yes |
 | main-286 | 2026-12-30 | Codex (functions.exec + GPT-6) | Service option insert-path audit and shard 3 rerun follow-up | Confirmed pre-follow-up local and remote SHA `93bcf61889daaa4eda82ca36090605359319c88a`. Audited all option-row insert paths; create-service bulk insert and existing-service add/duplicate inserts all set `serviceId` via `optionFields`; no other missing-parent path. Added existing-service add-two/duplicate v44 regression, which passes 14/14. With Agent A’s tests gone, ran shard 3 alone on fresh MySQL 5.7 at 3380, Redis disabled: 184/185 suites, 2,335/2,336 tests; `zkteco-p4-push-load` alone failed its timing assertion at 5,786 ms vs 5,000 ms. Isolated suite results: NEW-124 54/54, FLOW-08 11/11, CAP-01 5/5, ZK P4 1/1, SEC-05 4/4. | Push the test and documentation commit; verify local SHA equals `git ls-remote` SHA. | task complete | yes |
 | 291 | 2026-12-31 | Codex (functions.exec + GPT-6) | PR #297 merge from origin/main | Merged `ce9824209349c47c3e1a1c56ac13b61d7d101c94` into waiver head `99c5eaec88c49a63725b3c2c9584aaa1b5bcb642` with merge commit `e19b6da8`. Preserved both sides of the handoff conflict. Main-side code/test files are errorHandler.js, AdditionalServiceOption.model.js, service-catalog.service.js and new-433-service-create-v44.test.js; architecture/handoff docs also changed. Migration 045 and route/permission catalogue have no clashes or duplicates. Updated v44 regression expectation for additive migration 045; it passes 14/14. Corrected-head full shards passed serially with fresh DBs: shard 1 186 suites/1,644 tests, shard 2 186/1,570, shard 3 185/2,336. Pushed branch head and confirmed exact `git ls-remote` match; merge commit `e19b6da8`, follow-up test commit `87bfc562`. No PR merge/deploy. | PR review; do not merge unless explicitly requested. | task complete | yes |
+
+| 292 | 2027-01-01 | Codex (functions.exec + GPT-6) | Member lifecycle server gaps | Based at remote main `3364298b3fba8d04a8a49904bdf1bad18dacda0f`; red-first new-423/new-432 and clean-base branch memberCode/lifecycle-404 tests failed on missing behavior. Focused green 31/31 and quote/audience/not-found 22/22; combined 53/53; `npm run lint:src` 0 errors / 243 warnings; no migration. Final serial fresh-DB shards: shard 1 186 suites / 1,644 tests; shard 2 186 / 1,570; shard 3 185 / 2,338. Earlier accumulated-container runs were discarded after MySQL OOM; final retries used fresh MySQL 5.7 containers on ports 3382 and 3383, Redis disabled. | Review diff, commit/push, confirm remote SHA, then remove owned containers. | in progress | no |

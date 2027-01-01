@@ -18,6 +18,34 @@ beforeAll(async () => {
   quarterlyOption = await context.tenant2Db.models.MembershipPricingOption.create({ membershipPlanId: plan.id, durationUnit: 'MONTH', durationValue: 3, membershipType: 'INDIVIDUAL', label: 'Quarterly', price: '5100.00', status: 'ACTIVE' });
 });
 afterAll(async () => { await stopTestServer(); await teardownTestDatabases(); });
+test('host member picker filters plans by the member effective gender, with OTHER limited to EVERYONE', async () => {
+  await member.update({ gender: 'OTHER' });
+  const women = await context.tenant2Db.models.MembershipPlan.create({ businessId: context.branch2.businessId, branchId: context.branch2.id, name: 'Women only', price: 100, durationType: 'MONTHLY', durationValue: 1, audience: 'WOMEN', status: 'ACTIVE', isPublic: true });
+  const men = await context.tenant2Db.models.MembershipPlan.create({ businessId: context.branch2.businessId, branchId: context.branch2.id, name: 'Men only', price: 100, durationType: 'MONTHLY', durationValue: 1, audience: 'MEN', status: 'ACTIVE', isPublic: true });
+  const result = await asPersona('otherTenantOwner').get(`/membership-plans/host?branchId=${context.branch2.id}&forUserId=${member.id}`);
+  expect(result.status).toBe(200);
+  expect(result.body.data.plans.map((row) => row.id)).toContain(plan.id);
+  expect(result.body.data.plans.map((row) => row.id)).not.toContain(women.id);
+  expect(result.body.data.plans.map((row) => row.id)).not.toContain(men.id);
+  const original = require('../../src/models/platform').User.findByPk;
+  const spy = jest.spyOn(require('../../src/models/platform').User, 'findByPk').mockRejectedValueOnce(new Error('lookup unavailable'));
+  const unavailable = await asPersona('otherTenantOwner').get(`/membership-plans/host?branchId=${context.branch2.id}&forUserId=${member.id}`);
+  expect(unavailable.status).toBe(503);
+  expect(unavailable.body.code).toBe('gender_lookup_unavailable');
+  spy.mockRestore();
+  expect(original).toBeDefined();
+});
+test('missing staff lifecycle apply and detail targets return a coded 404', async () => {
+  const missingId = '00000000-0000-4000-8000-000000000001';
+  for (const action of ['renew', 'change-plan', 'upgrade']) {
+    const response = await asPersona('otherTenantOwner').post(`/host/subscriptions/${missingId}/${action}`).send({ planId: plan.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL', quoteId: require('uuid').v4() });
+    expect(response.status).toBe(404);
+    expect(response.body.code).toBe('subscription_not_found');
+  }
+  const detail = await asPersona('otherTenantOwner').get(`/subscriptions/staff/${missingId}`);
+  expect(detail.status).toBe(404);
+  expect(detail.body.code).toBe('subscription_not_found');
+});
 test('purchase requires an owned unexpired quote and snapshots exact server lines', async () => {
   const params = { planId: plan.id, businessId: context.listing2.id, branchId: context.branch2.id, pricingOptionId: option.id, membershipType: 'INDIVIDUAL' };
   const quote = await pricing.quoteFirstPayment(member.id, params);
@@ -54,13 +82,28 @@ test('purchase requires an owned unexpired quote and snapshots exact server line
   const quarterly = quarterlyOption;
   const staffRenewQuote = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/renew-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
   expect(staffRenewQuote.status).toBe(200);
-  expect(staffRenewQuote.body.data).toMatchObject({ operation: 'RENEW', pricingOptionId: quarterly.id, lines: expect.any(Array), quoteId: expect.any(String) });
+  expect(staffRenewQuote.body.data).toMatchObject({ operation: 'RENEW', pricingOptionId: quarterly.id, lines: expect.any(Array), quoteId: expect.any(String), subtotal: expect.any(Number), discountTotal: expect.any(Number), total: expect.any(Number), currency: expect.any(String) });
   const staffChangeQuote = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/change-plan-quote`).send({ planId: plan.id, pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
   expect(staffChangeQuote.status).toBe(200);
-  expect(staffChangeQuote.body.data).toMatchObject({ operation: 'CHANGE_PLAN', lines: expect.any(Array), quoteId: expect.any(String) });
+  expect(staffChangeQuote.body.data).toMatchObject({ operation: 'CHANGE_PLAN', lines: expect.any(Array), quoteId: expect.any(String), subtotal: expect.any(Number), discountTotal: expect.any(Number), total: expect.any(Number), currency: expect.any(String) });
   const staffUpgradeQuote = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/upgrade-quote`).send({ pricingOptionId: quarterly.id, membershipType: 'INDIVIDUAL' });
   expect(staffUpgradeQuote.status).toBe(200);
-  expect(staffUpgradeQuote.body.data).toMatchObject({ operation: 'UPGRADE', lines: expect.any(Array), quoteId: expect.any(String) });
+  expect(staffUpgradeQuote.body.data).toMatchObject({ operation: 'UPGRADE', lines: expect.any(Array), quoteId: expect.any(String), subtotal: expect.any(Number), discountTotal: expect.any(Number), total: expect.any(Number), currency: expect.any(String) });
+  const planIdOnlyUpgradeQuote = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/upgrade-quote`).send({ planId: plan.id });
+  expect(planIdOnlyUpgradeQuote.status).toBe(200);
+  expect(planIdOnlyUpgradeQuote.body.data).toMatchObject({ operation: 'UPGRADE', plan: { id: plan.id }, pricingOptionId: expect.any(String), total: expect.any(Number), currency: expect.any(String) });
+  const staffDetail = await asPersona('otherTenantOwner').get(`/subscriptions/staff/${created.subscription.id}`);
+  expect(staffDetail.status).toBe(200);
+  expect(staffDetail.body.data.allowedActions).toMatchObject({
+    renew: { allowed: true, reasonCode: null },
+    changePlan: { allowed: true, reasonCode: null },
+    upgrade: { allowed: true, reasonCode: null },
+  });
+  for (const route of ['renew-quote', 'change-plan-quote', 'upgrade-quote']) {
+    const absent = await asPersona('otherTenantOwner').post(`/host/subscriptions/00000000-0000-4000-8000-000000000001/${route}`).send({ planId: plan.id });
+    expect(absent.status).toBe(404);
+    expect(absent.body.code).toBe('subscription_not_found');
+  }
   const requestTierUser = await createUser({ role: 'BRANCH_MANAGER', email: `new432-request-tier-${Date.now()}@gymsera.test`, fullName: 'Request Tier Staff' });
   await createRoleAssignment(context.tenant2Db, { userId: requestTierUser.id, roleKey: 'FRONT_DESK', scopeType: 'BRANCH', scopeId: context.branch2.id, branchIds: [context.branch2.id], overrides: { organizationId: context.tenant2.id } });
   const requestTierToken = signToken({ sub: requestTierUser.id, id: requestTierUser.id, email: requestTierUser.email, role: 'BRANCH_MANAGER', isVerified: true, organizationId: context.tenant2.id, branchId: context.branch2.id });
@@ -196,6 +239,17 @@ test('purchase requires an owned unexpired quote and snapshots exact server line
   expect(cleared.get('discountValue')).toBeNull();
   expect(cleared.get('displayName')).toBe('Monthly');
   expect(await context.tenant2Db.models.MembershipPricingDiscountRule.count({ where: { pricingOptionId: option.id, status: 'ACTIVE' } })).toBe(0);
+  await context.tenant2Db.models.Payment.update({ status: 'FAILED' }, { where: { id: upgrade.paymentId } });
+  const higherPlan = await context.tenant2Db.models.MembershipPlan.create({ businessId: context.branch2.businessId, branchId: context.branch2.id, name: 'Plan ID only upgrade target', price: '3200.00', durationType: 'MONTHLY', durationValue: 1, status: 'ACTIVE', isPublic: true });
+  const planIdOnlyUpgrade = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/upgrade`).send({ planId: higherPlan.id });
+  expect(planIdOnlyUpgrade.status).toBe(200);
+  expect(planIdOnlyUpgrade.body.data).toMatchObject({ newPlanId: higherPlan.id, amountToPay: expect.any(String) });
+  await context.tenant2Db.models.Payment.update({ status: 'FAILED' }, { where: { id: planIdOnlyUpgrade.body.data.paymentId } });
+  await context.tenant2Db.models.MembershipPricingOption.create({ membershipPlanId: higherPlan.id, durationUnit: 'MONTH', durationValue: 1, membershipType: 'INDIVIDUAL', label: 'Monthly target', price: '3200.00', status: 'ACTIVE' });
+  const planAndQuote = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/upgrade-quote`).send({ planId: higherPlan.id });
+  expect(planAndQuote.status).toBe(200);
+  const applyPlanAndQuote = await asPersona('otherTenantOwner').post(`/host/subscriptions/${created.subscription.id}/upgrade`).send({ planId: higherPlan.id, quoteId: planAndQuote.body.data.quoteId });
+  expect(applyPlanAndQuote.status).toBe(200);
 });
 
 test('unknown account gender sees restricted plans in discovery but purchase eligibility still rejects it', async () => {

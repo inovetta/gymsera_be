@@ -169,7 +169,7 @@ const _resolveBySubscriptionId = async (subscriptionId, userId) => {
     index = await UserGymMembership.findOne({ where: { id: subscriptionId, userId } });
   }
 
-  if (!index) throw createError('Subscription not found', 404);
+  if (!index) throw createError('Subscription not found', 404, 'subscription_not_found');
 
   // Use the real MemberSubscription UUID stored in the index; fall back to the
   // passed value only if the field was never populated (older records).
@@ -657,7 +657,7 @@ const freeze = async (userId, subscriptionId, optsOrFrom, maybeTo, requestContex
 
   const { models, index, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
   const sub = await models.MemberSubscription.findByPk(resolvedSubscriptionId);
-  if (!sub) throw createError('Subscription not found in tenant database', 404);
+  if (!sub) throw createError('Subscription not found in tenant database', 404, 'subscription_not_found');
   return require('./membership-lifecycle.service').requestFreeze({ models }, sub, {
     freezeFrom, freezeTo, startDate,
     days: optsOrFrom && typeof optsOrFrom === 'object' && optsOrFrom.days,
@@ -782,7 +782,7 @@ const _cancelRow = async (models, subscriptionId, {
 const cancelForRefund = async (tenantDb, subscriptionId, transaction) => {
   const { MemberSubscription, Payment, Invoice } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId, { transaction, lock: transaction.LOCK.UPDATE });
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
   if ([SubscriptionStatus.CANCELLED, SubscriptionStatus.EXPIRED].includes(sub.status)) throw createError('This membership cannot be cancelled for refund', 409, 'refund_membership_not_cancellable');
   await sub.update({ status: SubscriptionStatus.CANCELLED, cancelledAt: new Date() }, { transaction });
   const pending = await Payment.findAll({ where: { referenceEntityId: subscriptionId, paymentFor: 'MEMBERSHIP', status: 'PENDING' }, transaction, lock: transaction.LOCK.UPDATE });
@@ -814,7 +814,7 @@ const unfreeze = async (userId, subscriptionId) => {
   const { MemberSubscription, Branch } = models;
 
   const sub = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId } });
-  if (!sub) throw createError('Subscription not found in tenant database', 404);
+  if (!sub) throw createError('Subscription not found in tenant database', 404, 'subscription_not_found');
   if (sub.status !== SubscriptionStatus.FROZEN) {
     throw createError(`Cannot unfreeze a subscription with status: ${sub.status}`, 409);
   }
@@ -845,7 +845,7 @@ const unfreeze = async (userId, subscriptionId) => {
 const cancel = async (userId, subscriptionId) => {
   const { models, index, resolvedSubscriptionId, tenantDb, organizationId } = await _resolveBySubscriptionId(subscriptionId, userId);
   const currentSub = await models.MemberSubscription.findByPk(resolvedSubscriptionId);
-  if (!currentSub) throw createError('Subscription not found', 404);
+  if (!currentSub) throw createError('Subscription not found', 404, 'subscription_not_found');
   if (currentSub.status !== SubscriptionStatus.PENDING) throw createError('Cancellation is no longer available. Ask for a refund if you are eligible, or contact the gym.', 403, 'member_cancel_not_allowed');
   const settled = await models.Payment.findOne({ where: { referenceEntityId: currentSub.id, paymentFor: 'MEMBERSHIP', status: { [Op.in]: [PaymentStatus.STAFF_COLLECTED, PaymentStatus.COMPLETED] } } });
   if (settled) throw createError('Cancellation is no longer available. Ask for a refund if you are eligible, or contact the gym.', 403, 'member_cancel_not_allowed');
@@ -974,7 +974,7 @@ const assertNotAwaitingFirstPayment = (subscription) => {
 const _memberSubscriptionContext = async (userId, subscriptionId) => {
   const resolved = await _resolveBySubscriptionId(subscriptionId, userId);
   const sub = await resolved.models.MemberSubscription.findByPk(resolved.resolvedSubscriptionId);
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
   if (sub.branchId) {
     const branch = await resolved.models.Branch.findByPk(sub.branchId);
     if (branch) {
@@ -987,7 +987,7 @@ const _memberSubscriptionContext = async (userId, subscriptionId) => {
 
 const _staffSubscriptionContext = async ({ tenantDb, branchId }, subscriptionId) => {
   const sub = await tenantDb.models.MemberSubscription.findByPk(subscriptionId);
-  if (!sub || (branchId && sub.branchId !== branchId)) throw createError('Subscription not found', 404);
+  if (!sub || (branchId && sub.branchId !== branchId)) throw createError('Subscription not found', 404, 'subscription_not_found');
   if (sub.branchId) {
     const branch = await tenantDb.models.Branch.findByPk(sub.branchId);
     if (branch) require('./branch-billing-lock.service').assertBranchNotBillingLocked(branch);
@@ -1031,7 +1031,7 @@ const quoteRenewal = async (userId, subscriptionId, targetPlanId = null, pricing
     const quoteId = require('crypto').randomUUID();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     await models.MembershipPriceQuote.create({ quoteId, userId: sub.userId, memberId: sub.userId, branchId: sub.branchId, membershipPlanId: plan.id, pricingOptionId: selectedOption.id, membershipType: selectedMembershipType, currency: branch?.currency || 'PKR', amount: calculated.total, lines: calculated.lines, pricingSnapshot: { ...calculated, audience: plan.audience || 'EVERYONE', operation: 'RENEW', option: selectedOption.get({ plain: true }), period }, expiresAt });
-    quoteFields = { quoteId, expiresAt, pricingOptionId: selectedOption.id, membershipType: selectedMembershipType, durationLabel: calculated.durationLabel, effectiveMonthly: calculated.effectiveMonthly, lines: calculated.lines, taxLine: null };
+    quoteFields = { quoteId, expiresAt, pricingOptionId: selectedOption.id, membershipType: selectedMembershipType, durationLabel: calculated.durationLabel, effectiveMonthly: calculated.effectiveMonthly, lines: calculated.lines, taxLine: null, subtotal: calculated.subtotal, discountTotal: calculated.discountTotal, total: calculated.total };
   }
   return {
     ...quoteFields,
@@ -1039,6 +1039,9 @@ const quoteRenewal = async (userId, subscriptionId, targetPlanId = null, pricing
     operation: 'RENEW',
     plan: { id: plan.id, name: plan.name, durationType: plan.durationType, durationValue: plan.durationValue },
     amount: toMajorUnitsNumber(amountMinor),
+    subtotal: quoteFields.subtotal ?? toMajorUnitsNumber(amountMinor),
+    discountTotal: quoteFields.discountTotal ?? 0,
+    total: quoteFields.total ?? toMajorUnitsNumber(amountMinor),
     currency: await require('./ledger.service').branchCurrency({ models }, sub.branchId),
     period,
   };
@@ -1059,7 +1062,7 @@ const quotePlanChange = async (userId, subscriptionId, newPlanId = null, pricing
     const calculated = require('./membership-pricing.service').calculateQuote({ option: { ...option.get({ plain: true }), currency: branch?.currency || 'PKR' } });
     const quoteId = require('crypto').randomUUID(); const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     await models.MembershipPriceQuote.create({ quoteId, userId: sub.userId, memberId: sub.userId, branchId: sub.branchId, membershipPlanId: plan.id, pricingOptionId: option.id, membershipType, currency: branch?.currency || 'PKR', amount: calculated.total, lines: calculated.lines, pricingSnapshot: { ...calculated, audience: plan.audience || 'EVERYONE', operation: 'CHANGE_PLAN', option: option.get({ plain: true }), period: selectedPeriod }, expiresAt });
-    quoteFields = { quoteId, expiresAt, pricingOptionId: option.id, membershipType, durationLabel: calculated.durationLabel, effectiveMonthly: calculated.effectiveMonthly, lines: calculated.lines, taxLine: null, period: selectedPeriod };
+    quoteFields = { quoteId, expiresAt, pricingOptionId: option.id, membershipType, durationLabel: calculated.durationLabel, effectiveMonthly: calculated.effectiveMonthly, lines: calculated.lines, taxLine: null, period: selectedPeriod, subtotal: calculated.subtotal, discountTotal: calculated.discountTotal, total: calculated.total };
   }
   return {
     ...quoteFields,
@@ -1067,6 +1070,9 @@ const quotePlanChange = async (userId, subscriptionId, newPlanId = null, pricing
     operation: 'CHANGE_PLAN',
     plan: { id: plan.id, name: plan.name, durationType: plan.durationType, durationValue: plan.durationValue },
     amount: toMajorUnitsNumber(amountMinor),
+    subtotal: quoteFields.subtotal ?? toMajorUnitsNumber(amountMinor),
+    discountTotal: quoteFields.discountTotal ?? 0,
+    total: quoteFields.total ?? toMajorUnitsNumber(amountMinor),
     currency: await require('./ledger.service').branchCurrency({ models }, sub.branchId),
     effectiveDate: sub.endDate,
     period,
@@ -1082,7 +1088,7 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
   const { MemberSubscription, Payment, Invoice } = models;
 
   const sub = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId } }) || resolvedSub;
-  if (!sub) throw createError('Subscription not found in tenant database', 404);
+  if (!sub) throw createError('Subscription not found in tenant database', 404, 'subscription_not_found');
   if (sub.status === SubscriptionStatus.CANCELLED) {
     throw createError('Cancelled subscriptions cannot be renewed', 409);
   }
@@ -1197,7 +1203,7 @@ const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOpt
   const { MemberSubscription } = models;
 
   const sub = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId } }) || resolvedSub;
-  if (!sub) throw createError('Subscription not found in tenant database', 404);
+  if (!sub) throw createError('Subscription not found in tenant database', 404, 'subscription_not_found');
 
   if (sub.branchId && models.Branch) {
     const branch = await models.Branch.findByPk(sub.branchId);
@@ -1465,7 +1471,7 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
       { model: Branch, as: 'branch', attributes: ['id', 'branchName', 'address'] },
     ],
   });
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
 
   const { enrichAuditDetails } = require('../utils/audit.utils');
   const [enrichedSub] = await enrichAuditDetails(tenantDb, [sub]);
@@ -1540,6 +1546,14 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     payment: paymentsWithFlags[0] || null,
     permissions,
   });
+  const lifecycleAction = (permission, stateAllowed) => ({
+    allowed: permission === true && stateAllowed,
+    reasonCode: permission !== true ? 'permission_denied' : (stateAllowed ? null : 'invalid_state'),
+  });
+  const status = String(sub.status || '').toUpperCase();
+  allowedActions.renew = lifecycleAction(permissions.renew, !['CANCELLED', 'REJECTED', 'FAILED', 'PENDING'].includes(status));
+  allowedActions.changePlan = lifecycleAction(permissions.changePlan, ['ACTIVE', 'FROZEN', 'EXPIRED'].includes(status));
+  allowedActions.upgrade = lifecycleAction(permissions.upgrade, ['ACTIVE', 'FROZEN'].includes(status));
   allowedActions.freezeReview = { allowed: permissions.freezeReview === true,
     ...(permissions.freezeReview === true ? {} : { reason: 'permission_denied' }) };
   const freezeHistory = await require('./membership-lifecycle.service').staffFreezeSummary(tenantDb, sub);
@@ -1608,7 +1622,7 @@ const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = f
   if (waiveJoiningFee) require('./joining-fee-waiver.service').validateReason(reason);
   const { MemberSubscription, MembershipPlan, Branch, Payment } = tenantDb.models;
   const sub = await MemberSubscription.findByPk(subscriptionId);
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
   if (['CANCELLED', 'REJECTED', 'FAILED'].includes(String(sub.status || '').toUpperCase())) {
     throw createError('This membership cannot be collected', 409, 'subscription_not_collectable');
   }
@@ -1726,7 +1740,7 @@ const previewCollection = async (tenantDb, subscriptionId, { waiveJoiningFee = f
 const previewCancel = async (userId, subscriptionId, { now = new Date() } = {}) => {
   const { models, resolvedSubscriptionId, tenantDb } = await _resolveBySubscriptionId(subscriptionId, userId);
   const sub = await models.MemberSubscription.findByPk(resolvedSubscriptionId);
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
 
   const refundService = require('./subscription-refund.service');
   const policy = await refundService.policyFor(tenantDb, sub.branchId);
@@ -1786,7 +1800,7 @@ const getMySubscriptionDetail = async (userId, subscriptionId) => {
       { model: Branch, as: 'branch', attributes: ['id', 'branchName', 'address'] },
     ],
   });
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
 
   const latestPayment = await Payment.findOne({
     where: { referenceEntityId: resolvedSubscriptionId, paymentFor: 'MEMBERSHIP', userId },
@@ -1834,7 +1848,7 @@ const getSubscriptionQrToken = async (userId, subscriptionId) => {
   const sub = await MemberSubscription.findOne({
     where: { id: resolvedSubscriptionId, userId },
   });
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
   if (sub.status !== SubscriptionStatus.ACTIVE) {
     throw createError('Subscription is not active', 400);
   }
@@ -1871,7 +1885,7 @@ const activateSubscription = async (tenantDb, subscriptionId, { startDate = null
   const { MemberSubscription } = tenantDb.models;
 
   const sub = await MemberSubscription.findByPk(subscriptionId);
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
   if (sub.status === SubscriptionStatus.ACTIVE) throw createError('Subscription is already active', 409);
   if (sub.status === SubscriptionStatus.CANCELLED) throw createError('Cannot activate a cancelled subscription', 409);
 
@@ -1973,8 +1987,10 @@ const quoteUpgrade = async (userId, subscriptionId, { planId = null, pricingOpti
   const { models } = resolved;
   const sub = resolved.sub || await models.MemberSubscription.findByPk(resolved.resolvedSubscriptionId);
   if (!sub || ![SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN].includes(sub.status)) throw createError('Only an active membership can be upgraded', 409);
-  const option = await planAvailability.getPricingOption(models, pricingOptionId);
-  const targetPlan = await planAvailability.getPlan(models, planId || option.membershipPlanId);
+  let option = pricingOptionId ? await planAvailability.getPricingOption(models, pricingOptionId) : null;
+  const targetPlan = await planAvailability.getPlan(models, planId || option?.membershipPlanId);
+  if (!option) option = await models.MembershipPricingOption.findOne({ where: { membershipPlanId: targetPlan.id, membershipType, status: 'ACTIVE' }, order: [['createdAt', 'ASC']] });
+  if (!option) throw createError('This membership plan has no active pricing option.', 409, 'pricing_option_inactive');
   await require('./membership-audience.service').assertAudience(models, targetPlan, sub.userId, { staffManaged: Boolean(staffContext), gymGender: sub.gymGender });
   const selectedOption = option;
   if (selectedOption.membershipPlanId !== targetPlan.id || selectedOption.membershipType !== membershipType) throw createError('This membership plan or pricing option is not available for sale or renewal.', 422, 'plan_not_available');
@@ -1994,7 +2010,7 @@ const quoteUpgrade = async (userId, subscriptionId, { planId = null, pricingOpti
   ];
   const quoteId = require('crypto').randomUUID(); const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
   await models.MembershipPriceQuote.create({ quoteId, userId: sub.userId, memberId: sub.userId, branchId: sub.branchId, membershipPlanId: targetPlan.id, pricingOptionId: selectedOption.id, membershipType, currency, amount: toMajorUnitsNumber(amountMinor), lines, pricingSnapshot: { audience: targetPlan.audience || 'EVERYONE', operation: 'UPGRADE', paidAmountMinor: paidMinor, creditMinor, targetPriceMinor: targetMinor, totalDays, remainingDays, effectiveMonthly: require('./membership-pricing.service').calculateQuote({ option: { ...selectedOption.get({ plain: true }), currency } }).effectiveMonthly, period: { startDate: today, endDate: end } }, expiresAt });
-  return { subscriptionId: sub.id, operation: 'UPGRADE', quoteId, expiresAt, plan: { id: targetPlan.id, name: targetPlan.name }, pricingOptionId: selectedOption.id, membershipType, priceDifference: toMajorUnitsNumber(amountMinor), creditAmount: toMajorUnitsNumber(creditMinor), amount: toMajorUnitsNumber(amountMinor), currency, period: { startDate: today, endDate: end }, lines, taxLine: null };
+  return { subscriptionId: sub.id, operation: 'UPGRADE', quoteId, expiresAt, plan: { id: targetPlan.id, name: targetPlan.name }, pricingOptionId: selectedOption.id, membershipType, priceDifference: toMajorUnitsNumber(amountMinor), creditAmount: toMajorUnitsNumber(creditMinor), amount: toMajorUnitsNumber(amountMinor), subtotal: toMajorUnitsNumber(targetMinor), discountTotal: 0, total: toMajorUnitsNumber(amountMinor), currency, period: { startDate: today, endDate: end }, lines, taxLine: null };
 };
 
 // ── GET /member/subscriptions/:id/upgrade-options ────────────────────────────────
@@ -2006,7 +2022,7 @@ const getUpgradeOptions = async (userId, subscriptionId) => {
     where: { id: resolvedSubscriptionId },
     include: [{ model: MembershipPlan, as: 'plan' }],
   });
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
 
   const currentPlan = sub.plan;
   if (!currentPlan) throw createError('Current membership plan not found', 404);
@@ -2074,7 +2090,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
     where: { id: resolvedSubscriptionId },
     include: [{ model: MembershipPlan, as: 'plan' }],
   });
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
   if (![SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN].includes(sub.status)) {
     throw createError('Only an active membership can be upgraded', 409);
   }
@@ -2095,10 +2111,17 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
   await require('./membership-audience.service').assertAudience(models, newPlan, sub.userId, { staffManaged: Boolean(approvedByHost || staffManaged), gymGender: (approvedByHost || staffManaged) ? sub.gymGender : null });
 
   let upgradeQuote = null;
-  if (pricingOptionId) {
-    if (targetOption.membershipPlanId !== newPlan.id || targetOption.membershipType !== membershipType) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
-    upgradeQuote = quoteId && await models.MembershipPriceQuote.findOne({ where: { quoteId, userId: sub.userId, branchId: sub.branchId, membershipPlanId: newPlan.id, pricingOptionId, membershipType, consumedAt: null } });
+  if (quoteId) {
+    upgradeQuote = await models.MembershipPriceQuote.findOne({ where: { quoteId, userId: sub.userId, branchId: sub.branchId, membershipPlanId: newPlan.id, consumedAt: null } });
     if (!upgradeQuote || new Date(upgradeQuote.expiresAt) <= new Date() || upgradeQuote.pricingSnapshot?.operation !== 'UPGRADE') throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    targetOption = await planAvailability.getPricingOption(models, upgradeQuote.pricingOptionId);
+    pricingOptionId = targetOption.id;
+    membershipType = upgradeQuote.membershipType;
+  } else if (pricingOptionId) {
+    throw createError('A quote is required when an upgrade pricing option is selected.', 409, 'stale_quote');
+  }
+  if (upgradeQuote) {
+    if (targetOption.membershipPlanId !== newPlan.id || targetOption.membershipType !== membershipType) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
   }
   const openPayment = await Payment.findOne({ where: { referenceEntityId: sub.id, status: LIVE_PAYMENT_STATUSES } });
   if (openPayment) throw createError('This membership already has a payment awaiting verification', 409);

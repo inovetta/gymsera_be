@@ -92,6 +92,23 @@ const listForHost = async (req, res, next) => {
     for (const plan of (Array.isArray(plans) ? plans : [plans])) {
       try { await assertPlanAudienceScope(req, plan); scopedPlans.push(plan); } catch (err) { if (err.statusCode !== 404) throw err; }
     }
+    if (req.query.forUserId) {
+      const member = await require('../models/platform').User.findOne({ where: { id: req.query.forUserId, role: 'MEMBER' }, attributes: ['id'] });
+      if (!member) throw require('../utils/response.utils').createError('Not found', 404, 'not_found');
+      const audience = require('../services/membership-audience.service');
+      await require('../services/effective-gender.service').resolveEffectiveGender(req.tenantDb.models, member.id, { staffManaged: true });
+      const memberPlans = [];
+      for (const plan of scopedPlans) {
+        try {
+          await audience.assertAudience(req.tenantDb.models, plan, member.id, { staffManaged: true });
+          memberPlans.push(plan);
+        } catch (err) {
+          if (err.statusCode === 409 && ['plan_audience_mismatch', 'profile_gender_required'].includes(err.code)) continue;
+          throw err;
+        }
+      }
+      scopedPlans.splice(0, scopedPlans.length, ...memberPlans);
+    }
     const permitted = await require('../utils/branchAccess.utils').branchIdsWithPermission(req, 'plans.pricing.manage');
     const branches = await req.tenantDb.models.Branch.count({ where: { status: 'ACTIVE' } });
     const setActions = async (plan) => {

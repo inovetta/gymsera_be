@@ -1740,7 +1740,7 @@ const removeBranchImage = async (tenantDb, branchId, imageUrl) => {
 // with the plan status the app shows (`membershipStatus`, utils/membership-status.utils.js).
 // `status` stays the platform account status; `?status=` filters on it, `?membershipStatus=` on
 // the plan status.
-const listMembers = async (tenantDb, organizationId, { q, status, membershipStatus, gymGender, branchId, branchIds, genderBranchIds, genderManageBranchIds, genderScope = 'BOTH', genderScopes = null, page, limit, offset }) => {
+const listMembers = async (tenantDb, organizationId, { q, status, membershipStatus, gymGender, noContact = false, branchId, branchIds, genderBranchIds, genderManageBranchIds, genderScope = 'BOTH', genderScopes = null, page, limit, offset }) => {
   const { MemberSubscription, Branch, MembershipPlan } = tenantDb.models;
   const { MembershipDisplayStatus, membershipDisplayStatus, isBetterMembership } = require('../utils/membership-status.utils');
   const { computeBusinessDate } = require('./ledger.service');
@@ -1780,7 +1780,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
 
   const subscriptions = await MemberSubscription.findAll({
     where: subWhere,
-    attributes: ['userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'gymGender', 'updatedAt'],
+    attributes: ['id', 'userId', 'branchId', 'membershipPlanId', 'status', 'endDate', 'activatedAt', 'gymGender', 'updatedAt', 'createdAt'],
     order: [['endDate', 'DESC'], ['activatedAt', 'DESC'], ['updatedAt', 'DESC']],
     raw: true,
   });
@@ -1788,6 +1788,14 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
   // applying gender scope. Filtering rows first lets an old NULL-gender row
   // resurrect a member whose current subscription is out of scope.
   const branchById = new Map(activeBranches.map((b) => [b.id, b]));
+  const scope = require('./member-gender-scope.service');
+  const allGenderEnriched = await scope.withEffectiveGymGender(tenantDb, subscriptions);
+  const inScope = allGenderEnriched.filter((row) => scope.allows(genderScopes ? genderScopes[row.branchId] : genderScope, row.effectiveGymGender ?? row.gymGender));
+  const currentByUser = new Map();
+  for (const row of inScope.sort((a, b) => new Date(b.createdAt || b.updatedAt || 0) - new Date(a.createdAt || a.updatedAt || 0))) {
+    const prior = currentByUser.get(row.userId);
+    if (!prior || (row.status === 'ACTIVE' && prior.status !== 'ACTIVE')) currentByUser.set(row.userId, row);
+  }
   const todayByBranch = new Map();
   const todayAt = (id) => {
     if (!todayByBranch.has(id)) todayByBranch.set(id, computeBusinessDate(new Date(), branchById.get(id)?.timezone));
@@ -1800,7 +1808,6 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     if (!current || isBetterMembership(candidate, current)) shown.set(s.userId, candidate);
   }
 
-  const scope = require('./member-gender-scope.service');
   const genderEnriched = await scope.withEffectiveGymGender(tenantDb, [...shown.values()]);
   const visibleSubscriptions = scope.selectAuthoritativeSubscriptions(genderEnriched, { genderScope, genderScopes });
   shown.clear();
@@ -1819,6 +1826,7 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     return { members: [], pagination: buildPagination(0, page, limit) };
   }
 
+  const identities = await require('./devices/device-identity.service').identitiesOf(tenantDb, userIds);
   const where = { id: { [Op.in]: userIds } };
   if (status) where.status = status;
   if (q) {
@@ -1827,7 +1835,14 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
       { [Op.and]: [{ contactless: false }, { email: { [Op.like]: likeContains(q) } }] },
       { phone: { [Op.like]: likeContains(q) } },
     ];
+    const matchingCodeIds = userIds.filter((id) => {
+      const pin = identities.get(id)?.pin;
+      return pin != null && `M-${String(pin).padStart(6, '0')}`.toLowerCase().includes(String(q).toLowerCase());
+    });
+    if (matchingCodeIds.length) where[Op.or].push({ id: { [Op.in]: matchingCodeIds } });
   }
+
+  if (noContact) where.contactless = true;
 
   const { count, rows } = await User.findAndCountAll({
     where,
@@ -1838,13 +1853,11 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
     offset,
   });
 
-  const planIds = [...new Set(rows.map((u) => shown.get(u.id)?.membershipPlanId).filter(Boolean))];
+  const planIds = [...new Set(rows.flatMap((u) => [shown.get(u.id)?.membershipPlanId, currentByUser.get(u.id)?.membershipPlanId]).filter(Boolean))];
   const plans = planIds.length
     ? await MembershipPlan.findAll({ where: { id: { [Op.in]: planIds } }, attributes: ['id', 'name'], paranoid: false })
     : [];
   const planName = new Map(plans.map((p) => [p.id, p.name]));
-  const identities = await require('./devices/device-identity.service').identitiesOf(tenantDb, rows.map((u) => u.id));
-
   const members = rows.map((u) => {
     const s = shown.get(u.id);
     const identity = identities.get(u.id);
@@ -1865,6 +1878,17 @@ const listMembers = async (tenantDb, organizationId, { q, status, membershipStat
       subscriptionStatus: s.status,
       planName: planName.get(s.membershipPlanId) || null, // NEW-187: never an invented plan
       endDate: s.endDate || null,
+      currentSubscription: (() => {
+        const current = currentByUser.get(u.id);
+        return current ? {
+          id: current.id,
+          status: current.status,
+          planId: current.membershipPlanId,
+          planName: planName.get(current.membershipPlanId) || null,
+          endDate: current.endDate || null,
+          branchId: current.branchId,
+        } : null;
+      })(),
       branchName: branchById.get(s.branchId)?.branchName || null,
       ...(genderBranchIds === null || genderBranchIds === undefined || genderBranchIds.includes(s.branchId) ? { gymGender: s.effectiveGymGender ?? s.gymGender ?? null } : {}),
       canViewGender: genderBranchIds === null || genderBranchIds === undefined || genderBranchIds.includes(s.branchId),

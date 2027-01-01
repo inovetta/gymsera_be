@@ -9,7 +9,7 @@ module.exports = (permissionKey, { requireDirect = false } = {}) => {
   try {
     if (!req.tenantDb) return next(createError('This route requires a tenant context', 400));
     const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id);
-    if (!sub) return next(createError('Subscription not found', 404));
+    if (!sub) return next(createError('Subscription not found', 404, 'subscription_not_found'));
     const branchId = sub.branchId || null;
     const userId = req.user?.id || req.user?.sub;
     const organizationId = req.tenantDb.organizationId || req.user?.organizationId;

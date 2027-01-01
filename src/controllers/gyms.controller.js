@@ -317,6 +317,7 @@ const listMembers = async (req, res, next) => {
   try {
     const { page, limit, offset } = parsePagination(req.query, 20, 100);
     const { q, status, membershipStatus, gymGender } = req.query;
+    const noContact = String(req.query.noContact || '').toLowerCase() === 'true';
     const branchId = req.query.branchId || null;
     let branchIds = null;
 
@@ -356,6 +357,7 @@ const listMembers = async (req, res, next) => {
       status,
       membershipStatus,
       gymGender: gymGender === 'unset' ? null : gymGender,
+      noContact,
       genderBranchIds: branchId ? (canViewGender ? null : []) : genderBranches,
       genderManageBranchIds: branchId ? (canEditGender ? null : []) : genderManageBranches,
       genderScope: req.grants?.genderScope || 'BOTH',

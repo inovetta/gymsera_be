@@ -6,6 +6,30 @@ const { stripPrivateContactFields, redactContactless } = require('../utils/pii.u
 const accessService = require('../services/access.service');
 const genderScope = require('../services/member-gender-scope.service');
 
+const currentSubscriptionForMember = async (req, userId) => {
+  if (!req.tenantDb) return null;
+  const { MemberSubscription, MembershipPlan } = req.tenantDb.models;
+  const requestedBranchId = req.query.branchId || null;
+  let allowedBranchIds = await branchIdsWithPermission(req, 'members.view');
+  if (requestedBranchId) {
+    if (!(await hasBranchAccess(req, requestedBranchId, 'members.view'))) throw createError('You do not have permission to view members at this branch', 403, 'permission_denied');
+    allowedBranchIds = [requestedBranchId];
+  }
+  const where = { userId };
+  if (Array.isArray(allowedBranchIds)) where.branchId = { [require('sequelize').Op.in]: allowedBranchIds };
+  let rows = await MemberSubscription.findAll({ where, order: [['updatedAt', 'DESC'], ['createdAt', 'DESC']], raw: true });
+  const scopes = {};
+  for (const row of rows) {
+    if (scopes[row.branchId] === undefined) scopes[row.branchId] = (await accessService.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, row.branchId)).genderScope;
+  }
+  rows = await genderScope.withEffectiveGymGender(req.tenantDb, rows);
+  rows = rows.filter((row) => genderScope.allows(scopes[row.branchId], row.effectiveGymGender ?? row.gymGender));
+  const chosen = rows.sort((a, b) => Number(b.status === 'ACTIVE') - Number(a.status === 'ACTIVE') || new Date(b.createdAt || b.updatedAt) - new Date(a.createdAt || a.updatedAt))[0];
+  if (!chosen) return null;
+  const plan = chosen.membershipPlanId ? await MembershipPlan.findByPk(chosen.membershipPlanId, { attributes: ['id', 'name'] }) : null;
+  return { id: chosen.id, status: chosen.status, planId: chosen.membershipPlanId, planName: plan?.name || null, endDate: chosen.endDate || null, branchId: chosen.branchId };
+};
+
 const grantsAtBranch = async (req, branchId) => (await hasAllBranches(req))
   ? accessService.ownerGrants()
   : accessService.resolve(req.tenantDb, req.tenantDb.organizationId || req.user.organizationId, req.user.id || req.user.sub, branchId);
@@ -214,6 +238,7 @@ const getById = async (req, res, next) => {
   try {
     await assertUserInTenant(req, req.params.id);
     const user = await userService.getUserById(req.params.id, req.tenantDb || null);
+    user.currentSubscription = await currentSubscriptionForMember(req, req.params.id);
     const organizationId = req.tenantDb?.organizationId || req.user.organizationId;
     const contactClaim = await require('../services/contactless-member.service')
       .getStaffClaimState(req.params.id, organizationId);

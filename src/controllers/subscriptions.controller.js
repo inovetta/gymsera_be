@@ -78,7 +78,7 @@ const setExpiryReminder = async (req, res, next) => {
   try {
     const { tenantDb, resolvedSubscriptionId } = await subscriptionService.resolveOwnSubscription(req.params.id, req.user.id);
     const sub = await tenantDb.models.MemberSubscription.findOne({ where: { id: resolvedSubscriptionId, userId: req.user.id } });
-    if (!sub) throw createError('Subscription not found', 404);
+    if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
     const reminder = await require('../services/membership-lifecycle.service').scheduleReminder(tenantDb, sub, req.body.daysBefore);
     return sendSuccess(res, { reminder: require('../services/membership-lifecycle.service').notificationCard(reminder) }, 'Expiry reminder set');
   } catch (err) { next(err); }
@@ -88,7 +88,7 @@ const removeExpiryReminder = async (req, res, next) => {
   try {
     const { tenantDb, resolvedSubscriptionId } = await subscriptionService.resolveOwnSubscription(req.params.id, req.user.id);
     const sub = await tenantDb.models.MemberSubscription.findOne({ where: { id: resolvedSubscriptionId, userId: req.user.id } });
-    if (!sub) throw createError('Subscription not found', 404);
+    if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
     await require('../services/membership-lifecycle.service').scheduleReminder(tenantDb, sub, null);
     return sendSuccess(res, { reminder: null }, 'Expiry reminder removed');
   } catch (err) { next(err); }
@@ -247,7 +247,7 @@ const listForStaff = async (req, res, next) => {
 const getForStaff = async (req, res, next) => {
   try {
     const target = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
-    if (!target) throw createError('Subscription not found', 404);
+    if (!target) throw createError('Subscription not found', 404, 'subscription_not_found');
     if (!(await hasBranchAccess(req, target.branchId, 'subscriptions.view'))) {
       throw createError('You do not have permission to view this subscription at this branch', 403, 'permission_denied');
     }
@@ -257,6 +257,9 @@ const getForStaff = async (req, res, next) => {
       cancel: await hasBranchAccess(req, target.branchId, 'subscriptions.cancel'),
       waiveJoiningFee: await hasBranchAccess(req, target.branchId, 'payments.waive_joining_fee'),
       setStartDate: await hasBranchAccess(req, target.branchId, 'subscriptions.set_start_date'),
+      renew: await hasBranchAccess(req, target.branchId, 'subscriptions.create'),
+      changePlan: await hasBranchAccess(req, target.branchId, 'subscriptions.plan.change'),
+      upgrade: await hasBranchAccess(req, target.branchId, 'subscriptions.plan.change'),
       activateWithoutPayment: await hasBranchAccess(req, target.branchId, 'payments.verify'),
       pii: await hasBranchAccess(req, target.branchId, 'members.pii.view'),
       genderView: await hasBranchAccess(req, target.branchId, 'members.gender.view'),
@@ -408,12 +411,12 @@ const activateSubscription = async (req, res, next) => {
   try {
     const { MemberSubscription } = req.tenantDb.models;
     const existing = await MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'branchId'] });
-    if (!existing) throw createError('Subscription not found', 404);
+    if (!existing) throw createError('Subscription not found', 404, 'subscription_not_found');
     // NEW-368 (R-130): activating without payment takes the permission that approves a payment.
     if (!(await hasBranchAccess(req, existing.branchId, 'payments.verify'))) {
       // A branch the caller cannot see answers like a wrong id.
       if (!(await hasBranchAccess(req, existing.branchId, 'subscriptions.view'))) {
-        throw createError('Subscription not found', 404);
+        throw createError('Subscription not found', 404, 'subscription_not_found');
       }
       throw createError('You do not have permission to activate a membership without payment here', 403, 'permission_denied');
     }
@@ -490,7 +493,7 @@ const staffLifecycleQuote = (operation) => async (req, res, next) => {
       ? await subscriptionService.quoteRenewal(req.user.id, req.params.id, planId, pricingOptionId, membershipType, staffContext)
       : operation === 'CHANGE_PLAN'
         ? await subscriptionService.quotePlanChange(req.user.id, req.params.id, planId, pricingOptionId, membershipType, staffContext)
-        : await subscriptionService.quoteUpgrade(req.user.id, req.params.id, { planId, pricingOptionId, membershipType }, staffContext);
+        : await subscriptionService.quoteUpgrade(req.user.id, req.params.id, { planId, pricingOptionId, membershipType: membershipType || 'INDIVIDUAL' }, staffContext);
     return sendSuccess(res, result, `${operation.toLowerCase()} price calculated`);
   } catch (err) { next(err); }
 };
@@ -652,10 +655,10 @@ const staffSubscriptionAction = (actionKey, doneMessage, bodyFields = []) => asy
   try {
     const { MemberSubscription } = req.tenantDb.models;
     const sub = await MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'branchId', 'userId'] });
-    if (!sub) throw createError('Subscription not found', 404);
+    if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
     // A branch the caller cannot see answers like a wrong id.
     if (!(await hasBranchAccess(req, sub.branchId, 'subscriptions.view'))) {
-      throw createError('Subscription not found', 404);
+      throw createError('Subscription not found', 404, 'subscription_not_found');
     }
 
     const accessService = require('../services/access.service');
@@ -714,8 +717,8 @@ const staffCancelPlain = staffSubscriptionAction('subscriptions.cancel', 'Subscr
 const _staffSubscriptionContext = async (req) => {
   const { MemberSubscription } = req.tenantDb.models;
   const sub = await MemberSubscription.findByPk(req.params.id);
-  if (!sub) throw createError('Subscription not found', 404);
-  if (!(await hasBranchAccess(req, sub.branchId, 'subscriptions.view'))) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
+  if (!(await hasBranchAccess(req, sub.branchId, 'subscriptions.view'))) throw createError('Subscription not found', 404, 'subscription_not_found');
   const accessService = require('../services/access.service');
   const organizationId = req.organizationId || req.user?.organizationId;
   const userId = req.user.id || req.user.sub;
@@ -803,7 +806,7 @@ const staffCancelWithRefund = async (req, res, next) => {
 const _memberRefundContext = async (req) => {
   const { tenantDb, organizationId, resolvedSubscriptionId } = await subscriptionService.resolveOwnSubscription(req.params.id, req.user.id);
   const sub = await tenantDb.models.MemberSubscription.findByPk(resolvedSubscriptionId);
-  if (!sub) throw createError('Subscription not found', 404);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
   return { sub, ctx: { tenantDb, organizationId, userId: req.user.id, branchId: sub.branchId, roleKey: 'MEMBER', req } };
 };
 

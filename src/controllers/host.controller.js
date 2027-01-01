@@ -1218,9 +1218,6 @@ const getBranchMembers = async (req, res, next) => {
         attributes: ['id']
       });
       matchingUserIds = users.map(u => u.id);
-      if (matchingUserIds.length === 0) {
-        return sendSuccess(res, { users: [], pagination: buildPagination(0, page, limit) });
-      }
     }
 
     const offset = (page - 1) * limit;
@@ -1231,7 +1228,19 @@ const getBranchMembers = async (req, res, next) => {
     if (status) subs = subs.filter((sub) => sub.status === status);
     if (gymGender === 'unset') subs = subs.filter((sub) => (sub.effectiveGymGender ?? sub.gymGender) == null);
     else if (gymGender !== undefined) subs = subs.filter((sub) => String(sub.effectiveGymGender ?? sub.gymGender).toLowerCase() === String(gymGender).toLowerCase());
-    if (q && matchingUserIds.length) subs = subs.filter((sub) => matchingUserIds.includes(sub.userId));
+    const branchUserIds = [...new Set(subs.map((sub) => sub.userId))];
+    const identities = q
+      ? await require('../services/devices/device-identity.service').identitiesOf(req.tenantDb, branchUserIds)
+      : new Map();
+    if (q) {
+      const needle = String(q).toLowerCase();
+      const matchingCodeIds = branchUserIds.filter((id) => {
+        const pin = identities.get(id)?.pin;
+        return pin != null && `M-${String(pin).padStart(6, '0')}`.toLowerCase().includes(needle);
+      });
+      matchingUserIds = [...new Set([...matchingUserIds, ...matchingCodeIds])];
+      subs = subs.filter((sub) => matchingUserIds.includes(sub.userId));
+    }
     const count = subs.length;
     const pageSubs = subs.slice(offset, offset + Number(limit));
     const planIds = [...new Set(pageSubs.map((sub) => sub.membershipPlanId).filter(Boolean))];
@@ -1251,7 +1260,7 @@ const getBranchMembers = async (req, res, next) => {
 
     const usersList = [];
     const seenUserIds = new Set();
-    const identities = await require('../services/devices/device-identity.service').identitiesOf(req.tenantDb, userIds);
+    const pageIdentities = q ? identities : await require('../services/devices/device-identity.service').identitiesOf(req.tenantDb, userIds);
     for (const sub of subs) {
       if (seenUserIds.has(sub.userId)) continue;
       seenUserIds.add(sub.userId);
@@ -1269,12 +1278,20 @@ const getBranchMembers = async (req, res, next) => {
           contactless: u.contactless,
           noContact: !!u.contactless,
           genderManagedByAccount: isAccountGenderAuthoritative(u),
-          memberCode: identities.get(u.id)?.pin == null ? null : `M-${String(identities.get(u.id).pin).padStart(6, '0')}`,
+          memberCode: pageIdentities.get(u.id)?.pin == null ? null : `M-${String(pageIdentities.get(u.id).pin).padStart(6, '0')}`,
           status: sub.status === 'ACTIVE' ? 'ACTIVE' : (sub.status || u.status),
           planName: sub.plan ? sub.plan.name : null, // NEW-187: never an invented plan
           endDate: sub.endDate,
           subscriptionStatus: sub.status,
           membershipStatus: membershipDisplayStatus(sub, membershipToday),
+          currentSubscription: {
+            id: sub.id,
+            status: sub.status,
+            planId: sub.membershipPlanId,
+            planName: sub.plan ? sub.plan.name : null,
+            endDate: sub.endDate || null,
+            branchId: sub.branchId,
+          },
           gymGender: sub.effectiveGymGender ?? sub.gymGender ?? null,
         });
       }

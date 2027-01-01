@@ -228,6 +228,39 @@ describe('NEW-423 round 3 HTTP regressions', () => {
     expect(ownerBranch.body.data.members.some((row) => row.id === m.user.id)).toBe(true);
   });
 
+  test('member rows and detail expose the current subscription and memberCode search includes contactless members', async () => {
+    const m = await member();
+    const pin = await require('../../src/services/devices/device-identity.service').ensurePin(h.tenant1, m.user.id);
+    const code = `M-${String(pin).padStart(6, '0')}`;
+    const all = await asPersona('owner').get('/organizations/me/members');
+    const row = all.body.data.members.find((item) => item.id === m.user.id);
+    const branchByCode = await asPersona('owner').get(`/host/branches/${branch.id}/members?q=${code}`);
+    expect(branchByCode.body.data.users.some((item) => item.id === m.user.id)).toBe(true);
+    expect(row.currentSubscription).toEqual({
+      id: m.subscription.id, status: m.subscription.status, planId: plan.id, planName: plan.name,
+      endDate: m.subscription.endDate, branchId: branch.id,
+    });
+    const detail = await asPersona('owner').get(`/users/${m.user.id}`);
+    expect(detail.body.data.user.currentSubscription).toEqual(row.currentSubscription);
+    const byCode = await asPersona('owner').get(`/organizations/me/members?q=${code}`);
+    expect(byCode.body.data.members.some((item) => item.id === m.user.id)).toBe(true);
+
+    const desk = await require('../../src/services/user.service').createMember({ fullName: `No Contact ${++sequence}`, noContact: true }, h.tenant1);
+    const deskSub = await h.tenant1.models.MemberSubscription.create({
+      id: uuid(), userId: desk.id, branchId: branch.id, membershipPlanId: plan.id,
+      startDate: today(), endDate: today(), status: 'ACTIVE', sourceChannel: 'WALK_IN',
+      createdBy: personas.owner.user.id, createdByRole: 'HOST', activatedAt: new Date(),
+    });
+    const deskPin = await require('../../src/services/devices/device-identity.service').ensurePin(h.tenant1, desk.id);
+    const deskByCode = await asPersona('owner').get(`/organizations/me/members?q=M-${String(deskPin).padStart(6, '0')}`);
+    expect(deskByCode.body.data.members.some((item) => item.id === desk.id)).toBe(true);
+    const branchDeskByCode = await asPersona('owner').get(`/host/branches/${branch.id}/members?q=M-${String(deskPin).padStart(6, '0')}`);
+    expect(branchDeskByCode.body.data.users.some((item) => item.id === desk.id)).toBe(true);
+    const contactless = await asPersona('owner').get('/organizations/me/members?noContact=true');
+    const deskRow = contactless.body.data.members.find((item) => item.id === desk.id);
+    expect(deskRow).toMatchObject({ noContact: true, currentSubscription: { id: deskSub.id, branchId: branch.id } });
+  });
+
   test('Add Member and assign-plan cash are staff-collected ledger entries on today', async () => {
     const addEmail = `add-cash-${++sequence}@gymseratest.com`;
     const add = await asPersona('manager').post(`/host/branches/${branch.id}/members`).send({

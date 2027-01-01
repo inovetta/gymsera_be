@@ -191,7 +191,7 @@ describe('NEW-244: GET /organizations/me/members reports the plan status like th
     const keys = Object.keys(res.body.data.members[0]).sort();
     expect(keys).toEqual(
       ['id', 'fullName', 'email', 'phone', 'status', 'isVerified', 'profileImageUrl', 'createdAt',
-        'membershipStatus', 'subscriptionStatus', 'planName', 'endDate', 'branchName',
+        'membershipStatus', 'subscriptionStatus', 'planName', 'endDate', 'branchName', 'currentSubscription',
         'gymGender', 'canViewGender', 'canEditGender', 'contactless', 'noContact', 'memberCode',
         'genderManagedByAccount'].sort()
     );
