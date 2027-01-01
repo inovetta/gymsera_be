@@ -18,6 +18,36 @@ const planAvailability = require('./plan-availability.service');
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+const LIFECYCLE_ACTION_STATUSES = Object.freeze({
+  renew: new Set(['ACTIVE', 'EXPIRED', 'FROZEN']),
+  changePlan: new Set(['ACTIVE', 'FROZEN', 'EXPIRED']),
+  upgrade: new Set(['ACTIVE', 'FROZEN']),
+});
+
+const lifecycleActionAvailability = (action, status) => {
+  const allowed = LIFECYCLE_ACTION_STATUSES[action]?.has(String(status || '').toUpperCase()) === true;
+  return { allowed, reasonCode: allowed ? null : 'invalid_state' };
+};
+
+const assertLifecycleActionAllowed = (action, subscription) => {
+  const availability = lifecycleActionAvailability(action, subscription?.status);
+  if (!availability.allowed) throw createError(`This subscription state does not allow ${action}.`, 409, availability.reasonCode);
+  return true;
+};
+
+const assertUpgradePlanAvailableAtBranch = async (models, subscription, targetPlan, targetOption = null, { allowPrivate = false } = {}) => {
+  planAvailability.assertPlanAvailable(targetPlan);
+  const branch = subscription.branchId && await models.Branch.findByPk(subscription.branchId, { attributes: ['id', 'businessId', 'status'] });
+  const planOfferedHere = branch && branch.status === 'ACTIVE'
+    && (targetPlan.branchId ? targetPlan.branchId === branch.id : targetPlan.businessId === branch.businessId);
+  if (!planOfferedHere || (!allowPrivate && !targetPlan.isPublic)) throw createError('This membership plan is not available at this branch.', 404, 'plan_not_available');
+  if (targetOption) {
+    planAvailability.assertPricingOptionAvailable(targetOption);
+    if (targetOption.membershipPlanId !== targetPlan.id) throw createError('This membership plan or pricing option is not available for sale or renewal.', 422, 'plan_not_available');
+  }
+  return { branch };
+};
+
 /**
  * Calculate the subscription end date from a start date and plan duration.
  * Returns an ISO date string (YYYY-MM-DD).
@@ -1002,9 +1032,7 @@ const _quoteSubscriptionContext = (userId, subscriptionId, staffContext) => staf
 // Any client-sent price remains informational and is never read by mutation paths.
 const quoteRenewal = async (userId, subscriptionId, targetPlanId = null, pricingOptionId = null, membershipType = null, staffContext = null) => {
   const { models, sub } = await _quoteSubscriptionContext(userId, subscriptionId, staffContext);
-  if (sub.status === SubscriptionStatus.CANCELLED) {
-    throw createError('Cancelled subscriptions cannot be renewed', 409);
-  }
+  assertLifecycleActionAllowed('renew', sub);
   assertNotAwaitingFirstPayment(sub);
   const plan = await planAvailability.getPlan(models, targetPlanId || sub.membershipPlanId);
   await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: Boolean(staffContext), gymGender: sub.gymGender, allowSamePlanRenewal: true, currentPlanId: sub.membershipPlanId });
@@ -1049,6 +1077,7 @@ const quoteRenewal = async (userId, subscriptionId, targetPlanId = null, pricing
 
 const quotePlanChange = async (userId, subscriptionId, newPlanId = null, pricingOptionId = null, membershipType = 'INDIVIDUAL', staffContext = null) => {
   const { models, sub } = await _quoteSubscriptionContext(userId, subscriptionId, staffContext);
+  assertLifecycleActionAllowed('changePlan', sub);
   const option = pricingOptionId ? await planAvailability.getPricingOption(models, pricingOptionId) : null;
   const plan = await planAvailability.getPlan(models, newPlanId || option?.membershipPlanId);
   await require('./membership-audience.service').assertAudience(models, plan, sub.userId, { staffManaged: Boolean(staffContext), gymGender: sub.gymGender });
@@ -1089,9 +1118,7 @@ const renew = async (userId, subscriptionId, targetPlanId = null, customStartDat
 
   const sub = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId } }) || resolvedSub;
   if (!sub) throw createError('Subscription not found in tenant database', 404, 'subscription_not_found');
-  if (sub.status === SubscriptionStatus.CANCELLED) {
-    throw createError('Cancelled subscriptions cannot be renewed', 409);
-  }
+  assertLifecycleActionAllowed('renew', sub);
 
   if (sub.branchId) {
     const branch = await models.Branch.findByPk(sub.branchId);
@@ -1204,6 +1231,7 @@ const changePlan = async (userId, subscriptionId, newPlanId = null, { pricingOpt
 
   const sub = await MemberSubscription.findOne({ where: { id: resolvedSubscriptionId } }) || resolvedSub;
   if (!sub) throw createError('Subscription not found in tenant database', 404, 'subscription_not_found');
+  assertLifecycleActionAllowed('changePlan', sub);
 
   if (sub.branchId && models.Branch) {
     const branch = await models.Branch.findByPk(sub.branchId);
@@ -1546,14 +1574,14 @@ const getForStaff = async (tenantDb, subscriptionId, permissions = {}) => {
     payment: paymentsWithFlags[0] || null,
     permissions,
   });
-  const lifecycleAction = (permission, stateAllowed) => ({
-    allowed: permission === true && stateAllowed,
-    reasonCode: permission !== true ? 'permission_denied' : (stateAllowed ? null : 'invalid_state'),
-  });
-  const status = String(sub.status || '').toUpperCase();
-  allowedActions.renew = lifecycleAction(permissions.renew, !['CANCELLED', 'REJECTED', 'FAILED', 'PENDING'].includes(status));
-  allowedActions.changePlan = lifecycleAction(permissions.changePlan, ['ACTIVE', 'FROZEN', 'EXPIRED'].includes(status));
-  allowedActions.upgrade = lifecycleAction(permissions.upgrade, ['ACTIVE', 'FROZEN'].includes(status));
+  const lifecycleAction = (permission, action) => {
+    const state = lifecycleActionAvailability(action, sub.status);
+    return { allowed: permission === true && state.allowed,
+      reasonCode: permission !== true ? 'permission_denied' : state.reasonCode };
+  };
+  allowedActions.renew = lifecycleAction(permissions.renew, 'renew');
+  allowedActions.changePlan = lifecycleAction(permissions.changePlan, 'changePlan');
+  allowedActions.upgrade = lifecycleAction(permissions.upgrade, 'upgrade');
   allowedActions.freezeReview = { allowed: permissions.freezeReview === true,
     ...(permissions.freezeReview === true ? {} : { reason: 'permission_denied' }) };
   const freezeHistory = await require('./membership-lifecycle.service').staffFreezeSummary(tenantDb, sub);
@@ -1986,11 +2014,13 @@ const quoteUpgrade = async (userId, subscriptionId, { planId = null, pricingOpti
   const resolved = staffContext ? await _staffSubscriptionContext(staffContext, subscriptionId) : await _resolveBySubscriptionId(subscriptionId, userId);
   const { models } = resolved;
   const sub = resolved.sub || await models.MemberSubscription.findByPk(resolved.resolvedSubscriptionId);
-  if (!sub || ![SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN].includes(sub.status)) throw createError('Only an active membership can be upgraded', 409);
+  if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
+  assertLifecycleActionAllowed('upgrade', sub);
   let option = pricingOptionId ? await planAvailability.getPricingOption(models, pricingOptionId) : null;
   const targetPlan = await planAvailability.getPlan(models, planId || option?.membershipPlanId);
-  if (!option) option = await models.MembershipPricingOption.findOne({ where: { membershipPlanId: targetPlan.id, membershipType, status: 'ACTIVE' }, order: [['createdAt', 'ASC']] });
+  if (!option) option = await models.MembershipPricingOption.findOne({ where: { membershipPlanId: targetPlan.id, membershipType, status: 'ACTIVE' }, order: [['createdAt', 'ASC'], ['id', 'ASC']] });
   if (!option) throw createError('This membership plan has no active pricing option.', 409, 'pricing_option_inactive');
+  await assertUpgradePlanAvailableAtBranch(models, sub, targetPlan, option, { allowPrivate: Boolean(staffContext) });
   await require('./membership-audience.service').assertAudience(models, targetPlan, sub.userId, { staffManaged: Boolean(staffContext), gymGender: sub.gymGender });
   const selectedOption = option;
   if (selectedOption.membershipPlanId !== targetPlan.id || selectedOption.membershipType !== membershipType) throw createError('This membership plan or pricing option is not available for sale or renewal.', 422, 'plan_not_available');
@@ -2010,7 +2040,7 @@ const quoteUpgrade = async (userId, subscriptionId, { planId = null, pricingOpti
   ];
   const quoteId = require('crypto').randomUUID(); const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
   await models.MembershipPriceQuote.create({ quoteId, userId: sub.userId, memberId: sub.userId, branchId: sub.branchId, membershipPlanId: targetPlan.id, pricingOptionId: selectedOption.id, membershipType, currency, amount: toMajorUnitsNumber(amountMinor), lines, pricingSnapshot: { audience: targetPlan.audience || 'EVERYONE', operation: 'UPGRADE', paidAmountMinor: paidMinor, creditMinor, targetPriceMinor: targetMinor, totalDays, remainingDays, effectiveMonthly: require('./membership-pricing.service').calculateQuote({ option: { ...selectedOption.get({ plain: true }), currency } }).effectiveMonthly, period: { startDate: today, endDate: end } }, expiresAt });
-  return { subscriptionId: sub.id, operation: 'UPGRADE', quoteId, expiresAt, plan: { id: targetPlan.id, name: targetPlan.name }, pricingOptionId: selectedOption.id, membershipType, priceDifference: toMajorUnitsNumber(amountMinor), creditAmount: toMajorUnitsNumber(creditMinor), amount: toMajorUnitsNumber(amountMinor), subtotal: toMajorUnitsNumber(targetMinor), discountTotal: 0, total: toMajorUnitsNumber(amountMinor), currency, period: { startDate: today, endDate: end }, lines, taxLine: null };
+  return { subscriptionId: sub.id, operation: 'UPGRADE', quoteId, expiresAt, plan: { id: targetPlan.id, name: targetPlan.name }, pricingOptionId: selectedOption.id, membershipType, durationUnit: selectedOption.durationUnit, durationValue: selectedOption.durationValue, durationLabel: `${selectedOption.durationValue} ${selectedOption.durationUnit.toLowerCase()}${selectedOption.durationValue === 1 ? '' : 's'}`, priceDifference: toMajorUnitsNumber(amountMinor), creditAmount: toMajorUnitsNumber(creditMinor), amount: toMajorUnitsNumber(amountMinor), subtotal: toMajorUnitsNumber(targetMinor), discountTotal: 0, total: toMajorUnitsNumber(amountMinor), currency, period: { startDate: today, endDate: end }, lines, taxLine: null };
 };
 
 // ── GET /member/subscriptions/:id/upgrade-options ────────────────────────────────
@@ -2082,7 +2112,7 @@ const applyUpgrade = async (models, subscriptionId, planId, transaction = null, 
 // Member path: the new plan waits for the payment (FLOW-08); until then the
 // member keeps the old plan exactly as it was. `approvedByHost` is the host
 // approving a staff upgrade request, which applies at once as before.
-const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approvedByHost = false, staffManaged = false, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null } = {}) => {
+const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approvedByHost = false, staffManaged = false, pricingOptionId = null, membershipType = null, quoteId = null } = {}) => {
   const { models, index, resolvedSubscriptionId } = await _resolveBySubscriptionId(subscriptionId, userId);
   const { MemberSubscription, MembershipPlan, Payment, Invoice } = models;
 
@@ -2091,9 +2121,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
     include: [{ model: MembershipPlan, as: 'plan' }],
   });
   if (!sub) throw createError('Subscription not found', 404, 'subscription_not_found');
-  if (![SubscriptionStatus.ACTIVE, SubscriptionStatus.FROZEN].includes(sub.status)) {
-    throw createError('Only an active membership can be upgraded', 409);
-  }
+  assertLifecycleActionAllowed('upgrade', sub);
 
   if (sub.branchId && models.Branch) {
     const branch = await models.Branch.findByPk(sub.branchId);
@@ -2106,20 +2134,35 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
   const currentPlan = sub.plan;
   if (!currentPlan) throw createError('Current membership plan not found', 404);
 
-  let targetOption = pricingOptionId ? await planAvailability.getPricingOption(models, pricingOptionId) : null;
+  let targetOption = null;
+  if (pricingOptionId) {
+    targetOption = quoteId
+      ? await models.MembershipPricingOption.findByPk(pricingOptionId)
+      : await planAvailability.getPricingOption(models, pricingOptionId);
+  }
   const newPlan = await planAvailability.getPlan(models, newPlanId || targetOption?.membershipPlanId);
+  await assertUpgradePlanAvailableAtBranch(models, sub, newPlan, quoteId ? null : targetOption, { allowPrivate: Boolean(approvedByHost || staffManaged) });
   await require('./membership-audience.service').assertAudience(models, newPlan, sub.userId, { staffManaged: Boolean(approvedByHost || staffManaged), gymGender: (approvedByHost || staffManaged) ? sub.gymGender : null });
 
   let upgradeQuote = null;
   if (quoteId) {
     upgradeQuote = await models.MembershipPriceQuote.findOne({ where: { quoteId, userId: sub.userId, branchId: sub.branchId, membershipPlanId: newPlan.id, consumedAt: null } });
     if (!upgradeQuote || new Date(upgradeQuote.expiresAt) <= new Date() || upgradeQuote.pricingSnapshot?.operation !== 'UPGRADE') throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
-    targetOption = await planAvailability.getPricingOption(models, upgradeQuote.pricingOptionId);
+    if ((pricingOptionId && pricingOptionId !== upgradeQuote.pricingOptionId)
+      || (membershipType && membershipType !== upgradeQuote.membershipType)) {
+      throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    }
+    targetOption = await models.MembershipPricingOption.findByPk(upgradeQuote.pricingOptionId);
+    if (!targetOption || targetOption.status !== 'ACTIVE' || targetOption.membershipPlanId !== newPlan.id) {
+      throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
+    }
+    await assertUpgradePlanAvailableAtBranch(models, sub, newPlan, targetOption, { allowPrivate: Boolean(approvedByHost || staffManaged) });
     pricingOptionId = targetOption.id;
     membershipType = upgradeQuote.membershipType;
   } else if (pricingOptionId) {
     throw createError('A quote is required when an upgrade pricing option is selected.', 409, 'stale_quote');
   }
+  membershipType = membershipType || targetOption?.membershipType || 'INDIVIDUAL';
   if (upgradeQuote) {
     if (targetOption.membershipPlanId !== newPlan.id || targetOption.membershipType !== membershipType) throw createError('This quote expired or no longer matches the current membership price. Request a new quote.', 409, 'stale_quote');
   }
@@ -2202,7 +2245,7 @@ const upgradeSubscription = async (userId, subscriptionId, newPlanId, { approved
 };
 
 module.exports = {
-  assertNotAwaitingFirstPayment, assertIndividualCheckout, quoteRenewal, quotePlanChange,
+  assertNotAwaitingFirstPayment, assertIndividualCheckout, lifecycleActionAvailability, assertLifecycleActionAllowed, quoteRenewal, quotePlanChange,
   subscribe, listMySubscriptions, freeze, unfreeze, cancel, previewCancel, renew, changePlan,
   listForStaff, getForStaff, previewSubscription,
   getMySubscriptionDetail, uploadSubscriptionProof, activateSubscription,

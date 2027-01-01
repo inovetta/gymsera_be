@@ -487,6 +487,7 @@ const staffLifecycleQuote = (operation) => async (req, res, next) => {
     const targetPlanId = planId || option?.membershipPlanId || sub?.membershipPlanId;
     const targetPlan = targetPlanId && await req.tenantDb.models.MembershipPlan.findByPk(targetPlanId, { attributes: ['id', 'branchId', 'audience'] });
     if (!targetPlan) throw createError('Not found', 404, 'not_found');
+    if (operation === 'UPGRADE') await assertStaffCanViewUpgradePlan(req, targetPlan, sub?.branchId);
     const existingPlanRenewal = operation === 'RENEW' && (targetPlanId === sub?.membershipPlanId);
     if (!existingPlanRenewal) await assertStaffCanUsePlanAudience(req, targetPlan, true);
     const result = operation === 'RENEW'
@@ -507,6 +508,13 @@ const assertStaffCanUsePlanAudience = async (req, plan, purchasing = false) => {
   if (!allowed.includes(plan.audience || 'EVERYONE') || (purchasing && plan.audience !== (genderScope === 'FEMALE_ONLY' ? 'WOMEN' : 'MEN'))) throw createError('Not found', 404, 'not_found');
   return true;
 };
+const assertStaffCanViewUpgradePlan = async (req, plan, subscriptionBranchId) => {
+  const branchId = plan.branchId || subscriptionBranchId;
+  if (!branchId || !(await hasBranchAccess(req, branchId, 'plans.view'))) {
+    throw createError('Not found', 404, 'plan_not_available');
+  }
+  return true;
+};
 const staffRenewQuote = staffLifecycleQuote('RENEW');
 const staffChangePlanQuote = staffLifecycleQuote('CHANGE_PLAN');
 const staffUpgradeQuote = staffLifecycleQuote('UPGRADE');
@@ -515,7 +523,7 @@ const staffApplyLifecycle = (operation) => async (req, res, next) => {
   try {
     const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'userId', 'membershipPlanId', 'branchId'] });
     if (!sub) throw createError('Subscription not found', 404, 'not_found');
-    const { planId = null, pricingOptionId = null, membershipType = 'INDIVIDUAL', quoteId = null, startDate = null, reason = null } = req.body || {};
+    const { planId = null, pricingOptionId = null, membershipType = null, quoteId = null, startDate = null, reason = null } = req.body || {};
     if (operation === 'RENEW' && startDate) {
       const branch = await req.tenantDb.models.Branch.findByPk(sub.branchId, { attributes: ['id', 'timezone'] });
       const today = require('../services/ledger.service').computeBusinessDate(new Date(), branch?.timezone);
@@ -527,6 +535,7 @@ const staffApplyLifecycle = (operation) => async (req, res, next) => {
     const targetPlanId = planId || option?.membershipPlanId || sub.membershipPlanId;
     const plan = await req.tenantDb.models.MembershipPlan.findByPk(targetPlanId, { attributes: ['id', 'branchId', 'audience'] });
     if (!plan) throw createError('Not found', 404, 'not_found');
+    if (operation === 'UPGRADE') await assertStaffCanViewUpgradePlan({ ...req, subscriptionBranchId: sub.branchId }, plan, sub.branchId);
     await assertStaffCanUsePlanAudience({ ...req, subscriptionBranchId: sub.branchId }, plan, true);
     const result = operation === 'RENEW'
       ? await subscriptionService.renew(sub.userId, sub.id, planId, startDate, { staffManaged: true, pricingOptionId, membershipType, quoteId, reason })
@@ -544,7 +553,7 @@ const staffApplyUpgrade = staffApplyLifecycle('UPGRADE');
 const upgradeSubscription = async (req, res, next) => {
   try {
     const userId = req.user.id;
-    const result = await subscriptionService.upgradeSubscription(userId, req.params.id, req.body.newPlanId || req.body.planId, { pricingOptionId: req.body.pricingOptionId, membershipType: req.body.membershipType || 'INDIVIDUAL', quoteId: req.body.quoteId });
+    const result = await subscriptionService.upgradeSubscription(userId, req.params.id, req.body.newPlanId || req.body.planId, { pricingOptionId: req.body.pricingOptionId, membershipType: req.body.membershipType || null, quoteId: req.body.quoteId });
     return sendSuccess(res, result, 'Upgrade requested — the new plan starts once the payment is verified');
   } catch (err) {
     next(err);

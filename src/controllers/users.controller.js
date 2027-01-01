@@ -413,6 +413,7 @@ const accountStatementExport = async (req, res, next) => {
 module.exports = {
   search,
   getById,
+  assertUserInTenant,
   create,
   addContact,
   update,

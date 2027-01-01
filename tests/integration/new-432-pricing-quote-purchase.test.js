@@ -19,6 +19,10 @@ beforeAll(async () => {
 });
 afterAll(async () => { await stopTestServer(); await teardownTestDatabases(); });
 test('host member picker filters plans by the member effective gender, with OTHER limited to EVERYONE', async () => {
+  const memberSubscription = await context.tenant2Db.models.MemberSubscription.create({
+    userId: member.id, branchId: context.branch2.id, membershipPlanId: plan.id,
+    startDate: '2027-01-01', endDate: '2027-02-01', status: 'ACTIVE',
+  });
   await member.update({ gender: 'OTHER' });
   const women = await context.tenant2Db.models.MembershipPlan.create({ businessId: context.branch2.businessId, branchId: context.branch2.id, name: 'Women only', price: 100, durationType: 'MONTHLY', durationValue: 1, audience: 'WOMEN', status: 'ACTIVE', isPublic: true });
   const men = await context.tenant2Db.models.MembershipPlan.create({ businessId: context.branch2.businessId, branchId: context.branch2.id, name: 'Men only', price: 100, durationType: 'MONTHLY', durationValue: 1, audience: 'MEN', status: 'ACTIVE', isPublic: true });
@@ -33,6 +37,7 @@ test('host member picker filters plans by the member effective gender, with OTHE
   expect(unavailable.status).toBe(503);
   expect(unavailable.body.code).toBe('gender_lookup_unavailable');
   spy.mockRestore();
+  await memberSubscription.destroy();
   expect(original).toBeDefined();
 });
 test('missing staff lifecycle apply and detail targets return a coded 404', async () => {

@@ -87,20 +87,35 @@ const listForHost = async (req, res, next) => {
     }
     const includeInactive = String(includeInactiveRaw).toLowerCase() === 'true';
     const scope = await resolveBranchScope(req, req.query.branchId, 'plans.view', 'plans');
+    let memberUserId = null;
+    if (req.query.forUserId) {
+      try {
+        await require('./users.controller').assertUserInTenant(req, req.query.forUserId);
+      } catch (err) {
+        if (err.statusCode === 404) throw require('../utils/response.utils').createError('Not found', 404, 'not_found');
+        throw err;
+      }
+      const member = await require('../models/platform').User.findOne({ where: { id: req.query.forUserId, role: 'MEMBER' }, attributes: ['id'] });
+      if (!member) throw require('../utils/response.utils').createError('Not found', 404, 'not_found');
+      const memberBranches = await req.tenantDb.models.MemberSubscription.findAll({ where: { userId: member.id }, attributes: ['branchId'], raw: true });
+      const visibleMemberBranches = await require('../utils/branchAccess.utils').branchIdsWithPermission(req, 'members.view');
+      if (!memberBranches.some(({ branchId }) => branchId && (visibleMemberBranches === null || visibleMemberBranches.includes(branchId)))) {
+        throw require('../utils/response.utils').createError('Not found', 404, 'not_found');
+      }
+      memberUserId = member.id;
+    }
     const plans = await membershipPlanService.listForHost(req.tenantDb, scope.branchId, organizationId, scope.branchIds, req.query.audience || null, { includeInactive });
     const scopedPlans = [];
     for (const plan of (Array.isArray(plans) ? plans : [plans])) {
       try { await assertPlanAudienceScope(req, plan); scopedPlans.push(plan); } catch (err) { if (err.statusCode !== 404) throw err; }
     }
-    if (req.query.forUserId) {
-      const member = await require('../models/platform').User.findOne({ where: { id: req.query.forUserId, role: 'MEMBER' }, attributes: ['id'] });
-      if (!member) throw require('../utils/response.utils').createError('Not found', 404, 'not_found');
+    if (memberUserId) {
       const audience = require('../services/membership-audience.service');
-      await require('../services/effective-gender.service').resolveEffectiveGender(req.tenantDb.models, member.id, { staffManaged: true });
+      await require('../services/effective-gender.service').resolveEffectiveGender(req.tenantDb.models, memberUserId, { staffManaged: true });
       const memberPlans = [];
       for (const plan of scopedPlans) {
         try {
-          await audience.assertAudience(req.tenantDb.models, plan, member.id, { staffManaged: true });
+          await audience.assertAudience(req.tenantDb.models, plan, memberUserId, { staffManaged: true });
           memberPlans.push(plan);
         } catch (err) {
           if (err.statusCode === 409 && ['plan_audience_mismatch', 'profile_gender_required'].includes(err.code)) continue;
