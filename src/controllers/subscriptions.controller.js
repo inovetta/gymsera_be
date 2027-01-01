@@ -482,7 +482,8 @@ const staffLifecycleQuote = (operation) => async (req, res, next) => {
   try {
     const staffContext = { tenantDb: req.tenantDb, branchId: req.subscriptionBranchId };
     const { planId = null, pricingOptionId = null, membershipType = null } = req.body || {};
-    const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['membershipPlanId', 'branchId'] });
+    const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['membershipPlanId', 'branchId', 'status'] });
+    if (sub) subscriptionService.assertLifecycleActionAllowed(operation === 'RENEW' ? 'renew' : operation === 'CHANGE_PLAN' ? 'changePlan' : 'upgrade', sub);
     const option = pricingOptionId && await req.tenantDb.models.MembershipPricingOption.findByPk(pricingOptionId, { attributes: ['membershipPlanId'] });
     const targetPlanId = planId || option?.membershipPlanId || sub?.membershipPlanId;
     const targetPlan = targetPlanId && await req.tenantDb.models.MembershipPlan.findByPk(targetPlanId, { attributes: ['id', 'branchId', 'audience'] });
@@ -521,8 +522,9 @@ const staffUpgradeQuote = staffLifecycleQuote('UPGRADE');
 
 const staffApplyLifecycle = (operation) => async (req, res, next) => {
   try {
-    const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'userId', 'membershipPlanId', 'branchId'] });
+    const sub = await req.tenantDb.models.MemberSubscription.findByPk(req.params.id, { attributes: ['id', 'userId', 'membershipPlanId', 'branchId', 'status'] });
     if (!sub) throw createError('Subscription not found', 404, 'not_found');
+    subscriptionService.assertLifecycleActionAllowed(operation === 'RENEW' ? 'renew' : operation === 'CHANGE_PLAN' ? 'changePlan' : 'upgrade', sub);
     const { planId = null, pricingOptionId = null, membershipType = null, quoteId = null, startDate = null, reason = null } = req.body || {};
     if (operation === 'RENEW' && startDate) {
       const branch = await req.tenantDb.models.Branch.findByPk(sub.branchId, { attributes: ['id', 'timezone'] });

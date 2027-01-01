@@ -100,7 +100,7 @@ When upgrade apply includes `quoteId`, a supplied `pricingOptionId` or `membersh
 
 `renew` uses the caller's branch `subscriptions.create` permission and is state-disabled for PENDING/CANCELLED/REJECTED/FAILED. `changePlan` uses `subscriptions.plan.change` and is available for ACTIVE/FROZEN/EXPIRED. `upgrade` uses the same permission and is available for ACTIVE/FROZEN. Permission denial gives `permission_denied`; an unsupported state gives `invalid_state`.
 
-The same server state guard is used by quote and apply paths and by `allowedActions`; disallowed direct calls return HTTP 409 `invalid_state`:
+The same server state guard runs at the host route boundary before target-plan visibility/audience checks, inside the quote/apply service paths, and in `allowedActions`; disallowed direct calls return HTTP 409 `invalid_state`:
 
 | Status | Renew | Change plan | Upgrade |
 |---|---:|---:|---:|
