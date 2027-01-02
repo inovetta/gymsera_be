@@ -562,11 +562,8 @@ async function mapCsv(db, imp, csv, { now = new Date() } = {}) {
   const { User } = require('../../models/platform');
   const push = require('./device-push.service');
   const branchId = await deviceBranchOf(db, imp.device_id);
-  // 'yes' | 'other_branch' (a member of this tenant, but not of this device's branch) | 'no'
-  const membership = async (id) => {
-    if (!(await push.assertMember(db, id).then(() => true, () => false))) return 'no';
-    return push.assertMemberOfBranch(db, id, branchId).then(() => 'yes', () => 'other_branch');
-  };
+  // A person of this tenant but not of this device's branch gets the same answer as an unknown one (no probing).
+  const membership = (id) => push.assertMemberOfBranch(db, id, branchId).then(() => true, () => false);
   const errors = [];
   let matched = 0;
   for (let i = 1; i < lines.length; i++) {
@@ -588,13 +585,8 @@ async function mapCsv(db, imp, csv, { now = new Date() } = {}) {
     else if (phoneCell) candidates = (await User.findAll({ where: { phone: phoneCell.replace(/[\s-]/g, '') }, attributes: ['id'], raw: true })).map((u) => u.id);
     else { fail('member_missing'); continue; }
     const inGym = [];
-    let elsewhere = false;
-    for (const c of candidates) {
-      const m = await membership(c);
-      if (m === 'yes') inGym.push(c);
-      else if (m === 'other_branch') elsewhere = true;
-    }
-    if (!inGym.length) { fail(elsewhere ? 'member_not_in_branch' : 'member_not_found'); continue; }
+    for (const c of candidates) if (await membership(c)) inGym.push(c);
+    if (!inGym.length) { fail('member_not_found'); continue; }
     if (inGym.length > 1) { fail('ambiguous_member'); continue; }
     try {
       await setMatch(db, imp, pin, { memberId: inGym[0] }, { source: 'csv', now });

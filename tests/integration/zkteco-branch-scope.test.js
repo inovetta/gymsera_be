@@ -348,11 +348,11 @@ describe('6. unlinked device users and "Import existing users" match members of 
   let s;
   beforeAll(async () => { s = await scene(); await s.d2.sim.drain(); });
 
-  test('linking an unlinked user of the 2.0 door to a 1.0 member is refused (422 member_not_in_branch)', async () => {
+  test('linking an unlinked user of the 2.0 door to a 1.0 member is refused (404 member_not_found, the same answer as an unknown person)', async () => {
     await sync.noteUnlinked(w.db1, s.d2.id, { pin: '990001', source: 'scan' });
     const res = await owner().post(`/host/devices/${s.d2.id}/unlinked-users/990001/link`, { memberId: s.m.A.id });
-    expect(res.status).toBe(422);
-    expect(code(res)).toBe('member_not_in_branch');
+    expect(res.status).toBe(404);
+    expect(code(res)).toBe('member_not_found');
     expect(await w.pinOf(w.db1, s.m.A.id)).toBeTruthy(); // A's own PIN (from the 1.0 door) is unchanged
     expect(await w.q(w.db1, 'SELECT linked_member_id FROM device_unlinked_users WHERE device_id = ? AND pin = ?', [s.d2.id, '990001']))
       .toEqual([{ linked_member_id: null }]);
@@ -367,8 +367,8 @@ describe('6. unlinked device users and "Import existing users" match members of 
   test('a member with no subscription and no staff role at the branch cannot be linked either', async () => {
     await sync.noteUnlinked(w.db1, s.d2.id, { pin: '990002', source: 'scan' });
     const res = await owner().post(`/host/devices/${s.d2.id}/unlinked-users/990002/link`, { memberId: s.m.D.id });
-    expect(res.status).toBe(422);
-    expect(code(res)).toBe('member_not_in_branch');
+    expect(res.status).toBe(404);
+    expect(code(res)).toBe('member_not_found');
   });
 
   describe('import', () => {
@@ -378,6 +378,7 @@ describe('6. unlinked device users and "Import existing users" match members of 
       door.sim.seedUser({ pin: 701, name: 'Device User One' });
       door.sim.seedUser({ pin: 702, name: 'Device User Two' });
       door.sim.seedUser({ pin: 703, name: 'Device User Three' });
+      door.sim.seedUser({ pin: 704, name: 'Device User Four' });
       const start = await owner().post(`/host/devices/${door.id}/imports`, {});
       expect(start.status).toBe(202);
       imp = start.body.data.import.id;
@@ -387,18 +388,218 @@ describe('6. unlinked device users and "Import existing users" match members of 
 
     test('matching a device user to a 1.0 member is refused; to a 2.0 member it works', async () => {
       const bad = await owner().put(`/host/devices/${door.id}/imports/${imp}/users/701`, { memberId: s.m.A.id });
-      expect(bad.status).toBe(422);
-      expect(code(bad)).toBe('member_not_in_branch');
+      expect(bad.status).toBe(404);
+      expect(code(bad)).toBe('member_not_found');
       const good = await owner().put(`/host/devices/${door.id}/imports/${imp}/users/701`, { memberId: s.m.B.id });
       expect(good.status).toBe(200);
     });
 
-    test('the CSV mapping reports a 1.0 member as not in this branch and matches the 2.0 one', async () => {
-      const csv = `pin,member_id\n702,${s.m.A.id}\n703,${s.m.C.id}\n`;
+    test('the CSV mapping answers a 1.0 member exactly like an unknown one (member_not_found) and matches the 2.0 one', async () => {
+      const unknown = uuidv4();
+      const csv = `pin,member_id\n702,${s.m.A.id}\n703,${s.m.C.id}\n704,${unknown}\n`;
       const res = await owner().post(`/host/devices/${door.id}/imports/${imp}/mapping`, { csv });
       expect(res.status).toBe(200);
       expect(res.body.data.matched).toBe(1);
-      expect(res.body.data.errors).toEqual([{ line: 2, pin: '702', reason: 'member_not_in_branch' }]);
+      const errs = res.body.data.errors.filter((e) => e.pin === '702' || e.pin === '704');
+      expect(errs.map((e) => e.reason)).toEqual(['member_not_found', 'member_not_found']);
+      // Same public shape for the other-branch person and the unknown one: only line and pin differ.
+      expect(Object.keys(errs[0]).sort()).toEqual(Object.keys(errs[1]).sort());
+      expect(JSON.stringify(res.body)).not.toMatch(/member_not_in_branch/);
     });
+  });
+});
+
+// ── Review round 1 (a60fffe8 was NOT SAFE): one describe per finding ──────────────────────────────────────────────
+const { utc } = require('../../src/services/devices/sql-time');
+const sqlExec = (sql, rep = []) => w.db1.sequelize.query(sql, { replacements: utc(rep) });
+const holdsPin = (d, pin) => Boolean(d.sim.holds(pin).user);
+
+/** A member of 2.0 (B) and of 1.0 (A) plus an OUT door of 2.0, everything settled. */
+async function sceneWithOutDoor() {
+  const s = await scene();
+  s.d2out = await w.device(w.db1, { branch: s.b2, registryBody: REG.replace('DateFmtFunOn=0', 'DateFmtFunOn=1'), direction: 'out', name: 'Exit 2.0' });
+  await s.d1.sim.drain(); await s.d2.sim.drain(); await s.d2out.sim.drain();
+  return s;
+}
+
+describe('R1. an OUT door\'s exit grace never lets a member of another branch be recorded', () => {
+  let s; let pin;
+  beforeAll(async () => {
+    s = await sceneWithOutDoor();
+    // A (1.0 only) sits on the 2.0 OUT door with a stale "desired" row: exactly the state the old rule left behind.
+    pin = await plantOnDoor(s, 'A', s.d2out);
+  });
+
+  test('scan at the OUT door: the raw event is kept, no attendance, no visit, the alert is logged, the removal is queued (not held by the grace)', async () => {
+    await s.d2out.sim.scan(pin, localNow());
+    const [ev] = await w.q(w.db1, 'SELECT * FROM device_access_events WHERE device_id = ? ORDER BY id DESC LIMIT 1', [s.d2out.id]);
+    expect(ev).toMatchObject({ result: 'granted', member_id: s.m.A.id, reason: 'not_entitled_here', attendance_note: 'not_entitled_here' });
+    expect(ev.attendance_id).toBeNull();
+    expect((await w.q(w.db1, 'SELECT id FROM attendance_logs WHERE user_id = ? AND branch_id = ?', [s.m.A.id, s.b2.id]))).toEqual([]);
+    expect((await w.q(w.db1, 'SELECT kind FROM device_error_logs WHERE device_id = ?', [s.d2out.id])).map((e) => e.kind)).toContain('granted_not_desired');
+    const row = await w.syncRow(w.db1, s.d2out.id, s.m.A.id);
+    expect(row.undesired_since).toBeNull(); // no grace clock was started for them
+    expect((await w.commands(w.db1, s.d2out.id, 'member_id = ? AND status = \'queued\'', [s.m.A.id])).map((c) => c.kind)).toContain('user_delete');
+  });
+
+  test('Sync now / the sweep removes a member of another branch from an OUT door at once (no exit grace for them)', async () => {
+    const t = await sceneWithOutDoor();
+    const p = await plantOnDoor(t, 'A', t.d2out);
+    await sync.reconcileDevice(w.db1, t.d2out.id, 'sweep');
+    await t.d2out.sim.drain();
+    expect(holdsPin(t.d2out, p)).toBe(false);
+  });
+
+  test('the audit removes a member of another branch from an OUT door at once too', async () => {
+    const t = await sceneWithOutDoor();
+    const p = await plantOnDoor(t, 'A', t.d2out);
+    await jobs.requestAudit(w.db1, t.d2out.id);
+    await t.d2out.sim.drain(); await t.d2out.sim.drain();
+    expect(holdsPin(t.d2out, p)).toBe(false);
+  });
+});
+
+describe('R2. the audit fails closed when the rules cannot be checked', () => {
+  test('device not loadable: the audit is marked incomplete, and nothing is kept or deleted from a stale desired = 1', async () => {
+    const s = await scene();
+    await s.d2.sim.drain();
+    const pin = await plantOnDoor(s, 'A');
+    const { auditId } = await jobs.requestAudit(w.db1, s.d2.id);
+    await sqlExec('INSERT IGNORE INTO device_audit_pins (audit_id, pin) VALUES (?, ?)', [auditId, pin]);
+    await sqlExec('UPDATE access_device_details SET enabled = 0 WHERE id = ?', [s.d2.id]);
+    const before = await w.syncRow(w.db1, s.d2.id, s.m.A.id);
+    const res = await sync.compareAudit(w.db1, s.d2.id, auditId);
+    expect(res.completed).toBe(false);
+    const [audit] = await w.q(w.db1, 'SELECT status, report_json FROM device_audits WHERE id = ?', [auditId]);
+    expect(audit.status).toBe('incomplete');
+    expect(JSON.stringify(audit.report_json)).toMatch(/device_not_available/);
+    const after = await w.syncRow(w.db1, s.d2.id, s.m.A.id);
+    expect(after).toMatchObject({ desired: before.desired, state: before.state, desired_hash: before.desired_hash });
+    expect(await w.commands(w.db1, s.d2.id, 'member_id = ? AND status = \'queued\' AND kind LIKE \'%delete\'', [s.m.A.id])).toEqual([]);
+  });
+});
+
+describe('R3. the audit keeps the OUT exit grace for the branch\'s own members, and only for them', () => {
+  test('a package that ended an hour ago: still on the OUT door of their own branch during the grace, removed after it', async () => {
+    const s = await sceneWithOutDoor();
+    const pin = await w.pinOf(w.db1, s.m.B.id);
+    expect(holdsPin(s.d2out, pin)).toBe(true);
+    // Ended (yesterday's end date), no hook fired: the audit is the first to notice.
+    await sqlExec('UPDATE member_subscriptions SET end_date = ? WHERE user_id = ? AND branch_id = ?', [day(-1), s.m.B.id, s.b2.id]);
+    await jobs.requestAudit(w.db1, s.d2out.id);
+    await s.d2out.sim.drain(); await s.d2out.sim.drain();
+    expect(holdsPin(s.d2out, pin)).toBe(true); // during the grace
+    const row = await w.syncRow(w.db1, s.d2out.id, s.m.B.id);
+    expect(row.undesired_since).toBeTruthy();
+    // The IN door of the same branch does not keep them (no grace there).
+    await sync.reconcileDevice(w.db1, s.d2.id, 'sweep');
+    await s.d2.sim.drain();
+    expect(holdsPin(s.d2, pin)).toBe(false);
+    // Past the grace: removed by the next audit.
+    await sqlExec('UPDATE device_member_sync SET undesired_since = ? WHERE device_id = ? AND member_id = ?', [new Date(Date.now() - 25 * 3600000), s.d2out.id, s.m.B.id]);
+    await jobs.requestAudit(w.db1, s.d2out.id);
+    await s.d2out.sim.drain(); await s.d2out.sim.drain();
+    expect(holdsPin(s.d2out, pin)).toBe(false);
+  });
+
+  test('a member of another branch who ALSO has an ended package here is still the branch\'s own member during the grace', async () => {
+    const s = await sceneWithOutDoor();
+    const pin = await w.pinOf(w.db1, s.m.C.id); // C: valid at 1.0 and at 2.0
+    expect(holdsPin(s.d2out, pin)).toBe(true);
+    await sqlExec('UPDATE member_subscriptions SET end_date = ? WHERE user_id = ? AND branch_id = ?', [day(-1), s.m.C.id, s.b2.id]);
+    await jobs.requestAudit(w.db1, s.d2out.id);
+    await s.d2out.sim.drain(); await s.d2out.sim.drain();
+    expect(holdsPin(s.d2out, pin)).toBe(true);
+  });
+});
+
+describe('R4. a member who pays while a cleanup is queued is not left off the door', () => {
+  async function onDoorWithSub() {
+    const s = await scene({ members: false });
+    const u = await w.member('Pays Today');
+    const sub = await w.subscribe(w.db1, { user: u, branch: s.b2 });
+    await s.d2.sim.drain();
+    const pin = await w.pinOf(w.db1, u.id);
+    expect(holdsPin(s.d2, pin)).toBe(true);
+    return { s, u, sub, pin };
+  }
+
+  test('(a) the delete is IN FLIGHT (claimed, not yet answered) when the payment lands: the add follows the delete, the member ends on the device', async () => {
+    const { s, sub, pin } = await onDoorWithSub();
+    await sub.update({ status: 'CANCELLED' }); await w.settled();
+    const claimed = await s.d2.sim.poll(); // the delete is now "sent"
+    expect(claimed.commands.map((c) => c.text).join('\n')).toMatch(/DATA DELETE/);
+    await sub.update({ status: 'ACTIVE' }); await w.settled(); // payment verified / activation
+    const queued = await w.commands(w.db1, s.d2.id, 'member_id = ? AND status = \'queued\'', [sub.userId]);
+    expect(queued.map((c) => c.kind)).toContain('user_upsert'); // an add after the delete, not a no-op
+    // The device now executes the in-flight delete, then the add.
+    const results = claimed.commands.map((c) => ({ id: c.id, returnCode: s.d2.sim.execute(c.text), cmd: c.text.split(' ').slice(0, 2).join(' ') }));
+    await s.d2.sim.ack(results);
+    await s.d2.sim.drain();
+    expect(holdsPin(s.d2, pin)).toBe(true);
+    const row = await w.syncRow(w.db1, s.d2.id, sub.userId);
+    expect(row).toMatchObject({ state: 'in_sync', desired: 1 });
+  });
+
+  test('(b) the delete is queued, NOT yet sent, when the member becomes desired again (normal event): it is superseded and never sent', async () => {
+    const { s, sub, pin } = await onDoorWithSub();
+    await sub.update({ status: 'CANCELLED' }); await w.settled();
+    const oldDeletes = await w.commands(w.db1, s.d2.id, 'member_id = ? AND kind = \'user_delete\'', [sub.userId]);
+    expect(oldDeletes.length).toBe(1);
+    await sub.update({ status: 'ACTIVE' }); await w.settled();
+    const start = s.d2.sim.executed.length;
+    await s.d2.sim.drain();
+    expect((await w.commands(w.db1, s.d2.id, 'id = ?', [oldDeletes[0].id]))[0].status).toBe('superseded');
+    expect(s.d2.sim.executed.slice(start).filter((t) => /DATA DELETE/.test(t) && t.includes(`Pin=${pin}`))).toEqual([]);
+    expect(holdsPin(s.d2, pin)).toBe(true);
+  });
+
+  test('(c) the delete is claimed BEFORE any event re-planned the member (payment written, its reconcile not yet run): withdrawn at claim time, member re-planned and kept', async () => {
+    const { s, sub, pin } = await onDoorWithSub();
+    await sub.update({ status: 'CANCELLED' }); await w.settled();
+    const queuedDelete = (await w.commands(w.db1, s.d2.id, 'member_id = ? AND kind = \'user_delete\' AND status = \'queued\'', [sub.userId]))[0];
+    expect(queuedDelete).toBeTruthy();
+    // The payment is in the database but no reconcile has run (no hook): the queued delete is still the pair's batch.
+    await sqlExec('UPDATE member_subscriptions SET status = \'ACTIVE\' WHERE id = ?', [sub.id]);
+    const start = s.d2.sim.executed.length;
+    await s.d2.sim.drain(); await s.d2.sim.drain();
+    expect((await w.commands(w.db1, s.d2.id, 'id = ?', [queuedDelete.id]))[0].status).toBe('superseded');
+    expect(s.d2.sim.executed.slice(start).filter((t) => /DATA DELETE user\b/.test(t) && t.includes(`Pin=${pin}`))).toEqual([]);
+    expect(holdsPin(s.d2, pin)).toBe(true);
+    expect(await w.syncRow(w.db1, s.d2.id, sub.userId)).toMatchObject({ state: 'in_sync', desired: 1 });
+  });
+});
+
+describe('R7. test gaps: the alert, and the member with no valid package anywhere', () => {
+  test('(a) a granted-not-desired scan of a member of another branch raises DEVICE_GRANTED_NOT_DESIRED in the alert job', async () => {
+    const s = await scene();
+    await s.d1.sim.drain(); await s.d2.sim.drain();
+    const pin = await plantOnDoor(s, 'A');
+    await s.d2.sim.scan(pin, localNow());
+    const alerts = require('../../src/services/alert.service');
+    const spy = jest.spyOn(alerts, 'raise').mockResolvedValue(undefined);
+    try {
+      await jobs.runWatchdog();
+      const call = spy.mock.calls.find(([type]) => type === 'DEVICE_GRANTED_NOT_DESIRED');
+      expect(call).toBeTruthy();
+      expect(call[1].deviceIds).toContain(s.d2.id);
+    } finally { spy.mockRestore(); }
+  });
+
+  test('(b) a member with no valid package ANYWHERE keeps the old behaviour at the door: reason no_valid_package, not "not entitled here"', async () => {
+    const s = await scene();
+    await s.d2.sim.drain();
+    const identity = require('../../src/services/devices/device-identity.service');
+    await identity.ensurePin(w.db1, s.m.G.id); // G: an EXPIRED package at 2.0 only
+    const pin = await w.pinOf(w.db1, s.m.G.id);
+    s.d2.sim.seedUser({ pin, name: s.m.G.fullName });
+    const want = (await sync.desiredFor(w.db1, await deviceRow(s.d2.id), [s.m.G.id])).get(s.m.G.id);
+    expect(want).toMatchObject({ desired: false, reason: 'no_valid_package' });
+    await s.d2.sim.scan(pin, localNow());
+    const [ev] = await w.q(w.db1, 'SELECT * FROM device_access_events WHERE device_id = ? ORDER BY id DESC LIMIT 1', [s.d2.id]);
+    expect(ev.member_id).toBe(s.m.G.id);
+    expect(ev.reason).not.toBe('not_entitled_here');
+    expect(ev.attendance_note).not.toBe('not_entitled_here');
+    expect((await w.q(w.db1, 'SELECT kind FROM device_error_logs WHERE device_id = ?', [s.d2.id])).map((e) => e.kind)).toContain('granted_not_desired');
   });
 });

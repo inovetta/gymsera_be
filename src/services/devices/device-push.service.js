@@ -115,7 +115,7 @@ async function assertMember(db, memberId) {
 /**
  * DEVICE-SYNC-BRANCH-SCOPE: the member belongs to this branch: a subscription of any status bound to it, or a staff
  * row there. A member of another branch of the organization, or of no branch (a profile only), is refused with
- * 422 `member_not_in_branch`. Used where a person is tied to a device user by hand (unlinked users, import).
+ * the same 404 `member_not_found` as an unknown person (no difference to observe). Used where a person is tied to a device user by hand (unlinked users, import).
  */
 async function assertMemberOfBranch(db, memberId, branchId) {
   await assertMember(db, memberId);
@@ -124,7 +124,12 @@ async function assertMemberOfBranch(db, memberId, branchId) {
     'SELECT (SELECT COUNT(*) FROM member_subscriptions WHERE user_id = ? AND branch_id = ?) + (SELECT COUNT(*) FROM gym_staff WHERE user_id = ? AND branch_id = ?) AS n',
     [memberId, branchId, memberId, branchId]
   );
-  if (!Number(row?.n)) throw createError('This person is not a member of this device\'s branch.', 422, 'member_not_in_branch');
+  if (!Number(row?.n)) {
+    // The SAME public answer as a person who does not exist: a caller cannot learn that someone belongs to another
+    // branch of the organization. The real reason stays in the log (ids only).
+    if (process.env.LOG_DEVICES === 'true') console.log(`[device-sync] member not in branch ${branchId}: refused as member_not_found`);
+    throw createError('Member not found.', 404, 'member_not_found');
+  }
 }
 
 // ── Requests ──────────────────────────────────────────────────────────────────

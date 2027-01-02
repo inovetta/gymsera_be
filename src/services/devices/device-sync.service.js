@@ -164,7 +164,20 @@ async function desiredFor(db, device, memberIds, { now = new Date(), noPins = fa
   }
   // Say WHY for someone who has a valid package, but at another branch of the organization: "other_branch"
   // (manual push and the member's device screen show it), not "no package".
-  const lacking = [...out].filter(([, v]) => v.reason === 'no_valid_package').map(([m]) => m);
+  let lacking = [...out].filter(([, v]) => v.reason === 'no_valid_package').map(([m]) => m);
+  // OUT door: someone whose package AT THIS BRANCH ended inside the exit grace window is this branch's own member
+  // still leaving (D-7). They are never labelled "other branch", so applyOne's exit grace keeps applying to them; a
+  // member of another branch has no subscription here and is never held by the grace.
+  if (lacking.length && device.direction === 'out' && cfg.exitGraceHours > 0) {
+    const cutoff = computeBusinessDate(new Date(now.getTime() - (cfg.exitGraceHours + 24) * 3600000), tz);
+    const own = new Set((await select(
+      db,
+      `SELECT DISTINCT user_id FROM member_subscriptions
+        WHERE activated_at IS NOT NULL AND branch_id = ? AND user_id IN (?) AND end_date >= ? AND status IN ('ACTIVE', 'EXPIRED')`,
+      [device.branch_id, lacking, cutoff]
+    )).map((r) => r.user_id));
+    lacking = lacking.filter((m) => !own.has(m));
+  }
   if (lacking.length && device.branch_gym_id) {
     const elsewhere = qualify(await select(
       db,
@@ -247,8 +260,9 @@ async function applyOne(db, device, memberId, want, { priority = 5, force = fals
   let row = await syncRow(db, device.id, memberId);
   let target = want.desired ? want.record : null;
 
-  // D-7: an OUT device keeps someone who just stopped qualifying, for the exit grace.
-  if (!target && row && Number(row.desired) === 1 && device.direction === 'out' && !noGrace && cfg.exitGraceHours > 0) {
+  // D-7: an OUT device keeps someone who just stopped qualifying, for the exit grace. Never a member of ANOTHER
+  // branch (want.reason 'other_branch'): the grace is for the branch's own members leaving (DEVICE-SYNC-BRANCH-SCOPE).
+  if (!target && row && Number(row.desired) === 1 && device.direction === 'out' && !noGrace && cfg.exitGraceHours > 0 && want.reason !== 'other_branch') {
     const since = row.undesired_since ? new Date(row.undesired_since) : now;
     if (!row.undesired_since) {
       await exec(db, 'UPDATE device_member_sync SET undesired_since = ?, updated_at = ? WHERE device_id = ? AND member_id = ?', [now, now, device.id, memberId]);
@@ -290,7 +304,10 @@ async function applyOne(db, device, memberId, want, { priority = 5, force = fals
     return 'skipped';
   }
   const support = rules.bioSupport(device.caps);
-  const applied = onDevice && !force ? parse(row.applied_json) : null;
+  // A removal that is queued or in flight (pending_hash REMOVED) is about to take the member off the device, whatever
+  // applied_json still says: a member who is desired AGAIN (paid today) is planned from scratch, so the add follows the delete.
+  const removalPending = Boolean(row && row.pending_batch_id && row.pending_hash === REMOVED);
+  const applied = onDevice && !force && !(target && removalPending) ? parse(row.applied_json) : null;
   const plan = rules.planCommands({
     desired: target,
     applied: target ? applied : parse(row?.applied_json),
@@ -436,6 +453,7 @@ async function noteDeviceHolds(db, deviceId, memberId, types, now = new Date()) 
 
 // ── Delivery (§8.1 point 2) ───────────────────────────────────────────────────
 const PHOTO_KINDS = new Set(['bio_photo', 'user_pic']);
+const DELETE_KINDS = new Set(['bio_delete', 'photo_delete', 'pic_delete', 'auth_delete', 'user_delete']);
 
 /**
  * Command rows claimed for one poll → [{ id, text } | { id, superseded } | { id, failed } | { id, held }].
@@ -446,13 +464,30 @@ async function renderCommands(db, device, rows) {
   const cfg = getDeviceConfig();
   const pairs = [...new Set(rows.filter((r) => r.member_id).map((r) => r.member_id))];
   const syncByMember = new Map(pairs.length
-    ? (await select(db, 'SELECT member_id, pending_batch_id, desired_json FROM device_member_sync WHERE device_id = ? AND member_id IN (?)', [device.id, pairs])).map((r) => [r.member_id, r])
+    ? (await select(db, 'SELECT member_id, pending_batch_id, pending_hash, desired_json FROM device_member_sync WHERE device_id = ? AND member_id IN (?)', [device.id, pairs])).map((r) => [r.member_id, r])
     : []);
   const [det] = await select(db, 'SELECT * FROM access_device_details WHERE id = ?', [device.id]);
   const caps = parse(det?.capabilities_json, {}) || {};
   const settings = SETTINGS(det || {});
   // NEW-248d: a member command for a PIN that became a device administrator after it was queued is not sent.
   const admins = pairs.length ? await identity.deviceAdminPins(db, device.id) : new Set();
+  // DEVICE-SYNC-BRANCH-SCOPE (paid-today race): a delete is re-checked against the rules at the moment it is claimed.
+  // A member who is desired AGAIN (a payment or activation landed after the delete was queued, and its own
+  // reconcile has not run yet) keeps their place: the delete is superseded here and the member is re-planned below.
+  // Only the delete of a REMOVAL batch (the pair is pending_remove): a template delete for a member who stays (consent
+  // withdrawn, one finger removed) is a different command and is never withdrawn here.
+  const isRemoval = (r) => {
+    const s = syncByMember.get(r.member_id);
+    return Boolean(r.member_id && DELETE_KINDS.has(r.kind) && s && s.pending_hash === REMOVED && s.pending_batch_id === r.batch_id);
+  };
+  const deleting = [...new Set(rows.filter(isRemoval).map((r) => r.member_id))];
+  const wantAgain = new Set();
+  if (deleting.length && !Number(det?.import_hold)) {
+    const [dev] = await devicesOf(db, { deviceId: device.id });
+    if (dev && !syncFrozen(dev)) {
+      for (const [m, v] of await desiredFor(db, dev, deleting, { noPins: true })) if (v.desired) wantAgain.add(m);
+    }
+  }
   let photos = 0;
   const out = [];
   for (const row of rows) {
@@ -463,6 +498,7 @@ async function renderCommands(db, device, rows) {
         const s = syncByMember.get(row.member_id);
         if (!s || s.pending_batch_id !== row.batch_id) { out.push({ id, superseded: true }); continue; }
       }
+      if (wantAgain.has(row.member_id) && isRemoval(row)) { out.push({ id, superseded: true }); continue; }
       if (row.member_id && admins.size) {
         const pin = String(args.pin ?? parse(syncByMember.get(row.member_id)?.desired_json)?.pin ?? '');
         if (admins.has(pin)) { out.push({ id, superseded: true }); continue; }
@@ -475,6 +511,10 @@ async function renderCommands(db, device, rows) {
       console.warn(`[device-sync] command ${id} (${row.kind}) for device ${device.id} could not be built: ${err.message}`);
       out.push({ id, failed: true });
     }
+  }
+  // The members whose delete was withdrawn are planned again now (their add goes out on the next poll).
+  for (const m of wantAgain) {
+    await reconcileMember(db, m, 'delete_revalidated', { deviceIds: [device.id] }).catch((err) => console.warn(`[device-sync] re-plan after withdrawn delete failed: ${err.message}`));
   }
   return out;
 }
@@ -766,11 +806,17 @@ async function compareAudit(db, deviceId, auditId, now = new Date()) {
 
   // A row that says "desired" is trusted only if the rules still say so NOW: a member put on this door by the
   // old organization-wide rule has a stored desired = 1 until the next sweep rewrites it (DEVICE-SYNC-BRANCH-SCOPE).
+  // FAIL CLOSED: when the device cannot be loaded the rules cannot be checked, so the compare stops and the audit
+  // is marked "incomplete" (nothing kept, nothing deleted on the strength of a stale desired = 1).
   const [device] = await devicesOf(db, { deviceId, includeHeld: true });
+  if (!device) {
+    await exec(db, 'UPDATE device_audits SET status = \'incomplete\', report_json = ?, finished_at = ? WHERE id = ?',
+      [JSON.stringify({ error: 'device_not_available', devicePins: devicePins.size }), now, auditId]);
+    return { ...report, devicePins: devicePins.size, completed: false, error: 'device_not_available' };
+  }
   const claimed = rows.filter((r) => devicePins.has(String(r.pin)) && Number(r.desired) === 1 && r.state !== 'removed').map((r) => r.member_id);
-  const stillDesired = device && claimed.length
-    ? new Set([...(await desiredFor(db, device, claimed, { now, noPins: true }))].filter(([, v]) => v.desired).map(([m]) => m))
-    : new Set(claimed);
+  const nowWants = claimed.length ? await desiredFor(db, device, claimed, { now, noPins: true }) : new Map();
+  const stillDesired = new Set([...nowWants].filter(([, v]) => v.desired).map(([m]) => m));
 
   for (const pin of devicePins) {
     const row = byPin.get(pin);
@@ -784,6 +830,16 @@ async function compareAudit(db, deviceId, auditId, now = new Date()) {
     }
     // A member's PIN that is an administrator on the device: left as it is (listed in the report only).
     if (admins.has(pin)) continue;
+    // Our row still claimed this member but the rules no longer do (package ended, or the old wrong-branch rule):
+    // the normal path, so an OUT door keeps its exit grace (D-7) for the branch's own members and never for a member of another
+    // branch (applyOne decides from want.reason). A PIN our row did not claim is an extra and goes at once.
+    const claim = nowWants.get(owner.memberId);
+    if (row && claimed.includes(owner.memberId) && claim && (claim.reason === 'no_valid_package' || claim.reason === 'other_branch')) {
+      const res = await applyOne(db, device, owner.memberId, claim, { priority: 9, force: true, now });
+      if (res === 'held') continue;
+      report.extraRemoved += 1;
+      continue;
+    }
     await forceRemove(db, deviceId, owner.memberId, pin, { priority: 9, now });
     if (owner.retired) report.retiredRemoved += 1;
     else report.extraRemoved += 1;
